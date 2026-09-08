@@ -125,6 +125,8 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
         return 6.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
+    if pref in ("R", "C", "L", "EC") and n in (3, 4):
+        return 8.0
     return base
 
 
