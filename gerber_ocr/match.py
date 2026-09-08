@@ -192,14 +192,16 @@ def match_hits_to_components(
             n = comp.pad_count
             if pref == "Q" and n != 3:
                 continue
-            if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n not in (2, 4):
+            if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n not in (1, 2, 4):
                 continue
             if pref not in ("Q", "R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC"):
                 continue
             d = _dist_hit_comp(h, comp)
+            if n == 1 and d > 8.0:
+                continue
             if d > 20.0:
                 continue
-            cost = d + _compat_penalty(comp, h.text)
+            cost = d + (1.0 if n == 1 else 0.0)
             if best is None or cost < best[0]:
                 best = (cost, ci)
         if best is not None:
