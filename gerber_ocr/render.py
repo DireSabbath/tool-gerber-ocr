@@ -1,0 +1,94 @@
+"""把 Gerber 矢量栅格化为位图，供 OCR 与预览。"""
+
+from __future__ import annotations
+
+from PIL import Image, ImageDraw
+
+from .gerber import Flash, GerberLayer, Region, union_bounds
+
+
+def mm_to_px(
+    x: float,
+    y: float,
+    origin: tuple[float, float, float, float],
+    ppm: float,
+    height: int,
+) -> tuple[float, float]:
+    xmin, ymin, _, _ = origin
+    return (x - xmin) * ppm, height - 1 - (y - ymin) * ppm
+
+
+def rasterize_layers(
+    layers: list[GerberLayer],
+    *,
+    dpi: int = 400,
+    pad_mm: float = 1.0,
+    bg: int = 0,
+    fg: int = 255,
+    bounds: tuple[float, float, float, float] | None = None,
+    skip_large_outlines: bool = False,
+) -> tuple[Image.Image, tuple[float, float, float, float], float]:
+    if not layers:
+        img = Image.new("L", (8, 8), bg)
+        return img, (0, 0, 0, 0), dpi / 25.4
+    if bounds is None:
+        bounds = union_bounds(layers)
+    xmin, ymin, xmax, ymax = bounds
+    xmin -= pad_mm
+    ymin -= pad_mm
+    xmax += pad_mm
+    ymax += pad_mm
+    ppm = dpi / 25.4
+    w = max(8, int((xmax - xmin) * ppm) + 1)
+    h = max(8, int((ymax - ymin) * ppm) + 1)
+    img = Image.new("L", (w, h), bg)
+    draw = ImageDraw.Draw(img)
+    origin = (xmin, ymin, xmax, ymax)
+
+    def to_px(pt: tuple[float, float]) -> tuple[float, float]:
+        return mm_to_px(pt[0], pt[1], origin, ppm, h)
+
+    for layer in layers:
+        # 先画 dark 再画 clear，保证镂空
+        dark_regions = [r for r in layer.regions if r.polarity == "D"]
+        clear_regions = [r for r in layer.regions if r.polarity == "C"]
+        for r in dark_regions:
+            if skip_large_outlines and _is_large_outline(r):
+                continue
+            _fill_region(draw, r, to_px, fg)
+        for r in clear_regions:
+            _fill_region(draw, r, to_px, bg)
+        for f in layer.flashes:
+            _fill_flash(draw, f, to_px, ppm, fg)
+    return img, origin, ppm
+
+
+def _is_large_outline(r: Region) -> bool:
+    if len(r.points) <= 8 and (r.width > 2.8 or r.height > 2.8):
+        return True
+    if r.width > 3.5 and r.height > 3.5:
+        return True
+    if (r.width > 4 and r.height < 0.4) or (r.height > 4 and r.width < 0.4):
+        return True
+    return False
+
+
+def _fill_region(draw: ImageDraw.ImageDraw, r: Region, to_px, fill: int) -> None:
+    if len(r.points) < 3:
+        return
+    pts = [to_px(p) for p in r.points]
+    draw.polygon(pts, fill=fill)
+
+
+def _fill_flash(
+    draw: ImageDraw.ImageDraw, f: Flash, to_px, ppm: float, fill: int
+) -> None:
+    cx, cy = to_px((f.x, f.y))
+    rw = f.width * ppm / 2.0
+    rh = f.height * ppm / 2.0
+    box = [cx - rw, cy - rh, cx + rw, cy + rh]
+    kind = f.kind.upper()
+    if kind == "R":
+        draw.rectangle(box, fill=fill)
+    else:
+        draw.ellipse(box, fill=fill)

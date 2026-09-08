@@ -18,3 +18,8 @@ node_modules/
 dist/
 __pycache__/
 *.pyc
+.pytest_cache/
+out/
+.venv/
+*.egg-info/
+.DS_Store

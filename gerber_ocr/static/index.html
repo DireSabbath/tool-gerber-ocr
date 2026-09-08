@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gerber 丝印位号 OCR 导出</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Gerber 丝印位号导出</h1>
+      <p class="sub">导入钢网 / 丝印 Gerber → 抓取焊盘坐标 → AI OCR 识别位号 → 校正并导出</p>
+    </div>
+    <div class="steps">
+      <span>1 导入</span><span>2 抓坐标</span><span>3 OCR</span><span>4 校正</span><span>5 导出</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>导入 Gerber</h2>
+      <label>示例工程</label>
+      <select id="sample"></select>
+      <label>或上传 RS-274X 文件（可多选，如 SY 丝印 + 钢网/TP 焊盘）</label>
+      <input id="files" type="file" multiple />
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="doOcr" checked /> AI OCR 识别丝印位号</label>
+      </div>
+      <button id="btnRun" class="primary">处理 Gerber</button>
+      <p id="status" class="muted">选择示例或上传文件后开始。</p>
+      <div id="stats" class="stats" hidden></div>
+    </section>
+
+    <section class="panel preview-panel">
+      <h2>位号图预览</h2>
+      <div class="preview-wrap">
+        <img id="preview" alt="处理完成后显示位号图" />
+      </div>
+    </section>
+
+    <section class="panel table-panel">
+      <h2>位号 OCR 实时校正</h2>
+      <p class="muted">方向键或 F1 / F2 切换；选中行可改位号后回车保存（与演示软件一致）。</p>
+      <div class="row">
+        <label>位号 <input id="editRef" placeholder="R12" /></label>
+        <button id="btnPrev">上一个 (F1)</button>
+        <button id="btnNext">下一个 (F2)</button>
+        <span id="pos" class="muted"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>位号</th><th>X(mm)</th><th>Y(mm)</th><th>旋转</th>
+              <th>焊盘数</th><th>置信度</th><th>匹配</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+      <div class="row export-row">
+        <button id="btnCsv">导出 CSV</button>
+        <button id="btnXlsx">导出 Excel</button>
+        <button id="btnPdf">导出位号图 PDF</button>
+      </div>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
