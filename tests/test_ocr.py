@@ -59,6 +59,9 @@ def test_ocr_confusions_and_concat():
     toks = extract_refdes_tokens("R44T R49T")
     assert "R44T" in toks and "R49T" in toks
     assert "C33S" in extract_refdes_tokens("033S")
+    assert normalize_refdes("L021") == ""
+    assert normalize_refdes("P546") == ""
+    assert normalize_refdes("L6T") == "L6T"
 
 
 def test_u_silk_attaches_to_ic_not_testpoint():
@@ -163,3 +166,126 @@ def test_q_silk_beats_nearby_capacitor_on_three_pad():
     rows = match_hits_to_components([q], [hc, hq], fill=False)
     named = [p for p in rows if p.pad_count == 3 and p.refdes]
     assert any(p.refdes == "Q1" for p in named), named
+
+
+def test_u8s_prefers_qfp_not_four_pad_remnant():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    pads = []
+    for i in range(6):
+        pads.append((-2.0 + i * 0.8, -2.2, 0.40, 0.80))
+        pads.append((-2.0 + i * 0.8, 2.2, 0.40, 0.80))
+        pads.append((-2.2, -2.0 + i * 0.8, 0.80, 0.40))
+        pads.append((2.2, -2.0 + i * 0.8, 0.80, 0.40))
+    qfp = Component(
+        x=3.73,
+        y=-75.25,
+        rotation=0,
+        pad_count=24,
+        width=5.2,
+        height=5.2,
+        pads=[(x + 3.73, y - 75.25, w, h) for x, y, w, h in pads[:24]],
+    )
+    remnant = Component(
+        x=3.73,
+        y=-75.25,
+        rotation=0,
+        pad_count=4,
+        width=1.85,
+        height=1.86,
+        pads=[(3.73, -75.25, 0.8, 0.8)] * 4,
+    )
+    hit = OcrHit(
+        text="U8S",
+        x=0.11,
+        y=-76.59,
+        width=1.2,
+        height=0.8,
+        score=0.9,
+        rotation=0,
+        source="silk-ocr",
+    )
+    rows = match_hits_to_components([remnant, qfp], [hit], fill=False)
+    named = [p for p in rows if p.refdes == "U8S" and p.pad_count > 0]
+    assert any(p.pad_count == 24 for p in named), named
+    assert not any(p.pad_count == 4 for p in named), named
+
+
+def test_q_silk_does_not_jump_to_far_transistor():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    near = Component(
+        x=0.0,
+        y=0.0,
+        rotation=0,
+        pad_count=3,
+        width=3.1,
+        height=3.4,
+        pads=[(-1.0, -1.0, 0.8, 0.8), (0.0, -1.0, 0.8, 0.8), (0.0, 1.0, 0.8, 0.8)],
+    )
+    far = Component(
+        x=12.0,
+        y=0.0,
+        rotation=0,
+        pad_count=3,
+        width=3.1,
+        height=3.4,
+        pads=[(11.0, -1.0, 0.8, 0.8), (12.0, -1.0, 0.8, 0.8), (12.0, 1.0, 0.8, 0.8)],
+    )
+    hit = OcrHit(
+        text="Q1",
+        x=-3.0,
+        y=1.0,
+        width=1.0,
+        height=0.8,
+        score=0.9,
+        rotation=0,
+        source="roi-ocr",
+    )
+    rows = match_hits_to_components([far, near], [hit], fill=False)
+    named = [p for p in rows if p.refdes == "Q1" and p.pad_count == 3]
+    assert any(abs(p.x) < 1.0 for p in named), named
+    assert not any(p.x > 10 for p in named), named
+
+
+def test_c18s_prefers_two_pad_over_testpoint():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    cap = Component(
+        x=9.9,
+        y=4.61,
+        rotation=0,
+        pad_count=2,
+        width=1.8,
+        height=0.9,
+        pads=[(9.17, 4.61, 0.8, 0.86), (10.68, 4.61, 0.8, 0.86)],
+    )
+    tp = Component(
+        x=9.17,
+        y=4.61,
+        rotation=0,
+        pad_count=1,
+        width=0.81,
+        height=0.86,
+        pads=[(9.17, 4.61, 0.81, 0.86)],
+    )
+    hit = OcrHit(
+        text="C18S",
+        x=6.8,
+        y=5.34,
+        width=1.2,
+        height=0.8,
+        score=0.99,
+        rotation=0,
+        source="silk-ocr",
+    )
+    rows = match_hits_to_components([tp, cap], [hit], fill=False)
+    named = [p for p in rows if p.refdes == "C18S" and p.pad_count > 0]
+    assert any(p.pad_count == 2 for p in named), named
+    assert not any(p.pad_count == 1 for p in named), named

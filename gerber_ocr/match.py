@@ -51,7 +51,7 @@ def _compat_penalty(comp: Component, text: str) -> float:
     pref = _hit_prefix(text)
     n = comp.pad_count
     if pref == "U":
-        if n < 8:
+        if n < 5:
             return 80.0
         thin = 0
         if getattr(comp, "pads", None):
@@ -61,6 +61,8 @@ def _compat_penalty(comp: Component, text: str) -> float:
             return 0.0
         if 10 <= n <= 16 and span <= 6.2:
             return 0.0
+        if 5 <= n <= 7:
+            return 6.0
         # 一堆 0.8mm 圆焊盘粘在一起，不是 QFP，不要抢 U
         return 18.0
     if pref == "J":
@@ -122,12 +124,12 @@ def _dist_hit_comp(hit: OcrHit, comp: Component) -> float:
 def _pair_limit(comp: Component, text: str, base: float) -> float:
     pref = _hit_prefix(text)
     n = comp.pad_count
-    if pref in ("U", "J") and n >= 4:
+    if pref == "U" and n >= 5:
+        return 8.0
+    if pref == "J" and n >= 4:
         return 5.5
     if pref == "Q" and n in (3, 4):
         return 10.0
-    if pref == "J" and n >= 4:
-        return 5.5
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
     if pref in ("R", "C", "L", "EC") and n in (3, 4):
@@ -170,7 +172,13 @@ def match_hits_to_components(
             limit = _pair_limit(comp, h.text, max_dist)
             if d > limit:
                 continue
+            pref = _hit_prefix(h.text)
+            n = comp.pad_count
             cost = d + pen
+            if pref == "U":
+                cost -= 0.07 * min(n, 36)
+            elif pref == "Q" and n == 3:
+                cost -= 1.5
             if cost > limit + 4.0:
                 continue
             pairs.append((cost, d, -h.score, ci, hi))
@@ -185,7 +193,7 @@ def match_hits_to_components(
         assigned_h.add(hi)
         chosen[ci] = hi
 
-    # 第二轮：把仍闲置的 R/C/L/Q 贴到尚未占用的 2/3/4 脚元件（丝印常比焊盘簇远）
+    # 第二轮：把仍闲置的 U/J/Q/R/C 贴到尚未占用的对应焊盘（丝印常比焊盘簇远）
     for hi, h in enumerate(unused):
         if hi in assigned_h:
             continue
@@ -195,23 +203,35 @@ def match_hits_to_components(
             if ci in assigned_c:
                 continue
             n = comp.pad_count
-            if pref == "Q" and n != 3:
+            d = _dist_hit_comp(h, comp)
+            if pref == "U":
+                if n < 8:
+                    continue
+                if d > 8.5:
+                    continue
+                cost = d - 0.08 * min(n, 36)
+                if best is None or cost < best[0]:
+                    best = (cost, ci)
                 continue
             if pref == "J":
                 tall = max(comp.width, comp.height) >= 4.0 and min(comp.width, comp.height) <= 1.6
                 if not (n >= 4 and tall):
                     continue
-                d = _dist_hit_comp(h, comp)
                 if d > 12.0:
+                    continue
+                if best is None or d < best[0]:
+                    best = (d, ci)
+                continue
+            if pref == "Q":
+                if n != 3 or d > 8.0:
                     continue
                 if best is None or d < best[0]:
                     best = (d, ci)
                 continue
             if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n not in (1, 2, 4):
                 continue
-            if pref not in ("Q", "R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC"):
+            if pref not in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC"):
                 continue
-            d = _dist_hit_comp(h, comp)
             if n == 1 and d > 8.0:
                 continue
             if d > 20.0:
@@ -321,6 +341,9 @@ def _next_index(used: set[str], prefix: str) -> str:
 
 def _is_radial_array(comps: list[Component]) -> bool:
     if len(comps) < 40:
+        return False
+    # 拼板+QFP 的板（DS2）两脚很多，但不是环形灯珠阵列
+    if any(c.pad_count >= 10 for c in comps):
         return False
     two = sum(1 for c in comps if c.pad_count == 2)
     if two < max(30, len(comps) * 0.45):

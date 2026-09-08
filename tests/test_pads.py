@@ -1,0 +1,81 @@
+from gerber_ocr.pads import (
+    _split_round_discretes,
+    merge_single_pad_pairs,
+    Component,
+)
+
+
+def test_split_round_blob_into_two_pad_parts():
+    pads = [
+        (5.89, 11.44, 0.80, 0.80),
+        (5.89, 12.89, 0.80, 0.80),
+        (7.43, 11.39, 0.86, 0.81),
+        (7.43, 12.90, 0.85, 0.85),
+        (9.03, 11.37, 0.85, 0.85),
+        (9.03, 12.88, 0.86, 0.81),
+        (7.47, 14.57, 0.80, 0.80),
+        (7.47, 16.02, 0.80, 0.80),
+        (9.02, 14.53, 0.86, 0.81),
+        (9.02, 16.04, 0.85, 0.85),
+        (10.45, 14.58, 0.80, 0.80),
+        (10.45, 16.03, 0.80, 0.80),
+        (11.84, 14.58, 0.80, 0.80),
+        (11.84, 16.03, 0.80, 0.80),
+    ]
+    clusters = _split_round_discretes(pads, [list(range(len(pads)))])
+    sizes = sorted(len(g) for g in clusters)
+    assert sizes.count(2) == 7, sizes
+    assert 14 not in sizes
+
+
+def test_connector_row_not_split():
+    pads = [(i * 1.27, 0.0, 0.80, 0.80) for i in range(8)]
+    clusters = _split_round_discretes(pads, [list(range(8))])
+    assert clusters == [list(range(8))]
+
+
+def test_merge_stray_singles_into_capacitor():
+    a = Component(
+        x=9.17,
+        y=4.61,
+        rotation=0,
+        pad_count=1,
+        width=0.81,
+        height=0.86,
+        pads=[(9.17, 4.61, 0.81, 0.86)],
+    )
+    b = Component(
+        x=10.68,
+        y=4.61,
+        rotation=0,
+        pad_count=1,
+        width=0.81,
+        height=0.86,
+        pads=[(10.68, 4.61, 0.81, 0.86)],
+    )
+    tp = Component(
+        x=0.0,
+        y=20.0,
+        rotation=0,
+        pad_count=1,
+        width=1.6,
+        height=1.3,
+        pads=[(0.0, 20.0, 1.6, 1.3)],
+    )
+    out = merge_single_pad_pairs([a, b, tp])
+    twos = [c for c in out if c.pad_count == 2]
+    ones = [c for c in out if c.pad_count == 1]
+    assert len(twos) == 1
+    assert len(ones) == 1
+    assert abs(twos[0].x - 9.925) < 0.05
+
+
+def test_ds2_is_not_radial_array():
+    from pathlib import Path
+    from gerber_ocr.pipeline import run_pipeline
+    from gerber_ocr.match import _is_radial_array
+
+    ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
+    assert not _is_radial_array(ds2.components)
+    lv = run_pipeline(Path("/workspace/111"), do_ocr=False)
+    assert _is_radial_array(lv.components)

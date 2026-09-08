@@ -10,7 +10,7 @@ from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
 from .gerber import GerberLayer, guess_roles, parse_gerber, union_bounds
 from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
-from .pads import Component, components_from_layers
+from .pads import Component, components_from_layers, merge_single_pad_pairs
 
 
 @dataclass
@@ -107,6 +107,7 @@ def run_pipeline(
             components.append(c)
             existing.add(key)
         components.sort(key=lambda c: (-c.y, c.x))
+    components = merge_single_pad_pairs(components)
 
     hits = []
     if do_ocr and silk:
@@ -123,6 +124,7 @@ def run_pipeline(
                     if p.pad_count > 0
                 }
                 need = []
+                seen_need: set[tuple[float, float]] = set()
                 for c in components:
                     p = by_xy.get((round(c.x, 3), round(c.y, 3)))
                     named = p.refdes if p else ""
@@ -135,10 +137,15 @@ def run_pipeline(
                         and min(c.width, c.height) <= 1.6
                     )
                     j_wrong = conn and not named.startswith("J")
-                    if q_wrong or j_wrong or (
+                    u_wrong = c.pad_count >= 13 and not named.startswith("U")
+                    five_u = c.pad_count == 5 and not named.startswith("U")
+                    if q_wrong or j_wrong or u_wrong or five_u or (
                         c.pad_count >= 8 and (not named or ic_stole_passive)
                     ):
-                        need.append(c)
+                        key = (round(c.x, 3), round(c.y, 3))
+                        if key in seen_need:
+                            continue
+                        seen_need.add(key)
                         need.append(c)
                 if need:
                     if len(need) > 220:

@@ -133,6 +133,9 @@ def normalize_refdes(raw: str) -> str:
     # Q24S：Q1 与旁边数字粘连
     if re.fullmatch(r"Q\d{2}[A-Z]", s):
         s = "Q1"
+    # 板名碎片 DS2L02196A / P546
+    if re.fullmatch(r"L0\d{2,}", s) or re.fullmatch(r"P\d{3,}", s):
+        return ""
     mu = re.match(r"^([UJ])(\d)5$", s)
     if mu:
         s = mu.group(1) + mu.group(2) + "S"
@@ -299,7 +302,7 @@ def _rapid_detect(img_bgr: np.ndarray) -> list[tuple[str, float, list]]:
 
 
 # 斜排丝印（如 111 的 R2）需要非 90° 倍数；180° 可补倒置字。
-SILK_OCR_ANGLES = (0.0, 15.0, 45.0, 90.0, 180.0)
+SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
 ROI_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
 
 
@@ -554,18 +557,22 @@ def ocr_component_rois(
             max_words=80,
             angles=ROI_OCR_ANGLES,
             source="roi-ocr",
-            dense=(n == 3),
+            dense=(n == 3 or n >= 13),
         )
-        if n >= 8:
-            extra = [h for h in extra if h.text[:1] in "UJ" or h.text.startswith("EC")]
-        elif n >= 4:
-            extra = [h for h in extra if h.text[:1] in "UJ" or h.text.startswith("EC")]
-        elif n == 3:
-            extra = [h for h in extra if h.text[:1] == "Q"]
-        else:
-            extra = [h for h in extra if h.text[:1] in "RCL" or h.text.startswith(("EC", "NTC", "RX", "CX"))]
+        extra = [hit for hit in extra if _roi_token_keep(hit.text)]
         hits.extend(extra)
     return hits
+
+
+def _roi_token_keep(text: str) -> bool:
+    """ROI 窗口里保留位号，丢掉板名碎片；R/C 也留下，避免 IC 裁块把旁边的 R20S 扔掉。"""
+    t = (text or "").upper()
+    if not t:
+        return False
+    for pref in ("NTC", "LED", "EC", "RX", "CX", "RS", "RL", "LF", "TP"):
+        if t.startswith(pref):
+            return True
+    return t[:1] in "RCULDQJF"
 
 
 def extract_char_boxes(silk: GerberLayer) -> list[tuple[float, float, float, float]]:

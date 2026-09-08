@@ -1,4 +1,5 @@
 from pathlib import Path
+from collections import Counter
 
 import pytest
 
@@ -97,6 +98,15 @@ def test_ds2_ocr_names_components():
     assert u8 and all(p.refdes.startswith("U8") and p.match in ("silk-ocr", "roi-ocr") for p in u8), u8
     c18 = [p for p in result.placements if p.refdes == "C18S" and p.pad_count > 0]
     assert len(c18) >= 6, "C18S 应识出并贴到元件，不能只当几何补号"
+    q3 = [p for p in result.placements if p.pad_count == 3]
+    assert q3 and all(p.refdes.startswith("Q") and p.match in ("silk-ocr", "roi-ocr") for p in q3), q3
+    attached = Counter(
+        p.refdes
+        for p in result.placements
+        if p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0
+    )
+    for name in ("U8S", "U7C", "U6S", "U2", "Q1", "J1A", "R20S", "C18S", "NTC1"):
+        assert attached[name] >= 6, (name, attached[name], attached.most_common(20))
 
 
 @pytest.mark.slow
