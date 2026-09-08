@@ -95,16 +95,29 @@ def write_pth(runtime: Path) -> None:
     )
 
 
-def write_launchers(folder: Path) -> None:
-    bat = (
+def _launcher_env(*, pythonpath: bool) -> str:
+    path_line = (
+        "set \"PYTHONPATH=%~dp0;%~dp0runtime;%~dp0runtime\\Lib\\site-packages\"\r\n"
+        if pythonpath
+        else "set \"PYTHONPATH=\"\r\n"
+    )
+    return (
         "@echo off\r\n"
         "setlocal EnableExtensions\r\n"
         "cd /d \"%~dp0\"\r\n"
         "set \"PYTHONHOME=%~dp0runtime\"\r\n"
-        "set \"PYTHONPATH=%~dp0;%~dp0runtime;%~dp0runtime\\Lib\\site-packages\"\r\n"
-        "set \"TCL_LIBRARY=%~dp0runtime\\tcl\\tcl8.6\"\r\n"
+        "set \"PYTHONUTF8=1\"\r\n"
+        "set \"PYTHONIOENCODING=utf-8\"\r\n"
+        + path_line
+        + "set \"TCL_LIBRARY=%~dp0runtime\\tcl\\tcl8.6\"\r\n"
         "set \"TK_LIBRARY=%~dp0runtime\\tcl\\tk8.6\"\r\n"
-        "\"%~dp0runtime\\pythonw.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
+    )
+
+
+def write_launchers(folder: Path) -> None:
+    bat = (
+        _launcher_env(pythonpath=True)
+        + "\"%~dp0runtime\\pythonw.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
         "if errorlevel 1 (\r\n"
         "  echo Launch failed, retrying with a console window...\r\n"
         "  \"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
@@ -112,27 +125,15 @@ def write_launchers(folder: Path) -> None:
         ")\r\n"
     )
     console = (
-        "@echo off\r\n"
-        "setlocal EnableExtensions\r\n"
-        "cd /d \"%~dp0\"\r\n"
-        "set \"PYTHONHOME=%~dp0runtime\"\r\n"
-        "set \"PYTHONPATH=%~dp0;%~dp0runtime;%~dp0runtime\\Lib\\site-packages\"\r\n"
-        "set \"TCL_LIBRARY=%~dp0runtime\\tcl\\tcl8.6\"\r\n"
-        "set \"TK_LIBRARY=%~dp0runtime\\tcl\\tk8.6\"\r\n"
-        "\"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
+        _launcher_env(pythonpath=True)
+        + "\"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
         "if errorlevel 1 pause\r\n"
     )
     (folder / "GerberOCR.bat").write_bytes(bat.encode("ascii"))
     (folder / "GerberOCR-console.bat").write_bytes(console.encode("ascii"))
     smoke_cmd = (
-        "@echo off\r\n"
-        "setlocal EnableExtensions\r\n"
-        "cd /d \"%~dp0\"\r\n"
-        "set \"PYTHONHOME=%~dp0runtime\"\r\n"
-        "set \"PYTHONPATH=\"\r\n"
-        "set \"TCL_LIBRARY=%~dp0runtime\\tcl\\tcl8.6\"\r\n"
-        "set \"TK_LIBRARY=%~dp0runtime\\tcl\\tk8.6\"\r\n"
-        "\"%~dp0runtime\\python.exe\" \"%~dp0smoke.py\"\r\n"
+        _launcher_env(pythonpath=False)
+        + "\"%~dp0runtime\\python.exe\" \"%~dp0smoke.py\"\r\n"
         "if errorlevel 1 (\r\n"
         "  echo smoke failed\r\n"
         "  exit /b 1\r\n"
@@ -142,6 +143,7 @@ def write_launchers(folder: Path) -> None:
     (folder / "smoke.py").write_text(
         "from __future__ import annotations\n"
         "\n"
+        "import os\n"
         "import pathlib\n"
         "import subprocess\n"
         "import sys\n"
@@ -150,6 +152,8 @@ def write_launchers(folder: Path) -> None:
         "\n"
         "\n"
         "def main() -> int:\n"
+        "    os.environ['PYTHONUTF8'] = '1'\n"
+        "    os.environ['PYTHONIOENCODING'] = 'utf-8'\n"
         "    exe = pathlib.Path(sys.executable).resolve()\n"
         "    if exe.parent.name.lower() != 'runtime':\n"
         "        print('not bundled python', exe, file=sys.stderr)\n"

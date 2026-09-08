@@ -43,6 +43,10 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "python.exe" in console
     assert "-m gerber_ocr serve" in bat
     assert "TCL_LIBRARY" in bat and "TK_LIBRARY" in bat
+    assert "PYTHONUTF8=1" in bat and "PYTHONUTF8=1" in console
+    assert "PYTHONIOENCODING=utf-8" in bat
+    assert "PYTHONUTF8=1" in smoke_cmd
+    assert "PYTHONUTF8" in smoke_py
     assert "Lib\\site-packages" in pth
     assert "import site" in pth
     assert ".." in pth_lines
@@ -55,3 +59,13 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "not bundled python" in smoke_py
     assert "RapidOCR" in smoke_py
     assert "--no-ocr" in smoke_py
+
+
+def test_windows_cli_forces_utf8_stdio():
+    from gerber_ocr.__main__ import _configure_stdio
+
+    src = Path("gerber_ocr/__main__.py").read_text(encoding="utf-8")
+    assert "_configure_stdio" in src
+    assert "PYTHONUTF8" in src
+    assert 'errors="replace"' in src
+    _configure_stdio()
