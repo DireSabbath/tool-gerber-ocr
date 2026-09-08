@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
-from .gerber import guess_roles, parse_gerber, union_bounds
-from .match import Placement, match_hits_to_components
+from .gerber import GerberLayer, guess_roles, parse_gerber, union_bounds
+from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
 from .pads import Component, components_from_layers
 
@@ -112,19 +112,21 @@ def run_pipeline(
     if do_ocr and silk:
         for sl in silk:
             hits.extend(ocr_silk_layer(sl))
-        if roi_ocr and components:
-            covered = [(h.x, h.y) for h in hits]
-            need = []
-            for c in components:
-                if any(abs(c.x - x) < 3.5 and abs(c.y - y) < 3.5 for x, y in covered):
-                    continue
-                need.append(c)
-            # 笔画 OCR 已覆盖大部分时，只补少量空洞，避免把时间花在抽样漏检上
-            if hits and len(need) > 90:
-                need = need[:90]
-                notes.append(f"ROI OCR 补识别 {len(need)} 个未邻近命中元件")
-            if need:
-                hits.extend(ocr_component_rois(silk[0], need))
+        if roi_ocr and components and silk:
+            if _is_radial_array(components):
+                notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖")
+            else:
+                covered = [(h.x, h.y) for h in hits]
+                need = []
+                for c in components:
+                    if any(abs(c.x - x) < 3.5 and abs(c.y - y) < 3.5 for x, y in covered):
+                        continue
+                    need.append(c)
+                if need:
+                    if len(need) > 220:
+                        notes.append(f"ROI OCR 补识别 {220}/{len(need)} 个未邻近命中元件")
+                        need = need[:220]
+                    hits.extend(ocr_component_rois(silk[0], need))
 
     placements = match_hits_to_components(components, hits)
     bounds = union_bounds(silk + paste + pads)

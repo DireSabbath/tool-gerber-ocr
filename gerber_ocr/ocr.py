@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .gerber import GerberLayer
+from .gerber import GerberLayer, content_bounds
 from .render import rasterize_layers
 
 REFDES_TOKEN_RE = re.compile(
@@ -298,13 +298,16 @@ def ocr_silk_layer(
     dpi: int | None = None,
     max_words: int = 4000,
 ) -> list[OcrHit]:
-    bounds = silk.bounds
+    bounds = content_bounds([silk])
     if dpi is None:
         dpi = _choose_dpi(bounds)
+    skip_fill = len(getattr(silk, "draws", []) or []) > 800
     img, origin, ppm = rasterize_layers(
         [silk],
         dpi=dpi,
+        bounds=bounds,
         skip_large_outlines=True,
+        skip_filled_regions=skip_fill,
         draw_strokes=True,
         bg=0,
         fg=255,

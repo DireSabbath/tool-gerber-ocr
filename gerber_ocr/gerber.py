@@ -454,6 +454,32 @@ def union_bounds(layers: list[GerberLayer]) -> tuple[float, float, float, float]
     )
 
 
+def content_bounds(
+    layers: list[GerberLayer], *, max_stroke_mm: float = 22.0
+) -> tuple[float, float, float, float]:
+    """OCR/预览用包围盒：忽略超长尺寸线和外形。"""
+    xs: list[float] = []
+    ys: list[float] = []
+    for g in layers:
+        for f in g.flashes:
+            xs.append(f.x)
+            ys.append(f.y)
+        for r in g.regions:
+            if r.width > 25 or r.height > 25:
+                continue
+            x0, y0, x1, y1 = r.bbox
+            xs.extend([x0, x1])
+            ys.extend([y0, y1])
+        for d in getattr(g, "draws", ()) or ():
+            if d.length > max_stroke_mm:
+                continue
+            xs.extend([d.x0, d.x1])
+            ys.extend([d.y0, d.y1])
+    if not xs:
+        return union_bounds(layers)
+    return min(xs), min(ys), max(xs), max(ys)
+
+
 def pad_features(layer: GerberLayer) -> list[tuple[float, float, float, float]]:
     """提取焊盘中心与尺寸 (x, y, w, h)，跳过外形切割层。"""
     out: list[tuple[float, float, float, float]] = []

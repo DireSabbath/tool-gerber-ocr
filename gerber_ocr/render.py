@@ -29,6 +29,7 @@ def rasterize_layers(
     skip_large_outlines: bool = False,
     draw_strokes: bool = True,
     max_stroke_mm: float = 22.0,
+    skip_filled_regions: bool = False,
 ) -> tuple[Image.Image, tuple[float, float, float, float], float]:
     if not layers:
         img = Image.new("L", (8, 8), bg)
@@ -51,16 +52,17 @@ def rasterize_layers(
         return mm_to_px(pt[0], pt[1], origin, ppm, h)
 
     for layer in layers:
-        dark_regions = [r for r in layer.regions if r.polarity == "D"]
-        clear_regions = [r for r in layer.regions if r.polarity == "C"]
-        for r in dark_regions:
-            if skip_large_outlines and _is_large_outline(r):
-                continue
-            _fill_region(draw, r, to_px, fg)
-        for r in clear_regions:
-            _fill_region(draw, r, to_px, bg)
-        for f in layer.flashes:
-            _fill_flash(draw, f, to_px, ppm, fg)
+        if not skip_filled_regions:
+            dark_regions = [r for r in layer.regions if r.polarity == "D"]
+            clear_regions = [r for r in layer.regions if r.polarity == "C"]
+            for r in dark_regions:
+                if skip_large_outlines and _is_large_outline(r):
+                    continue
+                _fill_region(draw, r, to_px, fg)
+            for r in clear_regions:
+                _fill_region(draw, r, to_px, bg)
+            for f in layer.flashes:
+                _fill_flash(draw, f, to_px, ppm, fg)
         if draw_strokes:
             for s in getattr(layer, "draws", ()) or ():
                 if skip_large_outlines and s.length > max_stroke_mm:

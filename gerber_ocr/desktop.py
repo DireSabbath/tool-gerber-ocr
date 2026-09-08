@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from .export import write_csv, write_pdf_map, write_xlsx
-from .gerber import union_bounds
+from .gerber import content_bounds, union_bounds
 from .pipeline import PipelineResult, collect_gerbers, run_pipeline
 from .render import mm_to_px, rasterize_layers
 
@@ -25,7 +25,7 @@ def _cad_image(silk, paste, dpi: int = 200) -> tuple[Image.Image, tuple, float]:
     if not layers:
         img = Image.new("RGB", (8, 8), BG)
         return img, (0, 0, 0, 0), dpi / 25.4
-    bounds = union_bounds(layers)
+    bounds = content_bounds(layers)
     silk_img, origin, ppm = rasterize_layers(
         silk or paste,
         dpi=dpi,
