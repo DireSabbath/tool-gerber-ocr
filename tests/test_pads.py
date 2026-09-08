@@ -147,6 +147,31 @@ def test_peel_0805_from_soic_row_and_merge_u5t():
     assert abs(eights[0].y - 24.55) < 0.3
 
 
+def test_merge_large_resistor_singles():
+    a = Component(
+        x=-28.90,
+        y=-111.99,
+        rotation=0,
+        pad_count=1,
+        width=1.83,
+        height=1.83,
+        pads=[(-28.90, -111.99, 1.83, 1.83)],
+    )
+    b = Component(
+        x=-27.65,
+        y=-108.96,
+        rotation=0,
+        pad_count=1,
+        width=1.83,
+        height=1.83,
+        pads=[(-27.65, -108.96, 1.83, 1.83)],
+    )
+    out = merge_single_pad_pairs([a, b])
+    twos = [c for c in out if c.pad_count == 2]
+    assert len(twos) == 1, out
+    assert abs(twos[0].x + 28.275) < 0.1
+
+
 def test_ds2_soic_and_ec_bodies():
     from pathlib import Path
     from gerber_ocr.pipeline import run_pipeline
@@ -154,6 +179,7 @@ def test_ds2_soic_and_ec_bodies():
     ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
     eights = [c for c in ds2.components if c.pad_count == 8]
     assert len(eights) >= 6, [c.pad_count for c in ds2.components]
+    assert sum(1 for c in ds2.components if c.pad_count == 14) >= 6
     bodies = [c for c in ds2.components if c.source == "silk-body" and c.pad_count == 2]
     assert len(bodies) >= 6
     assert any(abs(c.x - 26.67) < 0.2 and abs(c.y + 16.23) < 0.3 for c in bodies)

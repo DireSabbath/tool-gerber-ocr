@@ -297,11 +297,12 @@ def peel_stray_from_soic_rows(comps: list[Component]) -> list[Component]:
             continue
         long = [p for p in c.pads if _gullwing_pad(p)]
         rest = [p for p in c.pads if p not in long]
-        if 4 <= len(long) <= 8 and rest:
-            src = c.source
-            out.append(_component_from_pads(long, src))
-            out.append(_component_from_pads(rest, src))
-            continue
+        if 4 <= len(long) <= 8 and 1 <= len(rest) <= 2:
+            row = _component_from_pads(long, c.source)
+            if _is_soic_row(row):
+                out.append(row)
+                out.append(_component_from_pads(rest, c.source))
+                continue
         out.append(c)
     out.sort(key=lambda c: (-c.y, c.x))
     return out
@@ -418,7 +419,7 @@ def merge_single_pad_pairs(
     singles: list[Component] = []
     rest: list[Component] = []
     for c in comps:
-        if c.pad_count == 1 and c.pads and max(c.width, c.height) < 1.35:
+        if c.pad_count == 1 and c.pads and max(c.width, c.height) < 2.15:
             singles.append(c)
         else:
             rest.append(c)
@@ -429,15 +430,20 @@ def merge_single_pad_pairs(
             continue
         a = singles[i]
         ax, ay = a.pads[0][0], a.pads[0][1]
+        a_large = max(a.width, a.height) >= 1.35
         best: tuple[float, int] | None = None
         for j, b in enumerate(singles):
             if j == i or j in used:
                 continue
             bx, by = b.pads[0][0], b.pads[0][1]
             dist = math.hypot(ax - bx, ay - by)
-            if dist < 1.15 or dist > max_dist:
+            b_large = max(b.width, b.height) >= 1.35
+            lim = 3.6 if (a_large and b_large) else max_dist
+            if dist < 1.15 or dist > lim:
                 continue
-            if min(abs(ax - bx), abs(ay - by)) > 0.5:
+            skew = min(abs(ax - bx), abs(ay - by))
+            skew_lim = 1.6 if (a_large and b_large) else 0.5
+            if skew > skew_lim:
                 continue
             if best is None or dist < best[0]:
                 best = (dist, j)

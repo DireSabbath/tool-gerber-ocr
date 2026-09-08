@@ -77,15 +77,13 @@ def _compat_penalty(comp: Component, text: str) -> float:
     if pref == "Q":
         if n == 3:
             return 0.0
-        if n == 4:
-            return 5.0
         return 24.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL"):
         span = max(comp.width, comp.height)
         if n == 2:
-            # 电解电容圆形本体，不要让 R/C 抢走 EC8C
-            if span >= 3.5:
-                return 12.0
+            # 电解电容圆形本体接近正方形，不要让 R/C 抢走 EC8C
+            if span >= 4.5 and min(comp.width, comp.height) >= 4.0:
+                return 20.0
             return 0.0
         if n == 1:
             return 40.0
@@ -98,7 +96,7 @@ def _compat_penalty(comp: Component, text: str) -> float:
             if span >= 4.0 and thin <= 1.6:
                 return 18.0
             return 4.0
-        if n >= 8:
+        if n >= 5:
             return 16.0
         return 4.0
     if pref in ("F", "TP", "D", "FID"):
@@ -146,7 +144,7 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
         return 8.0
     if pref == "J" and n >= 4:
         return 5.5
-    if pref == "Q" and n in (3, 4):
+    if pref == "Q" and n == 3:
         return 10.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
@@ -286,6 +284,8 @@ def match_hits_to_components(
                 continue
             if pref not in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC"):
                 continue
+            if pref in ("R", "C", "L") and n == 1:
+                continue
             if n == 1 and d > 8.0:
                 continue
             if d > 20.0:
@@ -294,10 +294,10 @@ def match_hits_to_components(
             thin = min(comp.width, comp.height)
             if n == 4 and span >= 4.0 and thin <= 1.6:
                 continue
+            if pref in ("R", "C", "L") and n == 2 and span >= 4.5 and thin >= 4.0:
+                continue
             cost = d + (1.0 if n == 1 else 0.0)
             if n == 4 and thin >= 1.4:
-                cost += 8.0
-            if pref in ("R", "C", "L") and n == 2 and span >= 3.5:
                 cost += 8.0
             if pref == "EC" and n == 2 and span < 3.5:
                 cost += 6.0
@@ -401,7 +401,7 @@ def _prefix_kind(comp: Component) -> str:
     if n == 3:
         return "Q"
     if n == 2:
-        if span >= 4.5:
+        if span >= 4.5 and min(comp.width, comp.height) >= 4.0:
             return "EC"
         if span >= 3.5:
             return "L"

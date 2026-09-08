@@ -88,7 +88,7 @@ def extract_refdes_tokens(raw: str) -> list[str]:
     s = (raw or "").upper()
     s = s.replace(" ", "").replace("\n", "")
     s = re.sub(r"[^A-Z0-9]", "", s)
-    s = s.replace("JIA", "J1A").replace("QIA", "Q1A")
+    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A")
     # 033S 一类：首位 0 实为 C
     s = re.sub(r"(?<![A-Z0-9])0(\d{1,3}[A-Z])", r"C\1", s)
     found: list[str] = []
@@ -112,7 +112,7 @@ def normalize_refdes(raw: str) -> str:
     s = re.sub(r"[^A-Z0-9]", "", s)
     if not s:
         return ""
-    s = s.replace("JIA", "J1A").replace("QIA", "Q1A")
+    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A").replace("JIB", "J1A")
     # 竖排 U 常被识成 V
     if s[0] == "V" and len(s) >= 2 and s[1].isdigit():
         s = "U" + s[1:]
@@ -126,6 +126,9 @@ def normalize_refdes(raw: str) -> str:
             s = back[s[0]] + s[1:]
         else:
             return ""
+    # J1A 的 A 常被识成 B
+    if s == "J1B":
+        s = "J1A"
     # R205 / C165：末位 5 多为拼板面别 S
     m5 = re.match(r"^([RCULJQ])(\d{2})5$", s)
     if m5:

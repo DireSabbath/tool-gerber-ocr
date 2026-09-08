@@ -50,6 +50,7 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("Q24S") == "Q1"
     assert normalize_refdes("JIA") == "J1A"
     toks = extract_refdes_tokens("C18S1")
+    toks = extract_refdes_tokens("C18S1")
     assert "C18S" in toks
     assert "C18S1" not in toks
     assert "U8S" in extract_refdes_tokens("1AU8S")
@@ -63,6 +64,8 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("P546") == ""
     assert normalize_refdes("L6T") == "L6T"
     assert normalize_refdes("C211R") == ""
+    assert normalize_refdes("J1B") == "J1A"
+    assert normalize_refdes("JIB") == "J1A"
 
 
 def test_u_silk_attaches_to_ic_not_testpoint():
