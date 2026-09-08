@@ -342,6 +342,9 @@ def test_u8s_wins_location_clash_against_resistor():
     r2 = OcrHit(text="R2", x=97.50, y=-76.50, width=1.0, height=0.8, score=0.99, rotation=0, source="roi-ocr")
     rows = match_hits_to_components([qfp], [r2, u8], fill=False)
     assert any(p.pad_count == 24 and p.refdes == "U8S" for p in rows), rows
+    j8 = OcrHit(text="J8", x=97.52, y=-76.54, width=1.0, height=0.8, score=0.99, rotation=0, source="roi-ocr")
+    rows = match_hits_to_components([qfp], [j8, u8], fill=False)
+    assert any(p.pad_count == 24 and p.refdes == "U8S" for p in rows), rows
 
 
 def test_c18s_prefers_two_pad_over_testpoint():

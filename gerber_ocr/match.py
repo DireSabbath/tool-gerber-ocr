@@ -152,10 +152,12 @@ def _cardinal_deg(rot: float) -> float:
 
 def _prefix_rank(text: str) -> int:
     pref = _hit_prefix(text)
-    if pref in ("U", "J", "Q"):
+    if pref == "U":
         return 0
-    if pref in ("EC", "NTC"):
+    if pref in ("J", "Q"):
         return 1
+    if pref in ("EC", "NTC"):
+        return 2
     return 4
 
 
