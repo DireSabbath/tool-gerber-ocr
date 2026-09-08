@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
-from .gerber import GerberLayer, guess_roles, parse_gerber, union_bounds
+from .gerber import guess_roles, parse_gerber, union_bounds
 from .match import Placement, match_hits_to_components
 from .ocr import ocr_component_rois, ocr_silk_layer
 from .pads import Component, components_from_layers
-from .render import rasterize_layers
 
 
 @dataclass
@@ -39,12 +38,28 @@ class PipelineResult:
 
 def collect_gerbers(folder: str | Path) -> list[str]:
     folder = Path(folder)
-    exts = {".gbr", ".ger", ".gbl", ".gtl", ".gto", ".gbo", ".gtp", ".gbp", ".pho"}
+    exts = {
+        ".gbr",
+        ".ger",
+        ".gbl",
+        ".gtl",
+        ".gto",
+        ".gbo",
+        ".gtp",
+        ".gbp",
+        ".pho",
+        ".gts",
+        ".gbs",
+        ".gko",
+        ".gbx",
+        ".art",
+    }
     files = []
     for p in sorted(folder.iterdir()):
         if not p.is_file():
             continue
-        if p.suffix.lower() in exts or p.suffix.lower() in {".gbr", ".GBR"}:
+        suf = p.suffix.lower()
+        if suf in exts:
             files.append(str(p))
         elif p.suffix == "" and p.stat().st_size > 200:
             # 无扩展名的 RS274X（演示软件中的 to / ts）
@@ -95,23 +110,21 @@ def run_pipeline(
 
     hits = []
     if do_ocr and silk:
-        hits.extend(ocr_silk_layer(silk[0]))
+        for sl in silk:
+            hits.extend(ocr_silk_layer(sl))
         if roi_ocr and components:
-            # 元件较多时只对尚未邻近命中的做 ROI，控制耗时
-            covered = []
-            for h in hits:
-                covered.append((h.x, h.y))
+            covered = [(h.x, h.y) for h in hits]
             need = []
             for c in components:
-                if any(abs(c.x - x) < 3.2 and abs(c.y - y) < 3.2 for x, y in covered):
+                if any(abs(c.x - x) < 3.5 and abs(c.y - y) < 3.5 for x, y in covered):
                     continue
                 need.append(c)
-            # 面板很大时抽样每个约 80 个以免过慢
-            if len(need) > 120:
-                step = max(1, len(need) // 80)
-                need = need[::step]
-                notes.append(f"ROI OCR 抽样 {len(need)}/{len(components)} 个元件")
-            hits.extend(ocr_component_rois(silk[0], need))
+            # 笔画 OCR 已覆盖大部分时，只补少量空洞，避免把时间花在抽样漏检上
+            if hits and len(need) > 90:
+                need = need[:90]
+                notes.append(f"ROI OCR 补识别 {len(need)} 个未邻近命中元件")
+            if need:
+                hits.extend(ocr_component_rois(silk[0], need))
 
     placements = match_hits_to_components(components, hits)
     bounds = union_bounds(silk + paste + pads)

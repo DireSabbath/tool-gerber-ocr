@@ -70,7 +70,7 @@ def cluster_pads(
         return []
     find, union = _union_find(n)
     # 空间网格加速
-    cell = 3.2
+    cell = 4.0
     grid: dict[tuple[int, int], list[int]] = defaultdict(list)
     for i, (x, y, _w, _h) in enumerate(pads):
         grid[(int(math.floor(x / cell)), int(math.floor(y / cell)))].append(i)
@@ -84,14 +84,18 @@ def cluster_pads(
                         continue
                     xj, yj, wj, hj = pads[j]
                     dist = math.hypot(xi - xj, yi - yj)
-                    if dist > similar_eps:
+                    if dist > 2.55:
                         continue
                     aj = max(wj * hj, 1e-6)
                     similar = (
                         min(wi, wj) / max(wi, wj) > 0.55
                         and min(hi, hj) / max(hi, hj) > 0.55
                     ) or (min(ai, aj) / max(ai, aj) > 0.45)
-                    if dist <= (similar_eps if similar else mixed_eps):
+                    maxdim = max(wi, hi, wj, hj)
+                    thresh = similar_eps
+                    if similar:
+                        thresh = max(similar_eps, min(2.45, maxdim * 1.12 + 0.28))
+                    if dist <= (thresh if similar else mixed_eps):
                         union(i, j)
     groups: dict[int, list[int]] = defaultdict(list)
     for i in range(n):
