@@ -180,6 +180,33 @@ def match_hits_to_components(
         assigned_h.add(hi)
         chosen[ci] = hi
 
+    # 第二轮：把仍闲置的 R/C/L/Q 贴到尚未占用的 2/3/4 脚元件（丝印常比焊盘簇远）
+    for hi, h in enumerate(unused):
+        if hi in assigned_h:
+            continue
+        pref = _hit_prefix(h.text)
+        best: tuple[float, int] | None = None
+        for ci, comp in enumerate(components):
+            if ci in assigned_c:
+                continue
+            n = comp.pad_count
+            if pref == "Q" and n != 3:
+                continue
+            if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n not in (2, 4):
+                continue
+            if pref not in ("Q", "R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC"):
+                continue
+            d = _dist_hit_comp(h, comp)
+            if d > 20.0:
+                continue
+            cost = d + _compat_penalty(comp, h.text)
+            if best is None or cost < best[0]:
+                best = (cost, ci)
+        if best is not None:
+            assigned_c.add(best[1])
+            assigned_h.add(hi)
+            chosen[best[1]] = hi
+
     placements: list[Placement] = []
     for ci, comp in enumerate(components):
         if ci in chosen:
