@@ -385,6 +385,7 @@ class CadApp:
     def _build_hud(self) -> None:
         self.hud = tk.Frame(self.root, bg=HUD_BG)
         self.hud.place(x=6, y=4)
+        self.hud.lift()
 
         row0 = tk.Frame(self.hud, bg=HUD_BG)
         row0.pack(anchor="w")
@@ -590,6 +591,7 @@ class CadApp:
         )
         self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
         self._draw_overlay()
+        self.hud.lift()
 
     def _canvas_to_mm(self, cx: float, cy: float) -> tuple[float, float]:
         px = (cx - self.pan[0]) / max(self.view_zoom, 1e-6)
