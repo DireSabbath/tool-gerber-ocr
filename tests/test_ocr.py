@@ -46,6 +46,7 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("C165") == "C16S"
     assert normalize_refdes("R206") == "R20S"
     assert normalize_refdes("R26") == "R26"
+    assert normalize_refdes("U65") == "U6S"
     assert normalize_refdes("JIA") == "J1A"
     toks = extract_refdes_tokens("C18S1")
     assert "C18S" in toks
@@ -101,3 +102,42 @@ def test_u_silk_attaches_to_ic_not_testpoint():
     named = [p for p in rows if p.pad_count > 0 and p.refdes]
     assert any(p.pad_count == 13 and p.refdes == "U2" for p in named)
     assert not any(p.pad_count == 1 and p.refdes == "U2" for p in named)
+
+
+def test_r_silk_attaches_to_two_pad_not_testpoint():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    res = Component(
+        x=0.0,
+        y=0.0,
+        rotation=0,
+        pad_count=2,
+        width=2.8,
+        height=1.0,
+        pads=[(-1.1, 0.0, 1.2, 0.8), (1.1, 0.0, 1.2, 0.8)],
+    )
+    tp = Component(
+        x=-2.0,
+        y=6.5,
+        rotation=0,
+        pad_count=1,
+        width=0.8,
+        height=0.8,
+        pads=[(-2.0, 6.5, 0.8, 0.8)],
+    )
+    hit = OcrHit(
+        text="R4",
+        x=-2.0,
+        y=7.0,
+        width=1.2,
+        height=0.8,
+        score=0.99,
+        rotation=0,
+        source="silk-ocr",
+    )
+    rows = match_hits_to_components([tp, res], [hit], fill=False)
+    named = [p for p in rows if p.pad_count > 0 and p.refdes]
+    assert any(p.pad_count == 2 and p.refdes == "R4" for p in named)
+    assert not any(p.pad_count == 1 and p.refdes == "R4" for p in named)

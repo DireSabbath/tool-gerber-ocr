@@ -130,7 +130,10 @@ def normalize_refdes(raw: str) -> str:
     m5 = re.match(r"^([RCULJQ])(\d{2})5$", s)
     if m5:
         s = m5.group(1) + m5.group(2) + "S"
-    # R206：S 被识成 6（仅三位数时）
+    # U65 / U85：末位 5 实为面别 S
+    mu = re.match(r"^([UJ])(\d)5$", s)
+    if mu:
+        s = mu.group(1) + mu.group(2) + "S"
     m6 = re.match(r"^([RCULJQ])(\d{2})[6G]$", s)
     if m6:
         s = m6.group(1) + m6.group(2) + "S"

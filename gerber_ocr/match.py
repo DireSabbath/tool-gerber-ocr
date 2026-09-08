@@ -51,11 +51,18 @@ def _compat_penalty(comp: Component, text: str) -> float:
     pref = _hit_prefix(text)
     n = comp.pad_count
     if pref == "U":
-        if n >= 8:
+        if n < 8:
+            return 80.0
+        thin = 0
+        if getattr(comp, "pads", None):
+            thin = sum(1 for p in comp.pads if min(p[2], p[3]) < 0.55)
+        span = max(comp.width, comp.height)
+        if thin >= 6 or n >= 24:
             return 0.0
-        if n >= 4:
-            return 6.0
-        return 80.0
+        if 10 <= n <= 16 and span <= 6.2:
+            return 0.0
+        # 一堆 0.8mm 圆焊盘粘在一起，不是 QFP，不要抢 U
+        return 18.0
     if pref == "J":
         if n >= 4:
             return 0.0
@@ -67,17 +74,19 @@ def _compat_penalty(comp: Component, text: str) -> float:
             return 5.0
         return 24.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL"):
-        if n <= 2:
+        if n == 2:
             return 0.0
+        if n == 1:
+            return 40.0
         if n >= 8:
             return 16.0
         return 4.0
     if pref in ("F", "TP", "D", "FID"):
-        if n <= 2:
+        if n == 1:
             return 0.0
         return 18.0
     if pref == "EC":
-        if n <= 2:
+        if n == 2:
             return 0.0
         if n <= 4:
             return 3.0
@@ -112,9 +121,28 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
         return 5.5
     if pref == "Q" and n in (3, 4):
         return 6.0
-    if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n <= 2:
+    if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
     return base
+
+
+def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 1.6) -> list[OcrHit]:
+    """同一位号近处只留最高分；同一位置互相冲突的字保留更高分。"""
+    ordered = sorted(hits, key=lambda h: -h.score)
+    kept: list[OcrHit] = []
+    for h in ordered:
+        clash = False
+        for k in kept:
+            d = math.hypot(h.x - k.x, h.y - k.y)
+            if h.text == k.text and d < same_mm:
+                clash = True
+                break
+            if h.text != k.text and d < loc_mm:
+                clash = True
+                break
+        if not clash:
+            kept.append(h)
+    return kept
 
 
 def match_hits_to_components(
@@ -124,7 +152,7 @@ def match_hits_to_components(
     max_dist: float = 7.5,
     fill: bool = True,
 ) -> list[Placement]:
-    unused = [h for h in hits if h.text and REFDES_RE.match(h.text)]
+    unused = _dedupe_hits([h for h in hits if h.text and REFDES_RE.match(h.text)])
     pairs: list[tuple[float, float, float, int, int]] = []
     for ci, comp in enumerate(components):
         for hi, h in enumerate(unused):

@@ -109,6 +109,12 @@ def test_lv46260_full_cover():
         if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("R")
     }
     assert {"R1", "R2", "R3", "R4", "R5"} <= silk_r, silk_r
+    attached = {
+        p.refdes
+        for p in result.placements
+        if p.pad_count == 2 and p.match in ("silk-ocr", "roi-ocr")
+    }
+    assert {"R1", "R2", "R3", "R4", "R5"} <= attached, attached
     assert not any(
         p.refdes.startswith("F") and p.match in ("silk-ocr", "roi-ocr")
         for p in result.placements
