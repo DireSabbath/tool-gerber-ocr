@@ -70,7 +70,7 @@ def cluster_pads(
         return []
     find, union = _union_find(n)
     # 空间网格加速
-    cell = 3.2
+    cell = 4.0
     grid: dict[tuple[int, int], list[int]] = defaultdict(list)
     for i, (x, y, _w, _h) in enumerate(pads):
         grid[(int(math.floor(x / cell)), int(math.floor(y / cell)))].append(i)
@@ -84,14 +84,18 @@ def cluster_pads(
                         continue
                     xj, yj, wj, hj = pads[j]
                     dist = math.hypot(xi - xj, yi - yj)
-                    if dist > similar_eps:
+                    if dist > 2.55:
                         continue
                     aj = max(wj * hj, 1e-6)
                     similar = (
                         min(wi, wj) / max(wi, wj) > 0.55
                         and min(hi, hj) / max(hi, hj) > 0.55
                     ) or (min(ai, aj) / max(ai, aj) > 0.45)
-                    if dist <= (similar_eps if similar else mixed_eps):
+                    maxdim = max(wi, hi, wj, hj)
+                    thresh = similar_eps
+                    if similar:
+                        thresh = max(similar_eps, min(2.45, maxdim * 1.12 + 0.28))
+                    if dist <= (thresh if similar else mixed_eps):
                         union(i, j)
     groups: dict[int, list[int]] = defaultdict(list)
     for i in range(n):
@@ -122,33 +126,351 @@ def _rotation_deg(pads: list[tuple[float, float, float, float]]) -> float:
     return 90.0 if 45.0 <= ang < 135.0 else 0.0
 
 
+def _roundish(p: tuple[float, float, float, float]) -> bool:
+    w, h = p[2], p[3]
+    mx, mn = max(w, h), min(w, h)
+    return mn >= 0.55 and mx <= 1.35 and mx / max(mn, 1e-6) <= 1.5
+
+
+def _peel_discretes_from_ics(
+    pads: list[tuple[float, float, float, float]],
+    clusters: list[list[int]],
+    *,
+    gap: float = 1.7,
+) -> list[list[int]]:
+    """把粘进 QFP 的分立焊盘剥出来再聚类，给 C18S 一类丝印留元件。"""
+    out: list[list[int]] = []
+    leftover: list[int] = []
+    for idxs in clusters:
+        if len(idxs) < 12:
+            out.append(idxs)
+            continue
+        thin_i = [i for i in idxs if min(pads[i][2], pads[i][3]) < 0.55]
+        if len(thin_i) < 6:
+            out.append(idxs)
+            continue
+        txs = [pads[i][0] for i in thin_i]
+        tys = [pads[i][1] for i in thin_i]
+        x0, x1, y0, y1 = min(txs), max(txs), min(tys), max(tys)
+        core = list(thin_i)
+        for i in idxs:
+            if i in thin_i:
+                continue
+            x, y, w, h = pads[i]
+            dx = max(x0 - x, 0.0, x - x1)
+            dy = max(y0 - y, 0.0, y - y1)
+            dist = math.hypot(dx, dy)
+            roundish = (
+                min(w, h) >= 0.62
+                and max(w, h) <= 1.25
+                and max(w, h) / max(min(w, h), 1e-6) <= 1.4
+            )
+            thresh = 0.75 if roundish else gap
+            if dist > thresh:
+                leftover.append(i)
+            else:
+                core.append(i)
+        out.append(core)
+    if leftover:
+        sub = [pads[i] for i in leftover]
+        for grp in cluster_pads(sub):
+            out.append([leftover[j] for j in grp])
+    return out
+
+
+def _split_round_discretes(
+    pads: list[tuple[float, float, float, float]],
+    clusters: list[list[int]],
+) -> list[list[int]]:
+    """把粘成一团的 0402/0603 圆焊盘拆回 2 脚，避免 C/R 丝印贴到 14 脚残簇。"""
+    out: list[list[int]] = []
+    for idxs in clusters:
+        if len(idxs) < 8:
+            out.append(idxs)
+            continue
+        if any(not _roundish(pads[i]) for i in idxs):
+            out.append(idxs)
+            continue
+        xs = [pads[i][0] for i in idxs]
+        ys = [pads[i][1] for i in idxs]
+        spanx = max(xs) - min(xs)
+        spany = max(ys) - min(ys)
+        if max(spanx, spany) >= 4.0 and min(spanx, spany) <= 1.8:
+            out.append(idxs)
+            continue
+        # 密排圆焊盘（U2 一类模块）不要拆；0402 团更稀
+        ws = [pads[i][2] for i in idxs]
+        hs = [pads[i][3] for i in idxs]
+        area = (max(x + w / 2 for x, w in zip(xs, ws)) - min(x - w / 2 for x, w in zip(xs, ws))) * (
+            max(y + h / 2 for y, h in zip(ys, hs)) - min(y - h / 2 for y, h in zip(ys, hs))
+        )
+        if area / len(idxs) < 2.15:
+            out.append(idxs)
+            continue
+        used: set[int] = set()
+        order = sorted(idxs, key=lambda i: (round(pads[i][1], 3), pads[i][0]))
+        for i in order:
+            if i in used:
+                continue
+            xi, yi, _, _ = pads[i]
+            best: tuple[float, int] | None = None
+            for j in idxs:
+                if j == i or j in used:
+                    continue
+                xj, yj, _, _ = pads[j]
+                dist = math.hypot(xi - xj, yi - yj)
+                if dist < 1.05 or dist > 2.40:
+                    continue
+                if min(abs(xi - xj), abs(yi - yj)) > 0.45:
+                    continue
+                if best is None or dist < best[0]:
+                    best = (dist, j)
+            if best:
+                used.add(i)
+                used.add(best[1])
+                out.append([i, best[1]])
+        for i in idxs:
+            if i not in used:
+                out.append([i])
+    return out
+
+
+def _component_from_pads(
+    group: list[tuple[float, float, float, float]], source: str
+) -> Component:
+    cx = sum(p[0] for p in group) / len(group)
+    cy = sum(p[1] for p in group) / len(group)
+    x0 = min(p[0] - p[2] / 2 for p in group)
+    y0 = min(p[1] - p[3] / 2 for p in group)
+    x1 = max(p[0] + p[2] / 2 for p in group)
+    y1 = max(p[1] + p[3] / 2 for p in group)
+    return Component(
+        x=round(cx, 4),
+        y=round(cy, 4),
+        rotation=_rotation_deg(group),
+        pad_count=len(group),
+        width=round(x1 - x0, 4),
+        height=round(y1 - y0, 4),
+        pads=group,
+        source=source,
+    )
+
+
+def drop_nested_components(comps: list[Component]) -> list[Component]:
+    """丢掉落在大 IC 包围盒内部的小簇（QFP 中心热焊盘），避免 R20S 贴到 4 脚残核。"""
+    ics = [
+        c
+        for c in comps
+        if c.pad_count >= 12 and max(c.width, c.height) >= 4.0 and getattr(c, "pads", None)
+    ]
+    if not ics:
+        return comps
+    out: list[Component] = []
+    for c in comps:
+        if c.pad_count >= 12 and max(c.width, c.height) >= 4.0:
+            out.append(c)
+            continue
+        nested = False
+        if c.pad_count <= 6:
+            for ic in ics:
+                x0, y0, x1, y1 = ic.bbox
+                if (x0 + 0.25) <= c.x <= (x1 - 0.25) and (y0 + 0.25) <= c.y <= (y1 - 0.25):
+                    nested = True
+                    break
+        if not nested:
+            out.append(c)
+    return out
+
+
+def _gullwing_pad(p: tuple[float, float, float, float]) -> bool:
+    w, h = p[2], p[3]
+    mn, mx = min(w, h), max(w, h)
+    return mn <= 0.85 and mx / max(mn, 1e-6) >= 1.65
+
+
+def peel_stray_from_soic_rows(comps: list[Component]) -> list[Component]:
+    """把粘进 SOIC 一排的 0805 剥开，给 U5T 留下完整的 4 脚边。"""
+    out: list[Component] = []
+    for c in comps:
+        if not c.pads or c.pad_count < 5:
+            out.append(c)
+            continue
+        long = [p for p in c.pads if _gullwing_pad(p)]
+        rest = [p for p in c.pads if p not in long]
+        if 4 <= len(long) <= 8 and 1 <= len(rest) <= 2:
+            row = _component_from_pads(long, c.source)
+            if _is_soic_row(row):
+                out.append(row)
+                out.append(_component_from_pads(rest, c.source))
+                continue
+        out.append(c)
+    out.sort(key=lambda c: (-c.y, c.x))
+    return out
+
+
+def _is_soic_row(comp: Component) -> bool:
+    if not (4 <= comp.pad_count <= 8) or not comp.pads:
+        return False
+    if any(not _gullwing_pad(p) for p in comp.pads):
+        return False
+    xs = [p[0] for p in comp.pads]
+    ys = [p[1] for p in comp.pads]
+    spanx, spany = max(xs) - min(xs), max(ys) - min(ys)
+    return (spanx >= 2.8 and spany <= 1.8) or (spany >= 2.8 and spanx <= 1.8)
+
+
+def merge_soic_rows(comps: list[Component]) -> list[Component]:
+    """把面对面的两排 gull-wing 合成 8 脚 SOIC，让 U5T 贴到对应芯片而不是连接器。"""
+    rows: list[Component] = []
+    rest: list[Component] = []
+    for c in comps:
+        if _is_soic_row(c):
+            rows.append(c)
+        else:
+            rest.append(c)
+    used: set[int] = set()
+    for i, a in enumerate(rows):
+        if i in used:
+            continue
+        axs = [p[0] for p in a.pads]
+        ays = [p[1] for p in a.pads]
+        a_h = max(axs) - min(axs) >= max(ays) - min(ays)
+        best: tuple[float, int] | None = None
+        for j, b in enumerate(rows):
+            if j <= i or j in used:
+                continue
+            bxs = [p[0] for p in b.pads]
+            bys = [p[1] for p in b.pads]
+            b_h = max(bxs) - min(bxs) >= max(bys) - min(bys)
+            if a_h != b_h:
+                continue
+            if a.pad_count != b.pad_count:
+                continue
+            if a_h:
+                gap = abs((sum(ays) / len(ays)) - (sum(bys) / len(bys)))
+                align = abs((sum(axs) / len(axs)) - (sum(bxs) / len(bxs)))
+            else:
+                gap = abs((sum(axs) / len(axs)) - (sum(bxs) / len(bxs)))
+                align = abs((sum(ays) / len(ays)) - (sum(bys) / len(bys)))
+            if gap < 4.2 or gap > 7.5 or align > 1.2:
+                continue
+            if best is None or gap < best[0]:
+                best = (gap, j)
+        if best is None:
+            continue
+        used.add(i)
+        used.add(best[1])
+        rest.append(_component_from_pads(a.pads + rows[best[1]].pads, a.source))
+    for i, c in enumerate(rows):
+        if i not in used:
+            rest.append(c)
+    rest.sort(key=lambda c: (-c.y, c.x))
+    return rest
+
+
+def electrolytic_bodies_from_silk(
+    silk: GerberLayer, existing: list[Component]
+) -> list[Component]:
+    """钢网没有电解电容开窗时，用丝印圆形本体当 2 脚元件，避免 EC8C 只剩仅丝印。"""
+    out: list[Component] = []
+    for r in silk.regions:
+        if r.polarity != "D":
+            continue
+        if not (4.4 <= r.width <= 8.5 and 4.4 <= r.height <= 8.5):
+            continue
+        if abs(r.width - r.height) > 1.5:
+            continue
+        if len(r.points) < 100:
+            continue
+        cx, cy = r.center
+        occupied = False
+        for c in existing:
+            if math.hypot(c.x - cx, c.y - cy) < 2.2:
+                occupied = True
+                break
+            if c.pad_count >= 8 and getattr(c, "pads", None):
+                x0, y0, x1, y1 = c.bbox
+                if x0 <= cx <= x1 and y0 <= cy <= y1:
+                    occupied = True
+                    break
+        if occupied:
+            continue
+        hy = r.height * 0.22
+        pads = [(cx, cy - hy, 1.15, 1.15), (cx, cy + hy, 1.15, 1.15)]
+        out.append(
+            Component(
+                x=round(cx, 4),
+                y=round(cy, 4),
+                rotation=0.0,
+                pad_count=2,
+                width=round(r.width, 4),
+                height=round(r.height, 4),
+                pads=pads,
+                source="silk-body",
+            )
+        )
+    return out
+
+
+def merge_single_pad_pairs(
+    comps: list[Component], *, max_dist: float = 2.75
+) -> list[Component]:
+    """把钢网/TP 拆开的一对 1 脚焊盘合成 2 脚，让 C18S 贴到电容而不是测试点。"""
+    singles: list[Component] = []
+    rest: list[Component] = []
+    for c in comps:
+        if c.pad_count == 1 and c.pads and max(c.width, c.height) < 2.15:
+            singles.append(c)
+        else:
+            rest.append(c)
+    used: set[int] = set()
+    order = sorted(range(len(singles)), key=lambda i: (-singles[i].y, singles[i].x))
+    for i in order:
+        if i in used:
+            continue
+        a = singles[i]
+        ax, ay = a.pads[0][0], a.pads[0][1]
+        a_large = max(a.width, a.height) >= 1.35
+        best: tuple[float, int] | None = None
+        for j, b in enumerate(singles):
+            if j == i or j in used:
+                continue
+            bx, by = b.pads[0][0], b.pads[0][1]
+            dist = math.hypot(ax - bx, ay - by)
+            b_large = max(b.width, b.height) >= 1.35
+            lim = 3.6 if (a_large and b_large) else max_dist
+            if dist < 1.15 or dist > lim:
+                continue
+            skew = min(abs(ax - bx), abs(ay - by))
+            skew_lim = 1.6 if (a_large and b_large) else 0.5
+            if skew > skew_lim:
+                continue
+            if best is None or dist < best[0]:
+                best = (dist, j)
+        if best is None:
+            continue
+        j = best[1]
+        used.add(i)
+        used.add(j)
+        b = singles[j]
+        src = a.source if a.source == b.source else a.source
+        rest.append(_component_from_pads(a.pads + b.pads, src))
+    for i, c in enumerate(singles):
+        if i not in used:
+            rest.append(c)
+    rest.sort(key=lambda c: (-c.y, c.x))
+    return rest
+
+
 def components_from_layers(
     layers: list[GerberLayer], source: str = "paste"
 ) -> list[Component]:
     pads: list[tuple[float, float, float, float]] = []
     for layer in layers:
         pads.extend(pad_features(layer))
-    clusters = cluster_pads(pads)
-    comps: list[Component] = []
-    for idxs in clusters:
-        group = [pads[i] for i in idxs]
-        cx = sum(p[0] for p in group) / len(group)
-        cy = sum(p[1] for p in group) / len(group)
-        x0 = min(p[0] - p[2] / 2 for p in group)
-        y0 = min(p[1] - p[3] / 2 for p in group)
-        x1 = max(p[0] + p[2] / 2 for p in group)
-        y1 = max(p[1] + p[3] / 2 for p in group)
-        comps.append(
-            Component(
-                x=round(cx, 4),
-                y=round(cy, 4),
-                rotation=_rotation_deg(group),
-                pad_count=len(group),
-                width=round(x1 - x0, 4),
-                height=round(y1 - y0, 4),
-                pads=group,
-                source=source,
-            )
-        )
+    clusters = _split_round_discretes(
+        pads, _peel_discretes_from_ics(pads, cluster_pads(pads))
+    )
+    comps = [_component_from_pads([pads[i] for i in idxs], source) for idxs in clusters]
     comps.sort(key=lambda c: (-c.y, c.x))
     return comps

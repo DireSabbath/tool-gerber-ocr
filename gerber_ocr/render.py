@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PIL import Image, ImageDraw
 
-from .gerber import Flash, GerberLayer, Region, union_bounds
+from .gerber import Draw, Flash, GerberLayer, Region, union_bounds
 
 
 def mm_to_px(
@@ -27,6 +27,9 @@ def rasterize_layers(
     fg: int = 255,
     bounds: tuple[float, float, float, float] | None = None,
     skip_large_outlines: bool = False,
+    draw_strokes: bool = True,
+    max_stroke_mm: float = 22.0,
+    skip_filled_regions: bool = False,
 ) -> tuple[Image.Image, tuple[float, float, float, float], float]:
     if not layers:
         img = Image.new("L", (8, 8), bg)
@@ -49,17 +52,22 @@ def rasterize_layers(
         return mm_to_px(pt[0], pt[1], origin, ppm, h)
 
     for layer in layers:
-        # 先画 dark 再画 clear，保证镂空
-        dark_regions = [r for r in layer.regions if r.polarity == "D"]
-        clear_regions = [r for r in layer.regions if r.polarity == "C"]
-        for r in dark_regions:
-            if skip_large_outlines and _is_large_outline(r):
-                continue
-            _fill_region(draw, r, to_px, fg)
-        for r in clear_regions:
-            _fill_region(draw, r, to_px, bg)
-        for f in layer.flashes:
-            _fill_flash(draw, f, to_px, ppm, fg)
+        if not skip_filled_regions:
+            dark_regions = [r for r in layer.regions if r.polarity == "D"]
+            clear_regions = [r for r in layer.regions if r.polarity == "C"]
+            for r in dark_regions:
+                if skip_large_outlines and _is_large_outline(r):
+                    continue
+                _fill_region(draw, r, to_px, fg)
+            for r in clear_regions:
+                _fill_region(draw, r, to_px, bg)
+            for f in layer.flashes:
+                _fill_flash(draw, f, to_px, ppm, fg)
+        if draw_strokes:
+            for s in getattr(layer, "draws", ()) or ():
+                if skip_large_outlines and s.length > max_stroke_mm:
+                    continue
+                _stroke(draw, s, to_px, ppm, fg if s.polarity != "C" else bg)
     return img, origin, ppm
 
 
@@ -92,3 +100,16 @@ def _fill_flash(
         draw.rectangle(box, fill=fill)
     else:
         draw.ellipse(box, fill=fill)
+
+
+def _stroke(
+    draw: ImageDraw.ImageDraw, s: Draw, to_px, ppm: float, fill: int
+) -> None:
+    p0 = to_px((s.x0, s.y0))
+    p1 = to_px((s.x1, s.y1))
+    width = max(1, int(round(s.width * ppm)))
+    draw.line([p0, p1], fill=fill, width=width)
+    if width >= 2:
+        r = width / 2
+        draw.ellipse([p0[0] - r, p0[1] - r, p0[0] + r, p0[1] + r], fill=fill)
+        draw.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=fill)

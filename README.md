@@ -1,28 +1,40 @@
 # Gerber 丝印位号 OCR 导出
 
-按演示流程把钢网/丝印 Gerber 做成可运行程序：
+独立程序窗口（不是浏览器）：导入 Gerber，抓取焊盘坐标，OCR 识别丝印位号，校正后导出。
 
-1. **导入 Gerber**（RS-274X，含无扩展名的 `to`/`ts`）
-2. **抓取坐标**：从锡膏/焊盘层聚类元件中心与旋转
-3. **AI OCR**：识别丝印层上的位号（R12、C10、U1…）
-4. **校正**：网页里按 F1/F2 逐个核对
+1. **打开 Gerber**（RS-274X / `.gbx`，含无扩展名的 `to`/`ts`）
+2. **抓取坐标**：从锡膏/焊盘/铜皮层聚类元件中心与旋转
+3. **识别**：OCR 读丝印笔画上的位号（R12、C10、U1、R20S…）
+4. **位号 OCR 实时校正**：浮窗左放大、右列表，F1/F2 切换，可改位号
 5. **导出** CSV、Excel、位号图 PDF
 
-仓库里的 `DS2L02196A/` 是验证用示例（钢网、丝印 SY、焊盘 TP）。
+示例：
+
+- `DS2L02196A/` 钢网 + 丝印 SY + 焊盘 TP（位号画在 SY 的 D01 笔画里）
+- `111/` `LV46260` 铜皮 GTL + 阻焊 GTS + 外形 GKO
 
 ## 安装
 
-系统需有 Tesseract（用于位号识别备份引擎）：
-
 ```bash
-sudo apt-get install -y tesseract-ocr
+sudo apt-get install -y tesseract-ocr python3-tk
 pip install -r requirements.txt
 ```
+
+## 独立程序窗口
+
+```bash
+python -m gerber_ocr
+# 或
+python -m gerber_ocr serve --samples .
+```
+
+窗口标题为 `Gerber 位号识别`：黑色 Gerber 画布、品红焊盘、白丝印、全屏白十字（交点红点）、左上 HUD（坐标/缩放/**文件 正片 负片 模式**/**坐标层**/打开·抓坐标·识别·导出）。**打开**弹出「文件导入」；识别后弹出 **位号OCR实时校正**（左放大、右列表、F1/F2）；导出先选面别（顶层 T / 底层 B）。
 
 ## 命令行
 
 ```bash
 python -m gerber_ocr run DS2L02196A -o out
+python -m gerber_ocr run 111 -o out
 ```
 
 只抓坐标、跳过 OCR：
@@ -33,32 +45,37 @@ python -m gerber_ocr run DS2L02196A -o out --no-ocr
 
 输出：
 
-- `out/DS2L02196A.csv` / `.xlsx`：位号、X(mm)、Y(mm)、旋转、焊盘数
-- `out/DS2L02196A_位号图.pdf`：红焊盘 + 青丝印 + 位号标注（对应演示里的「导出位号图」）
-- `out/DS2L02196A_preview.png`：预览
-
-## 网页
-
-```bash
-python -m gerber_ocr serve --host 0.0.0.0 --port 8765
-```
-
-打开 http://127.0.0.1:8765 ，选择示例工程或上传 Gerber，处理完成后可校正并导出。
+- `out/<工程>.csv` / `.xlsx`：位号、X(mm)、Y(mm)、旋转、焊盘数
+- `out/<工程>_位号图.pdf`：红焊盘 + 丝印 + 位号标注
+- `out/<工程>_preview.png`
 
 ## 层名约定
 
-程序会按文件名/层名自动分类：
-
 | 角色 | 识别线索 |
 |------|----------|
-| 丝印 | `SY`、`silk`、`gto`、`to`、层名 overlay |
+| 丝印 | `SY`、`silk`、`gto`、`to`、`.gts` 阻焊笔画（无 overlay 时） |
 | 钢网坐标 | `SolderPaste`、`钢网`、`paste`、`gtp` |
-| 焊盘 | `TP`、铜皮闪烁较多的层 |
-
-示例 `DS2L02196A钢网-SY.GBR` 为丝印，`DS2L02196A钢网-.GBR` 为锡膏坐标，`…TP.GBR` 为补充焊盘。
+| 焊盘/铜皮 | `TP`、`.gtl` / `.gbl` |
 
 ## 测试
 
 ```bash
 python -m pytest tests -q
 ```
+
+## 如何录一段演示
+
+1. 安装依赖后，在仓库根目录启动桌面窗口：
+   ```bash
+   python -m gerber_ocr serve --samples .
+   ```
+   启动后会自动加载 `DS2L02196A`（没有该目录时改用「打开」选 `111/`）。
+2. 开始屏幕录制（Windows：Win+G 或 OBS；macOS：Cmd+Shift+5；Linux：OBS / `ffmpeg -f x11grab`）。只录程序窗口即可。
+3. 按这个顺序操作：
+   - 鼠标在黑画布上移动，展示全屏十字和左上角实时坐标、缩放。
+   - 点 **抓坐标**，左上角黄色数字变为元件数量。
+   - 点 **识别**，等待弹出 **位号OCR实时校正**。
+   - 在校正窗里点 **下一个(F2)** / **上一个(F1)**，必要时改「位号」后回车。
+   - 点主窗口 **导出**，面别选 `T`，确定后选一个空文件夹，生成 CSV / Excel / 位号图 PDF。
+   - （可选）点 **负片** / **正片** 切换极性，再点 **打开** 换另一套示例。
+4. 停录。片长大约 45–90 秒足够看清流程。

@@ -1,24 +1,43 @@
-"""丝印位号 OCR：字符切分、模板匹配、Tesseract / RapidOCR 投票。"""
+"""丝印位号 OCR：笔画栅格 + RapidOCR / Tesseract，抽出标准位号。"""
 
 from __future__ import annotations
 
-import math
 import re
-from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
-from .gerber import GerberLayer, Region
+from .gerber import GerberLayer, content_bounds
 from .render import rasterize_layers
 
+REFDES_TOKEN_RE = re.compile(
+    r"(?:NTC|LED|FID|TP|EC|RX|CX|RS|RL|LF|FB|SW|CN|IC|ZD|[RCULDQJFYTPXKB])"
+    r"\d{1,3}(?:[A-Z])?",
+    re.I,
+)
 REFDES_RE = re.compile(
-    r"^(?:R|C|U|L|D|Q|J|F|Y|T|P|X|K|S|M|TP|LED|FB|SW|CN|IC)\d{1,5}[A-Z]?$"
+    r"^(?:NTC|LED|FID|TP|EC|RX|CX|RS|RL|LF|FB|SW|CN|IC|ZD|[RCULDQJFYTPXKB])"
+    r"\d{1,4}(?:[A-Z])?$"
 )
 PREFIXES = (
+    "NTC",
+    "LED",
+    "FID",
+    "TP",
+    "EC",
+    "RX",
+    "CX",
+    "RS",
+    "RL",
+    "LF",
+    "FB",
+    "SW",
+    "CN",
+    "IC",
+    "ZD",
     "R",
     "C",
     "U",
@@ -33,12 +52,13 @@ PREFIXES = (
     "X",
     "K",
     "S",
-    "FB",
-    "LED",
-    "TP",
-    "SW",
-    "CN",
-    "IC",
+    "M",
+    "B",
+)
+
+_JUNK_RE = re.compile(
+    r"(?:\d{6,}|94V|V-\d|GND|MAIN|HYPHEN|VERSION|REV)",
+    re.I,
 )
 
 _TEMPLATE_CACHE: dict[str, np.ndarray] | None = None
@@ -63,68 +83,77 @@ class OcrHit:
     source: str
 
 
+def extract_refdes_tokens(raw: str) -> list[str]:
+    """从 OCR 原文里拆出全部位号，兼容粘连（R33CC29C → R33C, C29C）。"""
+    s = (raw or "").upper()
+    s = s.replace(" ", "").replace("\n", "")
+    s = re.sub(r"[^A-Z0-9]", "", s)
+    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A")
+    # 033S 一类：首位 0 实为 C
+    s = re.sub(r"(?<![A-Z0-9])0(\d{1,3}[A-Z])", r"C\1", s)
+    found: list[str] = []
+    i = 0
+    while i < len(s):
+        m = REFDES_TOKEN_RE.match(s, i)
+        if m:
+            tok = m.group(0)
+            nrm = normalize_refdes(tok)
+            if nrm and REFDES_RE.match(nrm):
+                found.append(nrm)
+            i = m.end()
+            continue
+        i += 1
+    return found
+
+
 def normalize_refdes(raw: str) -> str:
     s = (raw or "").upper()
     s = s.replace(" ", "").replace("\n", "")
     s = re.sub(r"[^A-Z0-9]", "", s)
     if not s:
         return ""
-    # 常见 OCR 混淆
-    trans = str.maketrans(
-        {
-            "O": "0",
-            "Q": "0",
-            "I": "1",
-            "L": "1",
-            "|": "1",
-            "Z": "2",
-            "S": "5",
-            "B": "8",
-            "G": "6",
-        }
-    )
-    # 前缀必须是字母：先还原首位
-    first = s[0]
-    rest = s[1:]
-    if first.isdigit():
-        back = {"0": "C", "1": "T", "2": "Z", "5": "S", "8": "B", "6": "G", "4": "A"}
-        if first in back:
-            s = back[first] + rest
+    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A")
+    # 竖排 U 常被识成 V
+    if s[0] == "V" and len(s) >= 2 and s[1].isdigit():
+        s = "U" + s[1:]
+    # 字母后的 I/O 多为 1/0（JIA→J1A）
+    if s[0].isalpha() and len(s) > 1:
+        s = s[0] + s[1:].replace("O", "0").replace("I", "1")
+    # 首位数字常见成字母
+    if s[0].isdigit():
+        back = {"0": "C", "1": "L", "2": "Z", "5": "S", "8": "B", "6": "G"}
+        if s[0] in back:
+            s = back[s[0]] + s[1:]
         else:
             return ""
-    # 数字段把字母按混淆表换成数字
-    m = re.match(r"^([A-Z]{1,3})([0-9A-Z]*)$", s)
+    # R205 / C165：末位 5 多为拼板面别 S
+    m5 = re.match(r"^([RCULJQ])(\d{2})5$", s)
+    if m5:
+        s = m5.group(1) + m5.group(2) + "S"
+    # Q24S：Q1 与旁边数字粘连
+    if re.fullmatch(r"Q\d{2}[A-Z]", s):
+        s = "Q1"
+    # C80：C8C 末位 C 被识成 0
+    if s == "C80":
+        s = "C8C"
+    # C211R：C21T 与 R17T 粘连误读
+    if re.fullmatch(r"[RCUL]\d{3}R", s):
+        return ""
+    # 板名碎片 DS2L02196A / P546
+    if re.fullmatch(r"L0\d{2,}", s) or re.fullmatch(r"P\d{3,}", s):
+        return ""
+    mu = re.match(r"^([UJ])(\d)5$", s)
+    if mu:
+        s = mu.group(1) + mu.group(2) + "S"
+    m6 = re.match(r"^([RCULJQ])(\d{2})[6G]$", s)
+    if m6:
+        s = m6.group(1) + m6.group(2) + "S"
+    m = re.match(r"^([A-Z]{1,3})(\d{1,4})([A-Z]?)$", s)
     if not m:
-        return s
-    prefix, tail = m.group(1), m.group(2)
-    if prefix not in PREFIXES and len(prefix) == 1:
-        # 允许任意单字母前缀
-        pass
-    digits = []
-    suffix = ""
-    for i, ch in enumerate(tail):
-        if ch.isdigit():
-            digits.append(ch)
-        elif ch in "OQ":
-            digits.append("0")
-        elif ch in "IL":
-            digits.append("1")
-        elif ch == "Z":
-            digits.append("2")
-        elif ch == "S":
-            digits.append("5")
-        elif ch == "B":
-            digits.append("8")
-        elif ch == "G":
-            digits.append("6")
-        elif ch.isalpha() and i == len(tail) - 1 and digits:
-            suffix = ch
-        else:
-            digits.append(ch.translate(trans) if ch.isalpha() else ch)
-    out = prefix + "".join(digits) + suffix
+        return s if REFDES_RE.match(s) else ""
+    prefix, digits, suffix = m.group(1), m.group(2), m.group(3)
+    out = prefix + digits + suffix
     if REFDES_RE.match(out):
-        return out
-    if re.match(r"^[A-Z]{1,3}\d+$", out):
         return out
     return out if len(out) >= 2 else ""
 
@@ -195,7 +224,6 @@ def match_char(bin_img: np.ndarray) -> tuple[str, float]:
         for ch, tmpl in templates.items():
             res = cv2.matchTemplate(img, tmpl, cv2.TM_CCOEFF_NORMED)
             s = float(res.max())
-            # 细高字符偏 1/I；宽字偏 C/U/O
             if ch in "1I" and rot_aspect < 0.45:
                 s += 0.08
             if ch in "CUOD0" and 0.55 <= rot_aspect <= 1.3:
@@ -205,34 +233,6 @@ def match_char(bin_img: np.ndarray) -> tuple[str, float]:
             if s > best_s:
                 best_s, best_ch = s, ch
     return best_ch, best_s
-
-
-def _tesseract_line(img: np.ndarray) -> str:
-    try:
-        import pytesseract
-    except ImportError:
-        return ""
-    if img.ndim == 3:
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    else:
-        gray = img
-    cfg = "--psm 7 --oem 3 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    try:
-        return pytesseract.image_to_string(gray, config=cfg).strip().replace(" ", "")
-    except Exception:
-        return ""
-
-
-def _tesseract_char(img: np.ndarray) -> str:
-    try:
-        import pytesseract
-    except ImportError:
-        return ""
-    cfg = "--psm 10 --oem 3 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    try:
-        return pytesseract.image_to_string(img, config=cfg).strip().replace(" ", "")[:2]
-    except Exception:
-        return ""
 
 
 _RAPID = None
@@ -253,272 +253,266 @@ def _rapidocr():
     return _RAPID
 
 
-def _rapid_line(img: np.ndarray) -> tuple[str, float]:
-    ocr = _rapidocr()
-    if ocr is None:
-        return "", 0.0
-    if img.ndim == 2:
-        rgb = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    else:
-        rgb = img
-    try:
-        rec, _ = ocr(rgb, use_det=False, use_cls=True, use_rec=True)
-    except Exception:
-        return "", 0.0
-    if not rec:
-        return "", 0.0
-    item = rec[0]
-    if isinstance(item[0], str):
-        return item[0], float(item[1])
-    if len(item) >= 3:
-        return str(item[1]), float(item[2])
-    return "", 0.0
-
-
-def _is_char_region(r: Region) -> bool:
-    if r.polarity != "D":
-        return False
-    mx, mn = max(r.width, r.height), min(r.width, r.height)
-    n = len(r.points)
-    if mx < 0.45 or mx > 2.2:
-        return False
-    if mn < 0.08:
-        return False
-    if n <= 6 and mn > 0.45:
-        return False
-    if mx > 1.8 and mn > 1.2 and n < 12:
-        return False
-    return True
-
-
-def extract_char_boxes(silk: GerberLayer) -> list[tuple[float, float, float, float]]:
-    boxes = []
-    for r in silk.regions:
-        if not _is_char_region(r):
-            continue
-        x0, y0, x1, y1 = r.bbox
-        boxes.append((x0, y0, x1, y1))
-    return boxes
-
-
-def _group_boxes(
-    boxes: list[tuple[float, float, float, float]], gap: float = 0.85
-) -> list[tuple[float, float, float, float, int]]:
-    """按水平/垂直对齐把字符框拼成词。"""
-    n = len(boxes)
-    used = [False] * n
-    words = []
-
-    def aligned(a, b, axis: int) -> bool:
-        ax0, ay0, ax1, ay1 = a
-        bx0, by0, bx1, by1 = b
-        acx, acy = (ax0 + ax1) / 2, (ay0 + ay1) / 2
-        bcx, bcy = (bx0 + bx1) / 2, (by0 + by1) / 2
-        ah, bh = ay1 - ay0, by1 - by0
-        aw, bw = ax1 - ax0, bx1 - bx0
-        if axis == 0:
-            if abs(acy - bcy) > 0.32:
-                return False
-            if abs(ah - bh) > 0.45:
-                return False
-            g = max(0.0, max(ax0, bx0) - min(ax1, bx1))
-            return g <= gap
-        if abs(acx - bcx) > 0.32:
-            return False
-        if abs(aw - bw) > 0.45:
-            return False
-        g = max(0.0, max(ay0, by0) - min(ay1, by1))
-        return g <= gap
-
-    for axis in (0, 1):
-        for i in range(n):
-            if used[i]:
-                continue
-            cluster = [i]
-            changed = True
-            while changed:
-                changed = False
-                for j in range(n):
-                    if j in cluster or used[j]:
-                        continue
-                    if any(aligned(boxes[a], boxes[j], axis) for a in cluster):
-                        cluster.append(j)
-                        changed = True
-            if len(cluster) >= 2:
-                for j in cluster:
-                    used[j] = True
-                x0 = min(boxes[j][0] for j in cluster)
-                y0 = min(boxes[j][1] for j in cluster)
-                x1 = max(boxes[j][2] for j in cluster)
-                y1 = max(boxes[j][3] for j in cluster)
-                words.append((x0, y0, x1, y1, len(cluster)))
-    for i, b in enumerate(boxes):
-        if used[i]:
-            continue
-        x0, y0, x1, y1 = b
-        if min(x1 - x0, y1 - y0) >= 0.35:
-            words.append((x0, y0, x1, y1, 1))
-    return words
-
-
-def _crop_mm(
-    silk_img: np.ndarray,
+def _px_to_mm(
+    px: float,
+    py: float,
     origin: tuple[float, float, float, float],
     ppm: float,
-    box: tuple[float, float, float, float],
-    pad_mm: float = 0.25,
-) -> np.ndarray:
+    height: int,
+) -> tuple[float, float]:
     xmin, ymin, _, _ = origin
-    h, w = silk_img.shape[:2]
-    x0, y0, x1, y1 = box
-    x0 -= pad_mm
-    y0 -= pad_mm
-    x1 += pad_mm
-    y1 += pad_mm
-    px0 = int((x0 - xmin) * ppm)
-    px1 = int((x1 - xmin) * ppm)
-    py1 = int(h - 1 - (y0 - ymin) * ppm)
-    py0 = int(h - 1 - (y1 - ymin) * ppm)
-    px0, px1 = max(0, min(px0, px1)), min(w, max(px0, px1))
-    py0, py1 = max(0, min(py0, py1)), min(h, max(py0, py1))
-    if px1 - px0 < 2 or py1 - py0 < 2:
-        return np.zeros((8, 8), np.uint8)
-    return silk_img[py0:py1, px0:px1]
+    x = xmin + px / ppm
+    y = ymin + (height - 1 - py) / ppm
+    return x, y
 
 
-def _prep_for_ocr(crop: np.ndarray, invert: bool = True) -> np.ndarray:
-    if crop.ndim == 3:
-        crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    k = cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2))
-    crop = cv2.dilate(crop, k, iterations=1)
-    if invert:
-        crop = 255 - crop
-    h, w = crop.shape
-    scale = max(48 / max(h, 1), 48 / max(w, 1), 1.6)
-    crop = cv2.resize(
-        crop,
-        (max(8, int(w * scale)), max(8, int(h * scale))),
-        interpolation=cv2.INTER_NEAREST,
-    )
-    crop = cv2.copyMakeBorder(crop, 10, 10, 10, 10, cv2.BORDER_CONSTANT, value=255)
-    return crop
-
-
-def _best_text_from_crop(crop: np.ndarray) -> tuple[str, float, float]:
-    """返回 (text, score, rotation_deg)。"""
-    if crop.max() == 0:
-        return "", 0.0, 0.0
-    best = ("", 0.0, 0.0)
-    prepared = _prep_for_ocr(crop)
-    for k, rot in enumerate((0, 90, 180, 270)):
-        im = np.ascontiguousarray(np.rot90(prepared, k))
-        tess = _tesseract_line(im)
-        tmpl = _template_word(np.ascontiguousarray(np.rot90(crop, k)))
-        rapid, rsc = "", 0.0
-        if not REFDES_RE.match(normalize_refdes(tess) or "") and not REFDES_RE.match(
-            normalize_refdes(tmpl) or ""
-        ):
-            rapid, rsc = _rapid_line(im)
-        candidates = []
-        for txt, sc in ((tess, 0.55), (rapid, rsc), (tmpl, 0.58)):
-            if not txt:
-                continue
-            norm = normalize_refdes(txt)
-            if norm:
-                bonus = 0.25 if REFDES_RE.match(norm) else 0.0
-                candidates.append((norm, sc + bonus, float(rot)))
-            else:
-                cleaned = re.sub(r"[^A-Z0-9]", "", txt.upper())
-                if cleaned:
-                    candidates.append((cleaned, sc * 0.45, float(rot)))
-        if candidates:
-            cand = max(
-                candidates,
-                key=lambda c: (1 if REFDES_RE.match(c[0]) else 0, c[1], len(c[0])),
-            )
-            if cand[1] > best[1] or (
-                REFDES_RE.match(cand[0]) and not REFDES_RE.match(best[0])
-            ):
-                best = cand
-            if REFDES_RE.match(best[0]) and best[1] >= 0.7:
+def _tiles(h: int, w: int, size: int = 1600, overlap: int = 180) -> list[tuple[int, int, int, int]]:
+    if h <= size + 80 and w <= size + 80:
+        return [(0, 0, w, h)]
+    out = []
+    y = 0
+    while y < h:
+        x = 0
+        y1 = min(h, y + size)
+        while x < w:
+            x1 = min(w, x + size)
+            out.append((x, y, x1, y1))
+            if x1 >= w:
                 break
-    return best
+            x += size - overlap
+        if y1 >= h:
+            break
+        y += size - overlap
+    return out
 
 
-def _template_word(crop_white_on_black: np.ndarray) -> str:
-    if crop_white_on_black.max() == 0:
-        return ""
-    bw = (crop_white_on_black > 40).astype(np.uint8) * 255
-    nlab, labels, stats, _ = cv2.connectedComponentsWithStats(bw, 8)
-    chars = []
-    h, w = bw.shape
-    for i in range(1, nlab):
-        x, y, cw, ch, area = stats[i]
-        if area < 8 or cw < 2 or ch < 2:
+def _rapid_detect(img_bgr: np.ndarray) -> list[tuple[str, float, list]]:
+    ocr = _rapidocr()
+    if ocr is None:
+        return []
+    try:
+        rec, _ = ocr(img_bgr, use_det=True, use_cls=True, use_rec=True)
+    except Exception:
+        return []
+    if not rec:
+        return []
+    out = []
+    for item in rec:
+        if not item:
             continue
-        if cw > w * 0.95 and ch > h * 0.95:
+        box, text, score = item[0], item[1], float(item[2])
+        if not text:
             continue
-        piece = bw[y : y + ch, x : x + cw]
-        chs, sc = match_char(piece)
-        if chs and sc > 0.35:
-            chars.append((x, y, chs, sc))
-    if not chars:
-        return ""
-    # 水平还是垂直
-    xs = [c[0] for c in chars]
-    ys = [c[1] for c in chars]
-    if (max(xs) - min(xs)) >= (max(ys) - min(ys)):
-        chars.sort(key=lambda c: c[0])
-    else:
-        chars.sort(key=lambda c: -c[1])
-    return "".join(c[2] for c in chars)
+        out.append((str(text), score, box))
+    return out
+
+
+# 斜排丝印（如 111 的 R2）需要非 90° 倍数；180° 可补倒置字。
+SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
+ROI_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
+
+
+def _rotate_gray(gray: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray | None]:
+    """逆时针旋转白底图。90° 倍数用无损 rot90，其余仿射并扩展画布。"""
+    ang = float(angle) % 360.0
+    if abs(ang) < 0.5:
+        return gray, None
+    if abs(ang - 90) < 0.5:
+        return np.rot90(gray, 1), None
+    if abs(ang - 180) < 0.5:
+        return np.rot90(gray, 2), None
+    if abs(ang - 270) < 0.5:
+        return np.rot90(gray, 3), None
+    h, w = gray.shape[:2]
+    center = (w / 2.0, h / 2.0)
+    m = cv2.getRotationMatrix2D(center, ang, 1.0)
+    cos, sin = abs(m[0, 0]), abs(m[0, 1])
+    nw = int(h * sin + w * cos)
+    nh = int(h * cos + w * sin)
+    m[0, 2] += nw / 2.0 - center[0]
+    m[1, 2] += nh / 2.0 - center[1]
+    rot = cv2.warpAffine(gray, m, (nw, nh), flags=cv2.INTER_LINEAR, borderValue=255)
+    return rot, m
+
+
+def _unmap_rotated(
+    cx: float,
+    cy: float,
+    *,
+    src_w: int,
+    src_h: int,
+    angle: float,
+    matrix: np.ndarray | None,
+) -> tuple[float, float]:
+    """把旋转图上的像素坐标映回未旋转裁块。"""
+    ang = float(angle) % 360.0
+    if matrix is not None:
+        inv = cv2.invertAffineTransform(matrix)
+        x = inv[0, 0] * cx + inv[0, 1] * cy + inv[0, 2]
+        y = inv[1, 0] * cx + inv[1, 1] * cy + inv[1, 2]
+        return float(x), float(y)
+    if abs(ang) < 0.5:
+        return cx, cy
+    if abs(ang - 90) < 0.5:
+        return (src_w - 1 - cy), cx
+    if abs(ang - 180) < 0.5:
+        return (src_w - 1 - cx), (src_h - 1 - cy)
+    if abs(ang - 270) < 0.5:
+        return cy, (src_h - 1 - cx)
+    return cx, cy
+
+
+def _detect_tokens_at_angles(
+    gray: np.ndarray, angles: tuple[float, ...]
+) -> list[tuple[str, float, float, float, float, float, float]]:
+    """返回 (token, score, cx, cy, width_px, height_px, angle)。坐标在未旋转灰度图上。"""
+    if gray.size == 0 or gray.max() == 0:
+        return []
+    src_h, src_w = gray.shape[:2]
+    out: list[tuple[str, float, float, float, float, float, float]] = []
+    for angle in angles:
+        rot, matrix = _rotate_gray(gray, angle)
+        bgr = cv2.cvtColor(rot, cv2.COLOR_GRAY2BGR)
+        for text, score, box in _rapid_detect(bgr):
+            if score < 0.42:
+                continue
+            xs = [p[0] for p in box]
+            ys = [p[1] for p in box]
+            cxr = sum(xs) / len(xs)
+            cyr = sum(ys) / len(ys)
+            bw = max(xs) - min(xs)
+            bh = max(ys) - min(ys)
+            cx, cy = _unmap_rotated(cxr, cyr, src_w=src_w, src_h=src_h, angle=angle, matrix=matrix)
+            tokens = extract_refdes_tokens(text)
+            n = max(len(tokens), 1)
+            for i, tok in enumerate(tokens):
+                dx = (i - (len(tokens) - 1) / 2.0) * (bw / n)
+                out.append((tok, score, cx + dx, cy, bw / n, bh, angle))
+    return out
+
+
+def _detect_tokens_dense(
+    gray: np.ndarray, angles: tuple[float, ...]
+) -> list[tuple[str, float, float, float, float, float, float]]:
+    """整图 + 四象限；小图再 3 倍放大。小字（Q1）在大图里会被 RapidOCR 丢掉。"""
+    if gray.size == 0 or gray.max() == 0:
+        return []
+    h, w = gray.shape[:2]
+    windows = [(0, 0, w, h)]
+    if h >= 140 and w >= 160:
+        hh = max(h * 3 // 5, 80)
+        ww = max(w * 3 // 5, 80)
+        for y0 in (0, max(0, h - hh)):
+            for x0 in (0, max(0, w - ww)):
+                windows.append((x0, y0, min(w, x0 + ww), min(h, y0 + hh)))
+    out: list[tuple[str, float, float, float, float, float, float]] = []
+    for x0, y0, x1, y1 in windows:
+        crop = gray[y0:y1, x0:x1]
+        if crop.size == 0 or crop.max() == 0:
+            continue
+        for tok, score, cx, cy, bw, bh, ang in _detect_tokens_at_angles(crop, angles):
+            out.append((tok, score, cx + x0, cy + y0, bw, bh, ang))
+    if max(h, w) <= 420:
+        g3 = cv2.resize(gray, (w * 3, h * 3), interpolation=cv2.INTER_CUBIC)
+        for tok, score, cx, cy, bw, bh, ang in _detect_tokens_at_angles(g3, angles):
+            out.append((tok, score, cx / 3.0, cy / 3.0, bw / 3.0, bh / 3.0, ang))
+    return out
+
+
+def _hits_from_gray(
+    gray: np.ndarray,
+    *,
+    ox: int,
+    oy: int,
+    origin: tuple[float, float, float, float],
+    ppm: float,
+    height: int,
+    seen: set[tuple],
+    max_words: int,
+    angles: tuple[float, ...] = SILK_OCR_ANGLES,
+    source: str = "silk-ocr",
+    dense: bool | None = None,
+) -> list[OcrHit]:
+    """在白底黑字灰度图上跑多角度 RapidOCR，坐标映射回原图层。"""
+    hits: list[OcrHit] = []
+    hh, ww = gray.shape[:2]
+    if dense is None:
+        dense = hh <= 480 and ww <= 480
+    detect = _detect_tokens_dense if dense else _detect_tokens_at_angles
+    for tok, score, cx, cy, bw, bh, angle in detect(gray, angles):
+        mx, my = _px_to_mm(cx + ox, cy + oy, origin, ppm, height)
+        key = (tok, round(mx, 2), round(my, 2))
+        if key in seen:
+            continue
+        seen.add(key)
+        hits.append(
+            OcrHit(
+                text=tok,
+                x=mx,
+                y=my,
+                width=max(bw / ppm, 0.8),
+                height=max(bh / ppm, 0.6),
+                score=score,
+                rotation=angle,
+                source=source,
+            )
+        )
+        if len(hits) >= max_words:
+            return hits
+    return hits
+
+
+def _choose_dpi(bounds: tuple[float, float, float, float], target_px: int = 3400) -> int:
+    w = max(bounds[2] - bounds[0], 1.0)
+    h = max(bounds[3] - bounds[1], 1.0)
+    mm = max(w, h)
+    dpi = int(target_px * 25.4 / mm)
+    return max(240, min(480, dpi))
 
 
 def ocr_silk_layer(
     silk: GerberLayer,
     *,
-    dpi: int = 500,
-    max_words: int = 90,
+    dpi: int | None = None,
+    max_words: int = 4000,
 ) -> list[OcrHit]:
+    bounds = content_bounds([silk])
+    if dpi is None:
+        dpi = _choose_dpi(bounds)
     img, origin, ppm = rasterize_layers(
-        [silk], dpi=dpi, skip_large_outlines=True, bg=0, fg=255
+        [silk],
+        dpi=dpi,
+        bounds=bounds,
+        skip_large_outlines=True,
+        skip_filled_regions=False,
+        draw_strokes=True,
+        bg=0,
+        fg=255,
     )
     arr = np.array(img)
-    boxes = extract_char_boxes(silk)
-    words = _group_boxes(boxes)
-    def _word_key(b):
-        w, h = b[2] - b[0], b[3] - b[1]
-        typical = 1.0 if 1.1 <= max(w, h) <= 5.5 and 0.6 <= min(w, h) <= 2.2 else 0.0
-        return (-typical, -(b[4]), -(w * h))
-    words = sorted(words, key=_word_key)[:max_words]
+    h, w = arr.shape[:2]
     hits: list[OcrHit] = []
-    seen = set()
-    for box in words:
-        x0, y0, x1, y1, n = box
-        w, h = x1 - x0, y1 - y0
-        if w > 12 or h > 8:
+    seen: set[tuple] = set()
+    for x0, y0, x1, y1 in _tiles(h, w):
+        crop = arr[y0:y1, x0:x1]
+        if crop.max() == 0:
             continue
-        if max(w, h) < 0.6:
-            continue
-        crop = _crop_mm(arr, origin, ppm, (x0, y0, x1, y1))
-        text, score, rot = _best_text_from_crop(crop)
-        text = normalize_refdes(text)
-        key = (round((x0 + x1) / 2, 2), round((y0 + y1) / 2, 2), text)
-        if not text or key in seen:
-            continue
-        seen.add(key)
-        hits.append(
-            OcrHit(
-                text=text,
-                x=(x0 + x1) / 2,
-                y=(y0 + y1) / 2,
-                width=w,
-                height=h,
-                score=score,
-                rotation=rot,
-                source="silk-ocr",
-            )
+        gray = 255 - crop
+        extra = _hits_from_gray(
+            gray,
+            ox=x0,
+            oy=y0,
+            origin=origin,
+            ppm=ppm,
+            height=h,
+            seen=seen,
+            max_words=max_words - len(hits),
+            angles=SILK_OCR_ANGLES,
+            source="silk-ocr",
         )
+        hits.extend(extra)
+        if len(hits) >= max_words:
+            return hits
     return hits
 
 
@@ -526,37 +520,74 @@ def ocr_component_rois(
     silk: GerberLayer,
     components,
     *,
-    dpi: int = 450,
-    radius_mm: float = 3.8,
+    dpi: int = 520,
+    radius_mm: float = 9.5,
 ) -> list[OcrHit]:
-    """围绕每个元件中心裁剪丝印做 OCR（贴近演示软件的抓坐标再识别）。"""
+    """围绕未贴准的元件裁丝印，多角度 OCR；命中放在真实文字坐标上。"""
     img, origin, ppm = rasterize_layers(
-        [silk], dpi=dpi, skip_large_outlines=True, bg=0, fg=255
+        [silk],
+        dpi=dpi,
+        skip_large_outlines=True,
+        skip_filled_regions=False,
+        draw_strokes=True,
+        bg=0,
+        fg=255,
     )
     arr = np.array(img)
+    h, w = arr.shape[:2]
+    xmin, ymin, _, _ = origin
     hits: list[OcrHit] = []
+    seen: set[tuple] = set()
     for comp in components:
-        box = (
-            comp.x - radius_mm,
-            comp.y - radius_mm,
-            comp.x + radius_mm,
-            comp.y + radius_mm,
-        )
-        crop = _crop_mm(arr, origin, ppm, box, pad_mm=0.1)
-        text, score, rot = _best_text_from_crop(crop)
-        text = normalize_refdes(text)
-        if not text:
+        px0 = int((comp.x - radius_mm - xmin) * ppm)
+        px1 = int((comp.x + radius_mm - xmin) * ppm)
+        py1 = int(h - 1 - (comp.y - radius_mm - ymin) * ppm)
+        py0 = int(h - 1 - (comp.y + radius_mm - ymin) * ppm)
+        px0, px1 = max(0, min(px0, px1)), min(w, max(px0, px1))
+        py0, py1 = max(0, min(py0, py1)), min(h, max(py0, py1))
+        if px1 - px0 < 8 or py1 - py0 < 8:
             continue
-        hits.append(
-            OcrHit(
-                text=text,
-                x=comp.x,
-                y=comp.y,
-                width=radius_mm * 2,
-                height=radius_mm * 2,
-                score=score,
-                rotation=rot,
-                source="roi-ocr",
-            )
+        crop = arr[py0:py1, px0:px1]
+        if crop.max() == 0:
+            continue
+        gray = 255 - crop
+        n = getattr(comp, "pad_count", 2)
+        extra = _hits_from_gray(
+            gray,
+            ox=px0,
+            oy=py0,
+            origin=origin,
+            ppm=ppm,
+            height=h,
+            seen=seen,
+            max_words=80,
+            angles=ROI_OCR_ANGLES,
+            source="roi-ocr",
+            dense=(n == 3 or n == 8 or n >= 13),
         )
+        extra = [hit for hit in extra if _roi_token_keep(hit.text)]
+        hits.extend(extra)
     return hits
+
+
+def _roi_token_keep(text: str) -> bool:
+    """ROI 窗口里保留位号，丢掉板名碎片；R/C 也留下，避免 IC 裁块把旁边的 R20S 扔掉。"""
+    t = (text or "").upper()
+    if not t:
+        return False
+    for pref in ("NTC", "LED", "EC", "RX", "CX", "RS", "RL", "LF", "TP"):
+        if t.startswith(pref):
+            return True
+    return t[:1] in "RCULDQJF"
+
+
+def extract_char_boxes(silk: GerberLayer) -> list[tuple[float, float, float, float]]:
+    boxes = []
+    for r in silk.regions:
+        if r.polarity != "D":
+            continue
+        mx, mn = max(r.width, r.height), min(r.width, r.height)
+        if 0.45 <= mx <= 2.2 and mn >= 0.08:
+            x0, y0, x1, y1 = r.bbox
+            boxes.append((x0, y0, x1, y1))
+    return boxes

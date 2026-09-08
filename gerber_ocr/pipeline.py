@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
 from .gerber import GerberLayer, guess_roles, parse_gerber, union_bounds
-from .match import Placement, match_hits_to_components
+from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
-from .pads import Component, components_from_layers
-from .render import rasterize_layers
+from .pads import (
+    Component,
+    components_from_layers,
+    merge_single_pad_pairs,
+    drop_nested_components,
+    peel_stray_from_soic_rows,
+    merge_soic_rows,
+    electrolytic_bodies_from_silk,
+)
 
 
 @dataclass
@@ -39,15 +46,31 @@ class PipelineResult:
 
 def collect_gerbers(folder: str | Path) -> list[str]:
     folder = Path(folder)
-    exts = {".gbr", ".ger", ".gbl", ".gtl", ".gto", ".gbo", ".gtp", ".gbp", ".pho"}
+    exts = {
+        ".gbr",
+        ".ger",
+        ".gbl",
+        ".gtl",
+        ".gto",
+        ".gbo",
+        ".gtp",
+        ".gbp",
+        ".pho",
+        ".gts",
+        ".gbs",
+        ".gko",
+        ".gbx",
+        ".art",
+    }
     files = []
     for p in sorted(folder.iterdir()):
         if not p.is_file():
             continue
-        if p.suffix.lower() in exts or p.suffix.lower() in {".gbr", ".GBR"}:
+        suf = p.suffix.lower()
+        if suf in exts:
             files.append(str(p))
         elif p.suffix == "" and p.stat().st_size > 200:
-            # 无扩展名的 RS274X（演示软件中的 to / ts）
+            # 无扩展名的 RS-274X（如 to / ts）
             head = p.read_text(encoding="latin-1", errors="ignore")[:400]
             if "%FS" in head or "G04" in head or "%ADD" in head:
                 files.append(str(p))
@@ -92,26 +115,59 @@ def run_pipeline(
             components.append(c)
             existing.add(key)
         components.sort(key=lambda c: (-c.y, c.x))
+    components = merge_single_pad_pairs(components)
+    components = drop_nested_components(components)
+    components = peel_stray_from_soic_rows(components)
+    components = merge_soic_rows(components)
+    if silk and not _is_radial_array(components):
+        components.extend(electrolytic_bodies_from_silk(silk[0], components))
+        components.sort(key=lambda c: (-c.y, c.x))
 
     hits = []
     if do_ocr and silk:
-        hits.extend(ocr_silk_layer(silk[0]))
-        if roi_ocr and components:
-            # 元件较多时只对尚未邻近命中的做 ROI，控制耗时
-            covered = []
-            for h in hits:
-                covered.append((h.x, h.y))
-            need = []
-            for c in components:
-                if any(abs(c.x - x) < 3.2 and abs(c.y - y) < 3.2 for x, y in covered):
-                    continue
-                need.append(c)
-            # 面板很大时抽样每个约 80 个以免过慢
-            if len(need) > 120:
-                step = max(1, len(need) // 80)
-                need = need[::step]
-                notes.append(f"ROI OCR 抽样 {len(need)}/{len(components)} 个元件")
-            hits.extend(ocr_component_rois(silk[0], need))
+        for sl in silk:
+            hits.extend(ocr_silk_layer(sl))
+        if roi_ocr and components and silk:
+            if _is_radial_array(components):
+                notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖无丝印灯珠")
+            else:
+                prelim = match_hits_to_components(components, hits, fill=False)
+                by_xy = {
+                    (round(p.x, 3), round(p.y, 3)): p
+                    for p in prelim
+                    if p.pad_count > 0
+                }
+                need = []
+                seen_need: set[tuple[float, float]] = set()
+                for c in components:
+                    p = by_xy.get((round(c.x, 3), round(c.y, 3)))
+                    named = p.refdes if p else ""
+                    pref = named[:1] if named else ""
+                    ic_stole_passive = c.pad_count >= 8 and pref in "RCL"
+                    q_wrong = c.pad_count == 3 and not named.startswith("Q")
+                    conn = (
+                        4 <= c.pad_count <= 8
+                        and max(c.width, c.height) >= 4.0
+                        and min(c.width, c.height) <= 1.6
+                    )
+                    j_wrong = conn and not named.startswith("J")
+                    u_wrong = c.pad_count >= 8 and not named.startswith("U")
+                    five_u = c.pad_count == 5 and not named.startswith("U")
+                    if q_wrong or j_wrong or u_wrong or five_u or (
+                        c.pad_count >= 8 and (not named or ic_stole_passive)
+                    ):
+                        key = (round(c.x, 3), round(c.y, 3))
+                        if key in seen_need:
+                            continue
+                        seen_need.add(key)
+                        need.append(c)
+                if need:
+                    if len(need) > 220:
+                        notes.append(f"ROI OCR 补识别 {220}/{len(need)} 个未贴准元件")
+                        need = need[:220]
+                    else:
+                        notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
+                    hits.extend(ocr_component_rois(silk[0], need, radius_mm=9.5, dpi=520))
 
     placements = match_hits_to_components(components, hits)
     bounds = union_bounds(silk + paste + pads)

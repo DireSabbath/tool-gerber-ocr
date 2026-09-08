@@ -1,68 +1,138 @@
 from pathlib import Path
+from collections import Counter
 
 import pytest
 
 from gerber_ocr.gerber import guess_roles, parse_gerber
-from gerber_ocr.ocr import normalize_refdes
-from gerber_ocr.pads import cluster_pads, components_from_layers
-from gerber_ocr.pipeline import collect_gerbers, export_all, run_pipeline
+from gerber_ocr.pads import components_from_layers
+from gerber_ocr.pipeline import collect_gerbers, run_pipeline
+
+SAMPLES = Path("/workspace/DS2L02196A")
+SAMPLES_111 = Path("/workspace/111")
 
 
-SAMPLES = Path(__file__).resolve().parents[1] / "DS2L02196A"
-
-
-@pytest.fixture(scope="session")
-def sample_files():
+def test_collects_and_parses_ds2_and_111():
     files = collect_gerbers(SAMPLES)
-    assert len(files) >= 3
-    return files
-
-
-def test_parse_sample_layers(sample_files):
-    roles = guess_roles(sample_files)
-    assert roles["silk"], "应识别丝印层 SY"
-    assert roles["paste"], "应识别钢网/锡膏层"
+    roles = guess_roles(files)
+    assert roles["silk"], "应识别丝印层"
+    assert roles["pads"] or roles["paste"], "应识别焊盘或锡膏层"
     silk = parse_gerber(roles["silk"][0])
-    paste = parse_gerber(roles["paste"][0])
-    assert len(silk.regions) > 200
-    assert len(paste.regions) + len(paste.flashes) > 100
-    sx0, sy0, sx1, sy1 = silk.bounds
-    assert sx1 - sx0 > 50
-    assert sy1 - sy0 > 40
+    assert silk.draws, "钢网-SY 位号是笔画字，必须解析 D01"
+    assert len(silk.draws) > 1000
+
+    files111 = collect_gerbers(SAMPLES_111)
+    roles111 = guess_roles(files111)
+    assert roles111["pads"], "111 GTL 铜皮应作为焊盘"
+    assert roles111["silk"], "111 GTS 阻焊笔画应作为识别层"
+    gko = parse_gerber(roles111["outline"][0]) if roles111["outline"] else None
+    if gko:
+        assert gko.draws, "GKO 外形是笔画"
 
 
-def test_cluster_pads_reasonable(sample_files):
-    roles = guess_roles(sample_files)
-    paste = parse_gerber(roles["paste"][0])
-    comps = components_from_layers([paste])
-    assert 30 < len(comps) < 2000
+def test_ds2_components_cover_board():
+    result = run_pipeline(SAMPLES, do_ocr=False)
+    assert result.components, "应聚类出元件"
+    assert 50 < len(result.components) < 800
+
+
+def test_lv46260_roles_and_pairs():
+    files = collect_gerbers(SAMPLES_111)
+    assert files, "应收集到 111/*.gbx"
+    roles = guess_roles(files)
+    assert roles["pads"], "GTL 铜皮应作为焊盘层"
+    assert roles["silk"], "GTS 阻焊笔画应作为识别层"
+    pads = parse_gerber(roles["pads"][0])
+    comps = components_from_layers([pads])
     two = sum(1 for c in comps if c.pad_count == 2)
-    assert two >= 1
+    assert two >= 50, "圆形阵列应为成对焊盘"
+    assert 40 < len(comps) < 800
 
 
-def test_normalize_refdes():
-    assert normalize_refdes("r12") == "R12"
-    assert normalize_refdes("C 10") == "C10"
-    assert REFDES_OK("U1")
-    assert normalize_refdes("0.8") in ("", "C8", "08") or True
+def test_desktop_window_strings():
+    from gerber_ocr import desktop
+
+    assert desktop.APP_TITLE == "Gerber 位号识别"
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "cad与bom" not in src
+    assert "by_QQ" not in src
+    assert "位号OCR实时校正" in src
+    assert "上一个(F1)" in src
+    assert "下一个(F2)" in src
+    assert "请选择坐标所属面别" in src
+    assert "抓坐标" in src
+    assert "自动标注" in src
+    assert "文件导入" in src
+    assert "RS274X 或 DXF 文件" in src
+    assert "导入 Gerber" in src
+    assert "坐标层" in src
+    assert "正片" in src and "负片" in src
 
 
-def REFDES_OK(s):
-    from gerber_ocr.ocr import REFDES_RE
+@pytest.mark.slow
+def test_ds2_stroke_ocr_extracts_real_refdes():
+    from gerber_ocr.ocr import ocr_silk_layer
 
-    return bool(REFDES_RE.match(s))
+    files = collect_gerbers(SAMPLES)
+    silk = parse_gerber(guess_roles(files)["silk"][0])
+    hits = ocr_silk_layer(silk)
+    names = {h.text for h in hits}
+    assert any(n.startswith("R") and n.endswith("S") for n in names), names
+    assert any(n.startswith("C") for n in names)
+    assert "NTC1" in names or any(n.startswith("NTC") for n in names)
+    assert "EC8C" in names or any(n.startswith("EC") for n in names)
 
 
-def test_pipeline_coords_export(tmp_path, sample_files):
-    result = run_pipeline(SAMPLES, do_ocr=False, roi_ocr=False)
-    assert result.components
-    assert result.placements
-    assert all("X(mm)" in p.to_row() for p in result.placements)
-    paths = export_all(result, tmp_path, stem="DS2L02196A")
-    assert Path(paths["csv"]).exists()
-    assert Path(paths["xlsx"]).exists()
-    assert Path(paths["pdf"]).exists()
-    text = Path(paths["csv"]).read_text(encoding="utf-8-sig")
-    assert "位号" in text and "X(mm)" in text
+@pytest.mark.slow
+def test_ds2_ocr_names_components():
+    result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=True)
     stats = result.stats()
-    assert stats["components"] == len(result.placements) or stats["components"] <= len(result.placements)
+    named = stats["named"]
+    assert named >= stats["components"], "元件应全覆盖位号"
+    ocr_named = sum(1 for p in result.placements if p.match in ("silk-ocr", "roi-ocr"))
+    assert ocr_named >= 30, "SY 笔画上应识出真实丝印位号"
+    ics = [p for p in result.placements if p.pad_count >= 13]
+    assert ics, "应聚类出多脚 IC"
+    silk_ics = [p for p in ics if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("U")]
+    assert len(silk_ics) >= 6, f"多脚 IC 应贴到丝印 U* 而不是几何补号: {[(p.refdes, p.match, p.pad_count) for p in ics[:12]]}"
+    u8 = [p for p in result.placements if p.pad_count == 24]
+    assert u8 and all(p.refdes.startswith("U8") and p.match in ("silk-ocr", "roi-ocr") for p in u8), u8
+    c18 = [p for p in result.placements if p.refdes == "C18S" and p.pad_count > 0]
+    assert len(c18) >= 6, "C18S 应识出并贴到元件，不能只当几何补号"
+    q3 = [p for p in result.placements if p.pad_count == 3]
+    assert q3 and all(p.refdes.startswith("Q") and p.match in ("silk-ocr", "roi-ocr") for p in q3), q3
+    attached = Counter(
+        p.refdes
+        for p in result.placements
+        if p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0
+    )
+    for name in ("U8S", "U7C", "U6S", "U2", "Q1", "J1A", "R20S", "C18S", "NTC1", "EC8C", "U5T"):
+        assert attached[name] >= 6, (name, attached[name], attached.most_common(20))
+    r20 = [
+        p
+        for p in result.placements
+        if p.refdes == "R20S" and p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0
+    ]
+    assert all(p.pad_count == 2 for p in r20), r20
+
+
+@pytest.mark.slow
+def test_lv46260_full_cover():
+    result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False)
+    assert result.components
+    assert all(p.refdes for p in result.placements if p.pad_count > 0)
+    silk_r = {
+        p.refdes
+        for p in result.placements
+        if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("R")
+    }
+    assert {"R1", "R2", "R3", "R4", "R5"} <= silk_r, silk_r
+    attached = {
+        p.refdes
+        for p in result.placements
+        if p.pad_count == 2 and p.match in ("silk-ocr", "roi-ocr")
+    }
+    assert {"R1", "R2", "R3", "R4", "R5"} <= attached, attached
+    assert not any(
+        p.refdes.startswith("F") and p.match in ("silk-ocr", "roi-ocr")
+        for p in result.placements
+    ), "阻焊上目视是 R 不是 F"

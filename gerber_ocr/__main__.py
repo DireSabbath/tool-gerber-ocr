@@ -1,4 +1,4 @@
-"""命令行：run / serve。"""
+"""命令行：run / serve（独立窗口）/ web。"""
 
 from __future__ import annotations
 
@@ -23,10 +23,17 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
+    from .desktop import launch
+
+    launch(Path(args.samples) if args.samples else Path.cwd())
+    return 0
+
+
+def cmd_web(args: argparse.Namespace) -> int:
     from .webapp import create_app
 
     app = create_app(Path(args.samples) if args.samples else Path.cwd())
-    print(f"Gerber OCR 服务 http://127.0.0.1:{args.port}")
+    print(f"Gerber OCR 网页 http://127.0.0.1:{args.port} （桌面窗口请用 serve）")
     app.run(host=args.host, port=args.port, debug=False, threaded=True)
     return 0
 
@@ -36,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="gerber-ocr",
         description="导入 Gerber，抓取焊盘坐标，OCR 识别丝印位号并导出",
     )
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd")
 
     r = sub.add_parser("run", help="处理文件夹或 Gerber 文件")
     r.add_argument("input", help="Gerber 文件夹或单个文件")
@@ -46,13 +53,19 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--no-roi", action="store_true", help="不做元件邻域 ROI OCR")
     r.set_defaults(func=cmd_run)
 
-    s = sub.add_parser("serve", help="启动网页：导入 / 校正 / 导出")
-    s.add_argument("--host", default="127.0.0.1")
-    s.add_argument("--port", type=int, default=8765)
+    s = sub.add_parser("serve", help="打开独立程序窗口")
     s.add_argument("--samples", default=".", help="示例 Gerber 根目录")
     s.set_defaults(func=cmd_serve)
 
+    w = sub.add_parser("web", help="可选：网页版")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8765)
+    w.add_argument("--samples", default=".")
+    w.set_defaults(func=cmd_web)
+
     args = p.parse_args(argv)
+    if args.cmd is None:
+        return cmd_serve(argparse.Namespace(samples="."))
     return args.func(args)
 
 
