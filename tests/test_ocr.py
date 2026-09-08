@@ -282,6 +282,42 @@ def test_nearby_u5t_does_not_steal_u8s():
     assert not any(p.refdes == "U5T" for p in named2), named2
 
 
+def test_u8s_not_dropped_next_to_j1a():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    pads = []
+    for i in range(6):
+        pads.append((-2.0 + i * 0.8, -2.2, 0.40, 0.80))
+        pads.append((-2.0 + i * 0.8, 2.2, 0.40, 0.80))
+        pads.append((-2.2, -2.0 + i * 0.8, 0.80, 0.40))
+        pads.append((2.2, -2.0 + i * 0.8, 0.80, 0.40))
+    qfp = Component(
+        x=101.23,
+        y=-75.25,
+        rotation=0,
+        pad_count=24,
+        width=5.2,
+        height=5.2,
+        pads=[(x + 101.23, y - 75.25, w, h) for x, y, w, h in pads[:24]],
+    )
+    conn = Component(
+        x=97.12,
+        y=-72.22,
+        rotation=90,
+        pad_count=4,
+        width=0.86,
+        height=5.13,
+        pads=[(97.12, y, 0.8, 0.8) for y in (-74.5, -73.5, -72.2, -70.8)],
+    )
+    u8 = OcrHit(text="U8S", x=97.42, y=-76.59, width=1.2, height=0.8, score=0.9, rotation=90, source="roi-ocr")
+    j1 = OcrHit(text="J1A", x=94.89, y=-76.96, width=1.2, height=0.8, score=0.99, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([conn, qfp], [j1, u8], fill=False)
+    assert any(p.pad_count == 24 and p.refdes == "U8S" for p in rows), rows
+    assert any(p.refdes == "J1A" and p.pad_count == 4 for p in rows), rows
+
+
 def test_c18s_prefers_two_pad_over_testpoint():
     from gerber_ocr.match import match_hits_to_components
     from gerber_ocr.ocr import OcrHit

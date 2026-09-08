@@ -170,6 +170,8 @@ def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.
             if (
                 h.text != k.text
                 and d < 2.2
+                and _hit_prefix(h.text) in ("R", "C", "L")
+                and _hit_prefix(k.text) in ("R", "C", "L")
                 and _hit_prefix(h.text) != _hit_prefix(k.text)
                 and _cardinal_deg(h.rotation) > 40
                 and _cardinal_deg(k.rotation) <= 25
@@ -274,6 +276,23 @@ def match_hits_to_components(
             assigned_c.add(best[1])
             assigned_h.add(hi)
             chosen[best[1]] = hi
+
+    for ci, comp in enumerate(components):
+        if ci in chosen or comp.pad_count < 20:
+            continue
+        best: tuple[float, int] | None = None
+        for hi, h in enumerate(unused):
+            if hi in assigned_h or _hit_prefix(h.text) != "U":
+                continue
+            d = _dist_hit_comp(h, comp)
+            if d > 6.0:
+                continue
+            if best is None or d < best[0]:
+                best = (d, hi)
+        if best is not None:
+            assigned_c.add(ci)
+            assigned_h.add(best[1])
+            chosen[ci] = best[1]
 
     placements: list[Placement] = []
     for ci, comp in enumerate(components):
