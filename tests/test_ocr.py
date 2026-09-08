@@ -33,6 +33,10 @@ def test_refdes_regex():
     assert REFDES_RE.match(normalize_refdes("C10"))
     assert not REFDES_RE.match("KR0R")
     assert normalize_refdes("R20S") == "R20S"
+    assert not REFDES_RE.match("S9N")
+    assert not REFDES_RE.match("M0")
+    assert REFDES_RE.match("SW1")
+    assert REFDES_RE.match("B1")
 
 
 def test_ocr_confusions_and_concat():

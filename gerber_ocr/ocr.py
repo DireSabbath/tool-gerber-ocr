@@ -14,12 +14,12 @@ from .gerber import GerberLayer, content_bounds
 from .render import rasterize_layers
 
 REFDES_TOKEN_RE = re.compile(
-    r"(?:NTC|LED|FID|TP|EC|RX|CX|RS|RL|LF|FB|SW|CN|IC|ZD|[RCULDQJFYTPXKSMB])"
+    r"(?:NTC|LED|FID|TP|EC|RX|CX|RS|RL|LF|FB|SW|CN|IC|ZD|[RCULDQJFYTPXKB])"
     r"\d{1,3}(?:[A-Z])?",
     re.I,
 )
 REFDES_RE = re.compile(
-    r"^(?:NTC|LED|FID|TP|EC|RX|CX|RS|RL|LF|FB|SW|CN|IC|ZD|[RCULDQJFYTPXKSMB])"
+    r"^(?:NTC|LED|FID|TP|EC|RX|CX|RS|RL|LF|FB|SW|CN|IC|ZD|[RCULDQJFYTPXKB])"
     r"\d{1,4}(?:[A-Z])?$"
 )
 PREFIXES = (

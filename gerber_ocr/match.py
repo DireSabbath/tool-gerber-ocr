@@ -86,6 +86,8 @@ def _compat_penalty(comp: Component, text: str) -> float:
         if n <= 2:
             return 0.0
         return 10.0
+    if pref in ("S", "M", "W", "K", "X"):
+        return 30.0
     return 0.0
 
 
@@ -105,10 +107,13 @@ def _dist_hit_comp(hit: OcrHit, comp: Component) -> float:
 
 def _pair_limit(comp: Component, text: str, base: float) -> float:
     pref = _hit_prefix(text)
-    if pref in ("U", "J", "EC", "NTC") and comp.pad_count >= 4:
-        return max(base, 14.0)
-    if pref == "Q" and 3 <= comp.pad_count <= 4:
-        return max(base, 10.0)
+    n = comp.pad_count
+    if pref in ("U", "J") and n >= 4:
+        return 5.5
+    if pref == "Q" and n in (3, 4):
+        return 6.0
+    if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n <= 2:
+        return 14.0
     return base
 
 
