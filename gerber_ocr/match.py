@@ -150,6 +150,15 @@ def _cardinal_deg(rot: float) -> float:
     return min(r, abs(180.0 - r))
 
 
+def _prefix_rank(text: str) -> int:
+    pref = _hit_prefix(text)
+    if pref in ("U", "J", "Q"):
+        return 0
+    if pref in ("EC", "NTC"):
+        return 1
+    return 4
+
+
 def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.55) -> list[OcrHit]:
     """同一位号近处只留最高分；同一位置互相冲突的字保留更高分。"""
     ordered = sorted(
@@ -159,12 +168,14 @@ def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.
     kept: list[OcrHit] = []
     for h in ordered:
         clash = False
-        for k in kept:
+        for i, k in enumerate(kept):
             d = math.hypot(h.x - k.x, h.y - k.y)
             if h.text == k.text and d < same_mm:
                 clash = True
                 break
             if h.text != k.text and d < loc_mm:
+                if _prefix_rank(h.text) < _prefix_rank(k.text):
+                    kept[i] = h
                 clash = True
                 break
             if (

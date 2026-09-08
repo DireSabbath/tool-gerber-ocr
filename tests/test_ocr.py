@@ -318,6 +318,32 @@ def test_u8s_not_dropped_next_to_j1a():
     assert any(p.refdes == "J1A" and p.pad_count == 4 for p in rows), rows
 
 
+def test_u8s_wins_location_clash_against_resistor():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    pads = []
+    for i in range(6):
+        pads.append((-2.0 + i * 0.8, -2.2, 0.40, 0.80))
+        pads.append((-2.0 + i * 0.8, 2.2, 0.40, 0.80))
+        pads.append((-2.2, -2.0 + i * 0.8, 0.80, 0.40))
+        pads.append((2.2, -2.0 + i * 0.8, 0.80, 0.40))
+    qfp = Component(
+        x=101.23,
+        y=-75.25,
+        rotation=0,
+        pad_count=24,
+        width=5.2,
+        height=5.2,
+        pads=[(x + 101.23, y - 75.25, w, h) for x, y, w, h in pads[:24]],
+    )
+    u8 = OcrHit(text="U8S", x=97.55, y=-76.55, width=1.2, height=0.8, score=0.90, rotation=0, source="roi-ocr")
+    r2 = OcrHit(text="R2", x=97.50, y=-76.50, width=1.0, height=0.8, score=0.99, rotation=0, source="roi-ocr")
+    rows = match_hits_to_components([qfp], [r2, u8], fill=False)
+    assert any(p.pad_count == 24 and p.refdes == "U8S" for p in rows), rows
+
+
 def test_c18s_prefers_two_pad_over_testpoint():
     from gerber_ocr.match import match_hits_to_components
     from gerber_ocr.ocr import OcrHit
@@ -355,3 +381,14 @@ def test_c18s_prefers_two_pad_over_testpoint():
     named = [p for p in rows if p.refdes == "C18S" and p.pad_count > 0]
     assert any(p.pad_count == 2 for p in named), named
     assert not any(p.pad_count == 1 for p in named), named
+
+
+def test_panelized_u8s_hits_are_kept_separately():
+    from gerber_ocr.match import _dedupe_hits
+    from gerber_ocr.ocr import OcrHit
+
+    a = OcrHit(text="U8S", x=0.05, y=-76.55, width=1.2, height=0.8, score=0.97, rotation=0, source="roi-ocr")
+    b = OcrHit(text="U8S", x=97.55, y=-76.55, width=1.2, height=0.8, score=0.96, rotation=0, source="roi-ocr")
+    kept = _dedupe_hits([a, b])
+    xs = sorted(round(h.x, 2) for h in kept if h.text == "U8S")
+    assert xs == [0.05, 97.55], xs
