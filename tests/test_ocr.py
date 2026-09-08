@@ -64,6 +64,8 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("P546") == ""
     assert normalize_refdes("L6T") == "L6T"
     assert normalize_refdes("C211R") == ""
+    assert normalize_refdes("C80") == "C8C"
+    assert normalize_refdes("C10") == "C10"
     assert normalize_refdes("JIB") == "J1A"
     assert normalize_refdes("J1B") == "J1B"
 

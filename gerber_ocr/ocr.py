@@ -133,6 +133,9 @@ def normalize_refdes(raw: str) -> str:
     # Q24S：Q1 与旁边数字粘连
     if re.fullmatch(r"Q\d{2}[A-Z]", s):
         s = "Q1"
+    # C80：C8C 末位 C 被识成 0
+    if s == "C80":
+        s = "C8C"
     # C211R：C21T 与 R17T 粘连误读
     if re.fullmatch(r"[RCUL]\d{3}R", s):
         return ""
