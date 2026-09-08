@@ -38,35 +38,115 @@ class Placement:
         }
 
 
+def _hit_prefix(text: str) -> str:
+    s = (text or "").upper()
+    for p in ("NTC", "LED", "FID", "EC", "RX", "CX", "RS", "RL", "LF"):
+        if s.startswith(p):
+            return p
+    return s[:1] if s else ""
+
+
+def _compat_penalty(comp: Component, text: str) -> float:
+    """位号前缀与焊盘数不符时加大代价，避免 U/J 贴到测试点。"""
+    pref = _hit_prefix(text)
+    n = comp.pad_count
+    if pref == "U":
+        if n >= 8:
+            return 0.0
+        if n >= 4:
+            return 6.0
+        return 80.0
+    if pref == "J":
+        if n >= 4:
+            return 0.0
+        return 28.0
+    if pref == "Q":
+        if n == 3:
+            return 0.0
+        if n == 4:
+            return 5.0
+        return 24.0
+    if pref in ("R", "C", "L", "RX", "CX", "RS", "RL"):
+        if n <= 2:
+            return 0.0
+        if n >= 8:
+            return 16.0
+        return 4.0
+    if pref in ("F", "TP", "D", "FID"):
+        if n <= 2:
+            return 0.0
+        return 18.0
+    if pref == "EC":
+        if n <= 2:
+            return 0.0
+        if n <= 4:
+            return 3.0
+        return 12.0
+    if pref == "NTC":
+        if n <= 2:
+            return 0.0
+        return 10.0
+    return 0.0
+
+
+def _dist_hit_comp(hit: OcrHit, comp: Component) -> float:
+    """丝印到元件包围盒的距离（在盒内为 0），避免 IC 中心比邻近测试点更远。"""
+    if getattr(comp, "pads", None):
+        x0, y0, x1, y1 = comp.bbox
+    else:
+        x0 = comp.x - comp.width / 2.0
+        y0 = comp.y - comp.height / 2.0
+        x1 = comp.x + comp.width / 2.0
+        y1 = comp.y + comp.height / 2.0
+    dx = max(x0 - hit.x, 0.0, hit.x - x1)
+    dy = max(y0 - hit.y, 0.0, hit.y - y1)
+    return math.hypot(dx, dy)
+
+
+def _pair_limit(comp: Component, text: str, base: float) -> float:
+    pref = _hit_prefix(text)
+    if pref in ("U", "J", "EC", "NTC") and comp.pad_count >= 4:
+        return max(base, 14.0)
+    if pref == "Q" and 3 <= comp.pad_count <= 4:
+        return max(base, 10.0)
+    return base
+
+
 def match_hits_to_components(
     components: list[Component],
     hits: list[OcrHit],
     *,
-    max_dist: float = 8.5,
+    max_dist: float = 7.5,
+    fill: bool = True,
 ) -> list[Placement]:
     unused = [h for h in hits if h.text and REFDES_RE.match(h.text)]
-    unused.sort(key=lambda h: -h.score)
-    assigned_hit: set[int] = set()
-    placements: list[Placement] = []
+    pairs: list[tuple[float, float, float, int, int]] = []
+    for ci, comp in enumerate(components):
+        for hi, h in enumerate(unused):
+            d = _dist_hit_comp(h, comp)
+            pen = _compat_penalty(comp, h.text)
+            limit = _pair_limit(comp, h.text, max_dist)
+            if d > limit:
+                continue
+            cost = d + pen
+            if cost > limit + 4.0:
+                continue
+            pairs.append((cost, d, -h.score, ci, hi))
+    pairs.sort()
+    assigned_c: set[int] = set()
+    assigned_h: set[int] = set()
+    chosen: dict[int, int] = {}
+    for _cost, _d, _sc, ci, hi in pairs:
+        if ci in assigned_c or hi in assigned_h:
+            continue
+        assigned_c.add(ci)
+        assigned_h.add(hi)
+        chosen[ci] = hi
 
-    for comp in components:
-        best_i = -1
-        best_d = max_dist
-        best_score = -1.0
-        for i, h in enumerate(unused):
-            if i in assigned_hit:
-                continue
-            d = math.hypot(h.x - comp.x, h.y - comp.y)
-            if h.source == "roi-ocr":
-                d = min(d, 0.25)
-            if d > max_dist:
-                continue
-            sc = h.score - d * 0.03
-            if d < best_d - 0.12 or (abs(d - best_d) < 0.12 and sc > best_score):
-                best_i, best_d, best_score = i, d, sc
-        if best_i >= 0:
-            h = unused[best_i]
-            assigned_hit.add(best_i)
+    placements: list[Placement] = []
+    for ci, comp in enumerate(components):
+        if ci in chosen:
+            h = unused[chosen[ci]]
             placements.append(
                 Placement(
                     refdes=h.text,
@@ -98,11 +178,12 @@ def match_hits_to_components(
                 )
             )
 
-    fill_unmatched(placements, components)
+    if fill:
+        fill_unmatched(placements, components)
 
     used_comp = {(round(p.x, 3), round(p.y, 3)) for p in placements}
     for i, h in enumerate(unused):
-        if i in assigned_hit:
+        if i in assigned_h:
             continue
         key = (round(h.x, 3), round(h.y, 3))
         if key in used_comp:

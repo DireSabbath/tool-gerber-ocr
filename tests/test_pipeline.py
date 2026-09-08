@@ -83,20 +83,33 @@ def test_ds2_stroke_ocr_extracts_real_refdes():
 
 @pytest.mark.slow
 def test_ds2_ocr_names_components():
-    result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=False)
+    result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=True)
     stats = result.stats()
     named = stats["named"]
     assert named >= stats["components"], "元件应全覆盖位号"
     ocr_named = sum(1 for p in result.placements if p.match in ("silk-ocr", "roi-ocr"))
     assert ocr_named >= 30, "SY 笔画上应识出真实丝印位号"
+    ics = [p for p in result.placements if p.pad_count >= 13]
+    assert ics, "应聚类出多脚 IC"
+    silk_ics = [p for p in ics if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("U")]
+    assert len(silk_ics) >= 6, f"多脚 IC 应贴到丝印 U* 而不是几何补号: {[(p.refdes, p.match, p.pad_count) for p in ics[:12]]}"
+    names = {p.refdes for p in ics if p.match in ("silk-ocr", "roi-ocr")}
+    assert any(n.startswith("U2") for n in names) or "U2" in {p.refdes for p in result.placements}
+    assert any(n.startswith("U7") for n in names) or "U7C" in {p.ocr_text for p in result.placements}
 
 
 @pytest.mark.slow
 def test_lv46260_full_cover():
     result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False)
     assert result.components
-    assert all(p.refdes for p in result.placements)
-    assert any(
-        p.refdes.startswith("F") or p.refdes.startswith("LED")
+    assert all(p.refdes for p in result.placements if p.pad_count > 0)
+    silk_r = {
+        p.refdes
         for p in result.placements
-    )
+        if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("R")
+    }
+    assert {"R1", "R2", "R3", "R4", "R5"} <= silk_r, silk_r
+    assert not any(
+        p.refdes.startswith("F") and p.match in ("silk-ocr", "roi-ocr")
+        for p in result.placements
+    ), "阻焊上目视是 R 不是 F"

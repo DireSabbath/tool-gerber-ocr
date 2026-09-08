@@ -114,18 +114,28 @@ def run_pipeline(
             hits.extend(ocr_silk_layer(sl))
         if roi_ocr and components and silk:
             if _is_radial_array(components):
-                notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖")
+                notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖无丝印灯珠")
             else:
-                covered = [(h.x, h.y) for h in hits]
+                prelim = match_hits_to_components(components, hits, fill=False)
+                by_xy = {
+                    (round(p.x, 3), round(p.y, 3)): p
+                    for p in prelim
+                    if p.pad_count > 0
+                }
                 need = []
                 for c in components:
-                    if any(abs(c.x - x) < 3.5 and abs(c.y - y) < 3.5 for x, y in covered):
-                        continue
-                    need.append(c)
+                    p = by_xy.get((round(c.x, 3), round(c.y, 3)))
+                    named = p.refdes if p else ""
+                    pref = named[:1] if named else ""
+                    ic_stole_passive = c.pad_count >= 8 and pref in "RCL"
+                    if (not named or ic_stole_passive) and c.pad_count >= 3:
+                        need.append(c)
                 if need:
                     if len(need) > 220:
-                        notes.append(f"ROI OCR 补识别 {220}/{len(need)} 个未邻近命中元件")
+                        notes.append(f"ROI OCR 补识别 {220}/{len(need)} 个未贴准元件")
                         need = need[:220]
+                    else:
+                        notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
                     hits.extend(ocr_component_rois(silk[0], need))
 
     placements = match_hits_to_components(components, hits)

@@ -543,7 +543,7 @@ class CadApp:
         self.ocr_dlg.win.lift()
 
     def _render_layers(self, *, do_ocr: bool) -> None:
-        self.result = run_pipeline(self.files, do_ocr=do_ocr, roi_ocr=False)
+        self.result = run_pipeline(self.files, do_ocr=do_ocr, roi_ocr=do_ocr)
         silk, paste = self.result.silk, self.result.paste
         img, origin, ppm = _cad_image(silk, paste or self.result.pads, dpi=180)
         self.board_image, self.origin, self.ppm = img, origin, ppm
