@@ -141,3 +141,24 @@ def test_r_silk_attaches_to_two_pad_not_testpoint():
     named = [p for p in rows if p.pad_count > 0 and p.refdes]
     assert any(p.pad_count == 2 and p.refdes == "R4" for p in named)
     assert not any(p.pad_count == 1 and p.refdes == "R4" for p in named)
+
+
+def test_q_silk_beats_nearby_capacitor_on_three_pad():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    q = Component(
+        x=0.0,
+        y=0.0,
+        rotation=0,
+        pad_count=3,
+        width=3.1,
+        height=3.4,
+        pads=[(-1.0, -1.0, 0.8, 0.8), (0.0, -1.0, 0.8, 0.8), (0.0, 1.0, 0.8, 0.8)],
+    )
+    hq = OcrHit(text="Q1", x=-4.5, y=2.0, width=1.0, height=0.8, score=0.9, rotation=0, source="roi-ocr")
+    hc = OcrHit(text="C30S", x=0.2, y=-2.0, width=1.2, height=0.8, score=0.97, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([q], [hc, hq], fill=False)
+    named = [p for p in rows if p.pad_count == 3 and p.refdes]
+    assert any(p.refdes == "Q1" for p in named), named

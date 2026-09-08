@@ -380,6 +380,34 @@ def _detect_tokens_at_angles(
     return out
 
 
+def _detect_tokens_dense(
+    gray: np.ndarray, angles: tuple[float, ...]
+) -> list[tuple[str, float, float, float, float, float, float]]:
+    """整图 + 四象限；小图再 3 倍放大。小字（Q1）在大图里会被 RapidOCR 丢掉。"""
+    if gray.size == 0 or gray.max() == 0:
+        return []
+    h, w = gray.shape[:2]
+    windows = [(0, 0, w, h)]
+    if h >= 140 and w >= 160:
+        hh = max(h * 3 // 5, 80)
+        ww = max(w * 3 // 5, 80)
+        for y0 in (0, max(0, h - hh)):
+            for x0 in (0, max(0, w - ww)):
+                windows.append((x0, y0, min(w, x0 + ww), min(h, y0 + hh)))
+    out: list[tuple[str, float, float, float, float, float, float]] = []
+    for x0, y0, x1, y1 in windows:
+        crop = gray[y0:y1, x0:x1]
+        if crop.size == 0 or crop.max() == 0:
+            continue
+        for tok, score, cx, cy, bw, bh, ang in _detect_tokens_at_angles(crop, angles):
+            out.append((tok, score, cx + x0, cy + y0, bw, bh, ang))
+    if max(h, w) <= 420:
+        g3 = cv2.resize(gray, (w * 3, h * 3), interpolation=cv2.INTER_CUBIC)
+        for tok, score, cx, cy, bw, bh, ang in _detect_tokens_at_angles(g3, angles):
+            out.append((tok, score, cx / 3.0, cy / 3.0, bw / 3.0, bh / 3.0, ang))
+    return out
+
+
 def _hits_from_gray(
     gray: np.ndarray,
     *,
@@ -395,7 +423,9 @@ def _hits_from_gray(
 ) -> list[OcrHit]:
     """在白底黑字灰度图上跑多角度 RapidOCR，坐标映射回原图层。"""
     hits: list[OcrHit] = []
-    for tok, score, cx, cy, bw, bh, angle in _detect_tokens_at_angles(gray, angles):
+    hh, ww = gray.shape[:2]
+    detect = _detect_tokens_dense if (hh <= 480 and ww <= 480) else _detect_tokens_at_angles
+    for tok, score, cx, cy, bw, bh, angle in detect(gray, angles):
         mx, my = _px_to_mm(cx + ox, cy + oy, origin, ppm, height)
         key = (tok, round(mx, 2), round(my, 2))
         if key in seen:
@@ -476,8 +506,8 @@ def ocr_component_rois(
     silk: GerberLayer,
     components,
     *,
-    dpi: int = 420,
-    radius_mm: float = 5.5,
+    dpi: int = 520,
+    radius_mm: float = 9.5,
 ) -> list[OcrHit]:
     """围绕未贴准的元件裁丝印，多角度 OCR；命中放在真实文字坐标上。"""
     img, origin, ppm = rasterize_layers(

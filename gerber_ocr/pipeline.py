@@ -129,7 +129,13 @@ def run_pipeline(
                     pref = named[:1] if named else ""
                     ic_stole_passive = c.pad_count >= 8 and pref in "RCL"
                     q_wrong = c.pad_count == 3 and not named.startswith("Q")
-                    if (not named or ic_stole_passive or q_wrong) and c.pad_count >= 3:
+                    conn = (
+                        4 <= c.pad_count <= 8
+                        and max(c.width, c.height) >= 4.0
+                        and min(c.width, c.height) <= 1.6
+                    )
+                    j_wrong = conn and not named.startswith("J")
+                    if (not named or ic_stole_passive or q_wrong or j_wrong) and c.pad_count >= 3:
                         need.append(c)
                 if need:
                     if len(need) > 220:
@@ -137,7 +143,7 @@ def run_pipeline(
                         need = need[:220]
                     else:
                         notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
-                    hits.extend(ocr_component_rois(silk[0], need, radius_mm=7.0))
+                    hits.extend(ocr_component_rois(silk[0], need, radius_mm=9.5, dpi=520))
 
     placements = match_hits_to_components(components, hits)
     bounds = union_bounds(silk + paste + pads)

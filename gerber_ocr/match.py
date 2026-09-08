@@ -80,6 +80,8 @@ def _compat_penalty(comp: Component, text: str) -> float:
             return 0.0
         if n == 1:
             return 40.0
+        if n == 3:
+            return 20.0
         if n >= 8:
             return 16.0
         return 4.0
@@ -122,7 +124,9 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
     if pref in ("U", "J") and n >= 4:
         return 5.5
     if pref == "Q" and n in (3, 4):
-        return 6.0
+        return 10.0
+    if pref == "J" and n >= 4:
+        return 12.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
     if pref in ("R", "C", "L", "EC") and n in (3, 4):
@@ -191,6 +195,16 @@ def match_hits_to_components(
                 continue
             n = comp.pad_count
             if pref == "Q" and n != 3:
+                continue
+            if pref == "J":
+                tall = max(comp.width, comp.height) >= 4.0 and min(comp.width, comp.height) <= 1.6
+                if not (n >= 4 and tall):
+                    continue
+                d = _dist_hit_comp(h, comp)
+                if d > 12.0:
+                    continue
+                if best is None or d < best[0]:
+                    best = (d, ci)
                 continue
             if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n not in (1, 2, 4):
                 continue
