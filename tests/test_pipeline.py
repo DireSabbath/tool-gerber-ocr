@@ -91,10 +91,28 @@ def test_ds2_ocr_names_components():
 
 
 @pytest.mark.slow
-def test_lv46260_full_cover():
+def test_desktop_window_strings():
+    from gerber_ocr import desktop
+
+    assert desktop.APP_TITLE == "cad与bom升级版"
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "位号OCR实时校正" in src
+    assert "上一个(F1)" in src
+    assert "下一个(F2)" in src
+
     result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False)
     assert result.components
     assert all(p.refdes for p in result.placements)
     assert any(
         p.refdes.startswith("F") or p.refdes.startswith("LED") for p in result.placements
     )
+
+
+def test_desktop_window_strings():
+    from gerber_ocr import desktop
+
+    assert desktop.APP_TITLE == "cad与bom升级版"
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "位号OCR实时校正" in src
+    assert "上一个(F1)" in src
+    assert "下一个(F2)" in src

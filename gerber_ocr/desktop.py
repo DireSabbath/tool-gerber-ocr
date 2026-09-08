@@ -1,4 +1,4 @@
-"""????????????? cad?bom ? Gerber ?? + ?? OCR ???"""
+"""独立程序窗口：对齐演示软件 cad与bom 的 Gerber 查看 + 位号 OCR 校正。"""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from .export import write_csv, write_pdf_map, write_xlsx
-from .gerber import content_bounds, union_bounds
+from .gerber import content_bounds
 from .pipeline import PipelineResult, collect_gerbers, run_pipeline
 from .render import mm_to_px, rasterize_layers
 
-APP_TITLE = "cad?bom???"
+APP_TITLE = "cad与bom升级版"
 PAD_COLOR = (224, 48, 96)
 SILK_COLOR = (240, 240, 255)
 BG = (0, 0, 0)
@@ -55,12 +55,12 @@ def _cad_image(silk, paste, dpi: int = 200) -> tuple[Image.Image, tuple, float]:
 
 
 class OcrCorrectionWindow:
-    """???????OCR????????????????F1/F2?"""
+    """位号OCR实时校正：左放大、右列表、F1/F2。"""
 
     def __init__(self, app: "CadApp"):
         self.app = app
         self.win = tk.Toplevel(app.root)
-        self.win.title("??OCR????")
+        self.win.title("位号OCR实时校正")
         self.win.geometry("920x560")
         self.win.configure(bg="#d4d4d4")
         self.win.transient(app.root)
@@ -76,24 +76,24 @@ class OcrCorrectionWindow:
         right = tk.Frame(body, bg="#d4d4d4", width=220)
         right.pack(side=tk.RIGHT, fill=tk.Y)
         right.pack_propagate(False)
-        tk.Label(right, text="?????", bg="#d4d4d4").pack(anchor="w")
+        tk.Label(right, text="已识别位号", bg="#d4d4d4").pack(anchor="w")
         self.listbox = tk.Listbox(right, font=("Consolas", 11), width=18)
         self.listbox.pack(fill=tk.BOTH, expand=True)
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
 
         bar = tk.Frame(self.win, bg="#d4d4d4")
         bar.pack(fill=tk.X, padx=8, pady=6)
-        tk.Label(bar, text="??:", bg="#d4d4d4").pack(side=tk.LEFT)
+        tk.Label(bar, text="位号:", bg="#d4d4d4").pack(side=tk.LEFT)
         self.var = tk.StringVar()
         self.entry = tk.Entry(bar, textvariable=self.var, width=12, font=("Consolas", 12))
         self.entry.pack(side=tk.LEFT, padx=4)
         self.entry.bind("<Return>", lambda e: self._commit())
         self.auto = tk.BooleanVar(value=True)
-        tk.Checkbutton(bar, text="????", variable=self.auto, bg="#d4d4d4").pack(
+        tk.Checkbutton(bar, text="自动标注", variable=self.auto, bg="#d4d4d4").pack(
             side=tk.LEFT, padx=8
         )
-        tk.Button(bar, text="???(F1)", command=self.prev, width=12).pack(side=tk.LEFT, padx=4)
-        tk.Button(bar, text="???(F2)", command=self.next, width=12).pack(side=tk.LEFT, padx=4)
+        tk.Button(bar, text="上一个(F1)", command=self.prev, width=12).pack(side=tk.LEFT, padx=4)
+        tk.Button(bar, text="下一个(F2)", command=self.next, width=12).pack(side=tk.LEFT, padx=4)
         self.status = tk.Label(bar, text="", bg="#d4d4d4")
         self.status.pack(side=tk.RIGHT)
 
@@ -157,7 +157,7 @@ class OcrCorrectionWindow:
         if not rows:
             return
         rows[self.idx].refdes = self.var.get().strip().upper()
-        rows[self.idx].match = "????"
+        rows[self.idx].match = "手工校正"
         self.listbox.delete(self.idx)
         self.listbox.insert(self.idx, rows[self.idx].refdes)
         self.app.refresh_status()
@@ -209,25 +209,25 @@ class CadApp:
         self.count_lbl.pack(side=tk.LEFT, padx=6)
 
         for text, cmd in (
-            ("??", self._menu_file),
-            ("??", lambda: self._set_polarity(False)),
-            ("??", lambda: self._set_polarity(True)),
-            ("??", self._menu_mode),
+            ("文件", self._menu_file),
+            ("正片", lambda: self._set_polarity(False)),
+            ("负片", lambda: self._set_polarity(True)),
+            ("模式", self._menu_mode),
         ):
             tk.Button(
                 top, text=text, command=cmd, relief=tk.GROOVE, padx=10, pady=1
             ).pack(side=tk.LEFT, padx=2, pady=4)
 
-        tk.Label(top, text="???", fg="#ddd", bg="#2b2b2b").pack(side=tk.LEFT, padx=8)
-        self.layer_lbl = tk.Label(top, text="(???)", fg="#9cf", bg="#2b2b2b")
+        tk.Label(top, text="坐标层", fg="#ddd", bg="#2b2b2b").pack(side=tk.LEFT, padx=8)
+        self.layer_lbl = tk.Label(top, text="(未打开)", fg="#9cf", bg="#2b2b2b")
         self.layer_lbl.pack(side=tk.LEFT)
         for c in ("#c04060", "#e8c44a", "#f0f0f0"):
             tk.Label(top, text="  ", bg=c, width=2).pack(side=tk.LEFT, padx=2)
 
-        tk.Button(top, text="??", command=self.open_folder).pack(side=tk.LEFT, padx=6)
-        tk.Button(top, text="???", command=self.grab_coords).pack(side=tk.LEFT)
-        tk.Button(top, text="??", command=self.recognize).pack(side=tk.LEFT, padx=4)
-        tk.Button(top, text="??", command=self.export_dialog).pack(side=tk.LEFT)
+        tk.Button(top, text="打开", command=self.open_folder).pack(side=tk.LEFT, padx=6)
+        tk.Button(top, text="抓坐标", command=self.grab_coords).pack(side=tk.LEFT)
+        tk.Button(top, text="识别", command=self.recognize).pack(side=tk.LEFT, padx=4)
+        tk.Button(top, text="导出", command=self.export_dialog).pack(side=tk.LEFT)
 
         self.canvas = tk.Canvas(self.root, bg="#000000", highlightthickness=0, cursor="none")
         self.canvas.pack(fill=tk.BOTH, expand=True)
@@ -262,8 +262,8 @@ class CadApp:
 
     def _menu_file(self) -> None:
         menu = tk.Menu(self.root, tearoff=0)
-        menu.add_command(label="?????�", command=self.open_folder)
-        menu.add_command(label="????�", command=self.open_files)
+        menu.add_command(label="打开文件夹", command=self.open_folder)
+        menu.add_command(label="打开文件", command=self.open_files)
         samples = [
             p
             for p in sorted(self.samples_root.iterdir())
@@ -273,13 +273,13 @@ class CadApp:
             sm = tk.Menu(menu, tearoff=0)
             for p in samples:
                 sm.add_command(label=p.name, command=lambda d=p: self._load_dir(d))
-            menu.add_cascade(label="????", menu=sm)
+            menu.add_cascade(label="示例工程", menu=sm)
         menu.add_separator()
-        menu.add_command(label="??", command=self.root.destroy)
+        menu.add_command(label="退出", command=self.root.destroy)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def _menu_mode(self) -> None:
-        messagebox.showinfo(APP_TITLE, "??????????????????? OCR ?????")
+        messagebox.showinfo(APP_TITLE, "模式：十字光标抓取坐标；识别后打开位号 OCR 实时校正。")
 
     def open_folder(self) -> None:
         d = filedialog.askdirectory(initialdir=str(self.samples_root))
@@ -289,7 +289,7 @@ class CadApp:
     def open_files(self) -> None:
         fs = filedialog.askopenfilenames(
             initialdir=str(self.samples_root),
-            filetypes=[("Gerber", "*.GBR *.gbr *.gbx *.gto *.gtl *.gts *"), ("??", "*")],
+            filetypes=[("Gerber", "*.GBR *.gbr *.gbx *.gto *.gtl *.gts *"), ("全部", "*")],
         )
         if fs:
             self.files = list(fs)
@@ -299,7 +299,7 @@ class CadApp:
     def _load_dir(self, folder: Path) -> None:
         self.files = collect_gerbers(folder)
         if not self.files:
-            messagebox.showerror(APP_TITLE, "??? Gerber ??")
+            messagebox.showerror(APP_TITLE, "未找到 Gerber 文件")
             return
         self.layer_lbl.config(text=folder.name)
         self._render_layers(do_ocr=False)
@@ -317,7 +317,7 @@ class CadApp:
         self._render_layers(do_ocr=False)
         n = len(self.placements())
         self.count_lbl.config(text=f" {n} ")
-        messagebox.showinfo(APP_TITLE, f"??? {n} ?????")
+        messagebox.showinfo(APP_TITLE, f"已抓取 {n} 个元件坐标")
 
     def recognize(self) -> None:
         if not self.files:
@@ -413,7 +413,6 @@ class CadApp:
     def highlight(self, x: float, y: float) -> None:
         self.hl = (x, y)
         cx, cy = self._mm_to_canvas(x, y)
-        # ???????????
         w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
         self.pan[0] += w / 2 - cx
         self.pan[1] += h / 2 - cy
@@ -450,7 +449,6 @@ class CadApp:
     def _zoom(self, factor: float, evt) -> None:
         old = self.view_zoom
         self.view_zoom = max(0.2, min(8.0, self.view_zoom * factor))
-        # ????????
         self.pan[0] = evt.x - (evt.x - self.pan[0]) * (self.view_zoom / old)
         self.pan[1] = evt.y - (evt.y - self.pan[1]) * (self.view_zoom / old)
         self._blit()
@@ -459,16 +457,16 @@ class CadApp:
         n = len(self.placements())
         named = sum(1 for p in self.placements() if p.refdes)
         self.count_lbl.config(text=f" {named} ")
-        self.root.title(f"{APP_TITLE}  ??{n} ???{named}")
+        self.root.title(f"{APP_TITLE}  元件{n} 已识别{named}")
 
     def export_dialog(self) -> None:
         if not self.placements():
-            messagebox.showwarning(APP_TITLE, "?????????")
+            messagebox.showwarning(APP_TITLE, "请先抓取坐标或识别")
             return
-        side = simpledialog.askstring("??", "?????????????!", initialvalue="T")
+        side = simpledialog.askstring("导出", "请选择你采集坐标所属的面别!", initialvalue="T")
         if not side:
             return
-        folder = filedialog.askdirectory(title="??????")
+        folder = filedialog.askdirectory(title="导出到文件夹")
         if not folder:
             return
         stem = Path(self.files[0]).parent.name if self.files else "export"
@@ -480,8 +478,8 @@ class CadApp:
         paste = (self.result.paste if self.result else []) or (
             self.result.pads if self.result else []
         )
-        write_pdf_map(silk, paste, self.placements(), out / f"{stem}_???.pdf")
-        messagebox.showinfo(APP_TITLE, f"??? CSV / Excel / ??? PDF\n{out}")
+        write_pdf_map(silk, paste, self.placements(), out / f"{stem}_位号图.pdf")
+        messagebox.showinfo(APP_TITLE, f"已导出 CSV / Excel / 位号图 PDF\n{out}")
 
     def run(self) -> None:
         self.root.mainloop()
