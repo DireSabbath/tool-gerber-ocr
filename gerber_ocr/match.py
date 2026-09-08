@@ -64,8 +64,10 @@ def _compat_penalty(comp: Component, text: str) -> float:
         # 一堆 0.8mm 圆焊盘粘在一起，不是 QFP，不要抢 U
         return 18.0
     if pref == "J":
-        if n >= 4:
+        if 4 <= n <= 16:
             return 0.0
+        if n >= 24:
+            return 22.0
         return 28.0
     if pref == "Q":
         if n == 3:
@@ -126,7 +128,7 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
     return base
 
 
-def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 1.6) -> list[OcrHit]:
+def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.55) -> list[OcrHit]:
     """同一位号近处只留最高分；同一位置互相冲突的字保留更高分。"""
     ordered = sorted(hits, key=lambda h: -h.score)
     kept: list[OcrHit] = []
