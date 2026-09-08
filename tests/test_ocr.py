@@ -66,6 +66,13 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("C211R") == ""
     assert normalize_refdes("C80") == "C8C"
     assert normalize_refdes("C10") == "C10"
+    assert normalize_refdes("C21I") == "C21T"
+    assert normalize_refdes("C211") == "C21T"
+    assert normalize_refdes("R269") == "R26S"
+    assert normalize_refdes("C309") == "C30S"
+    assert normalize_refdes("C189") == "C18S"
+    assert normalize_refdes("T315A") == ""
+    assert normalize_refdes("L250V") == ""
     assert normalize_refdes("JIB") == "J1A"
     assert normalize_refdes("J1B") == "J1B"
 
@@ -520,4 +527,123 @@ def test_u5t_attaches_to_soic8_not_qfp():
     rows = match_hits_to_components([soic, qfp], [u5, u8], fill=False)
     assert any(p.pad_count == 8 and p.refdes == "U5T" for p in rows), rows
     assert any(p.pad_count == 24 and p.refdes == "U8S" for p in rows), rows
+
+
+def test_b2_prefers_six_pad_button_not_two_pad():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    btn = Component(
+        x=33.33,
+        y=30.95,
+        rotation=0,
+        pad_count=6,
+        width=7.30,
+        height=2.38,
+        pads=[(33.33 + i, 30.95, 0.8, 0.8) for i in range(6)],
+    )
+    cap = Component(
+        x=30.91,
+        y=28.89,
+        rotation=0,
+        pad_count=2,
+        width=2.89,
+        height=1.60,
+        pads=[(30.2, 28.89, 0.8, 0.8), (31.6, 28.89, 0.8, 0.8)],
+    )
+    hit = OcrHit(text="B2", x=33.3, y=30.9, width=1.2, height=0.8, score=0.98, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([cap, btn], [hit], fill=False)
+    assert any(p.refdes == "B2" and p.pad_count == 6 for p in rows), rows
+    assert not any(p.refdes == "B2" and p.pad_count == 2 for p in rows), rows
+
+
+def test_ec2_beats_r9_on_large_through_hole_pair():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    body = Component(
+        x=71.62,
+        y=6.87,
+        rotation=0,
+        pad_count=2,
+        width=5.25,
+        height=1.60,
+        pads=[(69.82, 6.87, 1.65, 1.60), (73.42, 6.87, 1.65, 1.60)],
+    )
+    ec = OcrHit(text="EC2", x=71.05, y=4.21, width=2.0, height=1.1, score=0.99, rotation=0, source="silk-ocr")
+    r9 = OcrHit(text="R9", x=71.6, y=6.9, width=1.2, height=0.8, score=0.99, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([body], [r9, ec], fill=False)
+    assert any(p.refdes == "EC2" and p.pad_count == 2 for p in rows), rows
+    assert not any(p.refdes == "R9" and p.pad_count == 2 for p in rows), rows
+
+
+def test_ec_silk_does_not_take_testpoint():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    tp = Component(
+        x=172.8,
+        y=-106.1,
+        rotation=0,
+        pad_count=1,
+        width=1.03,
+        height=1.03,
+        pads=[(172.8, -106.1, 1.03, 1.03)],
+    )
+    body = Component(
+        x=94.83,
+        y=-8.98,
+        rotation=0,
+        pad_count=2,
+        width=4.65,
+        height=4.65,
+        pads=[(94.83, -9.8, 1.15, 1.15), (94.83, -8.2, 1.15, 1.15)],
+        source="silk-body",
+    )
+    hit = OcrHit(text="EC1", x=94.8, y=-8.9, width=2.0, height=1.1, score=0.99, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([tp, body], [hit], fill=False)
+    assert any(p.refdes == "EC1" and p.pad_count == 2 for p in rows), rows
+    assert not any(p.refdes == "EC1" and p.pad_count == 1 for p in rows), rows
+
+
+def test_panel_reconcile_copies_majority_silk_name():
+    from gerber_ocr.match import Placement, reconcile_panel_refdes
+
+    def pl(name, x, y, match, n=4, w=5.05, h=0.8, score=0.9):
+        return Placement(
+            refdes=name,
+            x=x,
+            y=y,
+            rotation=0,
+            pad_count=n,
+            width=w,
+            height=h,
+            score=score,
+            match=match,
+            ocr_text=name,
+        )
+
+    rows = []
+    # 用 4 个位号撑起 97.5 × 46.3 拼板节距
+    for i, name in enumerate(("U8S", "Q1", "J1A", "C18S")):
+        for col in (0.0, 97.5):
+            for row in (0.0, -46.3):
+                rows.append(pl(name, col + i, row, "silk-ocr", n=8, w=5.2, h=5.2))
+    rows.append(pl("J1B", 99.6, 25.3, "silk-ocr"))
+    rows.append(pl("J1B", 99.6, -67.3, "silk-ocr"))
+    rows.append(pl("J5", 2.1, 25.3, "自动-几何"))
+    rows.append(pl("J13", 2.1, -21.0, "自动-几何"))
+    # 4.65mm 本体因 round(x,1) 银行家舍入会拆组，应仍并成 EC1
+    rows.append(pl("EC1", 94.8299, -8.9795, "silk-ocr", n=2, w=4.6497, h=4.65))
+    rows.append(pl("EC1", 94.8299, -55.2797, "silk-ocr", n=2, w=4.6497, h=4.65))
+    rows.append(pl("EC2", -2.6698, -8.9795, "自动-几何", n=2, w=4.6502, h=4.65))
+    rows.append(pl("EC3", -2.6698, -55.2797, "自动-几何", n=2, w=4.6502, h=4.65))
+    reconcile_panel_refdes(rows)
+    j1b = [p for p in rows if p.refdes == "J1B" and abs(p.width - 5.05) < 0.01]
+    assert len(j1b) >= 4, [(p.refdes, p.match, p.x, p.y) for p in rows if p.pad_count == 4]
+    ec1 = [p for p in rows if p.refdes == "EC1" and p.pad_count == 2]
+    assert len(ec1) >= 4, [(p.refdes, p.match, p.width, p.x) for p in rows if p.pad_count == 2]
 

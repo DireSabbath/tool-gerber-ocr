@@ -13,6 +13,7 @@ from reportlab.pdfgen import canvas as pdf_canvas
 
 from .gerber import GerberLayer, union_bounds
 from .match import Placement
+from .fonts import truetype_candidates
 from .render import mm_to_px, rasterize_layers
 
 
@@ -93,12 +94,13 @@ def render_designator_map(
     out = Image.fromarray(rgb, "RGB")
     w, h = out.size
     draw = ImageDraw.Draw(out)
-    try:
-        font = ImageFont.truetype(
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 14
-        )
-    except OSError:
-        font = ImageFont.load_default()
+    font = ImageFont.load_default()
+    for fp in truetype_candidates():
+        try:
+            font = ImageFont.truetype(fp, 14)
+            break
+        except OSError:
+            continue
     for item in placements:
         cx, cy = mm_to_px(item.x, item.y, origin, ppm, h)
         r = 4

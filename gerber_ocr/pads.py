@@ -438,7 +438,7 @@ def merge_single_pad_pairs(
             bx, by = b.pads[0][0], b.pads[0][1]
             dist = math.hypot(ax - bx, ay - by)
             b_large = max(b.width, b.height) >= 1.35
-            lim = 3.6 if (a_large and b_large) else max_dist
+            lim = 3.75 if (a_large and b_large) else max_dist
             if dist < 1.15 or dist > lim:
                 continue
             skew = min(abs(ax - bx), abs(ay - by))
@@ -460,6 +460,102 @@ def merge_single_pad_pairs(
             rest.append(c)
     rest.sort(key=lambda c: (-c.y, c.x))
     return rest
+
+
+def _unique_axis(vals: list[float], tol: float = 0.35) -> list[float]:
+    ordered = sorted(vals)
+    bins: list[float] = []
+    for v in ordered:
+        if not bins or abs(v - bins[-1]) > tol:
+            bins.append(v)
+        else:
+            bins[-1] = (bins[-1] + v) / 2.0
+    return bins
+
+
+def _four_round_pairs(
+    pads: list[tuple[float, float, float, float]],
+) -> list[list[tuple[float, float, float, float]]] | None:
+    """4 个圆焊盘：2×2 拆成两对，L 形拆成两个 0805。"""
+    if len(pads) != 4 or any(not _roundish(p) for p in pads):
+        return None
+    xs = [p[0] for p in pads]
+    ys = [p[1] for p in pads]
+    ux, uy = _unique_axis(xs), _unique_axis(ys)
+    if len(ux) == 2 and len(uy) == 2:
+        rows: dict[int, list] = {0: [], 1: []}
+        for p in pads:
+            yi = 0 if abs(p[1] - uy[0]) <= abs(p[1] - uy[1]) else 1
+            rows[yi].append(p)
+        if len(rows[0]) == 2 and len(rows[1]) == 2:
+            return [rows[0], rows[1]]
+        cols: dict[int, list] = {0: [], 1: []}
+        for p in pads:
+            xi = 0 if abs(p[0] - ux[0]) <= abs(p[0] - ux[1]) else 1
+            cols[xi].append(p)
+        if len(cols[0]) == 2 and len(cols[1]) == 2:
+            return [cols[0], cols[1]]
+        return None
+    best_line: list[int] | None = None
+    for axis in ("x", "y"):
+        for i in range(4):
+            for j in range(i + 1, 4):
+                for k in range(j + 1, 4):
+                    trip = [i, j, k]
+                    vals = [pads[t][0] if axis == "x" else pads[t][1] for t in trip]
+                    if max(vals) - min(vals) > 0.4:
+                        continue
+                    along = [pads[t][1] if axis == "x" else pads[t][0] for t in trip]
+                    along.sort()
+                    g1, g2 = along[1] - along[0], along[2] - along[1]
+                    if 1.15 <= g1 <= 1.85 and 1.15 <= g2 <= 1.85:
+                        best_line = trip
+                        break
+                if best_line:
+                    break
+            if best_line:
+                break
+        if best_line:
+            break
+    if not best_line:
+        return None
+    stick = next(i for i in range(4) if i not in best_line)
+    corner = min(
+        best_line,
+        key=lambda i: math.hypot(pads[stick][0] - pads[i][0], pads[stick][1] - pads[i][1]),
+    )
+    rest_i = [i for i in best_line if i != corner]
+    if len(rest_i) != 2:
+        return None
+    d_stick = math.hypot(pads[stick][0] - pads[corner][0], pads[stick][1] - pads[corner][1])
+    d_rest = math.hypot(
+        pads[rest_i[0]][0] - pads[rest_i[1]][0], pads[rest_i[0]][1] - pads[rest_i[1]][1]
+    )
+    if not (1.15 <= d_stick <= 2.05 and 1.15 <= d_rest <= 2.05):
+        return None
+    return [[pads[stick], pads[corner]], [pads[rest_i[0]], pads[rest_i[1]]]]
+
+
+def split_round_quads(comps: list[Component]) -> list[Component]:
+    """把粘成 4 脚的两颗 0805（田字或 L 形）拆开，让 R25S/R26S、R44T/R49T 各贴各的。"""
+    out: list[Component] = []
+    for c in comps:
+        if c.pad_count != 4 or not c.pads:
+            out.append(c)
+            continue
+        span = max(c.width, c.height)
+        thin = min(c.width, c.height)
+        if span >= 4.0 and thin <= 1.6:
+            out.append(c)
+            continue
+        pairs = _four_round_pairs(c.pads)
+        if not pairs:
+            out.append(c)
+            continue
+        for grp in pairs:
+            out.append(_component_from_pads(grp, c.source))
+    out.sort(key=lambda c: (-c.y, c.x))
+    return out
 
 
 def components_from_layers(

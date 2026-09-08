@@ -79,3 +79,22 @@ python -m pytest tests -q
    - 点主窗口 **导出**，面别选 `T`，确定后选一个空文件夹，生成 CSV / Excel / 位号图 PDF。
    - （可选）点 **负片** / **正片** 切换极性，再点 **打开** 换另一套示例。
 4. 停录。片长大约 45–90 秒足够看清流程。
+
+## Windows 便携包（无需安装 Python）
+
+把程序和 64 位 Python、Tcl/Tk、OCR 模型打进一个文件夹，拷到 Windows 10/11 即可双击运行。
+
+在仓库根目录生成：
+
+```bash
+python pack/build_windows_portable.py
+```
+
+得到：
+
+- `dist/GerberOCR-windows/` — 整个文件夹拷到 U 盘或其它电脑
+- `dist/GerberOCR-windows.zip` — 压缩包
+
+Windows 上解压后双击 `GerberOCR.bat`。不要拆散 `runtime` 目录。不需要预装 Python、pip 或 Tesseract。
+
+GitHub Actions 工作流 `.github/workflows/windows-portable.yml` 会构建 zip，并在 `windows-latest` 上用**文件夹内的** `runtime\python.exe` 做导入 / OCR 引擎 / `--no-ocr` 导出自检（刻意不走 runner 自带的 Python）。Artifact 名：`GerberOCR-windows`。

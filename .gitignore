@@ -16,6 +16,7 @@ date/config/*.ini
 # deps / build
 node_modules/
 dist/
+pack/_cache/
 __pycache__/
 *.pyc
 .pytest_cache/

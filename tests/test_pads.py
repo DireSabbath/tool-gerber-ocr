@@ -3,6 +3,7 @@ from gerber_ocr.pads import (
     _component_from_pads,
     merge_single_pad_pairs,
     drop_nested_components,
+    split_round_quads,
     Component,
 )
 
@@ -183,4 +184,50 @@ def test_ds2_soic_and_ec_bodies():
     bodies = [c for c in ds2.components if c.source == "silk-body" and c.pad_count == 2]
     assert len(bodies) >= 6
     assert any(abs(c.x - 26.67) < 0.2 and abs(c.y + 16.23) < 0.3 for c in bodies)
+
+
+def test_split_l_shaped_and_grid_quads():
+    l_pads = [
+        (-0.84, 3.071, 0.8, 0.8),
+        (-2.29, 3.071, 0.8, 0.8),
+        (-2.32, 1.721, 0.8, 0.8),
+        (-2.32, 0.271, 0.8, 0.8),
+    ]
+    grid_pads = [
+        (3.946, 21.4, 0.85, 0.85),
+        (2.44, 21.401, 0.81, 0.86),
+        (3.92, 22.83, 0.8, 0.8),
+        (2.47, 22.83, 0.8, 0.8),
+    ]
+    conn = _component_from_pads([(i * 1.27, 0.0, 0.8, 0.8) for i in range(4)], "paste")
+    out = split_round_quads(
+        [_component_from_pads(l_pads, "paste"), _component_from_pads(grid_pads, "paste"), conn]
+    )
+    twos = [c for c in out if c.pad_count == 2]
+    assert len(twos) == 4, [(c.pad_count, c.width, c.height) for c in out]
+    assert any(c.pad_count == 4 and max(c.width, c.height) >= 3.5 for c in out)
+
+
+def test_merge_electrolytic_singles_just_over_3_6mm():
+    a = Component(
+        x=69.819,
+        y=6.870,
+        rotation=0,
+        pad_count=1,
+        width=1.65,
+        height=1.60,
+        pads=[(69.819, 6.870, 1.65, 1.60)],
+    )
+    b = Component(
+        x=73.421,
+        y=6.870,
+        rotation=0,
+        pad_count=1,
+        width=1.65,
+        height=1.60,
+        pads=[(73.421, 6.870, 1.65, 1.60)],
+    )
+    out = merge_single_pad_pairs([a, b])
+    twos = [c for c in out if c.pad_count == 2]
+    assert len(twos) == 1, [(c.pad_count, c.width) for c in out]
 

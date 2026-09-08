@@ -17,6 +17,7 @@ from .pads import (
     drop_nested_components,
     peel_stray_from_soic_rows,
     merge_soic_rows,
+    split_round_quads,
     electrolytic_bodies_from_silk,
 )
 
@@ -119,6 +120,7 @@ def run_pipeline(
     components = drop_nested_components(components)
     components = peel_stray_from_soic_rows(components)
     components = merge_soic_rows(components)
+    components = split_round_quads(components)
     if silk and not _is_radial_array(components):
         components.extend(electrolytic_bodies_from_silk(silk[0], components))
         components.sort(key=lambda c: (-c.y, c.x))
@@ -153,7 +155,12 @@ def run_pipeline(
                     j_wrong = conn and not named.startswith("J")
                     u_wrong = c.pad_count >= 8 and not named.startswith("U")
                     five_u = c.pad_count == 5 and not named.startswith("U")
-                    if q_wrong or j_wrong or u_wrong or five_u or (
+                    body_wrong = getattr(c, "source", "") == "silk-body" and not named.startswith("EC")
+                    six_btn = c.pad_count == 6 and not (
+                        named.startswith("B") or named.startswith("SW")
+                    )
+                    two_open = c.pad_count == 2 and not named
+                    if q_wrong or j_wrong or u_wrong or five_u or body_wrong or six_btn or two_open or (
                         c.pad_count >= 8 and (not named or ic_stole_passive)
                     ):
                         key = (round(c.x, 3), round(c.y, 3))
@@ -162,12 +169,12 @@ def run_pipeline(
                         seen_need.add(key)
                         need.append(c)
                 if need:
-                    if len(need) > 220:
-                        notes.append(f"ROI OCR 补识别 {220}/{len(need)} 个未贴准元件")
-                        need = need[:220]
+                    if len(need) > 400:
+                        notes.append(f"ROI OCR 补识别 {400}/{len(need)} 个未贴准元件")
+                        need = need[:400]
                     else:
                         notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
-                    hits.extend(ocr_component_rois(silk[0], need, radius_mm=9.5, dpi=520))
+                    hits.extend(ocr_component_rois(silk[0], need, radius_mm=10.5, dpi=520))
 
     placements = match_hits_to_components(components, hits)
     bounds = union_bounds(silk + paste + pads)
