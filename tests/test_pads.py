@@ -28,6 +28,26 @@ def test_split_round_blob_into_two_pad_parts():
     assert 14 not in sizes
 
 
+def test_compact_u2_module_not_split():
+    pads = [
+        (24.15, -3.94, 0.80, 1.05),
+        (25.48, -3.94, 0.80, 1.05),
+        (26.83, -3.94, 0.80, 1.05),
+        (28.15, -3.94, 0.80, 1.05),
+        (24.84, -2.76, 1.01, 0.88),
+        (26.15, -2.76, 1.01, 0.88),
+        (27.46, -2.76, 1.01, 0.88),
+        (24.84, -1.56, 1.01, 0.93),
+        (26.15, -1.56, 1.01, 0.93),
+        (27.46, -1.56, 1.01, 0.93),
+        (24.84, -0.33, 1.01, 0.93),
+        (26.15, -0.33, 1.01, 0.93),
+        (27.46, -0.33, 1.01, 0.93),
+    ]
+    clusters = _split_round_discretes(pads, [list(range(len(pads)))])
+    assert clusters == [list(range(13))], clusters
+
+
 def test_connector_row_not_split():
     pads = [(i * 1.27, 0.0, 0.80, 0.80) for i in range(8)]
     clusters = _split_round_discretes(pads, [list(range(8))])

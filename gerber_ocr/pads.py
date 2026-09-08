@@ -198,6 +198,15 @@ def _split_round_discretes(
         if max(spanx, spany) >= 4.0 and min(spanx, spany) <= 1.8:
             out.append(idxs)
             continue
+        # 密排圆焊盘（U2 一类模块）不要拆；0402 团更稀
+        ws = [pads[i][2] for i in idxs]
+        hs = [pads[i][3] for i in idxs]
+        area = (max(x + w / 2 for x, w in zip(xs, ws)) - min(x - w / 2 for x, w in zip(xs, ws))) * (
+            max(y + h / 2 for y, h in zip(ys, hs)) - min(y - h / 2 for y, h in zip(ys, hs))
+        )
+        if area / len(idxs) < 2.15:
+            out.append(idxs)
+            continue
         used: set[int] = set()
         order = sorted(idxs, key=lambda i: (round(pads[i][1], 3), pads[i][0]))
         for i in order:
