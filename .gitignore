@@ -1,0 +1,20 @@
+# secrets
+.env
+.env.*
+credentials.json
+*secret*
+*token*
+*.pem
+*.key
+*.p12
+
+# this project's account/log patterns
+date/log/
+date/账号密码.txt
+date/config/*.ini
+
+# deps / build
+node_modules/
+dist/
+__pycache__/
+*.pyc
