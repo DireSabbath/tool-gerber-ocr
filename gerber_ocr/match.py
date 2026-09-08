@@ -204,6 +204,19 @@ def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.
     return kept
 
 
+def _refdes_for_comp(text: str, comp: Component) -> str:
+    """J1A 竖排连接器上的 A 常被识成 B；横排连接器不要改成 J1A。"""
+    if (
+        text == "J1B"
+        and comp.pad_count == 4
+        and min(comp.width, comp.height) <= 1.2
+        and max(comp.width, comp.height) >= 4.5
+        and comp.height > comp.width
+    ):
+        return "J1A"
+    return text
+
+
 def match_hits_to_components(
     components: list[Component],
     hits: list[OcrHit],
@@ -331,7 +344,7 @@ def match_hits_to_components(
             h = unused[chosen[ci]]
             placements.append(
                 Placement(
-                    refdes=h.text,
+                    refdes=_refdes_for_comp(h.text, comp),
                     x=comp.x,
                     y=comp.y,
                     rotation=comp.rotation,

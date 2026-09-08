@@ -64,8 +64,8 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("P546") == ""
     assert normalize_refdes("L6T") == "L6T"
     assert normalize_refdes("C211R") == ""
-    assert normalize_refdes("J1B") == "J1A"
     assert normalize_refdes("JIB") == "J1A"
+    assert normalize_refdes("J1B") == "J1B"
 
 
 def test_u_silk_attaches_to_ic_not_testpoint():
@@ -430,6 +430,36 @@ def test_ec8c_prefers_large_body_not_nearby_c8c():
     rows = match_hits_to_components([cap, body], [ec, c8], fill=False)
     assert any(p.refdes == "EC8C" and abs(p.x - 26.67) < 0.2 for p in rows), rows
     assert any(p.refdes == "C8C" and abs(p.x - 23.33) < 0.2 for p in rows), rows
+
+
+def test_j1b_on_vertical_connector_becomes_j1a():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    vert = Component(
+        x=97.12,
+        y=-25.92,
+        rotation=90,
+        pad_count=4,
+        width=0.86,
+        height=5.13,
+        pads=[(97.12, y, 0.8, 0.8) for y in (-28.2, -27.2, -25.9, -24.5)],
+    )
+    horiz = Component(
+        x=99.61,
+        y=25.26,
+        rotation=0,
+        pad_count=4,
+        width=5.05,
+        height=0.80,
+        pads=[(x, 25.26, 0.8, 0.8) for x in (97.5, 98.8, 100.1, 101.4)],
+    )
+    j1b_v = OcrHit(text="J1B", x=94.9, y=-27.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    j1b_h = OcrHit(text="J1B", x=97.0, y=26.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([vert, horiz], [j1b_v, j1b_h], fill=False)
+    assert any(p.refdes == "J1A" and abs(p.x - 97.12) < 0.2 for p in rows), rows
+    assert any(p.refdes == "J1B" and abs(p.x - 99.61) < 0.2 for p in rows), rows
 
 
 def test_r2_does_not_take_tall_connector():

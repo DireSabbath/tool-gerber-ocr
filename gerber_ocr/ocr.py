@@ -112,7 +112,7 @@ def normalize_refdes(raw: str) -> str:
     s = re.sub(r"[^A-Z0-9]", "", s)
     if not s:
         return ""
-    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A").replace("JIB", "J1A")
+    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A")
     # 竖排 U 常被识成 V
     if s[0] == "V" and len(s) >= 2 and s[1].isdigit():
         s = "U" + s[1:]
@@ -126,9 +126,6 @@ def normalize_refdes(raw: str) -> str:
             s = back[s[0]] + s[1:]
         else:
             return ""
-    # J1A 的 A 常被识成 B
-    if s == "J1B":
-        s = "J1A"
     # R205 / C165：末位 5 多为拼板面别 S
     m5 = re.match(r"^([RCULJQ])(\d{2})5$", s)
     if m5:
