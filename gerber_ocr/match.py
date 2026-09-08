@@ -130,6 +130,8 @@ def _dist_hit_comp(hit: OcrHit, comp: Component) -> float:
 def _pair_limit(comp: Component, text: str, base: float) -> float:
     pref = _hit_prefix(text)
     n = comp.pad_count
+    if pref == "U" and n >= 13:
+        return 5.5
     if pref == "U" and n >= 5:
         return 8.0
     if pref == "J" and n >= 4:
@@ -228,11 +230,15 @@ def match_hits_to_components(
             n = comp.pad_count
             d = _dist_hit_comp(h, comp)
             if pref == "U":
-                if n < 8:
+                if n < 5:
                     continue
-                if d > 8.5:
+                if n >= 13 and d > 5.5:
                     continue
-                cost = d - 0.08 * min(n, 36)
+                if n < 8 and d > 8.0:
+                    continue
+                if 8 <= n < 13 and d > 8.0:
+                    continue
+                cost = d - (0.08 * min(n, 36) if n >= 8 else 0.0)
                 if best is None or cost < best[0]:
                     best = (cost, ci)
                 continue

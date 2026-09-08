@@ -252,6 +252,36 @@ def test_q_silk_does_not_jump_to_far_transistor():
     assert not any(p.x > 10 for p in named), named
 
 
+def test_nearby_u5t_does_not_steal_u8s():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    pads = []
+    for i in range(6):
+        pads.append((-2.0 + i * 0.8, -2.2, 0.40, 0.80))
+        pads.append((-2.0 + i * 0.8, 2.2, 0.40, 0.80))
+        pads.append((-2.2, -2.0 + i * 0.8, 0.80, 0.40))
+        pads.append((2.2, -2.0 + i * 0.8, 0.80, 0.40))
+    qfp = Component(
+        x=0.0,
+        y=0.0,
+        rotation=0,
+        pad_count=24,
+        width=5.2,
+        height=5.2,
+        pads=pads[:24],
+    )
+    u8 = OcrHit(text="U8S", x=-3.2, y=-0.5, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    u5 = OcrHit(text="U5T", x=7.5, y=8.0, width=1.2, height=0.8, score=0.99, rotation=0, source="roi-ocr")
+    rows = match_hits_to_components([qfp], [u5, u8], fill=False)
+    named = [p for p in rows if p.pad_count == 24]
+    assert any(p.refdes == "U8S" for p in named), named
+    rows2 = match_hits_to_components([qfp], [u5], fill=False)
+    named2 = [p for p in rows2 if p.pad_count == 24]
+    assert not any(p.refdes == "U5T" for p in named2), named2
+
+
 def test_c18s_prefers_two_pad_over_testpoint():
     from gerber_ocr.match import match_hits_to_components
     from gerber_ocr.ocr import OcrHit
