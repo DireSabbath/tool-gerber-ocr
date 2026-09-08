@@ -93,9 +93,10 @@ def test_ds2_ocr_names_components():
     assert ics, "应聚类出多脚 IC"
     silk_ics = [p for p in ics if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("U")]
     assert len(silk_ics) >= 6, f"多脚 IC 应贴到丝印 U* 而不是几何补号: {[(p.refdes, p.match, p.pad_count) for p in ics[:12]]}"
-    names = {p.refdes for p in ics if p.match in ("silk-ocr", "roi-ocr")}
-    assert any(n.startswith("U2") for n in names) or "U2" in {p.refdes for p in result.placements}
-    assert any(n.startswith("U7") for n in names) or "U7C" in {p.ocr_text for p in result.placements}
+    u8 = [p for p in result.placements if p.pad_count == 24]
+    assert u8 and all(p.refdes.startswith("U8") and p.match in ("silk-ocr", "roi-ocr") for p in u8), u8
+    c18 = [p for p in result.placements if p.refdes == "C18S" and p.pad_count > 0]
+    assert len(c18) >= 6, "C18S 应识出并贴到元件，不能只当几何补号"
 
 
 @pytest.mark.slow
