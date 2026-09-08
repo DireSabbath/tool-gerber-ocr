@@ -126,13 +126,52 @@ def _rotation_deg(pads: list[tuple[float, float, float, float]]) -> float:
     return 90.0 if 45.0 <= ang < 135.0 else 0.0
 
 
+def _peel_discretes_from_ics(
+    pads: list[tuple[float, float, float, float]],
+    clusters: list[list[int]],
+    *,
+    gap: float = 1.7,
+) -> list[list[int]]:
+    """把粘进 QFP 的分立焊盘剥出来再聚类，给 C18S 一类丝印留元件。"""
+    out: list[list[int]] = []
+    leftover: list[int] = []
+    for idxs in clusters:
+        if len(idxs) < 12:
+            out.append(idxs)
+            continue
+        thin_i = [i for i in idxs if min(pads[i][2], pads[i][3]) < 0.55]
+        if len(thin_i) < 6:
+            out.append(idxs)
+            continue
+        txs = [pads[i][0] for i in thin_i]
+        tys = [pads[i][1] for i in thin_i]
+        x0, x1, y0, y1 = min(txs), max(txs), min(tys), max(tys)
+        core = list(thin_i)
+        for i in idxs:
+            if i in thin_i:
+                continue
+            x, y, _w, _h = pads[i]
+            dx = max(x0 - x, 0.0, x - x1)
+            dy = max(y0 - y, 0.0, y - y1)
+            if math.hypot(dx, dy) > gap:
+                leftover.append(i)
+            else:
+                core.append(i)
+        out.append(core)
+    if leftover:
+        sub = [pads[i] for i in leftover]
+        for grp in cluster_pads(sub):
+            out.append([leftover[j] for j in grp])
+    return out
+
+
 def components_from_layers(
     layers: list[GerberLayer], source: str = "paste"
 ) -> list[Component]:
     pads: list[tuple[float, float, float, float]] = []
     for layer in layers:
         pads.extend(pad_features(layer))
-    clusters = cluster_pads(pads)
+    clusters = _peel_discretes_from_ics(pads, cluster_pads(pads))
     comps: list[Component] = []
     for idxs in clusters:
         group = [pads[i] for i in idxs]
