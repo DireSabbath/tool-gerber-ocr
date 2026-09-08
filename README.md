@@ -37,6 +37,12 @@ python -m gerber_ocr run DS2L02196A -o out
 python -m gerber_ocr run 111 -o out
 ```
 
+只抓坐标、跳过 OCR：
+
+```bash
+python -m gerber_ocr run DS2L02196A -o out --no-ocr
+```
+
 输出：
 
 - `out/<工程>.csv` / `.xlsx`：位号、X(mm)、Y(mm)、旋转、焊盘数
