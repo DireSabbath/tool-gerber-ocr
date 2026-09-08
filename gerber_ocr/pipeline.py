@@ -135,7 +135,10 @@ def run_pipeline(
                         and min(c.width, c.height) <= 1.6
                     )
                     j_wrong = conn and not named.startswith("J")
-                    if (not named or ic_stole_passive or q_wrong or j_wrong) and c.pad_count >= 3:
+                    if q_wrong or j_wrong or (
+                        c.pad_count >= 8 and (not named or ic_stole_passive)
+                    ):
+                        need.append(c)
                         need.append(c)
                 if need:
                     if len(need) > 220:

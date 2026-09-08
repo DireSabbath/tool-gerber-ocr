@@ -64,11 +64,12 @@ def _compat_penalty(comp: Component, text: str) -> float:
         # 一堆 0.8mm 圆焊盘粘在一起，不是 QFP，不要抢 U
         return 18.0
     if pref == "J":
-        if 4 <= n <= 16:
+        span = max(comp.width, comp.height)
+        thin = min(comp.width, comp.height)
+        tall = span >= 4.0 and thin <= 1.6
+        if n >= 4 and tall:
             return 0.0
-        if n >= 24:
-            return 22.0
-        return 28.0
+        return 22.0
     if pref == "Q":
         if n == 3:
             return 0.0
@@ -126,7 +127,7 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
     if pref == "Q" and n in (3, 4):
         return 10.0
     if pref == "J" and n >= 4:
-        return 12.0
+        return 5.5
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
     if pref in ("R", "C", "L", "EC") and n in (3, 4):

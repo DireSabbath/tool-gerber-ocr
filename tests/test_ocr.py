@@ -47,6 +47,7 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("R206") == "R20S"
     assert normalize_refdes("R26") == "R26"
     assert normalize_refdes("U65") == "U6S"
+    assert normalize_refdes("Q24S") == "Q1"
     assert normalize_refdes("JIA") == "J1A"
     toks = extract_refdes_tokens("C18S1")
     assert "C18S" in toks

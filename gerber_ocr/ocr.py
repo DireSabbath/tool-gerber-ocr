@@ -130,7 +130,9 @@ def normalize_refdes(raw: str) -> str:
     m5 = re.match(r"^([RCULJQ])(\d{2})5$", s)
     if m5:
         s = m5.group(1) + m5.group(2) + "S"
-    # U65 / U85：末位 5 实为面别 S
+    # Q24S：Q1 与旁边数字粘连
+    if re.fullmatch(r"Q\d{2}[A-Z]", s):
+        s = "Q1"
     mu = re.match(r"^([UJ])(\d)5$", s)
     if mu:
         s = mu.group(1) + mu.group(2) + "S"
@@ -420,11 +422,14 @@ def _hits_from_gray(
     max_words: int,
     angles: tuple[float, ...] = SILK_OCR_ANGLES,
     source: str = "silk-ocr",
+    dense: bool | None = None,
 ) -> list[OcrHit]:
     """在白底黑字灰度图上跑多角度 RapidOCR，坐标映射回原图层。"""
     hits: list[OcrHit] = []
     hh, ww = gray.shape[:2]
-    detect = _detect_tokens_dense if (hh <= 480 and ww <= 480) else _detect_tokens_at_angles
+    if dense is None:
+        dense = hh <= 480 and ww <= 480
+    detect = _detect_tokens_dense if dense else _detect_tokens_at_angles
     for tok, score, cx, cy, bw, bh, angle in detect(gray, angles):
         mx, my = _px_to_mm(cx + ox, cy + oy, origin, ppm, height)
         key = (tok, round(mx, 2), round(my, 2))
@@ -549,6 +554,7 @@ def ocr_component_rois(
             max_words=80,
             angles=ROI_OCR_ANGLES,
             source="roi-ocr",
+            dense=(n == 3),
         )
         if n >= 8:
             extra = [h for h in extra if h.text[:1] in "UJ" or h.text.startswith("EC")]
