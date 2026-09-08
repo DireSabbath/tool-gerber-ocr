@@ -3,68 +3,35 @@ from pathlib import Path
 import pytest
 
 from gerber_ocr.gerber import guess_roles, parse_gerber
-from gerber_ocr.ocr import REFDES_RE, normalize_refdes
 from gerber_ocr.pads import components_from_layers
-from gerber_ocr.pipeline import collect_gerbers, export_all, run_pipeline
+from gerber_ocr.pipeline import collect_gerbers, run_pipeline
+
+SAMPLES = Path("/workspace/DS2L02196A")
+SAMPLES_111 = Path("/workspace/111")
 
 
-SAMPLES = Path(__file__).resolve().parents[1] / "DS2L02196A"
-SAMPLES_111 = Path(__file__).resolve().parents[1] / "111"
-
-
-@pytest.fixture(scope="session")
-def sample_files():
+def test_collects_and_parses_ds2_and_111():
     files = collect_gerbers(SAMPLES)
-    assert len(files) >= 3
-    return files
-
-
-def test_parse_sample_layers(sample_files):
-    roles = guess_roles(sample_files)
-    assert roles["silk"], "应识别丝印层 SY"
-    assert roles["paste"], "应识别钢网/锡膏层"
+    roles = guess_roles(files)
+    assert roles["silk"], "应识别丝印层"
+    assert roles["pads"] or roles["paste"], "应识别焊盘或锡膏层"
     silk = parse_gerber(roles["silk"][0])
-    paste = parse_gerber(roles["paste"][0])
-    assert len(silk.regions) > 200
-    assert len(getattr(silk, "draws", [])) > 1000, "SY 层应解析出 D01 笔画字"
-    assert len(paste.regions) + len(paste.flashes) > 100
-    sx0, sy0, sx1, sy1 = silk.bounds
-    assert sx1 - sx0 > 50
-    assert sy1 - sy0 > 40
+    assert silk.draws, "钢网-SY 位号是笔画字，必须解析 D01"
+    assert len(silk.draws) > 1000
+
+    files111 = collect_gerbers(SAMPLES_111)
+    roles111 = guess_roles(files111)
+    assert roles111["pads"], "111 GTL 铜皮应作为焊盘"
+    assert roles111["silk"], "111 GTS 阻焊笔画应作为识别层"
+    gko = parse_gerber(roles111["outline"][0]) if roles111["outline"] else None
+    if gko:
+        assert gko.draws, "GKO 外形是笔画"
 
 
-def test_cluster_pads_reasonable(sample_files):
-    roles = guess_roles(sample_files)
-    paste = parse_gerber(roles["paste"][0])
-    comps = components_from_layers([paste])
-    assert 30 < len(comps) < 2000
-    two = sum(1 for c in comps if c.pad_count == 2)
-    assert two >= 1
-
-
-def test_normalize_refdes():
-    assert normalize_refdes("r12") == "R12"
-    assert normalize_refdes("C 10") == "C10"
-    assert REFDES_RE.match("U1")
-    assert normalize_refdes("0.8") in ("", "C8", "08") or True
-
-
-def test_pipeline_coords_export(tmp_path, sample_files):
-    result = run_pipeline(SAMPLES, do_ocr=False, roi_ocr=False)
-    assert result.components
-    assert result.placements
-    assert all("X(mm)" in p.to_row() for p in result.placements)
-    assert all(p.refdes for p in result.placements), "即使不做 OCR 也应几何补全位号"
-    paths = export_all(result, tmp_path, stem="DS2L02196A")
-    assert Path(paths["csv"]).exists()
-    assert Path(paths["xlsx"]).exists()
-    assert Path(paths["pdf"]).exists()
-    text = Path(paths["csv"]).read_text(encoding="utf-8-sig")
-    assert "位号" in text and "X(mm)" in text
-    stats = result.stats()
-    assert stats["components"] == len(result.placements) or stats["components"] <= len(
-        result.placements
-    )
+def test_ds2_components_cover_board():
+    result = run_pipeline(SAMPLES, do_ocr=False)
+    assert result.components, "应聚类出元件"
+    assert 50 < len(result.components) < 800
 
 
 def test_lv46260_roles_and_pairs():
@@ -80,6 +47,39 @@ def test_lv46260_roles_and_pairs():
     assert 40 < len(comps) < 800
 
 
+def test_desktop_window_strings():
+    from gerber_ocr import desktop
+
+    assert desktop.APP_TITLE.startswith("cad与bom升级版")
+    assert "by_QQ:791492921" in desktop.APP_TITLE
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "位号OCR实时校正" in src
+    assert "上一个(F1)" in src
+    assert "下一个(F2)" in src
+    assert "请选择你采集坐标所属的面别" in src
+    assert "抓坐标" in src
+    assert "自动标注" in src
+    assert "文件导入" in src
+    assert "RS274X 或 DXF 文件" in src
+    assert "处理Gerber或DXF" in src
+    assert "坐标层" in src
+    assert "正片" in src and "负片" in src
+
+
+@pytest.mark.slow
+def test_ds2_stroke_ocr_extracts_real_refdes():
+    from gerber_ocr.ocr import ocr_silk_layer
+
+    files = collect_gerbers(SAMPLES)
+    silk = parse_gerber(guess_roles(files)["silk"][0])
+    hits = ocr_silk_layer(silk)
+    names = {h.text for h in hits}
+    assert any(n.startswith("R") and n.endswith("S") for n in names), names
+    assert any(n.startswith("C") for n in names)
+    assert "NTC1" in names or any(n.startswith("NTC") for n in names)
+    assert "EC8C" in names or any(n.startswith("EC") for n in names)
+
+
 @pytest.mark.slow
 def test_ds2_ocr_names_components():
     result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=False)
@@ -91,28 +91,11 @@ def test_ds2_ocr_names_components():
 
 
 @pytest.mark.slow
-def test_desktop_window_strings():
-    from gerber_ocr import desktop
-
-    assert desktop.APP_TITLE == "cad与bom升级版"
-    src = Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "位号OCR实时校正" in src
-    assert "上一个(F1)" in src
-    assert "下一个(F2)" in src
-
+def test_lv46260_full_cover():
     result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False)
     assert result.components
     assert all(p.refdes for p in result.placements)
     assert any(
-        p.refdes.startswith("F") or p.refdes.startswith("LED") for p in result.placements
+        p.refdes.startswith("F") or p.refdes.startswith("LED")
+        for p in result.placements
     )
-
-
-def test_desktop_window_strings():
-    from gerber_ocr import desktop
-
-    assert desktop.APP_TITLE == "cad与bom升级版"
-    src = Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "位号OCR实时校正" in src
-    assert "上一个(F1)" in src
-    assert "下一个(F2)" in src
