@@ -256,6 +256,32 @@ def _component_from_pads(
     )
 
 
+def drop_nested_components(comps: list[Component]) -> list[Component]:
+    """丢掉落在大 IC 包围盒内部的小簇（QFP 中心热焊盘），避免 R20S 贴到 4 脚残核。"""
+    ics = [
+        c
+        for c in comps
+        if c.pad_count >= 12 and max(c.width, c.height) >= 4.0 and getattr(c, "pads", None)
+    ]
+    if not ics:
+        return comps
+    out: list[Component] = []
+    for c in comps:
+        if c.pad_count >= 12 and max(c.width, c.height) >= 4.0:
+            out.append(c)
+            continue
+        nested = False
+        if c.pad_count <= 6:
+            for ic in ics:
+                x0, y0, x1, y1 = ic.bbox
+                if (x0 + 0.25) <= c.x <= (x1 - 0.25) and (y0 + 0.25) <= c.y <= (y1 - 0.25):
+                    nested = True
+                    break
+        if not nested:
+            out.append(c)
+    return out
+
+
 def merge_single_pad_pairs(
     comps: list[Component], *, max_dist: float = 2.75
 ) -> list[Component]:

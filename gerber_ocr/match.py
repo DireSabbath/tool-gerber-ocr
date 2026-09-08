@@ -85,6 +85,12 @@ def _compat_penalty(comp: Component, text: str) -> float:
             return 40.0
         if n == 3:
             return 20.0
+        if n == 4:
+            span = max(comp.width, comp.height)
+            thin = min(comp.width, comp.height)
+            if thin >= 1.4 and span <= 2.8:
+                return 22.0
+            return 4.0
         if n >= 8:
             return 16.0
         return 4.0
@@ -137,9 +143,17 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
     return base
 
 
+def _cardinal_deg(rot: float) -> float:
+    r = abs(float(rot)) % 180.0
+    return min(r, abs(180.0 - r))
+
+
 def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.55) -> list[OcrHit]:
     """同一位号近处只留最高分；同一位置互相冲突的字保留更高分。"""
-    ordered = sorted(hits, key=lambda h: -h.score)
+    ordered = sorted(
+        hits,
+        key=lambda h: (_cardinal_deg(h.rotation) > 25, -h.score),
+    )
     kept: list[OcrHit] = []
     for h in ordered:
         clash = False
@@ -149,6 +163,15 @@ def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.
                 clash = True
                 break
             if h.text != k.text and d < loc_mm:
+                clash = True
+                break
+            if (
+                h.text != k.text
+                and d < 2.2
+                and _hit_prefix(h.text) != _hit_prefix(k.text)
+                and _cardinal_deg(h.rotation) > 40
+                and _cardinal_deg(k.rotation) <= 25
+            ):
                 clash = True
                 break
         if not clash:
@@ -237,6 +260,8 @@ def match_hits_to_components(
             if d > 20.0:
                 continue
             cost = d + (1.0 if n == 1 else 0.0)
+            if n == 4 and min(comp.width, comp.height) >= 1.4:
+                cost += 8.0
             if best is None or cost < best[0]:
                 best = (cost, ci)
         if best is not None:

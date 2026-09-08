@@ -1,6 +1,8 @@
 from gerber_ocr.pads import (
     _split_round_discretes,
+    _component_from_pads,
     merge_single_pad_pairs,
+    drop_nested_components,
     Component,
 )
 
@@ -99,3 +101,19 @@ def test_ds2_is_not_radial_array():
     assert not _is_radial_array(ds2.components)
     lv = run_pipeline(Path("/workspace/111"), do_ocr=False)
     assert _is_radial_array(lv.components)
+
+
+def test_drop_nested_qfp_thermal_cluster():
+    qfp_pads = [(x, y, 0.4, 0.8) for x in (0.0, 1.0, 2.0, 3.0, 4.0, 5.0) for y in (0.0, 5.0)]
+    qfp_pads += [(0.0, y, 0.8, 0.4) for y in (1.0, 2.0, 3.0, 4.0)]
+    qfp_pads += [(5.0, y, 0.8, 0.4) for y in (1.0, 2.0, 3.0, 4.0)]
+    qfp = _component_from_pads(qfp_pads, "paste")
+    nested = _component_from_pads(
+        [(2.5, 2.5, 0.8, 0.8), (3.2, 2.5, 0.8, 0.8), (2.5, 3.2, 0.8, 0.8), (3.2, 3.2, 0.8, 0.8)],
+        "paste",
+    )
+    outside = _component_from_pads([(-3.0, 2.5, 0.8, 0.8), (-3.0, 4.0, 0.8, 0.8)], "paste")
+    out = drop_nested_components([nested, qfp, outside])
+    assert any(c.pad_count >= 12 for c in out)
+    assert any(c.pad_count == 2 for c in out)
+    assert not any(c.pad_count == 4 and abs(c.x - nested.x) < 0.2 for c in out)

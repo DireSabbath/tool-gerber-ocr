@@ -10,7 +10,7 @@ from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
 from .gerber import GerberLayer, guess_roles, parse_gerber, union_bounds
 from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
-from .pads import Component, components_from_layers, merge_single_pad_pairs
+from .pads import Component, components_from_layers, merge_single_pad_pairs, drop_nested_components
 
 
 @dataclass
@@ -108,6 +108,7 @@ def run_pipeline(
             existing.add(key)
         components.sort(key=lambda c: (-c.y, c.x))
     components = merge_single_pad_pairs(components)
+    components = drop_nested_components(components)
 
     hits = []
     if do_ocr and silk:

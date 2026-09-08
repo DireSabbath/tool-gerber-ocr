@@ -107,6 +107,12 @@ def test_ds2_ocr_names_components():
     )
     for name in ("U8S", "U7C", "U6S", "U2", "Q1", "J1A", "R20S", "C18S", "NTC1"):
         assert attached[name] >= 6, (name, attached[name], attached.most_common(20))
+    r20 = [
+        p
+        for p in result.placements
+        if p.refdes == "R20S" and p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0
+    ]
+    assert all(p.pad_count == 2 for p in r20), r20
 
 
 @pytest.mark.slow
