@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from .fonts import truetype_candidates
 from .gerber import GerberLayer, content_bounds
 from .render import rasterize_layers
 
@@ -62,13 +63,7 @@ _JUNK_RE = re.compile(
 )
 
 _TEMPLATE_CACHE: dict[str, np.ndarray] | None = None
-_FONT_CANDIDATES = [
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
-    "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
-]
+_FONT_CANDIDATES = truetype_candidates()
 
 
 @dataclass
@@ -116,8 +111,12 @@ def normalize_refdes(raw: str) -> str:
     # 竖排 U 常被识成 V
     if s[0] == "V" and len(s) >= 2 and s[1].isdigit():
         s = "U" + s[1:]
-    # 字母后的 I/O 多为 1/0（JIA→J1A）
-    if s[0].isalpha() and len(s) > 1:
+    # C21I / R17I：末位 I 是 T，必须在 I→1 之前
+    s_t = re.sub(r"^([RCULJQ])(\d{2})I$", r"\1\2T", s)
+    if s_t != s:
+        s = s_t
+    elif s[0].isalpha() and len(s) > 1:
+        # 字母后的 I/O 多为 1/0（JIA→J1A）
         s = s[0] + s[1:].replace("O", "0").replace("I", "1")
     # 首位数字常见成字母
     if s[0].isdigit():
@@ -136,6 +135,16 @@ def normalize_refdes(raw: str) -> str:
     # C80：C8C 末位 C 被识成 0
     if s == "C80":
         s = "C8C"
+    # C211：C21T 的 T 被识成 1
+    if s == "C211":
+        s = "C21T"
+    # R269 / C309：末位 9 实为面别 S
+    m9 = re.match(r"^([RCULJQ])(\d{2})9$", s)
+    if m9:
+        s = m9.group(1) + m9.group(2) + "S"
+    # 电压/规格字：L250V、T315A
+    if re.fullmatch(r"[LT]\d{3}[AV]", s):
+        return ""
     # C211R：C21T 与 R17T 粘连误读
     if re.fullmatch(r"[RCUL]\d{3}R", s):
         return ""
@@ -307,9 +316,9 @@ def _rapid_detect(img_bgr: np.ndarray) -> list[tuple[str, float, list]]:
     return out
 
 
-# 斜排丝印（如 111 的 R2）需要非 90° 倍数；180° 可补倒置字。
+# 斜排丝印（如 111 的 R2）需要非 90° 倍数；ROI 再加 270° / -15° 补漏。
 SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
-ROI_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
+ROI_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0, 270.0, 345.0)
 
 
 def _rotate_gray(gray: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray | None]:
@@ -552,6 +561,7 @@ def ocr_component_rois(
             continue
         gray = 255 - crop
         n = getattr(comp, "pad_count", 2)
+        span = max(getattr(comp, "width", 0.0), getattr(comp, "height", 0.0))
         extra = _hits_from_gray(
             gray,
             ox=px0,
@@ -563,7 +573,7 @@ def ocr_component_rois(
             max_words=80,
             angles=ROI_OCR_ANGLES,
             source="roi-ocr",
-            dense=(n == 3 or n == 8 or n >= 13),
+            dense=(n in (3, 6, 8) or n >= 13 or (n == 2 and span >= 4.0)),
         )
         extra = [hit for hit in extra if _roi_token_keep(hit.text)]
         hits.extend(extra)
@@ -575,10 +585,10 @@ def _roi_token_keep(text: str) -> bool:
     t = (text or "").upper()
     if not t:
         return False
-    for pref in ("NTC", "LED", "EC", "RX", "CX", "RS", "RL", "LF", "TP"):
+    for pref in ("NTC", "LED", "EC", "RX", "CX", "RS", "RL", "LF", "TP", "SW"):
         if t.startswith(pref):
             return True
-    return t[:1] in "RCULDQJF"
+    return t[:1] in "RCULDQJFB"
 
 
 def extract_char_boxes(silk: GerberLayer) -> list[tuple[float, float, float, float]]:

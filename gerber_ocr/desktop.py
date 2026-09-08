@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import colorchooser, filedialog, messagebox
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageTk
 
 from .export import write_csv, write_pdf_map, write_xlsx
+from .fonts import mono_font, ui_font
 from .gerber import content_bounds
 from .pipeline import PipelineResult, collect_gerbers, run_pipeline
 from .render import mm_to_px, rasterize_layers
@@ -23,12 +24,18 @@ HUD_BG = "#000000"
 BTN_BG = "#e8e8e8"
 BTN_FG = "#111111"
 YELLOW = "#f2e14a"
-FONT_UI = ("WenQuanYi Micro Hei", 10)
-FONT_MONO = ("DejaVu Sans Mono", 10)
-FONT_BTN = ("WenQuanYi Micro Hei", 10)
+FONT_UI = ui_font(10)
+FONT_MONO = mono_font(10)
+FONT_BTN = ui_font(10)
 
 
-def _cad_image(silk, paste, dpi: int = 200) -> tuple[Image.Image, tuple, float]:
+def _cad_image(
+    silk,
+    paste,
+    dpi: int = 200,
+    pad_color=PAD_COLOR,
+    silk_color=SILK_COLOR,
+) -> tuple[Image.Image, tuple, float]:
     layers = list(paste or []) + list(silk or [])
     if not layers:
         img = Image.new("RGB", (8, 8), BG)
@@ -56,9 +63,10 @@ def _cad_image(silk, paste, dpi: int = 200) -> tuple[Image.Image, tuple, float]:
     s = np.array(silk_img)
     p = np.array(paste_img)
     rgb = np.zeros((s.shape[0], s.shape[1], 3), dtype=np.uint8)
-    rgb[p > 20] = PAD_COLOR
-    rgb[s > 20] = SILK_COLOR
-    rgb[(p > 20) & (s > 20)] = (190, 90, 170)
+    rgb[p > 20] = tuple(pad_color)
+    rgb[s > 20] = tuple(silk_color)
+    mix = tuple(int((a + b) / 2) for a, b in zip(pad_color, silk_color))
+    rgb[(p > 20) & (s > 20)] = mix
     return Image.fromarray(rgb, "RGB"), origin, ppm
 
 
@@ -198,7 +206,7 @@ class ExportDialog:
         tk.Label(
             self.win,
             text="请选择坐标所属面别（顶层 T / 底层 B）",
-            font=("WenQuanYi Micro Hei", 12),
+            font=ui_font(12),
             pady=16,
         ).pack()
         self.var = tk.StringVar(value="T")
@@ -248,9 +256,14 @@ class OcrCorrectionWindow:
         self.entry.pack(side=tk.LEFT, padx=4)
         self.entry.bind("<Return>", lambda e: self._commit())
         self.auto = tk.BooleanVar(value=True)
-        tk.Checkbutton(bar, text="自动标注", variable=self.auto, bg="#f0f0f0", font=FONT_UI).pack(
-            side=tk.LEFT, padx=8
-        )
+        tk.Checkbutton(
+            bar,
+            text="自动标注",
+            variable=self.auto,
+            bg="#f0f0f0",
+            font=FONT_UI,
+            command=lambda: self.app._draw_overlay(),
+        ).pack(side=tk.LEFT, padx=8)
 
         nav = tk.Frame(self.win, bg="#f0f0f0")
         nav.pack(fill=tk.X, padx=8, pady=(0, 8))
@@ -299,7 +312,17 @@ class OcrCorrectionWindow:
         self.view.create_image(0, 0, anchor="nw", image=self.photo)
         self.view.create_line(0, 210, 640, 210, fill="#ffffff")
         self.view.create_line(320, 0, 320, 420, fill="#ffffff")
-        self.view.create_rectangle(310, 200, 330, 220, outline="#ff4040", width=2)
+        span = max(float(item.width or 0), float(item.height or 0), 0.8)
+        scale = 640.0 / max(2 * r, 1)
+        bw = max(18, min(200, span * ppm * scale * 0.55))
+        bh = max(14, min(160, min(item.width, item.height) * ppm * scale * 0.55 if min(item.width, item.height) > 0 else bw * 0.6))
+        if item.width >= item.height:
+            rw, rh = bw, bh
+        else:
+            rw, rh = bh, bw
+        self.view.create_rectangle(
+            320 - rw, 210 - rh, 320 + rw, 210 + rh, outline="#ff4040", width=2
+        )
         self.view.create_text(
             628,
             408,
@@ -352,6 +375,8 @@ class CadApp:
         self.layer_name = "(未打开)"
         self.pad_rgb = PAD_COLOR
         self.silk_rgb = SILK_COLOR
+        self.marker_color = "#e8c44a"
+        self.auto_label = True
 
         self.root = tk.Tk()
         self.root.title(APP_TITLE)
@@ -385,7 +410,12 @@ class CadApp:
         self.hud.place(x=6, y=4)
         self.hud.lift()
 
-        row0 = tk.Frame(self.hud, bg=HUD_BG)
+        cluster = tk.Frame(self.hud, bg=HUD_BG)
+        cluster.pack(side=tk.LEFT, anchor="n")
+        actions = tk.Frame(self.hud, bg=HUD_BG)
+        actions.pack(side=tk.LEFT, anchor="n", padx=(10, 0))
+
+        row0 = tk.Frame(cluster, bg=HUD_BG)
         row0.pack(anchor="w")
         self.coord_lbl = tk.Label(
             row0, text="(0.00, 0.00)", fg=YELLOW, bg=HUD_BG, font=FONT_MONO
@@ -403,41 +433,48 @@ class CadApp:
         )
         self.zero_lbl.pack(side=tk.LEFT, padx=2)
 
-        row1 = tk.Frame(self.hud, bg=HUD_BG)
+        row1 = tk.Frame(cluster, bg=HUD_BG)
         row1.pack(anchor="w", pady=(4, 0))
-        for text, cmd in (
-            ("文件", self._menu_file),
-            ("正片", lambda: self._set_polarity(False)),
-            ("负片", lambda: self._set_polarity(True)),
-            ("模式", self._menu_mode),
-        ):
-            _btn(row1, text, cmd).pack(side=tk.LEFT, padx=2)
+        self.file_btn = _btn(row1, "文件", self._menu_file)
+        self.file_btn.pack(side=tk.LEFT, padx=2)
+        self.pos_btn = _btn(row1, "正片", lambda: self._set_polarity(False))
+        self.pos_btn.pack(side=tk.LEFT, padx=2)
+        self.neg_btn = _btn(row1, "负片", lambda: self._set_polarity(True))
+        self.neg_btn.pack(side=tk.LEFT, padx=2)
+        self.mode_btn = _btn(row1, "模式", self._menu_mode)
+        self.mode_btn.pack(side=tk.LEFT, padx=2)
+        self._sync_polarity_ui()
 
-        row2 = tk.Frame(self.hud, bg=HUD_BG)
+        row2 = tk.Frame(cluster, bg=HUD_BG)
         row2.pack(anchor="w", pady=(4, 0))
-        self.layer_btn = _btn(row2, "坐标层", self._toggle_markers, bg="#c04060", fg="#fff")
+        self.layer_btn = _btn(row2, "坐标层", self._toggle_markers, bg=YELLOW, fg="#111")
         self.layer_btn.pack(side=tk.LEFT, padx=2)
-        for c in ("#c04060", "#e8c44a", "#f0f0f0", "#40c0e8"):
-            tk.Label(row2, text="  ", bg=c, width=2, relief=tk.RAISED, bd=1).pack(
-                side=tk.LEFT, padx=2
-            )
+        self._swatches = []
+        for role, color in (
+            ("pad", "#d22078"),
+            ("marker", "#e8c44a"),
+            ("silk", "#f0f0f0"),
+            ("accent", "#40c0e8"),
+        ):
+            sw = tk.Label(row2, text="  ", bg=color, width=2, relief=tk.RAISED, bd=1, cursor="hand2")
+            sw.pack(side=tk.LEFT, padx=2)
+            sw.bind("<Button-1>", lambda e, r=role: self._pick_color(r))
+            self._swatches.append((role, sw))
 
-        row3 = tk.Frame(self.hud, bg=HUD_BG)
+        row3 = tk.Frame(cluster, bg=HUD_BG)
         row3.pack(anchor="w", pady=(4, 0))
         self.layer_lbl = tk.Label(
-            row3, text=self.layer_name, fg="#111", bg="#f4f4f4", font=FONT_MONO, padx=6
+            row3, text=self.layer_name, fg="#f4f4f4", bg="#111111", font=FONT_MONO, padx=6
         )
         self.layer_lbl.pack(side=tk.LEFT)
 
-        row4 = tk.Frame(self.hud, bg=HUD_BG)
-        row4.pack(anchor="w", pady=(6, 0))
         for text, cmd in (
             ("打开", self.open_import),
             ("抓坐标", self.grab_coords),
             ("识别", self.recognize),
             ("导出", self.export_dialog),
         ):
-            _btn(row4, text, cmd, width=8, pady=2).pack(side=tk.LEFT, padx=3)
+            _btn(actions, text, cmd, width=8, pady=2).pack(pady=2, anchor="w")
 
     def placements(self):
         return [] if self.result is None else self.result.placements
@@ -502,8 +539,52 @@ class CadApp:
 
     def _set_polarity(self, negative: bool) -> None:
         self.negative = negative
+        self._sync_polarity_ui()
         if self.board_image is not None:
             self._blit()
+
+    def _sync_polarity_ui(self) -> None:
+        if not hasattr(self, "pos_btn"):
+            return
+        if self.negative:
+            self.neg_btn.configure(bg="#aa2020", fg="#ffffff")
+            self.pos_btn.configure(bg=BTN_BG, fg=BTN_FG)
+        else:
+            self.pos_btn.configure(bg="#aa2020", fg="#ffffff")
+            self.neg_btn.configure(bg=BTN_BG, fg=BTN_FG)
+
+    def _pick_color(self, role: str) -> None:
+        rgb, hx = colorchooser.askcolor(title="选择颜色", parent=self.root)
+        if not rgb:
+            return
+        color = tuple(int(c) for c in rgb[:3])
+        hex_c = hx or "#%02x%02x%02x" % color
+        if role == "pad":
+            self.pad_rgb = color
+        elif role == "silk":
+            self.silk_rgb = color
+        elif role == "marker":
+            self.marker_color = hex_c
+        for r, sw in getattr(self, "_swatches", []):
+            if r == role:
+                sw.configure(bg=hex_c)
+        if role in ("pad", "silk"):
+            self._recolor()
+        else:
+            self._draw_overlay()
+
+    def _recolor(self) -> None:
+        if self.result is None:
+            return
+        img, origin, ppm = _cad_image(
+            self.result.silk,
+            self.result.paste or self.result.pads,
+            dpi=180,
+            pad_color=self.pad_rgb,
+            silk_color=self.silk_rgb,
+        )
+        self.board_image, self.origin, self.ppm = img, origin, ppm
+        self._blit()
 
     def _toggle_markers(self) -> None:
         self.show_markers = not self.show_markers
@@ -545,7 +626,13 @@ class CadApp:
     def _render_layers(self, *, do_ocr: bool) -> None:
         self.result = run_pipeline(self.files, do_ocr=do_ocr, roi_ocr=do_ocr)
         silk, paste = self.result.silk, self.result.paste
-        img, origin, ppm = _cad_image(silk, paste or self.result.pads, dpi=180)
+        img, origin, ppm = _cad_image(
+            silk,
+            paste or self.result.pads,
+            dpi=180,
+            pad_color=self.pad_rgb,
+            silk_color=self.silk_rgb,
+        )
         self.board_image, self.origin, self.ppm = img, origin, ppm
         self.view_zoom = 1.0
         self.pan = [90, 100]
@@ -627,12 +714,29 @@ class CadApp:
             self.canvas.create_rectangle(
                 hx - r, hy - r, hx + r, hy + r, outline="#ff4040", width=2, tags="cross"
             )
+        auto = self.auto_label
+        if self.ocr_dlg is not None:
+            try:
+                if self.ocr_dlg.win.winfo_exists():
+                    auto = bool(self.ocr_dlg.auto.get())
+            except tk.TclError:
+                pass
         if self.show_markers:
             for p in self.placements():
                 mx, my = self._mm_to_canvas(p.x, p.y)
                 self.canvas.create_rectangle(
-                    mx - 2, my - 2, mx + 2, my + 2, fill="#e8c44a", outline="", tags="markers"
+                    mx - 2, my - 2, mx + 2, my + 2, fill=self.marker_color, outline="", tags="markers"
                 )
+                if auto and p.refdes:
+                    self.canvas.create_text(
+                        mx + 6,
+                        my - 8,
+                        text=p.refdes,
+                        fill="#ffff88",
+                        anchor="sw",
+                        font=ui_font(8),
+                        tags="markers",
+                    )
         cx, cy = w // 2, h - 48
         self.canvas.create_line(cx - 36, cy, cx + 36, cy, fill="#ffffff", tags="compass")
         self.canvas.create_line(cx, cy - 28, cx, cy + 28, fill="#ffffff", tags="compass")
@@ -697,7 +801,11 @@ class CadApp:
         dlg = ExportDialog(self)
         if not dlg.side:
             return
-        folder = filedialog.askdirectory(title="导出到文件夹", parent=self.root)
+        folder = filedialog.askdirectory(
+            title="导出到文件夹",
+            parent=self.root,
+            initialdir=str(Path.cwd()),
+        )
         if not folder:
             return
         stem = Path(self.files[0]).parent.name if self.files else "export"

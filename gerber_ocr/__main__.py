@@ -4,8 +4,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+
+
+def _configure_stdio() -> None:
+    """Windows consoles default to cp1252; stats/export paths contain Chinese."""
+    os.environ.setdefault("PYTHONUTF8", "1")
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, OSError, ValueError):
+            pass
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -39,6 +53,7 @@ def cmd_web(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
     p = argparse.ArgumentParser(
         prog="gerber-ocr",
         description="导入 Gerber，抓取焊盘坐标，OCR 识别丝印位号并导出",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from .ocr import OcrHit, REFDES_RE
@@ -84,6 +85,11 @@ def _compat_penalty(comp: Component, text: str) -> float:
             # 电解电容圆形本体接近正方形，不要让 R/C 抢走 EC8C
             if span >= 4.5 and min(comp.width, comp.height) >= 4.0:
                 return 20.0
+            # 两只大焊盘的电解电容，R/C/L 不要抢 EC2
+            if span >= 4.8 and min(comp.width, comp.height) >= 1.35:
+                return 18.0
+            if pref == "L" and span >= 3.4 and min(comp.width, comp.height) >= 1.35:
+                return 16.0
             return 0.0
         if n == 1:
             return 40.0
@@ -105,17 +111,24 @@ def _compat_penalty(comp: Component, text: str) -> float:
         return 18.0
     if pref == "EC":
         span = max(comp.width, comp.height)
+        if n == 1:
+            return 40.0
         if n == 2 and span >= 3.5:
             return 0.0
         if n == 2:
             return 9.0
         if n <= 4:
-            return 3.0
+            return 12.0
         return 12.0
     if pref == "NTC":
         if n <= 2:
             return 0.0
         return 10.0
+    if pref in ("B", "SW"):
+        # 6 脚轻触开关，不要抢旁边的 2 脚阻容
+        if n >= 5:
+            return 0.0
+        return 24.0
     if pref in ("S", "M", "W", "K", "X"):
         return 30.0
     return 0.0
@@ -146,6 +159,8 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
         return 5.5
     if pref == "Q" and n == 3:
         return 10.0
+    if pref in ("B", "SW") and n >= 5:
+        return 8.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
     if pref in ("R", "C", "L", "EC") and n in (3, 4):
@@ -293,6 +308,18 @@ def match_hits_to_components(
                 if best is None or d < best[0]:
                     best = (d, ci)
                 continue
+            if pref in ("B", "SW"):
+                if n < 5 or d > 10.0:
+                    continue
+                if best is None or d < best[0]:
+                    best = (d, ci)
+                continue
+            if pref in ("TP", "D", "F", "FID"):
+                if n != 1 or d > 6.0:
+                    continue
+                if best is None or d < best[0]:
+                    best = (d, ci)
+                continue
             if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n not in (1, 2, 4):
                 continue
             if pref not in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC"):
@@ -308,6 +335,10 @@ def match_hits_to_components(
             if n == 4 and span >= 4.0 and thin <= 1.6:
                 continue
             if pref in ("R", "C", "L") and n == 2 and span >= 4.5 and thin >= 4.0:
+                continue
+            if pref in ("R", "C", "L") and n == 2 and span >= 4.8 and thin >= 1.35:
+                continue
+            if pref == "EC" and n == 1:
                 continue
             cost = d + (1.0 if n == 1 else 0.0)
             if n == 4 and thin >= 1.4:
@@ -400,6 +431,7 @@ def match_hits_to_components(
                 source="silk",
             )
         )
+    reconcile_panel_refdes(placements)
     placements.sort(key=lambda p: (p.refdes == "", p.refdes, -p.y, p.x))
     return placements
 
@@ -409,6 +441,8 @@ def _prefix_kind(comp: Component) -> str:
     span = max(comp.width, comp.height)
     if n >= 8:
         return "U"
+    if 5 <= n <= 7 and min(comp.width, comp.height) >= 2.0:
+        return "B"
     if n >= 4:
         return "J"
     if n == 3:
@@ -491,3 +525,91 @@ def fill_unmatched(placements: list[Placement], components: list[Component]) -> 
         p.score = 0.3
         p.match = "自动-几何"
         used.add(name)
+
+
+def _mod_pitch(v: float, pitch: float) -> float:
+    p = float(pitch)
+    if p <= 1e-6:
+        return v
+    r = v % p
+    return r if r >= 0 else r + p
+
+
+def _detect_panel_pitches(placements: list[Placement]) -> tuple[float, float] | None:
+    """从重复的丝印位号估计拼板列距/行距。票数不够则不是拼板。"""
+    silk = [p for p in placements if p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0]
+    by: dict[str, list[Placement]] = defaultdict(list)
+    for p in silk:
+        by[p.refdes].append(p)
+    dxs: Counter[float] = Counter()
+    dys: Counter[float] = Counter()
+    for group in by.values():
+        if len(group) < 2:
+            continue
+        xs = sorted({round(p.x, 1) for p in group})
+        ys = sorted({round(p.y, 1) for p in group})
+        for a, b in zip(xs, xs[1:]):
+            d = round(abs(b - a), 1)
+            if 30.0 <= d <= 160.0:
+                dxs[d] += 1
+        for a, b in zip(ys, ys[1:]):
+            d = round(abs(b - a), 1)
+            if 20.0 <= d <= 120.0:
+                dys[d] += 1
+    if not dxs or not dys:
+        return None
+    dx, nx = dxs.most_common(1)[0]
+    dy, ny = dys.most_common(1)[0]
+    if nx < 4 or ny < 4:
+        return None
+    return dx, dy
+
+
+def _qmm(v: float, step: float = 0.2) -> float:
+    return round(float(v) / step) * step
+
+
+def reconcile_panel_refdes(placements: list[Placement]) -> None:
+    """同一拼板位置上，用多数丝印名覆盖漏识/误读的那几联。"""
+    pitches = _detect_panel_pitches(placements)
+    if not pitches:
+        return
+    dx, dy = pitches
+    groups: dict[tuple, list[Placement]] = defaultdict(list)
+    for p in placements:
+        if p.pad_count <= 0:
+            continue
+        key = (
+            p.pad_count,
+            _qmm(p.width),
+            _qmm(p.height),
+            _qmm(_mod_pitch(p.x, dx)),
+            _qmm(_mod_pitch(p.y, dy)),
+        )
+        groups[key].append(p)
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        votes: Counter[str] = Counter()
+        sources: dict[str, Placement] = {}
+        for p in members:
+            if p.match not in ("silk-ocr", "roi-ocr") or not p.refdes:
+                continue
+            votes[p.refdes] += 1
+            prev = sources.get(p.refdes)
+            if prev is None or p.score > prev.score:
+                sources[p.refdes] = p
+        if not votes:
+            continue
+        name, n_win = votes.most_common(1)[0]
+        n_second = votes.most_common(2)[1][1] if len(votes) > 1 else 0
+        if n_win < 2 or n_win <= n_second:
+            continue
+        src = sources[name]
+        for p in members:
+            if p.refdes == name and p.match in ("silk-ocr", "roi-ocr", "panel-ocr"):
+                continue
+            p.refdes = name
+            p.match = "panel-ocr"
+            p.ocr_text = src.ocr_text or name
+            p.score = max(0.4, src.score * 0.85)

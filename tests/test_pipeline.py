@@ -66,6 +66,7 @@ def test_desktop_window_strings():
     assert "导入 Gerber" in src
     assert "坐标层" in src
     assert "正片" in src and "负片" in src
+    assert "选择颜色" in src
 
 
 @pytest.mark.slow
@@ -88,31 +89,43 @@ def test_ds2_ocr_names_components():
     stats = result.stats()
     named = stats["named"]
     assert named >= stats["components"], "元件应全覆盖位号"
-    ocr_named = sum(1 for p in result.placements if p.match in ("silk-ocr", "roi-ocr"))
+    ocr_named = sum(1 for p in result.placements if p.match in ("silk-ocr", "roi-ocr", "panel-ocr"))
     assert ocr_named >= 30, "SY 笔画上应识出真实丝印位号"
     ics = [p for p in result.placements if p.pad_count >= 13]
     assert ics, "应聚类出多脚 IC"
-    silk_ics = [p for p in ics if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("U")]
+    silk_ics = [p for p in ics if p.match in ("silk-ocr", "roi-ocr", "panel-ocr") and p.refdes.startswith("U")]
     assert len(silk_ics) >= 6, f"多脚 IC 应贴到丝印 U* 而不是几何补号: {[(p.refdes, p.match, p.pad_count) for p in ics[:12]]}"
     u8 = [p for p in result.placements if p.pad_count == 24]
-    assert u8 and all(p.refdes.startswith("U8") and p.match in ("silk-ocr", "roi-ocr") for p in u8), u8
+    assert u8 and all(p.refdes.startswith("U8") and p.match in ("silk-ocr", "roi-ocr", "panel-ocr") for p in u8), u8
     c18 = [p for p in result.placements if p.refdes == "C18S" and p.pad_count > 0]
     assert len(c18) >= 6, "C18S 应识出并贴到元件，不能只当几何补号"
     q3 = [p for p in result.placements if p.pad_count == 3]
-    assert q3 and all(p.refdes.startswith("Q") and p.match in ("silk-ocr", "roi-ocr") for p in q3), q3
+    assert q3 and all(p.refdes.startswith("Q") and p.match in ("silk-ocr", "roi-ocr", "panel-ocr") for p in q3), q3
     attached = Counter(
         p.refdes
         for p in result.placements
-        if p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0
+        if p.match in ("silk-ocr", "roi-ocr", "panel-ocr") and p.pad_count > 0
     )
     for name in ("U8S", "U7C", "U6S", "U2", "Q1", "J1A", "R20S", "C18S", "NTC1", "EC8C", "U5T"):
         assert attached[name] >= 6, (name, attached[name], attached.most_common(20))
     r20 = [
         p
         for p in result.placements
-        if p.refdes == "R20S" and p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0
+        if p.refdes == "R20S" and p.match in ("silk-ocr", "roi-ocr", "panel-ocr") and p.pad_count > 0
     ]
     assert all(p.pad_count == 2 for p in r20), r20
+    b2 = [
+        p
+        for p in result.placements
+        if p.refdes == "B2" and p.match in ("silk-ocr", "roi-ocr", "panel-ocr") and p.pad_count >= 5
+    ]
+    assert len(b2) >= 6, ("B2", attached["B2"], [(p.pad_count, p.match) for p in result.placements if p.refdes == "B2"])
+    j1b = [
+        p
+        for p in result.placements
+        if p.refdes == "J1B" and p.match in ("silk-ocr", "roi-ocr", "panel-ocr") and p.pad_count == 4
+    ]
+    assert len(j1b) >= 6, ("J1B", attached["J1B"])
 
 
 @pytest.mark.slow
@@ -123,16 +136,16 @@ def test_lv46260_full_cover():
     silk_r = {
         p.refdes
         for p in result.placements
-        if p.match in ("silk-ocr", "roi-ocr") and p.refdes.startswith("R")
+        if p.match in ("silk-ocr", "roi-ocr", "panel-ocr") and p.refdes.startswith("R")
     }
     assert {"R1", "R2", "R3", "R4", "R5"} <= silk_r, silk_r
     attached = {
         p.refdes
         for p in result.placements
-        if p.pad_count == 2 and p.match in ("silk-ocr", "roi-ocr")
+        if p.pad_count == 2 and p.match in ("silk-ocr", "roi-ocr", "panel-ocr")
     }
     assert {"R1", "R2", "R3", "R4", "R5"} <= attached, attached
     assert not any(
-        p.refdes.startswith("F") and p.match in ("silk-ocr", "roi-ocr")
+        p.refdes.startswith("F") and p.match in ("silk-ocr", "roi-ocr", "panel-ocr")
         for p in result.placements
     ), "阻焊上目视是 R 不是 F"
