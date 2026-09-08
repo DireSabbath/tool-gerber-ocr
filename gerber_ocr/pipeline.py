@@ -62,7 +62,7 @@ def collect_gerbers(folder: str | Path) -> list[str]:
         if suf in exts:
             files.append(str(p))
         elif p.suffix == "" and p.stat().st_size > 200:
-            # 无扩展名的 RS274X（演示软件中的 to / ts）
+            # 无扩展名的 RS-274X（如 to / ts）
             head = p.read_text(encoding="latin-1", errors="ignore")[:400]
             if "%FS" in head or "G04" in head or "%ADD" in head:
                 files.append(str(p))

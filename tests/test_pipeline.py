@@ -50,18 +50,19 @@ def test_lv46260_roles_and_pairs():
 def test_desktop_window_strings():
     from gerber_ocr import desktop
 
-    assert desktop.APP_TITLE.startswith("cad与bom升级版")
-    assert "by_QQ:791492921" in desktop.APP_TITLE
+    assert desktop.APP_TITLE == "Gerber 位号识别"
     src = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "cad与bom" not in src
+    assert "by_QQ" not in src
     assert "位号OCR实时校正" in src
     assert "上一个(F1)" in src
     assert "下一个(F2)" in src
-    assert "请选择你采集坐标所属的面别" in src
+    assert "请选择坐标所属面别" in src
     assert "抓坐标" in src
     assert "自动标注" in src
     assert "文件导入" in src
     assert "RS274X 或 DXF 文件" in src
-    assert "处理Gerber或DXF" in src
+    assert "导入 Gerber" in src
     assert "坐标层" in src
     assert "正片" in src and "负片" in src
 

@@ -33,7 +33,7 @@ def cmd_web(args: argparse.Namespace) -> int:
     from .webapp import create_app
 
     app = create_app(Path(args.samples) if args.samples else Path.cwd())
-    print(f"Gerber OCR 网页 http://127.0.0.1:{args.port} （演示界面请用 serve 独立窗口）")
+    print(f"Gerber OCR 网页 http://127.0.0.1:{args.port} （桌面窗口请用 serve）")
     app.run(host=args.host, port=args.port, debug=False, threaded=True)
     return 0
 
@@ -53,11 +53,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--no-roi", action="store_true", help="不做元件邻域 ROI OCR")
     r.set_defaults(func=cmd_run)
 
-    s = sub.add_parser("serve", help="打开独立程序窗口（对齐演示软件）")
+    s = sub.add_parser("serve", help="打开独立程序窗口")
     s.add_argument("--samples", default=".", help="示例 Gerber 根目录")
     s.set_defaults(func=cmd_serve)
 
-    w = sub.add_parser("web", help="可选：网页版（非演示界面）")
+    w = sub.add_parser("web", help="可选：网页版")
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int, default=8765)
     w.add_argument("--samples", default=".")

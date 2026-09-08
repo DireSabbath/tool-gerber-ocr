@@ -1,4 +1,4 @@
-"""独立程序窗口：对齐演示软件 cad与bom升级版 的 Gerber 查看 + 位号 OCR 校正。"""
+"""独立程序窗口：Gerber 查看与丝印位号 OCR 校正。"""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from .gerber import content_bounds
 from .pipeline import PipelineResult, collect_gerbers, run_pipeline
 from .render import mm_to_px, rasterize_layers
 
-APP_TITLE = "cad与bom升级版 by_QQ:791492921"
-APP_TITLE_SHORT = "cad与bom升级版"
+APP_TITLE = "Gerber 位号识别"
+APP_TITLE_SHORT = "Gerber 位号识别"
 PAD_COLOR = (210, 32, 120)
 SILK_COLOR = (248, 248, 255)
 BG = (0, 0, 0)
@@ -80,7 +80,7 @@ def _btn(parent, text, cmd, **kw):
 
 
 class ImportDialog:
-    """文件导入：对齐演示软件的 RS274X 导入框。"""
+    """文件导入：选择 RS-274X Gerber 图层。"""
 
     def __init__(self, app: "CadApp"):
         self.app = app
@@ -114,14 +114,12 @@ class ImportDialog:
         right.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
         right.pack_propagate(False)
         tk.Label(right, text="处理选项", bg="#f3f3f3", font=FONT_UI).pack(anchor="w", padx=8, pady=6)
-        _btn(right, "处理Gerber或DXF", self._ok, width=16).pack(pady=4)
-        _btn(right, "简单BOM", lambda: None, width=16).pack(pady=2)
-        _btn(right, "复杂BOM", lambda: None, width=16).pack(pady=2)
+        _btn(right, "导入 Gerber", self._ok, width=16).pack(pady=4)
         tk.Label(right, text="字体大小", bg="#f3f3f3", font=FONT_UI).pack(anchor="w", padx=8, pady=(12, 0))
         tk.Entry(right, width=10).pack(anchor="w", padx=8)
         tk.Label(right, text="位号大小", bg="#f3f3f3", font=FONT_UI).pack(anchor="w", padx=8, pady=(8, 0))
         tk.Entry(right, width=10).pack(anchor="w", padx=8)
-        tk.Label(right, text="圆圈DPI", bg="#f3f3f3", font=FONT_UI).pack(anchor="w", padx=8, pady=(8, 0))
+        tk.Label(right, text="预览 DPI", bg="#f3f3f3", font=FONT_UI).pack(anchor="w", padx=8, pady=(8, 0))
         tk.Entry(right, width=10).pack(anchor="w", padx=8)
 
         bot = tk.Frame(self.win)
@@ -186,7 +184,7 @@ class ImportDialog:
 
 
 class ExportDialog:
-    """导出：请选择你采集坐标所属的面别。"""
+    """导出：选择坐标所属面别。"""
 
     def __init__(self, app: "CadApp"):
         self.app = app
@@ -199,7 +197,7 @@ class ExportDialog:
         self.win.grab_set()
         tk.Label(
             self.win,
-            text="请选择你采集坐标所属的面别!",
+            text="请选择坐标所属面别（顶层 T / 底层 B）",
             font=("WenQuanYi Micro Hei", 12),
             pady=16,
         ).pack()
