@@ -117,3 +117,44 @@ def test_drop_nested_qfp_thermal_cluster():
     assert any(c.pad_count >= 12 for c in out)
     assert any(c.pad_count == 2 for c in out)
     assert not any(c.pad_count == 4 and abs(c.x - nested.x) < 0.2 for c in out)
+
+
+def test_peel_0805_from_soic_row_and_merge_u5t():
+    from gerber_ocr.pads import peel_stray_from_soic_rows, merge_soic_rows
+
+    row_a = [
+        (5.95, 21.82, 0.66, 1.5),
+        (7.22, 21.82, 0.66, 1.5),
+        (8.49, 21.82, 0.66, 1.5),
+        (9.76, 21.82, 0.66, 1.5),
+        (11.32, 22.78, 1.3, 0.9),
+    ]
+    row_b = [
+        (5.95, 27.28, 0.66, 1.5),
+        (7.22, 27.28, 0.66, 1.5),
+        (8.49, 27.28, 0.66, 1.5),
+        (9.76, 27.28, 0.66, 1.5),
+    ]
+    mixed = _component_from_pads(row_a, "paste")
+    other = _component_from_pads(row_b, "paste")
+    peeled = peel_stray_from_soic_rows([mixed, other])
+    assert any(c.pad_count == 4 for c in peeled)
+    assert any(c.pad_count == 1 for c in peeled)
+    merged = merge_soic_rows(peeled)
+    eights = [c for c in merged if c.pad_count == 8]
+    assert len(eights) == 1, [(c.pad_count, c.width, c.height) for c in merged]
+    assert abs(eights[0].x - 7.855) < 0.2
+    assert abs(eights[0].y - 24.55) < 0.3
+
+
+def test_ds2_soic_and_ec_bodies():
+    from pathlib import Path
+    from gerber_ocr.pipeline import run_pipeline
+
+    ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
+    eights = [c for c in ds2.components if c.pad_count == 8]
+    assert len(eights) >= 6, [c.pad_count for c in ds2.components]
+    bodies = [c for c in ds2.components if c.source == "silk-body" and c.pad_count == 2]
+    assert len(bodies) >= 6
+    assert any(abs(c.x - 26.67) < 0.2 and abs(c.y + 16.23) < 0.3 for c in bodies)
+

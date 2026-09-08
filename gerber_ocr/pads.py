@@ -282,6 +282,135 @@ def drop_nested_components(comps: list[Component]) -> list[Component]:
     return out
 
 
+def _gullwing_pad(p: tuple[float, float, float, float]) -> bool:
+    w, h = p[2], p[3]
+    mn, mx = min(w, h), max(w, h)
+    return mn <= 0.85 and mx / max(mn, 1e-6) >= 1.65
+
+
+def peel_stray_from_soic_rows(comps: list[Component]) -> list[Component]:
+    """把粘进 SOIC 一排的 0805 剥开，给 U5T 留下完整的 4 脚边。"""
+    out: list[Component] = []
+    for c in comps:
+        if not c.pads or c.pad_count < 5:
+            out.append(c)
+            continue
+        long = [p for p in c.pads if _gullwing_pad(p)]
+        rest = [p for p in c.pads if p not in long]
+        if 4 <= len(long) <= 8 and rest:
+            src = c.source
+            out.append(_component_from_pads(long, src))
+            out.append(_component_from_pads(rest, src))
+            continue
+        out.append(c)
+    out.sort(key=lambda c: (-c.y, c.x))
+    return out
+
+
+def _is_soic_row(comp: Component) -> bool:
+    if not (4 <= comp.pad_count <= 8) or not comp.pads:
+        return False
+    if any(not _gullwing_pad(p) for p in comp.pads):
+        return False
+    xs = [p[0] for p in comp.pads]
+    ys = [p[1] for p in comp.pads]
+    spanx, spany = max(xs) - min(xs), max(ys) - min(ys)
+    return (spanx >= 2.8 and spany <= 1.8) or (spany >= 2.8 and spanx <= 1.8)
+
+
+def merge_soic_rows(comps: list[Component]) -> list[Component]:
+    """把面对面的两排 gull-wing 合成 8 脚 SOIC，让 U5T 贴到对应芯片而不是连接器。"""
+    rows: list[Component] = []
+    rest: list[Component] = []
+    for c in comps:
+        if _is_soic_row(c):
+            rows.append(c)
+        else:
+            rest.append(c)
+    used: set[int] = set()
+    for i, a in enumerate(rows):
+        if i in used:
+            continue
+        axs = [p[0] for p in a.pads]
+        ays = [p[1] for p in a.pads]
+        a_h = max(axs) - min(axs) >= max(ays) - min(ays)
+        best: tuple[float, int] | None = None
+        for j, b in enumerate(rows):
+            if j <= i or j in used:
+                continue
+            bxs = [p[0] for p in b.pads]
+            bys = [p[1] for p in b.pads]
+            b_h = max(bxs) - min(bxs) >= max(bys) - min(bys)
+            if a_h != b_h:
+                continue
+            if a.pad_count != b.pad_count:
+                continue
+            if a_h:
+                gap = abs((sum(ays) / len(ays)) - (sum(bys) / len(bys)))
+                align = abs((sum(axs) / len(axs)) - (sum(bxs) / len(bxs)))
+            else:
+                gap = abs((sum(axs) / len(axs)) - (sum(bxs) / len(bxs)))
+                align = abs((sum(ays) / len(ays)) - (sum(bys) / len(bys)))
+            if gap < 4.2 or gap > 7.5 or align > 1.2:
+                continue
+            if best is None or gap < best[0]:
+                best = (gap, j)
+        if best is None:
+            continue
+        used.add(i)
+        used.add(best[1])
+        rest.append(_component_from_pads(a.pads + rows[best[1]].pads, a.source))
+    for i, c in enumerate(rows):
+        if i not in used:
+            rest.append(c)
+    rest.sort(key=lambda c: (-c.y, c.x))
+    return rest
+
+
+def electrolytic_bodies_from_silk(
+    silk: GerberLayer, existing: list[Component]
+) -> list[Component]:
+    """钢网没有电解电容开窗时，用丝印圆形本体当 2 脚元件，避免 EC8C 只剩仅丝印。"""
+    out: list[Component] = []
+    for r in silk.regions:
+        if r.polarity != "D":
+            continue
+        if not (4.4 <= r.width <= 8.5 and 4.4 <= r.height <= 8.5):
+            continue
+        if abs(r.width - r.height) > 1.5:
+            continue
+        if len(r.points) < 100:
+            continue
+        cx, cy = r.center
+        occupied = False
+        for c in existing:
+            if math.hypot(c.x - cx, c.y - cy) < 2.2:
+                occupied = True
+                break
+            if c.pad_count >= 8 and getattr(c, "pads", None):
+                x0, y0, x1, y1 = c.bbox
+                if x0 <= cx <= x1 and y0 <= cy <= y1:
+                    occupied = True
+                    break
+        if occupied:
+            continue
+        hy = r.height * 0.22
+        pads = [(cx, cy - hy, 1.15, 1.15), (cx, cy + hy, 1.15, 1.15)]
+        out.append(
+            Component(
+                x=round(cx, 4),
+                y=round(cy, 4),
+                rotation=0.0,
+                pad_count=2,
+                width=round(r.width, 4),
+                height=round(r.height, 4),
+                pads=pads,
+                source="silk-body",
+            )
+        )
+    return out
+
+
 def merge_single_pad_pairs(
     comps: list[Component], *, max_dist: float = 2.75
 ) -> list[Component]:

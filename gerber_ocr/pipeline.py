@@ -10,7 +10,15 @@ from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
 from .gerber import GerberLayer, guess_roles, parse_gerber, union_bounds
 from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
-from .pads import Component, components_from_layers, merge_single_pad_pairs, drop_nested_components
+from .pads import (
+    Component,
+    components_from_layers,
+    merge_single_pad_pairs,
+    drop_nested_components,
+    peel_stray_from_soic_rows,
+    merge_soic_rows,
+    electrolytic_bodies_from_silk,
+)
 
 
 @dataclass
@@ -109,6 +117,11 @@ def run_pipeline(
         components.sort(key=lambda c: (-c.y, c.x))
     components = merge_single_pad_pairs(components)
     components = drop_nested_components(components)
+    components = peel_stray_from_soic_rows(components)
+    components = merge_soic_rows(components)
+    if silk and not _is_radial_array(components):
+        components.extend(electrolytic_bodies_from_silk(silk[0], components))
+        components.sort(key=lambda c: (-c.y, c.x))
 
     hits = []
     if do_ocr and silk:
@@ -138,7 +151,7 @@ def run_pipeline(
                         and min(c.width, c.height) <= 1.6
                     )
                     j_wrong = conn and not named.startswith("J")
-                    u_wrong = c.pad_count >= 13 and not named.startswith("U")
+                    u_wrong = c.pad_count >= 8 and not named.startswith("U")
                     five_u = c.pad_count == 5 and not named.startswith("U")
                     if q_wrong or j_wrong or u_wrong or five_u or (
                         c.pad_count >= 8 and (not named or ic_stole_passive)

@@ -105,7 +105,7 @@ def test_ds2_ocr_names_components():
         for p in result.placements
         if p.match in ("silk-ocr", "roi-ocr") and p.pad_count > 0
     )
-    for name in ("U8S", "U7C", "U6S", "U2", "Q1", "J1A", "R20S", "C18S", "NTC1"):
+    for name in ("U8S", "U7C", "U6S", "U2", "Q1", "J1A", "R20S", "C18S", "NTC1", "EC8C", "U5T"):
         assert attached[name] >= 6, (name, attached[name], attached.most_common(20))
     r20 = [
         p

@@ -62,6 +62,7 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("L021") == ""
     assert normalize_refdes("P546") == ""
     assert normalize_refdes("L6T") == "L6T"
+    assert normalize_refdes("C211R") == ""
 
 
 def test_u_silk_attaches_to_ic_not_testpoint():
@@ -395,3 +396,93 @@ def test_panelized_u8s_hits_are_kept_separately():
     kept = _dedupe_hits([a, b])
     xs = sorted(round(h.x, 2) for h in kept if h.text == "U8S")
     assert xs == [0.05, 97.55], xs
+
+
+def test_ec8c_prefers_large_body_not_nearby_c8c():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    cap = Component(
+        x=23.33,
+        y=-16.65,
+        rotation=90,
+        pad_count=2,
+        width=0.86,
+        height=2.33,
+        pads=[(23.33, -15.89, 0.85, 0.85), (23.33, -17.40, 0.86, 0.81)],
+    )
+    body = Component(
+        x=26.67,
+        y=-16.23,
+        rotation=0,
+        pad_count=2,
+        width=5.20,
+        height=5.35,
+        pads=[(26.67, -17.4, 1.15, 1.15), (26.67, -15.0, 1.15, 1.15)],
+        source="silk-body",
+    )
+    ec = OcrHit(text="EC8C", x=26.80, y=-12.98, width=2.8, height=1.2, score=0.98, rotation=0, source="silk-ocr")
+    c8 = OcrHit(text="C8C", x=23.19, y=-14.56, width=1.2, height=0.8, score=0.71, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([cap, body], [ec, c8], fill=False)
+    assert any(p.refdes == "EC8C" and abs(p.x - 26.67) < 0.2 for p in rows), rows
+    assert any(p.refdes == "C8C" and abs(p.x - 23.33) < 0.2 for p in rows), rows
+
+
+def test_r2_does_not_take_tall_connector():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    conn = Component(
+        x=-0.38,
+        y=-72.22,
+        rotation=90,
+        pad_count=4,
+        width=0.86,
+        height=5.13,
+        pads=[(-0.38, y, 0.8, 0.8) for y in (-74.5, -73.5, -72.2, -70.8)],
+    )
+    r2 = OcrHit(text="R2", x=-0.40, y=-72.0, width=1.0, height=0.8, score=0.99, rotation=0, source="roi-ocr")
+    rows = match_hits_to_components([conn], [r2], fill=False)
+    named = [p for p in rows if p.pad_count == 4 and p.refdes]
+    assert not any(p.refdes == "R2" for p in named), named
+
+
+def test_u5t_attaches_to_soic8_not_qfp():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    soic_pads = [(x, 21.82, 0.66, 1.5) for x in (5.95, 7.22, 8.49, 9.76)]
+    soic_pads += [(x, 27.28, 0.66, 1.5) for x in (5.95, 7.22, 8.49, 9.76)]
+    soic = Component(
+        x=7.85,
+        y=24.55,
+        rotation=0,
+        pad_count=8,
+        width=4.47,
+        height=6.96,
+        pads=soic_pads,
+    )
+    qfp_pads = []
+    for i in range(6):
+        qfp_pads.append((-2.0 + i * 0.8, -2.2, 0.40, 0.80))
+        qfp_pads.append((-2.0 + i * 0.8, 2.2, 0.40, 0.80))
+        qfp_pads.append((-2.2, -2.0 + i * 0.8, 0.80, 0.40))
+        qfp_pads.append((2.2, -2.0 + i * 0.8, 0.80, 0.40))
+    qfp = Component(
+        x=3.73,
+        y=17.35,
+        rotation=0,
+        pad_count=24,
+        width=5.2,
+        height=5.2,
+        pads=[(x + 3.73, y + 17.35, w, h) for x, y, w, h in qfp_pads[:24]],
+    )
+    u5 = OcrHit(text="U5T", x=11.0, y=25.2, width=1.2, height=0.8, score=0.9, rotation=0, source="roi-ocr")
+    u8 = OcrHit(text="U8S", x=0.1, y=16.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([soic, qfp], [u5, u8], fill=False)
+    assert any(p.pad_count == 8 and p.refdes == "U5T" for p in rows), rows
+    assert any(p.pad_count == 24 and p.refdes == "U8S" for p in rows), rows
+

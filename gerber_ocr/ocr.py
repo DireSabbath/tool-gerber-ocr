@@ -133,6 +133,9 @@ def normalize_refdes(raw: str) -> str:
     # Q24S：Q1 与旁边数字粘连
     if re.fullmatch(r"Q\d{2}[A-Z]", s):
         s = "Q1"
+    # C211R：C21T 与 R17T 粘连误读
+    if re.fullmatch(r"[RCUL]\d{3}R", s):
+        return ""
     # 板名碎片 DS2L02196A / P546
     if re.fullmatch(r"L0\d{2,}", s) or re.fullmatch(r"P\d{3,}", s):
         return ""
@@ -557,7 +560,7 @@ def ocr_component_rois(
             max_words=80,
             angles=ROI_OCR_ANGLES,
             source="roi-ocr",
-            dense=(n == 3 or n >= 13),
+            dense=(n == 3 or n == 8 or n >= 13),
         )
         extra = [hit for hit in extra if _roi_token_keep(hit.text)]
         hits.extend(extra)
