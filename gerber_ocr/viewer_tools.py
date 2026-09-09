@@ -14,7 +14,7 @@ from .archive import dump_archive, load_archive
 from .fonts import mono_font, ui_font
 from .layer_ops import transform_many, xor_masks
 from .match import Placement
-from .packages import bga_from_pads, detect_tiles, estimate_rotation, similar_indices, sot23_from_pads
+from .packages import bga_from_pads, detect_tiles, estimate_rotation, pad_fingerprint, similar_indices, sot23_from_pads
 from .view_layers import COORD_KEY, add_image_layer
 from .panel import front_back_pair, marks_from_tiles
 from .view_layers import ViewLayer
@@ -385,6 +385,15 @@ class ViewerToolsMixin:
         menu.add_command(label="复制画面", command=self.copy_view)
         menu.add_command(label="编辑元件", command=lambda: self.edit_component())
         menu.add_command(label="任意角度示教", command=self.teach_any_angle)
+        menu.add_separator()
+        menu.add_command(label="一键反选", command=self._invert_boxed)
+        menu.add_command(label="同类元件", command=self._select_same_kind)
+        menu.add_command(label="选中同规格", command=lambda: self._select_same_field("part"))
+        menu.add_command(label="选中同编码", command=lambda: self._select_same_field("material"))
+        menu.add_command(label="选中同位号", command=lambda: self._select_same_field("refdes"))
+        menu.add_command(label="一键同宽高", command=self._copy_size_from_seed)
+        menu.add_command(label="重复位号标注", command=self._mark_duplicate_refdes)
+        menu.add_command(label="删除空位号", command=self._delete_empty_refdes)
         x_root = getattr(evt, "x_root", 0) or (self.root.winfo_rootx() + getattr(evt, "x", 0))
         y_root = getattr(evt, "y_root", 0) or (self.root.winfo_rooty() + getattr(evt, "y", 0))
         try:
@@ -606,6 +615,90 @@ class ViewerToolsMixin:
         if extracted is None:
             return list(enumerate(rows))
         return [(i, p) for i, p in enumerate(rows) if i in extracted]
+
+
+    def _seed_index(self) -> int | None:
+        rows = self.placements()
+        if getattr(self, "_sel_i", None) is not None and 0 <= self._sel_i < len(rows):
+            return self._sel_i
+        boxed = getattr(self, "_boxed", None) or []
+        if boxed and 0 <= boxed[0] < len(rows):
+            return boxed[0]
+        return None
+
+    def _apply_boxed(self, hits: list[int]) -> None:
+        self._boxed = list(hits)
+        if hits:
+            self._sel_i = hits[0]
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _invert_boxed(self) -> None:
+        n = len(self.placements())
+        cur = set(self._boxed)
+        self._apply_boxed([i for i in range(n) if i not in cur])
+
+    def _select_same_kind(self) -> None:
+        rows = self.placements()
+        seed = self._seed_index()
+        if seed is None:
+            return
+        self._apply_boxed(similar_indices(rows, seed))
+
+    def _select_same_field(self, field: str) -> None:
+        import re
+        rows = self.placements()
+        seed = self._seed_index()
+        if seed is None:
+            return
+        raw = (getattr(rows[seed], field, "") or "").strip().upper()
+        if not raw:
+            return
+        if field == "refdes":
+            m = re.match(r"([A-Z]+)", raw)
+            pre = m.group(1) if m else raw
+            hits = [i for i, p in enumerate(rows) if (p.refdes or "").upper().startswith(pre)]
+        else:
+            hits = [
+                i
+                for i, p in enumerate(rows)
+                if (getattr(p, field, "") or "").strip().upper() == raw
+            ]
+        self._apply_boxed(hits)
+
+    def _copy_size_from_seed(self) -> None:
+        rows = self.placements()
+        seed = self._seed_index()
+        if seed is None:
+            return
+        w, h = rows[seed].width, rows[seed].height
+        targets = list(self._boxed) or [seed]
+        for i in targets:
+            if 0 <= i < len(rows):
+                rows[i].width = w
+                rows[i].height = h
+        self.refresh_demo_status()
+
+    def _mark_duplicate_refdes(self) -> None:
+        from collections import Counter
+        rows = self.placements()
+        counts = Counter((p.refdes or "").strip().upper() for p in rows if (p.refdes or "").strip())
+        dups = {k for k, n in counts.items() if n > 1}
+        self._apply_boxed(
+            [i for i, p in enumerate(rows) if (p.refdes or "").strip().upper() in dups]
+        )
+
+    def _delete_empty_refdes(self) -> None:
+        if self.result is None:
+            return
+        self.result.placements = [p for p in self.result.placements if (p.refdes or "").strip()]
+        self._boxed = []
+        self._pad_sel = []
+        self._sel_i = None
+        self._redraw_boxes()
+        self._redraw_labels()
+        self.refresh_status()
+        self.refresh_demo_status()
 
     def grab_from_selection(self, evt=None) -> None:
         boxed = list(getattr(self, "_boxed", []) or [])
@@ -874,6 +967,13 @@ class ViewerToolsMixin:
             areas = [max(a[2] * a[3], 1e-6) for a in pads]
             if min(areas) < 0.04:
                 issues.append((p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率"))
+            if len(pads) >= 4:
+                fp = pad_fingerprint(pads)
+                if fp is not None and fp[1]:
+                    radii = sorted(fp[1], reverse=True)
+                    k = min(3, len(radii) - 1)
+                    if radii[0] > 0 and (radii[0] - radii[k]) / radii[0] < 0.12:
+                        issues.append((p.refdes or f"#{i+1}", "角度：未找到示教角度"))
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
         win.geometry("520x320")

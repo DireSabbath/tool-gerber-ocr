@@ -748,6 +748,10 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="设基准", command=self._set_origin_at_cross)
         menu.add_command(label="任意角度示教", command=self.teach_any_angle)
         menu.add_command(label="编辑元件", command=self.edit_component)
+        menu.add_command(label="一键反选", command=self._invert_boxed)
+        menu.add_command(label="同类元件", command=self._select_same_kind)
+        menu.add_command(label="重复位号标注", command=self._mark_duplicate_refdes)
+        menu.add_command(label="删除空位号", command=self._delete_empty_refdes)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def open_import(self) -> None:

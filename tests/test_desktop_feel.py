@@ -387,3 +387,30 @@ def test_locked_layer_skips_marquee():
     _left_drag(app, cx - 20, cy - 20, cx + 20, cy + 20)
     assert app._boxed
     app.root.destroy()
+
+def test_invert_same_kind_and_empty_refdes():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    n = len(rows)
+    assert n >= 8
+    app._boxed = [0]
+    app._invert_boxed()
+    assert 0 not in app._boxed
+    assert len(app._boxed) == n - 1
+    two = [i for i, p in enumerate(rows) if getattr(p, "pads", None) and p.pad_count == 2]
+    app._sel_i = two[0]
+    app._boxed = [two[0]]
+    app._select_same_kind()
+    assert two[0] in app._boxed
+    assert len(app._boxed) >= 2
+    name = rows[0].refdes
+    rows[1].refdes = name
+    app._mark_duplicate_refdes()
+    assert 0 in app._boxed and 1 in app._boxed
+    rows[3].refdes = ""
+    before = len(app.placements())
+    app._delete_empty_refdes()
+    assert len(app.placements()) == before - 1
+    app.root.destroy()
