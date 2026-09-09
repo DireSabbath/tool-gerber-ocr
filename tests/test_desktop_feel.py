@@ -1396,3 +1396,50 @@ def test_home_import_fdx_opens_common_list(tmp_path):
     assert any(r.startswith("305000040 ") for r in rows)
     assert any("1nF" in r and "0.750" in r and "1.500" in r for r in rows)
     win.root.destroy()
+
+
+def test_dual_back_has_ysup_list():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app._back_placements = [
+        Placement("QB1", 12.0, 8.0, 33.0, 3, 2, 1, 1, "geom", pads=[(12.0, 8.0, 0.5, 0.5)]),
+        Placement("QB2", 16.0, 8.0, 270.0, 3, 2, 1, 1, "geom", pads=[(16.0, 8.0, 0.5, 0.5)]),
+    ]
+    app._back_placements[0].library = "153"
+    app._back_placements[0].material = "311_000006"
+    app.open_front_back()
+    app.root.update()
+    win = app._dual_win
+    lb = getattr(app, "_dual_list", None)
+    assert lb is not None
+    line = lb.get(0)
+    assert line.startswith("1 1 ")
+    assert "1-yg200" in line
+    assert "153" in line
+    assert "311_000006" in line
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
+    assert any("\u5b50\u89c6\u56fe \u53cd\u9762" in t for t in labels)
+    assert any("\u8df3\u5230\u5e8f\u53f7" in t for t in labels)
+    assert any("\u72ec\u7acb\u8bc6\u522b" in t for t in labels)
+    entries = [w for w in walk(win) if w.winfo_class() == "Entry"]
+    assert entries
+    entries[0].delete(0, "end")
+    entries[0].insert(0, "2")
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u8df3\u5230\u5e8f\u53f7")
+    btn.invoke()
+    app.root.update()
+    assert app._sel_i == 1
+    assert app._dual_active is app._dual_views[1]
+    win.destroy()
+    app.root.destroy()

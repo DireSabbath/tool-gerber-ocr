@@ -1930,7 +1930,7 @@ class ViewerToolsMixin:
             back_kind = "镜像正面"
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("1100x640")
+        win.geometry("1100x720")
         head = tk.Frame(win, bg="#111")
         head.pack(fill=tk.X)
         tk.Label(head, text="正反拼板", fg="#ffe14a", bg="#111", font=FONT_UI).pack(
@@ -2171,6 +2171,60 @@ class ViewerToolsMixin:
                 _redraw(st)
 
         left_c.bind("<Configure>", lambda e: _first_draw())
+        list_fr = tk.Frame(win)
+        list_fr.pack(fill=tk.X, padx=8, pady=2)
+        tk.Label(
+            list_fr,
+            text=f"子视图 反面 {len(back)} {back_kind}",
+            font=FONT_UI,
+        ).pack(anchor="w")
+        jump = tk.Frame(list_fr)
+        jump.pack(fill=tk.X)
+        jvar = tk.StringVar()
+        tk.Label(jump, text="跳到序号", font=FONT_UI).pack(side=tk.LEFT)
+        tk.Entry(jump, textvariable=jvar, width=8, font=FONT_MONO).pack(side=tk.LEFT, padx=4)
+
+        def _jump_dual(_evt=None):
+            try:
+                n = int(float(str(jvar.get()).strip()))
+            except (TypeError, ValueError):
+                return
+            items = views[1]["items"]
+            if not (1 <= n <= len(items)):
+                return
+            self._dual_active = views[1]
+            self._sel_i = n - 1
+            self._boxed = [n - 1]
+            lb.selection_clear(0, tk.END)
+            lb.selection_set(n - 1)
+            lb.see(n - 1)
+            for v in views:
+                _redraw(v)
+
+        tk.Button(jump, text="跳到序号", font=FONT_UI, command=_jump_dual).pack(side=tk.LEFT, padx=4)
+        lb = tk.Listbox(list_fr, font=FONT_MONO, height=6)
+        lb.pack(fill=tk.X, pady=4)
+        for i, p in enumerate(back):
+            extra = dict(getattr(p, "extra", None) or {})
+            if not extra.get("machine"):
+                extra["machine"] = "1-yg200"
+                p.extra = extra
+            lb.insert(tk.END, ysup_placement_line(i, p, current=False))
+
+        def _pick_dual(_evt=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            i = int(sel[0])
+            self._dual_active = views[1]
+            self._sel_i = i
+            self._boxed = [i]
+            for v in views:
+                _redraw(v)
+
+        lb.bind("<Double-Button-1>", _pick_dual)
+        lb.bind("<Return>", _pick_dual)
+        self._dual_list = lb
         bar = tk.Frame(win)
         bar.pack(fill=tk.X, pady=4)
         tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=lambda: self._mirror_layer("x")).pack(
