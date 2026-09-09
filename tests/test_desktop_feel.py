@@ -973,14 +973,14 @@ def test_teach_inspect_empty_pad_uses_demo_phrase():
     app = CadApp(SAMPLES)
     app.root.update()
     app.result.placements.append(
-        Placement("QZ9", 0.0, 0.0, 0, 0, 0, 0, 1, "geom", pads=())
+        Placement("QB16", 0.0, 0.0, 0, 0, 0, 0, 1, "geom", pads=(), library="153")
     )
     app.teach_inspect()
     win = app._teach_win
     lb = next(c for c in win.winfo_children() if c.winfo_class() == "Listbox")
     text = "\n".join(lb.get(i) for i in range(lb.size()))
     assert "\u56e0\u65e0\u6cd5\u7ee7\u7eed\u800c\u672a\u6267\u884c" in text
-    assert "QZ9" in text
+    assert "153QB16" in text
     assert "1\u9519\u8bef" in text
     assert "\u5143\u4ef6" in text
     win.destroy()
@@ -2875,4 +2875,53 @@ def test_follow_rotate_turns_pads_with_mouse():
     assert abs(((float(item.rotation) - rot0 + 180.0) % 360.0) - 180.0 - 90.0) < 2.0
     assert tuple(item.pads[0]) != pad0
     app._follow_rotate = False
+    app.root.destroy()
+
+
+def test_teach_any_angle_rotates_similar_pads():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+    from gerber_ocr.packages import estimate_rotation
+
+    src_pads = [(0.0, 0.0, 0.5, 0.4), (3.0, 0.0, 0.5, 0.4), (0.0, 1.2, 0.5, 0.4), (4.5, 0.4, 0.5, 0.4)]
+    cx = sum(p[0] for p in src_pads) / 4.0
+    cy = sum(p[1] for p in src_pads) / 4.0
+    ox, oy = 40.0, 8.0
+    dst_pads = []
+    for x, y, w, h in src_pads:
+        dx, dy = x - cx, y - cy
+        dst_pads.append((ox - dy, oy + dx, h, w))
+    seed = Placement("U1", cx, cy, 33.0, 4, 4.5, 1.2, 1, "geom", pads=list(src_pads), library="153")
+    other = Placement("U2", ox, oy, 0.0, 4, 4.5, 1.2, 1, "geom", pads=dst_pads)
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.result.placements = [seed, other]
+    app._boxed = [0]
+    before = [tuple(p) for p in other.pads]
+    app.teach_any_angle()
+    assert 0 in app._boxed and 1 in app._boxed
+    assert abs(float(other.rotation) - 33.0) < 1e-6
+    assert [tuple(p) for p in other.pads] != before
+    rel = estimate_rotation(seed.pads, other.pads)
+    folded = min(rel % 360.0, 360.0 - (rel % 360.0))
+    assert folded < 8.0
+    seed_vec = sorted((round(p[0] - seed.x, 3), round(p[1] - seed.y, 3)) for p in seed.pads)
+    other_vec = sorted((round(p[0] - other.x, 3), round(p[1] - other.y, 3)) for p in other.pads)
+    assert seed_vec == other_vec
+    win = getattr(app, "_teach_win", None)
+    if win is not None:
+        win.destroy()
+    app.root.destroy()
+
+
+def test_teach_pattern_name_joins_library_and_refdes():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = Placement("QB16", 1.0, 2.0, 0, 0, 0, 0, 1, "geom", pads=(), library="153")
+    assert app._teach_pattern_name(item, 16) == "153QB16"
+    bare = Placement("M8", 1.0, 2.0, 0, 0, 0, 0, 1, "geom", pads=())
+    assert app._teach_pattern_name(bare, 7) == "M8"
     app.root.destroy()

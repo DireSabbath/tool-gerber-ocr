@@ -286,6 +286,16 @@ def estimate_rotation(src_pads, dst_pads) -> float:
     return (axis(dst_pads) - axis(src_pads)) % 360
 
 
+def apply_taught_angle(src, item) -> float:
+    """Rotate item pads onto the seed orientation and copy the taught pick angle."""
+    rel = estimate_rotation(getattr(src, "pads", None) or (), getattr(item, "pads", None) or ())
+    delta = (-float(rel) + 180.0) % 360.0 - 180.0
+    if abs(delta) > 0.05:
+        rotate_item(item, delta)
+    item.rotation = float(getattr(src, "rotation", 0) or 0)
+    return delta
+
+
 def parse_pos_balls(path, *, ball_size: float = 0.45) -> list[tuple[float, float, float, float]]:
     """Read a BGA .pos / CSV of ball XY into pad tuples."""
     from pathlib import Path as _P

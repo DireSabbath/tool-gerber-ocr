@@ -138,3 +138,6 @@ def test_home_and_new_modules_keep_product_title():
 
     assert "def copy_and_set" in Path(library.__file__).read_text(encoding="utf-8")
     assert "已复制并设置" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+
+    assert "apply_taught_angle" in Path(packages.__file__).read_text(encoding="utf-8")
+    assert "def _teach_pattern_name" in Path(viewer_tools.__file__).read_text(encoding="utf-8")

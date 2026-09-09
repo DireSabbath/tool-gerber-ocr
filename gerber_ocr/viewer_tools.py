@@ -22,6 +22,7 @@ from .packages import (
     bga_from_pads,
     detect_tiles,
     estimate_rotation,
+    apply_taught_angle,
     next_bga_ball,
     pad_fingerprint,
     invert_pick_angle,
@@ -1537,6 +1538,14 @@ class ViewerToolsMixin:
         tk.Button(bar, text="取消", command=win.destroy, font=FONT_UI).pack(side=tk.LEFT, padx=6)
         self._edit_win = win
 
+    def _teach_pattern_name(self, item, index: int = 0) -> str:
+        lib = str(getattr(item, "library", "") or "").strip()
+        ref = str(getattr(item, "refdes", "") or "").strip()
+        part = str(getattr(item, "part", "") or "").strip()
+        if lib and ref:
+            return f"{lib}{ref}"
+        return part or ref or f"#{index + 1}"
+
     def teach_any_angle(self) -> None:
         rows = self.placements()
         seeds = [i for i in getattr(self, "_boxed", []) if 0 <= i < len(rows)]
@@ -1551,19 +1560,27 @@ class ViewerToolsMixin:
         hits = similar_indices(rows, seed)
         self._boxed = hits
         src = rows[seed]
+        snap = getattr(self, "_snapshot_placements", None)
+        if callable(snap):
+            self._pad_undo.append(snap())
         for i in hits:
             item = rows[i]
             if not getattr(item, "part", ""):
                 item.part = getattr(src, "part", "") or ""
             if not getattr(item, "library", ""):
                 item.library = getattr(src, "library", "") or ""
-            item.rotation = estimate_rotation(src.pads or (), item.pads or ())
             extra = dict(getattr(item, "extra", None) or {})
             src_ex = dict(getattr(src, "extra", None) or {})
             for key in ("machine", "line", "line_path", "feeder", "nozzle"):
                 if src_ex.get(key) and not extra.get(key):
                     extra[key] = src_ex[key]
             item.extra = extra
+            if i == seed:
+                continue
+            apply_taught_angle(src, item)
+        redraw_l = getattr(self, "_redraw_labels", None)
+        if callable(redraw_l):
+            redraw_l()
         self._redraw_boxes()
         self.refresh_demo_status()
         flash = getattr(self, "_flash_hud", None)
@@ -1960,12 +1977,13 @@ class ViewerToolsMixin:
             pads = list(getattr(p, "pads", None) or ())
             extra = dict(getattr(p, "extra", None) or {})
             machine = str(extra.get("machine") or extra.get("line") or "")
+            name = self._teach_pattern_name(p, i)
             if not pads:
-                issues.append((i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行", machine))
+                issues.append((i, name, "角度：未找到示教角度。XY：因无法继续而未执行", machine))
                 continue
             areas = [max(a[2] * a[3], 1e-6) for a in pads]
             if min(areas) < 0.04:
-                issues.append((i, p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率", machine))
+                issues.append((i, name, "XY：小于焊盘最小面积比率", machine))
             if 3 <= len(pads) <= 8:
                 fp = pad_fingerprint(pads)
                 if fp is not None and fp[1]:
@@ -1973,7 +1991,7 @@ class ViewerToolsMixin:
                     k = min(3, len(radii) - 1)
                     if radii[0] > 0 and (radii[0] - radii[k]) / radii[0] < 0.12:
                         issues.append(
-                            (i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行", machine)
+                            (i, name, "角度：未找到示教角度。XY：因无法继续而未执行", machine)
                         )
         prev = getattr(self, "_teach_win", None)
         if prev is not None:
@@ -1992,8 +2010,7 @@ class ViewerToolsMixin:
         else:
             lb.insert(tk.END, "种类    机器    贴装    元件    图样名          错误内容")
             for n, (idx, name, err, machine) in enumerate(issues[:200], start=1):
-                mach = machine or "1-yg200"
-                lb.insert(tk.END, f"{n}错误  元件  {mach:8s} {idx+1:<6d}{name:12s}  {err}")
+                lb.insert(tk.END, f"{n}错误  元件  {idx+1} {name}  {err}")
         self._teach_win = win
 
         rows_map = [None] + [it[0] for it in issues[:200]]

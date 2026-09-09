@@ -817,3 +817,28 @@ def test_copy_and_set_writes_library_then_applies(tmp_path: Path):
     assert abs(p.width - 4.25) < 1e-6
     assert p.library == "255"
     assert out.extra.get("pads")
+
+
+def test_apply_taught_angle_turns_pads_to_seed():
+    from gerber_ocr.packages import apply_taught_angle, estimate_rotation
+    src_pads = [(0.0, 0.0, 0.5, 0.4), (3.0, 0.0, 0.5, 0.4), (0.0, 1.2, 0.5, 0.4), (4.5, 0.4, 0.5, 0.4)]
+    cx = sum(p[0] for p in src_pads) / 4.0
+    cy = sum(p[1] for p in src_pads) / 4.0
+    ox, oy = 12.0, 4.0
+    dst_pads = []
+    for x, y, w, h in src_pads:
+        dx, dy = x - cx, y - cy
+        dst_pads.append((ox - dy, oy + dx, h, w))
+    seed = _p("U1", cx, cy, list(src_pads))
+    seed.rotation = 33.0
+    other = _p("U2", ox, oy, dst_pads)
+    before = list(other.pads)
+    apply_taught_angle(seed, other)
+    assert abs(other.rotation - 33.0) < 1e-6
+    assert other.pads != before
+    rel = estimate_rotation(seed.pads, other.pads)
+    folded = min(rel % 360.0, 360.0 - (rel % 360.0))
+    assert folded < 8.0
+    seed_vec = sorted((round(p[0] - seed.x, 3), round(p[1] - seed.y, 3)) for p in seed.pads)
+    other_vec = sorted((round(p[0] - other.x, 3), round(p[1] - other.y, 3)) for p in other.pads)
+    assert seed_vec == other_vec
