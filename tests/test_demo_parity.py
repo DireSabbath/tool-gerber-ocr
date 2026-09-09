@@ -406,9 +406,13 @@ def test_build_view_layers_progress_sixty_files(tmp_path: Path):
         files.append(str(path))
     seen = []
     clear_parse_cache()
+    import time
+    t0 = time.perf_counter()
     layers, origin, ppm = build_view_layers(
         files, dpi=30, progress=lambda i, n, name: seen.append((i, n, name))
     )
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 2.0, elapsed
     assert len(seen) == 60
     assert seen[0] == (1, 60, "L00.gbr")
     assert seen[-1][0] == 60 and seen[-1][1] == 60

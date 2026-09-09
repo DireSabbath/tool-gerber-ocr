@@ -1571,8 +1571,6 @@ class ViewerToolsMixin:
         self.teach_inspect()
 
     def _ask_saved_dxf(self, dwg_path, msg: str = "") -> str | None:
-        from tkinter import filedialog, messagebox
-        messagebox.showinfo(APP_TITLE, msg or "DWG 需先另存为 DXF 再导入（可把同名 .dxf 放在旁边）")
         chosen = filedialog.askopenfilename(
             parent=self.root,
             title="选择已另存的 DXF",
@@ -1706,11 +1704,16 @@ class ViewerToolsMixin:
         self._on_view_layers_changed()
         if self.layer_panel is not None:
             self.layer_panel.rebuild()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("已 XOR 合并差")
 
     def merge_visible_layers(self) -> None:
         vis = [L for L in self.view_layers if L.kind == "gerber" and L.visible and L.mask is not None]
         if len(vis) < 2:
-            messagebox.showinfo(APP_TITLE, "至少需要两层可见 Gerber 才能合并差异")
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("至少需要两层可见 Gerber 才能合并差异")
             return
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)

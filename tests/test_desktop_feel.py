@@ -1075,10 +1075,18 @@ def test_dwg_without_sidecar_picks_dxf(tmp_path):
     )
     app = CadApp(SAMPLES)
     app.root.update()
-    with patch.object(viewer_tools.messagebox, "showinfo", return_value="ok"), patch.object(
-        viewer_tools.filedialog, "askopenfilename", return_value=str(dxf)
+    titles = []
+
+    def _pick(**kw):
+        titles.append(kw.get("title") or "")
+        return str(dxf)
+
+    with patch.object(viewer_tools.messagebox, "showinfo") as info, patch.object(
+        viewer_tools.filedialog, "askopenfilename", side_effect=_pick
     ):
         app._load_files([str(dwg)], "board")
+    info.assert_not_called()
+    assert titles and "\u9009\u62e9\u5df2\u53e6\u5b58\u7684 DXF" in titles[0]
     app.root.update()
     assert any(p.refdes == "R12" for p in app.placements())
     names = [L.name for L in app.view_layers]
@@ -1325,10 +1333,15 @@ def test_merge_opens_xor_confirm_dialog():
     assert "XOR \u5408\u5e76\u5dee" in labels
     assert "\u786e\u5b9a" in buttons and "\u53d6\u6d88" in buttons
     btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
-    btn.invoke()
-    app.root.update()
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        btn.invoke()
+        app.root.update()
+    info.assert_not_called()
     assert len(app.view_layers) == n0 + 1
     assert any("\u5408\u5e76\u5dee" in (L.name or "") for L in app.view_layers)
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5df2 XOR \u5408\u5e76\u5dee" in hud.cget("text")
     app.root.destroy()
 
 
@@ -2501,3 +2514,33 @@ def test_teach_any_angle_empty_flashes_not_dialog():
     info.assert_not_called()
     assert "请先框选一颗示教元件" in app._load_hud.cget("text")
     app.root.destroy()
+
+def test_merge_needs_two_layers_flashes_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    for layer in app.view_layers:
+        if layer.kind == "gerber":
+            layer.visible = False
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        app.merge_visible_layers()
+        app.root.update()
+    info.assert_not_called()
+    assert getattr(app, "_merge_win", None) is None
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u81f3\u5c11\u9700\u8981\u4e24\u5c42\u53ef\u89c1 Gerber" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_ask_saved_dxf_source_has_no_showinfo():
+    from pathlib import Path
+    from gerber_ocr import viewer_tools
+
+    src = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    i = src.find("def _ask_saved_dxf")
+    j = src.find("def _ask_pdf_page", i)
+    block = src[i:j]
+    assert "showinfo" not in block
+    assert "\u9009\u62e9\u5df2\u53e6\u5b58\u7684 DXF" in block
