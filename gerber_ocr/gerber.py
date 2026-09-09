@@ -21,14 +21,24 @@ COORD_RE = re.compile(
 ADD_RE = re.compile(
     r"%ADD(\d+)([A-Za-z]),([0-9.]+)(?:X([0-9.]+))?(?:X([0-9.]+))?\*%"
 )
+ADD_MACRO_RE = re.compile(
+    r"%ADD(\d+)([A-Za-z][A-Za-z0-9_+]*)(?:,([^%*]+))?\*%"
+)
+AM_BLOCK_RE = re.compile(r"%AM([^*%]+)([^%]*)%", re.I)
+G04_FILE_RE = re.compile(r'G04[^\n]*"([^"]+)"')
+LAYER_EXT_RE = re.compile(
+    r"(?:^|[.\s_\"/\\-])(gto|gbo|gtp|gbp|gtl|gbl|gts|gbs|gko|gm1)(?:[.\s\"_]|$)",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
 class Aperture:
     dcode: int
-    kind: str  # C / R / O / other
+    kind: str  # C / R / O / M / other
     width_mm: float
     height_mm: float
+    outline: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass
@@ -40,6 +50,7 @@ class Flash:
     height: float
     kind: str
     dcode: int
+    outline: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass
@@ -105,6 +116,7 @@ class GerberLayer:
     regions: list[Region]
     draws: list[Draw] = field(default_factory=list)
     layers: list[str] = field(default_factory=list)
+    source_names: list[str] = field(default_factory=list)
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -129,6 +141,126 @@ def _decode_coord(raw: str, decimals: int) -> float:
     return int(raw) / (10**decimals)
 
 
+def _rotate_xy(x: float, y: float, deg: float) -> tuple[float, float]:
+    if abs(deg) < 1e-9:
+        return x, y
+    a = math.radians(deg)
+    c, s = math.cos(a), math.sin(a)
+    return x * c - y * s, x * s + y * c
+
+
+def _bbox_of(xs: list[float], ys: list[float]) -> tuple[float, float]:
+    if not xs or not ys:
+        return 0.2, 0.2
+    return max(xs) - min(xs), max(ys) - min(ys)
+
+
+def _parse_am_primitive(
+    nums: list[float], scale: float
+) -> tuple[list[float], list[float], list[tuple[float, float]]]:
+    """解析一个 AM 图元，返回包围盒采样点与（可选）轮廓。"""
+    xs: list[float] = []
+    ys: list[float] = []
+    outline: list[tuple[float, float]] = []
+    if not nums:
+        return xs, ys, outline
+    kind = int(nums[0])
+    if kind == 1 and len(nums) >= 5:
+        dia, cx, cy = nums[2] * scale, nums[3] * scale, nums[4] * scale
+        rot = nums[5] if len(nums) > 5 else 0.0
+        hx, hy = _rotate_xy(dia / 2.0, dia / 2.0, rot)
+        xs.extend([cx - abs(hx), cx + abs(hx)])
+        ys.extend([cy - abs(hy), cy + abs(hy)])
+    elif kind == 4 and len(nums) >= 7:
+        n = int(nums[2])
+        pts: list[tuple[float, float]] = []
+        for i in range(n):
+            xi = 3 + 2 * i
+            if xi + 1 >= len(nums):
+                break
+            pts.append((nums[xi] * scale, nums[xi + 1] * scale))
+        rot = nums[3 + 2 * n] if 3 + 2 * n < len(nums) else 0.0
+        for x, y in pts:
+            rx, ry = _rotate_xy(x, y, rot)
+            outline.append((rx, ry))
+            xs.append(rx)
+            ys.append(ry)
+    elif kind == 5 and len(nums) >= 7:
+        cx, cy = nums[3] * scale, nums[4] * scale
+        dia = nums[5] * scale
+        xs.extend([cx - dia / 2.0, cx + dia / 2.0])
+        ys.extend([cy - dia / 2.0, cy + dia / 2.0])
+    elif kind == 7 and len(nums) >= 7:
+        cx, cy = nums[2] * scale, nums[3] * scale
+        outer = nums[4] * scale
+        xs.extend([cx - outer / 2.0, cx + outer / 2.0])
+        ys.extend([cy - outer / 2.0, cy + outer / 2.0])
+    elif kind == 20 and len(nums) >= 8:
+        w = nums[2] * scale
+        x0, y0 = nums[3] * scale, nums[4] * scale
+        x1, y1 = nums[5] * scale, nums[6] * scale
+        rot = nums[7]
+        x0, y0 = _rotate_xy(x0, y0, rot)
+        x1, y1 = _rotate_xy(x1, y1, rot)
+        pad = w / 2.0
+        xs.extend([x0 - pad, x0 + pad, x1 - pad, x1 + pad])
+        ys.extend([y0 - pad, y0 + pad, y1 - pad, y1 + pad])
+    elif kind == 21 and len(nums) >= 8:
+        w, h = nums[2] * scale, nums[3] * scale
+        cx, cy = nums[4] * scale, nums[5] * scale
+        rot = nums[6]
+        for dx, dy in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)):
+            rx, ry = _rotate_xy(dx, dy, rot)
+            xs.append(cx + rx)
+            ys.append(cy + ry)
+            outline.append((cx + rx, cy + ry))
+    return xs, ys, outline
+
+
+def _parse_am_macros(text: str, scale: float) -> dict[str, Aperture]:
+    """把 %AM 宏展开成包围盒（及轮廓），供自定义 %ADDnnMacro*% 使用。"""
+    macros: dict[str, Aperture] = {}
+    for m in AM_BLOCK_RE.finditer(text):
+        name = m.group(1).strip()
+        body = m.group(2)
+        xs: list[float] = []
+        ys: list[float] = []
+        outline: list[tuple[float, float]] = []
+        for raw in body.split("*"):
+            chunk = raw.replace("\n", "").replace("\r", "").strip().strip(",").strip()
+            if not chunk:
+                continue
+            try:
+                nums = [float(x) for x in chunk.split(",") if x.strip() != ""]
+            except ValueError:
+                continue
+            px, py, po = _parse_am_primitive(nums, scale)
+            xs.extend(px)
+            ys.extend(py)
+            if po:
+                outline = po
+        w, h = _bbox_of(xs, ys)
+        macros[name] = Aperture(
+            dcode=0,
+            kind="M",
+            width_mm=max(w, 0.05),
+            height_mm=max(h, 0.05),
+            outline=tuple(outline),
+        )
+    return macros
+
+
+def _quoted_source_names(text: str) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for m in G04_FILE_RE.finditer(text):
+        name = m.group(1).strip()
+        if name and name not in seen:
+            seen.add(name)
+            names.append(name)
+    return names
+
+
 def parse_gerber(path: str | Path) -> GerberLayer:
     path = Path(path)
     text = path.read_text(encoding="latin-1", errors="replace")
@@ -143,15 +275,29 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     decimals = x_dec
     unit = "IN" if "%MOIN*%" in text else "MM"
     to_mm = 25.4 if unit == "IN" else 1.0
-
+    macros = _parse_am_macros(text, to_mm)
     apertures: dict[int, Aperture] = {}
     for m in ADD_RE.finditer(text):
         dcode = int(m.group(1))
         kind = m.group(2).upper()
         a = float(m.group(3))
-        b = float(m.group(4)) if m.group(4) else a
-        scale = 25.4 if unit == "IN" else 1.0
-        apertures[dcode] = Aperture(dcode, kind, a * scale, b * scale)
+        b = float(m.group(4) or m.group(3))
+        apertures[dcode] = Aperture(dcode, kind, a * to_mm, b * to_mm)
+    for m in ADD_MACRO_RE.finditer(text):
+        dcode = int(m.group(1))
+        name = m.group(2)
+        if name.upper() in {"C", "R", "O", "P"}:
+            continue
+        macro = macros.get(name) or macros.get(name.upper()) or macros.get(name.lower())
+        if macro is None:
+            continue
+        apertures[dcode] = Aperture(
+            dcode,
+            "M",
+            macro.width_mm,
+            macro.height_mm,
+            macro.outline,
+        )
 
     flashes: list[Flash] = []
     regions: list[Region] = []
@@ -186,6 +332,7 @@ def parse_gerber(path: str | Path) -> GerberLayer:
                     ap.height_mm,
                     ap.kind,
                     ap.dcode,
+                    ap.outline,
                 )
             )
 
@@ -308,6 +455,11 @@ def parse_gerber(path: str | Path) -> GerberLayer:
             else:
                 emit_draw(ox, oy, x, y)
 
+    layers = layer_names or [path.stem]
+    source_names = _quoted_source_names(text)
+    for ln in layers:
+        if ln not in source_names:
+            source_names.append(ln)
     return GerberLayer(
         path=str(path),
         unit=unit,
@@ -316,7 +468,8 @@ def parse_gerber(path: str | Path) -> GerberLayer:
         flashes=flashes,
         regions=regions,
         draws=draws,
-        layers=layer_names or [path.stem],
+        layers=layers,
+        source_names=source_names,
     )
 
 
@@ -362,16 +515,37 @@ def _suffix(name: str) -> str:
     return parts[-1] if parts else ""
 
 
+def _embedded_exts(layer: GerberLayer) -> set[str]:
+    blob = " ".join([*layer.layers, *getattr(layer, "source_names", ())])
+    return {m.group(1).lower() for m in LAYER_EXT_RE.finditer(blob.replace("\\", "/"))}
+
+
+def has_stroke_silk(layer: GerberLayer) -> bool:
+    """是否像可读丝印（笔画字或大量小填充），而不是纯焊盘开口。"""
+    n_draw = len(getattr(layer, "draws", ()) or ())
+    if n_draw >= 80:
+        return True
+    small = 0
+    for r in layer.regions:
+        if 0.15 <= r.width <= 2.8 and 0.15 <= r.height <= 2.8 and len(r.points) >= 4:
+            small += 1
+            if small >= 40:
+                return True
+    return False
+
+
 def guess_roles(paths: list[str]) -> dict[str, list[str]]:
-    """根据文件名与内容把 Gerber 分成 silk / paste / pads。"""
+    """根据文件名、层注释与内容把 Gerber 分成 silk / paste / pads。"""
     parsed = [(p, parse_gerber(p)) for p in paths]
     roles: dict[str, list[str]] = {"silk": [], "paste": [], "pads": [], "outline": []}
     remaining: list[tuple[str, GerberLayer]] = []
+    by_path = {p: g for p, g in parsed}
     for p, g in parsed:
         name = Path(p).name
         low = name.lower()
         layers = " ".join(g.layers).lower()
         ext = _suffix(name)
+        emb = _embedded_exts(g)
         if "solderpaste" in layers or "paste" in layers:
             roles["paste"].append(p)
             continue
@@ -379,23 +553,23 @@ def guess_roles(paths: list[str]) -> dict[str, list[str]]:
             roles["silk"].append(p)
             continue
         # 扩展名优先，避免 .gts 被当成锡膏、.gtl 被当成 paste
-        if ext in ("gto", "gbo") or "丝印" in name:
+        if ext in ("gto", "gbo") or "gto" in emb or "gbo" in emb or "丝印" in name:
             roles["silk"].append(p)
             continue
         # 钢网-SY.GBR；不要把 .gts 误判成 SY
         if re.search(r"(^|[^a-z])sy([^a-z]|$)", low):
             roles["silk"].append(p)
             continue
-        if ext in ("gtp", "gbp"):
+        if ext in ("gtp", "gbp") or "gtp" in emb or "gbp" in emb:
             roles["paste"].append(p)
             continue
-        if ext in ("gtl", "gbl"):
+        if ext in ("gtl", "gbl") or "gtl" in emb or "gbl" in emb:
             roles["pads"].append(p)
             continue
-        if ext in ("gts", "gbs") or _name_score(low, MASK_HINTS):
+        if ext in ("gts", "gbs") or "gts" in emb or "gbs" in emb or _name_score(low, MASK_HINTS):
             roles["silk"].append(p)
             continue
-        if ext in ("gko", "gm1") or _name_score(low, OUTLINE_HINTS):
+        if ext in ("gko", "gm1") or "gko" in emb or "gm1" in emb or _name_score(low, OUTLINE_HINTS):
             roles["outline"].append(p)
             continue
         silk_s = _name_score(name, SILK_HINTS)
@@ -432,9 +606,15 @@ def guess_roles(paths: list[str]) -> dict[str, list[str]]:
 
     if not roles["silk"] and roles["paste"]:
         roles["silk"] = list(roles["paste"])
-    if not roles["pads"] and not roles["paste"] and roles["silk"]:
-        # 只有铜皮/阻焊时，坐标仍从 pads 角色走；pipeline 会回退
-        pass
+    if not roles["pads"] and not roles["paste"]:
+        # 单文件阻焊/合并导出：开口当焊盘坐标；有笔画的纯丝印仍走 pipeline 回退
+        for p in list(roles["silk"]):
+            g = by_path.get(p)
+            if g is None:
+                continue
+            n_flash = len(g.flashes)
+            if n_flash >= 1 and (not has_stroke_silk(g) or n_flash > len(g.draws)):
+                roles["pads"].append(p)
     return roles
 
 

@@ -95,8 +95,13 @@ def _fill_flash(
     rw = f.width * ppm / 2.0
     rh = f.height * ppm / 2.0
     box = [cx - rw, cy - rh, cx + rw, cy + rh]
+    outline = getattr(f, "outline", ()) or ()
+    if len(outline) >= 3:
+        pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
+        draw.polygon(pts, fill=fill)
+        return
     kind = f.kind.upper()
-    if kind == "R":
+    if kind in ("R", "M"):
         draw.rectangle(box, fill=fill)
     else:
         draw.ellipse(box, fill=fill)

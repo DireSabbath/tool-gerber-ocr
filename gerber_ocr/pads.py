@@ -536,6 +536,96 @@ def _four_round_pairs(
     return [[pads[stick], pads[corner]], [pads[rest_i[0]], pads[rest_i[1]]]]
 
 
+def _pad_char_size(p: tuple[float, float, float, float]) -> float:
+    return math.sqrt(max(p[2] * p[3], 1e-6))
+
+
+def _cluster_wh(pads: list[tuple[float, float, float, float]], idxs: list[int]) -> tuple[float, float]:
+    xs = [pads[i][0] for i in idxs]
+    ys = [pads[i][1] for i in idxs]
+    return max(xs) - min(xs), max(ys) - min(ys)
+
+
+def _is_compact_blob(pads: list[tuple[float, float, float, float]], idxs: list[int]) -> bool:
+    """2×2 灯珠/阻焊开口团，不是一排连接器。"""
+    if any(_gullwing_pad(pads[i]) for i in idxs):
+        return False
+    # 0402/0603 仍走 split_round_quads；这里只拆 1.2mm+ 的阻焊开口/灯珠
+    if any(max(pads[i][2], pads[i][3]) < 1.22 for i in idxs):
+        return False
+    sx, sy = _cluster_wh(pads, idxs)
+    mn, mx = min(sx, sy), max(sx, sy)
+    if mn < 1.15 or mx > 6.8:
+        return False
+    if mx >= 4.0 and mn <= 1.6:
+        return False
+    return True
+
+
+def _pair_four_indices(
+    pads: list[tuple[float, float, float, float]], idxs: list[int]
+) -> list[list[int]] | None:
+    """把 4 个焊盘拆成两对：优先同尺寸、间距接近的配对。"""
+    if len(idxs) != 4:
+        return None
+    partitions = (((0, 1), (2, 3)), ((0, 2), (1, 3)), ((0, 3), (1, 2)))
+    best: tuple[float, list[int], list[int]] | None = None
+    for (a, b), (c, d) in partitions:
+        ia, ib, ic, id_ = idxs[a], idxs[b], idxs[c], idxs[d]
+        p1, p2, p3, p4 = pads[ia], pads[ib], pads[ic], pads[id_]
+        d1 = math.hypot(p1[0] - p2[0], p1[1] - p2[1])
+        d2 = math.hypot(p3[0] - p4[0], p3[1] - p4[1])
+        if not (0.85 <= d1 <= 3.4 and 0.85 <= d2 <= 3.4):
+            continue
+        s1 = min(_pad_char_size(p1), _pad_char_size(p2)) / max(_pad_char_size(p1), _pad_char_size(p2))
+        s2 = min(_pad_char_size(p3), _pad_char_size(p4)) / max(_pad_char_size(p3), _pad_char_size(p4))
+        if s1 < 0.55 or s2 < 0.55:
+            continue
+        score = s1 + s2 - 0.05 * abs(d1 - d2)
+        if best is None or score > best[0]:
+            best = (score, [ia, ib], [ic, id_])
+    if best is None:
+        return None
+    return [best[1], best[2]]
+
+
+def _peel_small_outliers(
+    pads: list[tuple[float, float, float, float]], idxs: list[int]
+) -> tuple[list[int], list[int]]:
+    """从 5/6 脚杂簇里剥掉 1mm 基准孔一类小开口。"""
+    if not (5 <= len(idxs) <= 7):
+        return idxs, []
+    if any(_gullwing_pad(pads[i]) for i in idxs):
+        return idxs, []
+    dims = [max(pads[i][2], pads[i][3]) for i in idxs]
+    small = [i for i, d in zip(idxs, dims) if d <= 1.15]
+    large = [i for i, d in zip(idxs, dims) if d >= 1.32]
+    if small and len(large) >= 2:
+        core = [i for i in idxs if i not in small]
+        if len(core) >= 2:
+            return core, small
+    return idxs, []
+
+
+def _split_compact_pad_groups(
+    pads: list[tuple[float, float, float, float]],
+    clusters: list[list[int]],
+) -> list[list[int]]:
+    """近距灯珠/阻焊开口被并成 4 脚时拆回两对，不拆连接器排。"""
+    out: list[list[int]] = []
+    for idxs in clusters:
+        core, stray = _peel_small_outliers(pads, idxs)
+        for s in stray:
+            out.append([s])
+        if len(core) == 4 and _is_compact_blob(pads, core):
+            pairs = _pair_four_indices(pads, core)
+            if pairs:
+                out.extend(pairs)
+                continue
+        out.append(core)
+    return out
+
+
 def split_round_quads(comps: list[Component]) -> list[Component]:
     """把粘成 4 脚的两颗 0805（田字或 L 形）拆开，让 R25S/R26S、R44T/R49T 各贴各的。"""
     out: list[Component] = []
@@ -564,8 +654,9 @@ def components_from_layers(
     pads: list[tuple[float, float, float, float]] = []
     for layer in layers:
         pads.extend(pad_features(layer))
-    clusters = _split_round_discretes(
-        pads, _peel_discretes_from_ics(pads, cluster_pads(pads))
+    clusters = _split_compact_pad_groups(
+        pads,
+        _split_round_discretes(pads, _peel_discretes_from_ics(pads, cluster_pads(pads))),
     )
     comps = [_component_from_pads([pads[i] for i in idxs], source) for idxs in clusters]
     comps.sort(key=lambda c: (-c.y, c.x))

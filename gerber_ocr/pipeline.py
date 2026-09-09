@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
-from .gerber import GerberLayer, guess_roles, parse_gerber, union_bounds
+from .gerber import GerberLayer, guess_roles, has_stroke_silk, parse_gerber, union_bounds
 from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
 from .pads import (
@@ -45,30 +45,36 @@ class PipelineResult:
         }
 
 
+GERBER_EXTS = {
+    ".gbr",
+    ".ger",
+    ".gbl",
+    ".gtl",
+    ".gto",
+    ".gbo",
+    ".gtp",
+    ".gbp",
+    ".pho",
+    ".gts",
+    ".gbs",
+    ".gko",
+    ".gbx",
+    ".art",
+}
+
+
 def collect_gerbers(folder: str | Path) -> list[str]:
     folder = Path(folder)
-    exts = {
-        ".gbr",
-        ".ger",
-        ".gbl",
-        ".gtl",
-        ".gto",
-        ".gbo",
-        ".gtp",
-        ".gbp",
-        ".pho",
-        ".gts",
-        ".gbs",
-        ".gko",
-        ".gbx",
-        ".art",
-    }
+    if folder.is_file():
+        return [str(folder)]
+    if not folder.is_dir():
+        return []
     files = []
     for p in sorted(folder.iterdir()):
         if not p.is_file():
             continue
         suf = p.suffix.lower()
-        if suf in exts:
+        if suf in GERBER_EXTS:
             files.append(str(p))
         elif p.suffix == "" and p.stat().st_size > 200:
             # 无扩展名的 RS-274X（如 to / ts）
@@ -76,6 +82,55 @@ def collect_gerbers(folder: str | Path) -> list[str]:
             if "%FS" in head or "G04" in head or "%ADD" in head:
                 files.append(str(p))
     return files
+
+
+def job_key(name: str) -> str:
+    """同一套 Gerber 工程的公共前缀：LV46260.gtl.gbx 与 灯板.gbx 都能分开。"""
+    stem = Path(name).name.lower()
+    if Path(stem).suffix in GERBER_EXTS:
+        stem = Path(stem).stem
+    for ext in ("gts", "gbs", "gtl", "gbl", "gto", "gbo", "gtp", "gbp", "gko", "gm1"):
+        if stem.endswith("." + ext):
+            stem = stem[: -(len(ext) + 1)]
+            break
+    for token in ("钢网", "-sy", "-tp", "-silk", "-paste", "-mask", "_silk", "_paste"):
+        idx = stem.find(token)
+        if idx > 2:
+            stem = stem[:idx]
+            break
+    return stem.strip("-_. ")
+
+
+def collect_job_gerbers(path: str | Path) -> list[str]:
+    """打开单个文件时带上同工程其它层；合并导出的单 .gbx 只开它自己。"""
+    path = Path(path)
+    if path.is_dir():
+        return collect_gerbers(path)
+    files = collect_gerbers(path.parent)
+    resolved = path.resolve()
+    if not any(Path(f).resolve() == resolved for f in files):
+        files = [str(path)] + files
+    if len(files) <= 1:
+        return files or [str(path)]
+    key = job_key(path.name)
+    same = [f for f in files if job_key(Path(f).name) == key]
+    return same or [str(path)]
+
+
+def list_sample_jobs(root: str | Path) -> list[tuple[str, list[str]]]:
+    """样例子目录 + 根目录独立 Gerber，便于新板单文件导入。"""
+    root = Path(root)
+    jobs: list[tuple[str, list[str]]] = []
+    if not root.is_dir():
+        return jobs
+    for child in sorted(root.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if child.is_dir():
+            files = collect_gerbers(child)
+            if files:
+                jobs.append((child.name, files))
+        elif child.is_file() and child.suffix.lower() in GERBER_EXTS:
+            jobs.append((child.stem, [str(child)]))
+    return jobs
 
 
 def run_pipeline(
@@ -140,9 +195,12 @@ def run_pipeline(
 
     hits = []
     if do_ocr and silk:
-        for sl in silk:
+        readable = [sl for sl in silk if has_stroke_silk(sl)]
+        if silk and not readable:
+            notes.append("未检测到笔画丝印，跳过整板 OCR（按焊盘几何补号）")
+        for sl in readable:
             hits.extend(ocr_silk_layer(sl))
-        if roi_ocr and components and silk:
+        if roi_ocr and components and readable:
             if _is_radial_array(components):
                 notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖无丝印灯珠")
             else:
@@ -187,7 +245,7 @@ def run_pipeline(
                         need = need[:400]
                     else:
                         notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
-                    hits.extend(ocr_component_rois(silk[0], need, radius_mm=10.5, dpi=520))
+                    hits.extend(ocr_component_rois(readable[0], need, radius_mm=10.5, dpi=520))
 
     placements = match_hits_to_components(components, hits)
     bounds = union_bounds(silk + paste + pads)

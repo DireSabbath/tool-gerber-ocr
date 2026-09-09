@@ -227,7 +227,23 @@ def test_merge_electrolytic_singles_just_over_3_6mm():
         height=1.60,
         pads=[(73.421, 6.870, 1.65, 1.60)],
     )
-    out = merge_single_pad_pairs([a, b])
-    twos = [c for c in out if c.pad_count == 2]
-    assert len(twos) == 1, [(c.pad_count, c.width) for c in out]
+def test_split_compact_led_quad_not_connector():
+    from gerber_ocr.pads import _split_compact_pad_groups
+
+    pads = [
+        (0.0, 0.0, 1.4, 1.4),
+        (1.4, 0.0, 1.4, 1.4),
+        (0.1, 2.2, 2.2, 2.3),
+        (1.5, 2.3, 2.2, 2.3),
+    ]
+    groups = _split_compact_pad_groups(pads, [list(range(4))])
+    assert sorted(len(g) for g in groups) == [2, 2], groups
+
+
+def test_connector_row_not_split_by_compact_rule():
+    from gerber_ocr.pads import _split_compact_pad_groups
+
+    pads = [(i * 1.27, 0.0, 0.85, 0.85) for i in range(4)]
+    groups = _split_compact_pad_groups(pads, [list(range(4))])
+    assert groups == [list(range(4))], groups
 

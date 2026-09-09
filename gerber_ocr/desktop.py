@@ -15,7 +15,7 @@ from PIL import Image, ImageTk
 from .export import write_csv, write_pdf_map, write_xlsx
 from .fonts import mono_font, ui_font
 from .gerber import content_bounds
-from .pipeline import PipelineResult, collect_gerbers, run_pipeline
+from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_sample_jobs, run_pipeline
 from .render import mm_to_px, rasterize_layers
 
 APP_TITLE = "Gerber 位号识别"
@@ -213,7 +213,10 @@ class ImportDialog:
             folder = Path(paths[0]).parent
             self.folder = folder
             self.path_var.set(str(folder))
-            self.choice = collect_gerbers(folder) or [str(p) for p in paths]
+            if len(paths) > 1:
+                self.choice = [str(x) for x in paths]
+            else:
+                self.choice = collect_job_gerbers(paths[0])
             self.win.destroy()
             return
         d = filedialog.askdirectory(initialdir=str(self.folder), parent=self.win)
@@ -268,8 +271,8 @@ class ImportDialog:
                 if not str(self.listbox.get(i)).startswith("[DIR]")
             ]
             if files:
-                # 选中一个 Gerber 时加载同目录全部层
-                self.choice = collect_gerbers(folder) or files
+                # 选中一个 Gerber 时加载同工程其它层；合并单文件只开它自己
+                self.choice = collect_job_gerbers(files[0]) if len(files) == 1 else files
                 self.win.destroy()
                 return
         files = collect_gerbers(folder)
@@ -660,15 +663,11 @@ class CadApp:
         menu.add_command(label="文件导入", command=self.open_import)
         menu.add_command(label="打开文件", command=self.open_import)
         menu.add_command(label="打开文件夹", command=self.open_folder)
-        samples = [
-            p
-            for p in sorted(self.samples_root.iterdir())
-            if p.is_dir() and collect_gerbers(p)
-        ]
-        if samples:
+        jobs = list_sample_jobs(self.samples_root)
+        if jobs:
             sm = tk.Menu(menu, tearoff=0, font=FONT_UI)
-            for p in samples:
-                sm.add_command(label=p.name, command=lambda d=p: self._load_dir(d))
+            for name, files in jobs:
+                sm.add_command(label=name, command=lambda fs=files, n=name: self._load_files(fs, n))
             menu.add_cascade(label="示例工程", menu=sm)
         menu.add_separator()
         menu.add_command(label="退出", command=self.root.destroy)
@@ -683,9 +682,9 @@ class CadApp:
     def open_import(self) -> None:
         dlg = ImportDialog(self)
         if dlg.choice:
-            self.files = dlg.choice
-            self.layer_name = Path(self.files[0]).parent.name
-            self._render_layers(do_ocr=False)
+            first = Path(dlg.choice[0])
+            name = first.stem if len(dlg.choice) == 1 else first.parent.name
+            self._load_files(dlg.choice, name)
 
     def open_folder(self) -> None:
         d = filedialog.askdirectory(
@@ -695,11 +694,18 @@ class CadApp:
             self._load_dir(Path(d))
 
     def _load_dir(self, folder: Path) -> None:
-        self.files = collect_gerbers(folder)
-        if not self.files:
+        self._load_files(collect_gerbers(folder), folder.name)
+
+    def _load_files(self, files, name: str | None = None) -> None:
+        files = [str(f) for f in files]
+        if not files:
             messagebox.showerror(APP_TITLE_SHORT, "未找到 Gerber 文件")
             return
-        self.layer_name = folder.name
+        self.files = files
+        first = Path(files[0])
+        self.layer_name = name or (first.parent.name if first.parent.name else first.stem)
+        if len(files) == 1:
+            self.layer_name = name or first.stem
         self._render_layers(do_ocr=False)
 
     def _set_polarity(self, negative: bool) -> None:
