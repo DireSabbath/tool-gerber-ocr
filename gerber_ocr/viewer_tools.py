@@ -2053,6 +2053,21 @@ class ViewerToolsMixin:
                 8, max(cv.winfo_height(), 40) - 8, text=label, fill="#ffe14a",
                 anchor="sw", font=FONT_MONO,
             )
+            cvh = max(cv.winfo_height(), 40)
+            cvw = max(cv.winfo_width(), 40)
+            cx, cy = cvw // 2, cvh - 28
+            cv.create_line(cx - 36, cy, cx + 36, cy, fill="#ffffff", tags="compass")
+            cv.create_line(cx, cy - 22, cx, cy + 22, fill="#ffffff", tags="compass")
+            cv.create_text(cx + 44, cy, text="x+", fill="#ffffff", font=FONT_MONO, tags="compass")
+            cv.create_text(cx - 44, cy, text="x-", fill="#ffffff", font=FONT_MONO, tags="compass")
+            cv.create_text(cx, cy - 30, text="y+", fill="#ffffff", font=FONT_MONO, tags="compass")
+            cv.create_text(cx, cy + 30, text="y-", fill="#ffffff", font=FONT_MONO, tags="compass")
+            st["compass"] = (
+                (cx + 44, cy, 1, 0),
+                (cx - 44, cy, -1, 0),
+                (cx, cy - 30, 0, 1),
+                (cx, cy + 30, 0, -1),
+            )
 
         def _press(evt, st) -> None:
             self._dual_active = st
@@ -2218,13 +2233,29 @@ class ViewerToolsMixin:
                 _redraw(v)
             _refresh_dual_list()
 
+        def _compass_hit(st, x, y):
+            for px, py, sx, sy in st.get("compass") or ():
+                if abs(x - px) <= 22 and abs(y - py) <= 16:
+                    return sx, sy
+            return None
+
         def _lpress(evt, st) -> None:
             self._dual_active = st
             st["drag"] = None
+            hit = _compass_hit(st, evt.x, evt.y)
+            if hit is not None:
+                st["compass_hit"] = True
+                st["mq"] = None
+                st["lpress"] = None
+                _dual_nudge(*hit)
+                return
+            st["compass_hit"] = False
             st["mq"] = [evt.x, evt.y, evt.x, evt.y]
             st["lpress"] = (evt.x, evt.y)
 
         def _lmove(evt, st) -> None:
+            if st.get("compass_hit"):
+                return
             mq = st.get("mq")
             if not mq:
                 return
@@ -2232,6 +2263,9 @@ class ViewerToolsMixin:
             _redraw(st)
 
         def _lrelease(evt, st) -> None:
+            if st.get("compass_hit"):
+                st["compass_hit"] = False
+                return
             origin = st.get("lpress")
             st["lpress"] = None
             st["mq"] = None
@@ -2354,6 +2388,14 @@ class ViewerToolsMixin:
         tk.Button(tools, text="90度R", font=FONT_UI, command=_dual_rotate90, width=6).pack(
             side=tk.LEFT, padx=6
         )
+        for lab, sx, sy in (("X-", -1, 0), ("X+", 1, 0), ("Y-", 0, -1), ("Y+", 0, 1)):
+            tk.Button(
+                tools,
+                text=lab,
+                font=FONT_UI,
+                command=lambda a=sx, b=sy: _dual_nudge(a, b),
+                width=3,
+            ).pack(side=tk.LEFT, padx=1)
 
         def _refresh_sel() -> None:
             for v in views:

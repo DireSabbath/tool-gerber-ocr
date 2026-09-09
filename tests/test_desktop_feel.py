@@ -1768,3 +1768,52 @@ def test_dual_comp_action_select_all_boxes_front():
     assert n >= 2
     app._dual_win.destroy()
     app.root.destroy()
+
+
+
+def test_dual_xy_buttons_and_compass_nudge():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    win = app._dual_win
+    st = app._dual_views[0]
+    cv = st["canvas"]
+    cv.update_idletasks()
+    app.root.update()
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(win) if w.winfo_class() in ("Button", "Label")]
+    assert "X+" in texts and "X-" in texts and "Y+" in texts and "Y-" in texts
+    items = st["items"]
+    app._boxed = [0]
+    app._dual_active = st
+    app.set_move_step(0.01)
+    x0 = float(items[0].x)
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "X+")
+    btn.invoke()
+    app.root.update()
+    assert abs(float(items[0].x) - (x0 + 0.01)) < 1e-6
+    compass = st.get("compass")
+    assert compass
+    px, py, sx, sy = compass[1]
+    assert (sx, sy) == (-1, 0)
+    x1 = float(items[0].x)
+    cv.event_generate("<ButtonPress-1>", x=int(px), y=int(py))
+    cv.event_generate("<ButtonRelease-1>", x=int(px), y=int(py))
+    app.root.update()
+    assert abs(float(items[0].x) - (x1 - 0.01)) < 1e-6
+    ids = cv.find_withtag("compass")
+    assert ids
+    win.destroy()
+    app.root.destroy()
