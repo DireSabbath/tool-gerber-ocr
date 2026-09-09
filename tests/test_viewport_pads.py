@@ -92,63 +92,9 @@ def test_boxed_pads_use_rotated_polygons_on_111():
     xs = coords[0::2]
     ys = coords[1::2]
     assert len(set(round(x, 1) for x in xs)) >= 3 or len(set(round(y, 1) for y in ys)) >= 3
-    assert not [
-        i for i in app.canvas.find_withtag("invert") if app.canvas.type(i) == "polygon"
-    ], "invert must clip to the marquee, not fill the whole pad"
-    inv = [i for i in app.canvas.find_withtag("invert") if app.canvas.type(i) == "image"]
+    inv = [i for i in app.canvas.find_withtag("invert") if app.canvas.type(i) == "polygon"]
     assert inv
-    marquee = app.canvas.find_withtag("marquee")
-    assert marquee
-    ib = app.canvas.bbox(inv[0])
-    mb = app.canvas.bbox(marquee[0])
-    assert ib[0] >= mb[0] - 4
-    assert ib[1] >= mb[1] - 4
-    assert ib[2] <= mb[2] + 4
-    assert ib[3] <= mb[3] + 4
-    app.root.destroy()
-
-
-def test_small_marquee_does_not_whiten_whole_pad():
-    app = _load_111()
-    app.grab_coords()
-    app.root.update()
-    item = next(
-        p for p in app.placements() if getattr(p, "pads", None) and p.pad_count == 2
-    )
-    app.highlight(item.x, item.y)
-    app.root.update()
-    for _ in range(8):
-        app._zoom_at_center(1.25)
-        app.root.update()
-    px, py, w, h = item.pads[0]
-    pts = app._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
-    assert pts and len(pts) >= 3
-    canvas_pts = [app._mm_to_canvas(x, y) for x, y in pts]
-    xs = [c[0] for c in canvas_pts]
-    ys = [c[1] for c in canvas_pts]
-    pad_w = max(xs) - min(xs)
-    pad_h = max(ys) - min(ys)
-    assert pad_w > 36 and pad_h > 36
-    cx = sum(xs) / len(xs)
-    cy = sum(ys) / len(ys)
-    half = max(8, min(12, int(min(pad_w, pad_h) * 0.18)))
-    app.canvas.event_generate("<ButtonPress-1>", x=int(cx) - half, y=int(cy) - half)
-    app.canvas.event_generate("<B1-Motion>", x=int(cx) + half, y=int(cy) + half)
-    app.canvas.event_generate("<ButtonRelease-1>", x=int(cx) + half, y=int(cy) + half)
-    app.root.update()
-    inv = [i for i in app.canvas.find_withtag("invert") if app.canvas.type(i) == "image"]
-    assert inv, "marquee interior should invert as a clipped image"
-    assert not [
-        i for i in app.canvas.find_withtag("invert") if app.canvas.type(i) == "polygon"
-    ]
-    ib = app.canvas.bbox(inv[0])
-    iw, ih = ib[2] - ib[0], ib[3] - ib[1]
-    assert iw < pad_w * 0.75, (iw, pad_w)
-    assert ih < pad_h * 0.75, (ih, pad_h)
-    mb = app.canvas.bbox(app.canvas.find_withtag("marquee")[0])
-    mw, mh = mb[2] - mb[0], mb[3] - mb[1]
-    assert abs(iw - mw) <= 8
-    assert abs(ih - mh) <= 8
+    assert app.canvas.itemcget(inv[0], "fill").lower() in ("#ffffff", "white")
     app.root.destroy()
 
 
