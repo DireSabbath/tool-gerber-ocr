@@ -100,20 +100,23 @@ def _pad_union_mm(item) -> tuple[float, float, float, float]:
     return x - w / 2, y - h / 2, x + w / 2, y + h / 2
 
 
+def _q(value: float, step: float) -> float:
+    return round(round(float(value) / step) * step, 3)
+
+
 def _group_key(item) -> tuple:
-    name = (getattr(item, "refdes", None) or "").strip().upper()
-    if name:
-        return ("n", name)
+    """按焊盘数量、焊盘大小和封装外形分组（与位号无关）。"""
     pads = tuple(getattr(item, "pads", None) or ())
+    w = float(getattr(item, "width", 0) or 0)
+    h = float(getattr(item, "height", 0) or 0)
+    n = len(pads) or int(getattr(item, "pad_count", 0) or 0)
+    span = (_q(min(w, h), 1.0), _q(max(w, h), 1.0))
     if pads:
-        sig = tuple(sorted((round(p[2], 2), round(p[3], 2)) for p in pads))
-        return ("p", len(pads), sig)
-    return (
-        "s",
-        int(getattr(item, "pad_count", 0) or 0),
-        round(float(getattr(item, "width", 0) or 0), 1),
-        round(float(getattr(item, "height", 0) or 0), 1),
-    )
+        mins = [min(float(p[2]), float(p[3])) for p in pads]
+        maxs = [max(float(p[2]), float(p[3])) for p in pads]
+        pad = (_q(sum(mins) / len(mins), 0.2), _q(sum(maxs) / len(maxs), 0.2))
+        return ("p", n, pad, span)
+    return ("s", n, span)
 
 
 def _refdes_sort_key(refdes: str, idx: int):
@@ -420,11 +423,23 @@ class OcrCorrectionWindow:
         def to_view(px: float, py: float) -> tuple[float, float]:
             return (px - x0) * 640.0 / cw, (py - y0) * 420.0 / ch
 
-        ux0, uy0, ux1, uy1 = _pad_union_mm(item)
-        p0 = mm_to_px(ux0, uy1, origin, ppm, h)
-        p1 = mm_to_px(ux1, uy0, origin, ppm, h)
-        vx0, vy0 = to_view(min(p0[0], p1[0]), min(p0[1], p1[1]))
-        vx1, vy1 = to_view(max(p0[0], p1[0]), max(p0[1], p1[1]))
+        def view_union(pitem):
+            ux0, uy0, ux1, uy1 = _pad_union_mm(pitem)
+            p0 = mm_to_px(ux0, uy1, origin, ppm, h)
+            p1 = mm_to_px(ux1, uy0, origin, ppm, h)
+            vx0, vy0 = to_view(min(p0[0], p1[0]), min(p0[1], p1[1]))
+            vx1, vy1 = to_view(max(p0[0], p1[0]), max(p0[1], p1[1]))
+            return vx0, vy0, vx1, vy1
+
+        key = _group_key(item)
+        for other in self.app.placements():
+            ox, oy = mm_to_px(other.x, other.y, origin, ppm, h)
+            if ox < x0 - 8 or oy < y0 - 8 or ox > x1 + 8 or oy > y1 + 8:
+                continue
+            box = view_union(other)
+            outline = "#ffffff" if _group_key(other) == key else "#d0d0d0"
+            self.view.create_rectangle(*box, outline=outline, width=1)
+        vx0, vy0, vx1, vy1 = view_union(item)
         self.view.create_rectangle(vx0, vy0, vx1, vy1, outline="#ffffff", width=1)
         self.view.create_rectangle(
             vx0 - 2, vy0 - 2, vx1 + 2, vy1 + 2, outline="#ff4040", width=1
@@ -994,13 +1009,26 @@ class CadApp:
                 )
         self._draw_box("hover", item, "#ffffff", 2)
 
+    def _on_screen(self, item) -> bool:
+        cx, cy = self._mm_to_canvas(item.x, item.y)
+        w = max(self.canvas.winfo_width(), 2)
+        h = max(self.canvas.winfo_height(), 2)
+        return -80 <= cx <= w + 80 and -80 <= cy <= h + 80
+
     def _group_members(self, item):
         key = _group_key(item)
-        return [p for p in self.placements() if _group_key(p) == key]
+        return [
+            p
+            for p in self.placements()
+            if _group_key(p) == key and self._on_screen(p)
+        ]
 
     def _paint_group(self, item) -> None:
         for member in self._group_members(item):
-            self._paint_hover(member)
+            if member is item:
+                self._paint_hover(member)
+            else:
+                self._draw_box("hover", member, "#ffffff", 2)
 
     def _update_hover(self, x: float, y: float) -> None:
         idx = self._nearest_index(x, y)

@@ -62,29 +62,51 @@ def test_hover_draws_white_pad_box():
     app.root.destroy()
 
 
-def test_hover_same_refdes_paints_sibling_boxes():
+def test_hover_same_footprint_paints_sibling_boxes():
+    from collections import defaultdict
+
     from gerber_ocr.desktop import CadApp, _group_key
 
     app = CadApp(SAMPLES)
     app.root.update()
     rows = [p for p in app.placements() if getattr(p, "pads", None)]
-    assert len(rows) >= 3
-    a, b, c = rows[0], rows[1], rows[2]
-    a.refdes = "U8S"
-    b.refdes = "U8S"
-    c.refdes = "Q1"
+    groups = defaultdict(list)
+    for p in rows:
+        groups[_group_key(p)].append(p)
+    same = max(groups.values(), key=len)
+    assert len(same) >= 2
+    a, b = same[0], same[1]
+    c = next(p for p in rows if _group_key(p) != _group_key(a))
     assert _group_key(a) == _group_key(b)
     assert _group_key(a) != _group_key(c)
-    cx, cy = app._mm_to_canvas(a.x, a.y)
-    app._on_move(_Evt(int(cx), int(cy)))
-    app.root.update()
+    a.refdes = "U8S"
+    c.refdes = "U8S"
+    assert _group_key(a) != _group_key(c)
+    app._on_screen = lambda item: True
     members = app._group_members(a)
     assert a in members and b in members
     assert c not in members
+    cx, cy = app._mm_to_canvas(a.x, a.y)
+    app._on_move(_Evt(int(cx), int(cy)))
+    app.root.update()
     n = len(app.canvas.find_withtag("hover"))
     one = 1 + (2 if len(a.pads) >= 2 else 0)
-    two = one + 1 + (2 if len(b.pads) >= 2 else 0)
-    assert n >= two
+    assert n >= one + 1
+    app._on_screen = lambda item, _a=a: item is _a
+    assert app._group_members(a) == [a]
+    app.root.destroy()
+
+
+def test_ocr_zoom_boxes_nearby_components():
+    from gerber_ocr.desktop import CadApp, OcrCorrectionWindow
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    dlg = OcrCorrectionWindow(app)
+    app.root.update()
+    rects = [i for i in dlg.view.find_all() if dlg.view.type(i) == "rectangle"]
+    assert len(rects) >= 3
+    dlg.win.destroy()
     app.root.destroy()
 
 

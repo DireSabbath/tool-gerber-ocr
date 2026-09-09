@@ -48,6 +48,37 @@ def test_lv46260_roles_and_pairs():
     assert 40 < len(comps) < 800
 
 
+def test_group_key_is_footprint_not_refdes():
+    from gerber_ocr.desktop import _group_key
+    from gerber_ocr.match import Placement
+
+    def place(name, n, w, h, pads):
+        return Placement(
+            refdes=name,
+            x=0,
+            y=0,
+            rotation=0,
+            pad_count=n,
+            width=w,
+            height=h,
+            score=1,
+            match="geom",
+            pads=pads,
+        )
+
+    r = place("R12", 2, 1.0, 2.3, [(0, 0, 0.8, 0.8), (2.0, 0, 0.8, 0.8)])
+    c = place("C4", 2, 2.3, 1.0, [(0, 0, 0.8, 0.8), (0, 2.0, 0.8, 0.8)])
+    u = place(
+        "R12",
+        8,
+        5.0,
+        5.0,
+        [(i * 0.5, 0, 0.4, 1.0) for i in range(8)],
+    )
+    assert _group_key(r) == _group_key(c)
+    assert _group_key(r) != _group_key(u)
+
+
 def test_desktop_window_strings():
     from gerber_ocr import desktop
 
