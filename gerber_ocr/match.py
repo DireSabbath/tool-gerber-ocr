@@ -24,6 +24,9 @@ class Placement:
     ocr_text: str = ""
     source: str = "paste"
     pads: list[tuple[float, float, float, float]] = field(default_factory=list)
+    part: str = ""
+    library: str = ""
+    material: str = ""
 
     def to_row(self) -> dict:
         return {
@@ -37,6 +40,9 @@ class Placement:
             "置信度": round(self.score, 3),
             "匹配": self.match,
             "OCR原文": self.ocr_text,
+            "规格型号": self.part,
+            "库号": self.library,
+            "物料编码": self.material,
         }
 
 

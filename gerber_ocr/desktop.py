@@ -21,6 +21,7 @@ from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list
 from .render import mm_to_px, rasterize_layers
 from .dxf_io import parse_dxf, placements_from_dxf, collect_drawings
 from .panel import PanelSpec, extend_array
+from .viewer_tools import ViewerToolsMixin, evt_alt, evt_ctrl, evt_shift
 from .view_layers import (
     COORD_KEY,
     build_view_layers,
@@ -264,6 +265,10 @@ class ImportDialog:
                 ".gbs",
                 ".pho",
                 ".ger",
+                ".dxf",
+                ".dwg",
+                ".kcjson",
+                ".kc",
             } or p.suffix == "":
                 self.listbox.insert(tk.END, p.name)
 
@@ -516,7 +521,7 @@ class OcrCorrectionWindow:
         self.show(self.idx + 1)
 
 
-class CadApp:
+class CadApp(ViewerToolsMixin):
     def __init__(self, samples_root: Path):
         self.samples_root = Path(samples_root)
         self.result: PipelineResult | None = None
@@ -566,6 +571,7 @@ class CadApp:
         self._jobs: queue.Queue = queue.Queue()
         self._zoom_job = None
         self._drag = None
+        self._init_demo_state()
 
         self.root = tk.Tk()
         self.root.title(APP_TITLE)
@@ -597,12 +603,13 @@ class CadApp:
         self.root.bind("<minus>", lambda e: self._zoom_at_center(1 / 1.12))
         self.root.bind("<equal>", lambda e: self._zoom_at_center(1.12))
         self.root.bind("<Escape>", lambda e: self._clear_boxed())
-        self.root.bind("<Delete>", lambda e: self._delete_boxed())
         self.root.bind("<bracketleft>", lambda e: self._nudge_angle(-0.5))
         self.root.bind("<bracketright>", lambda e: self._nudge_angle(0.5))
 
         self._build_hud()
         self._build_array_panel()
+        self._build_demo_toolbar()
+        self._bind_demo_keys()
         self.layer_panel = LayerPanel(self)
         self.root.after(40, self._drain)
         self._try_autoload()
@@ -719,6 +726,9 @@ class CadApp:
             for name, files in jobs:
                 sm.add_command(label=name, command=lambda fs=files, n=name: self._load_files(fs, n))
             menu.add_cascade(label="示例工程", menu=sm)
+        menu.add_command(label="存档", command=self.save_archive)
+        menu.add_command(label="读档", command=self.load_archive)
+        menu.add_command(label="清空图层", command=self.clear_layers)
         menu.add_separator()
         menu.add_command(label="退出", command=self.root.destroy)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
@@ -727,6 +737,10 @@ class CadApp:
         menu = tk.Menu(self.root, tearoff=0, font=FONT_UI)
         menu.add_command(label="十字光标抓坐标", command=lambda: None)
         menu.add_command(label="位号OCR实时校正", command=self.recognize)
+        menu.add_command(label="正反拼板", command=self.open_front_back)
+        menu.add_command(label="焊盘反识别", command=self.reverse_sot)
+        menu.add_command(label="随机球栅编辑", command=self.open_bga_editor)
+        menu.add_command(label="设基准", command=self._set_origin_at_cross)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def open_import(self) -> None:
@@ -750,6 +764,23 @@ class CadApp:
         files = [str(f) for f in files]
         if not files:
             messagebox.showerror(APP_TITLE_SHORT, "未找到 Gerber 文件")
+            return
+        from .archive import is_archive, load_archive
+        if len(files) == 1 and is_archive(files[0]):
+            data = load_archive(files[0])
+            gerbers = [f for f in data.get("files") or [] if Path(f).exists()]
+            if gerbers:
+                self.files = gerbers
+                self.layer_name = data.get("layer_name") or Path(gerbers[0]).parent.name
+                self._render_layers(do_ocr=False)
+            if self.result is not None:
+                self.result.placements = data.get("placements") or []
+            self.origin_mm = data.get("origin_mm") or (0.0, 0.0)
+            if data.get("marks"):
+                self._marks = data["marks"]
+            self.show_markers = True
+            self.refresh_status()
+            self._redraw_labels()
             return
         self.files = files
         first = Path(files[0])
@@ -970,6 +1001,7 @@ class CadApp:
                 layer.visible = prev.visible
                 layer.flip_x = prev.flip_x
                 layer.rot180 = prev.rot180
+                layer.flip_y = getattr(prev, "flip_y", False)
         self.view_layers = layers
         self.origin, self.ppm = origin, ppm
         self._index_pad_shapes()
@@ -1241,6 +1273,7 @@ class CadApp:
         self.cross = (evt.x, evt.y)
         x, y = self._canvas_to_mm(evt.x, evt.y)
         self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
+        self._sync_rel_label(evt.x, evt.y)
         self._sync_cross()
 
     def _nearest_index(self, x: float, y: float) -> int | None:
@@ -1314,6 +1347,7 @@ class CadApp:
 
     def _clear_boxed(self) -> None:
         self._boxed = []
+        self._pad_sel = []
         self._marquee = None
         self._marquee_drag = False
         self._invert_photos = []
@@ -1323,24 +1357,37 @@ class CadApp:
         self.canvas.delete("marquee_invert")
         self.canvas.delete("invert")
         self._redraw_boxes()
+        self.refresh_demo_status()
 
     def _pointer_press(self, evt) -> None:
         self._marquee = (evt.x, evt.y)
         self._marquee_drag = False
+        self._press_mode = ""
+        self._marquee_add = evt_shift(evt) or evt_alt(evt)
+        if evt_ctrl(evt):
+            self.origin_mm = self._canvas_to_mm(evt.x, evt.y)
+            self.refresh_demo_status()
+        self._arm_long_pan()
 
     def _pointer_move(self, evt) -> None:
+        if self._press_mode == "pan":
+            self._pan_move(evt)
+            return
         if not self._marquee:
             return
         x0, y0 = self._marquee
         if not self._marquee_drag:
             if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
                 return
+            self._cancel_long_pan()
             self._marquee_drag = True
-            self._boxed = []
-            self._invert_photos = []
-            self._select_mm = None
-            self.canvas.delete("boxed")
-            self.canvas.delete("invert")
+            if not getattr(self, "_marquee_add", False):
+                self._boxed = []
+                self._pad_sel = []
+                self._invert_photos = []
+                self._select_mm = None
+                self.canvas.delete("boxed")
+                self.canvas.delete("invert")
             self.canvas.delete("marquee")
             self.canvas.create_rectangle(
                 x0, y0, evt.x, evt.y, outline="#ffffff", dash=(4, 3), width=1, tags="marquee"
@@ -1348,6 +1395,12 @@ class CadApp:
         self._marquee_move(evt)
 
     def _pointer_release(self, evt) -> None:
+        self._cancel_long_pan()
+        if self._press_mode == "pan":
+            self._press_mode = ""
+            self._drag = None
+            self._marquee = None
+            return
         if not self._marquee:
             return
         if not self._marquee_drag:
@@ -1553,11 +1606,19 @@ class CadApp:
             self._redraw_boxes()
             return
         rows = self.placements()
-        self._boxed = [
+        hits = [
             i for i, p in enumerate(rows) if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y)
         ]
+        pads = self._pads_in_rect(x0, y0, evt.x, evt.y)
+        if getattr(self, "_marquee_add", False):
+            self._boxed = sorted(set(self._boxed) | set(hits))
+            self._pad_sel = sorted(set(self._pad_sel) | set(pads))
+        else:
+            self._boxed = hits
+            self._pad_sel = pads
         self._select_mm = self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)
         self._redraw_boxes()
+        self.refresh_demo_status()
 
     def _redraw_boxes(self) -> None:
         self.canvas.delete("boxed")
@@ -1675,16 +1736,34 @@ class CadApp:
             return
         x, y = self._canvas_to_mm(evt.x, evt.y)
         best_i = self._nearest_index(x, y)
+        if evt_ctrl(evt):
+            self.origin_mm = (x, y)
+            self.refresh_demo_status()
+            return
         if best_i is None:
-            self._boxed = []
+            if evt_shift(evt):
+                self._boxed = []
+                self._pad_sel = []
+            else:
+                self._boxed = []
+                self._pad_sel = []
             self._select_mm = None
             self._sel_i = None
             self.hl = None
             self._redraw_boxes()
+            self.refresh_demo_status()
+            return
+        if evt_shift(evt):
+            self._toggle_index(best_i)
+            self._sel_i = best_i
             return
         if self.ocr_dlg is None or not self.ocr_dlg.win.winfo_exists():
             self.ocr_dlg = OcrCorrectionWindow(self)
         self.ocr_dlg.show_placement(best_i)
+        if best_i not in self._boxed:
+            self._boxed = [best_i]
+            self._redraw_boxes()
+        self.refresh_demo_status()
 
     def _pan_start(self, evt) -> None:
         self._drag = (evt.x, evt.y)
@@ -1752,6 +1831,7 @@ class CadApp:
         self.root.title(f"{APP_TITLE}")
         if hasattr(self, "layer_lbl"):
             self.layer_lbl.config(text=self._layer_caption())
+        self.refresh_demo_status()
 
     def export_dialog(self) -> None:
         if not self.placements():
@@ -1811,6 +1891,7 @@ class CadApp:
         tk.Button(box, text="确认扩展", font=FONT_UI, command=self._confirm_extend).grid(
             row=len(rows) + 1, column=0, columnspan=2, pady=4
         )
+        self._build_mark_table(box)
 
     def _confirm_extend(self) -> None:
         if self.result is None or not self.result.placements:
@@ -1843,6 +1924,7 @@ class CadApp:
         self._clear_boxed()
         self.refresh_status()
         self._redraw_labels()
+        self.refresh_demo_status()
 
     def _nudge_angle(self, delta: float) -> None:
         if self.result is None:

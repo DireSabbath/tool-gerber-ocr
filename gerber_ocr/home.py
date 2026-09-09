@@ -11,10 +11,12 @@ from .yamaha import (
     backup_directory,
     merge_cad_bom,
     parse_table,
+    precheck_bom,
     simplify_bom,
     write_merged_csv,
     write_yamaha_bom,
     write_yamaha_cad,
+    write_yamaha_fdx,
 )
 
 APP_TITLE = "Gerber 位号识别"
@@ -142,9 +144,18 @@ class HomeWindow:
                 self._pick_bom()
         if not self._bom_rows:
             return
+        check = precheck_bom(self._bom_rows, sep=self.sep.get() or ",", dash=self.dash.get() or "-")
+        msg = (
+            f"【BOM】 {check['rows']} 行 | 展开后唯一位号 {check['unique']} 个\n"
+            f"{'✓ 无重复位号' if not check['duplicates'] else '⚠ 重复位号 ' + str(len(check['duplicates']))}\n"
+            f"{'✓ 数量一致' if not check['mismatch'] else '⚠ 位号/数量不一致 ' + str(len(check['mismatch'])) + ' 行'}"
+        )
+        if not check["ok"]:
+            if not messagebox.askokcancel(APP_TITLE, msg + "\n\n仍然继续？"):
+                return
         simple = simplify_bom(self._bom_rows, sep=self.sep.get() or ",", dash=self.dash.get() or "-")
         out = write_yamaha_bom(simple, self._out_dir() / f"{self._stem()}_简化BOM.csv", sep=self.sep.get() or ",")
-        messagebox.showinfo(APP_TITLE, f"已简化 BOM\n{out}")
+        messagebox.showinfo(APP_TITLE, f"{msg}\n已简化 BOM\n{out}")
 
     def _yamaha_cad(self) -> None:
         rows = self._cad_rows
@@ -154,7 +165,8 @@ class HomeWindow:
         if not rows:
             return
         out = write_yamaha_cad(rows, self._out_dir() / f"{self._stem()}_yamahaCAD.csv")
-        messagebox.showinfo(APP_TITLE, f"已写出 Yamaha CAD\n{out}")
+        fdx = write_yamaha_fdx(rows, self._out_dir() / f"{self._stem()}_yamaha.fdx")
+        messagebox.showinfo(APP_TITLE, f"已写出 Yamaha CAD\n{out}\n{fdx}")
 
     def _yamaha_bom(self) -> None:
         rows = self._bom_rows or self._cad_rows

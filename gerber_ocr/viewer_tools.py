@@ -1,0 +1,728 @@
+"""图纸窗口演示操作：选择/删除/存档/合并/正反拼板/BGA/SOT/快捷键。"""
+
+from __future__ import annotations
+
+import copy
+import tkinter as tk
+from dataclasses import replace
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog
+
+from PIL import Image
+
+from .archive import dump_archive, load_archive
+from .fonts import mono_font, ui_font
+from .layer_ops import transform_many, xor_masks
+from .match import Placement
+from .packages import bga_from_pads, detect_tiles, sot23_from_pads
+from .panel import front_back_pair
+from .view_layers import ViewLayer
+
+SHIFT = 0x0001
+CTRL = 0x0004
+ALT = 0x0008
+MOD1 = 0x20000
+FONT_UI = ui_font(10)
+FONT_MONO = mono_font(10)
+APP_TITLE = "Gerber 位号识别"
+F5_STEPS = (0.5, 1.0, 5.0, 15.0, 45.0, 90.0)
+
+
+def evt_shift(evt) -> bool:
+    return bool(getattr(evt, "state", 0) & SHIFT)
+
+
+def evt_ctrl(evt) -> bool:
+    return bool(getattr(evt, "state", 0) & CTRL)
+
+
+def evt_alt(evt) -> bool:
+    st = getattr(evt, "state", 0)
+    return bool(st & ALT) or bool(st & MOD1)
+
+
+class ViewerToolsMixin:
+    def _init_demo_state(self) -> None:
+        self.origin_mm = (0.0, 0.0)
+        self._pad_sel: list[tuple[int, int]] = []
+        self._pad_undo: list[list[Placement]] = []
+        self._press_mode = ""
+        self._long_job = None
+        self._f5_i = 0
+        self._teach = None
+        self._marks = [
+            {"name": "Mark1", "x": 0.0, "y": 0.0, "r": 0.0},
+            {"name": "Mark2", "x": 0.0, "y": 0.0, "r": 0.0},
+            {"name": "拼板1", "x": 0.0, "y": 0.0, "r": 0.0},
+        ]
+        self._dual_win = None
+        self._status_meta = None
+        self._sel_pad_lbl = None
+        self._sel_comp_lbl = None
+        self._rel_lbl = None
+
+    def _bind_demo_keys(self) -> None:
+        root = self.root
+        root.bind("<Delete>", self._on_delete_key)
+        root.bind("<Shift-Delete>", self._on_shift_delete)
+        root.bind("<Alt-Delete>", self._on_alt_delete)
+        root.bind("<Control-z>", self._undo_pads)
+        root.bind("<Control-Z>", self._undo_pads)
+        root.bind("<asterisk>", lambda e: self._select_all())
+        root.bind("<KP_Multiply>", lambda e: self._select_all())
+        root.bind("<Alt-F1>", lambda e: self.grab_coords())
+        root.bind("<Alt-x>", lambda e: self._mirror_layer(axis="x"))
+        root.bind("<Alt-X>", lambda e: self._mirror_layer(axis="x"))
+        root.bind("<Alt-y>", lambda e: self._mirror_layer(axis="y"))
+        root.bind("<Alt-Y>", lambda e: self._mirror_layer(axis="y"))
+        root.bind("<Alt-e>", lambda e: self._custom_rotate())
+        root.bind("<Alt-E>", lambda e: self._custom_rotate())
+        root.bind("<Alt-Shift-R>", lambda e: self._nudge_angle(90))
+        root.bind("<Alt-u>", lambda e: self.recognize())
+        root.bind("<Alt-U>", lambda e: self.recognize())
+        root.bind("<F5>", lambda e: self._overlay_angle(+1))
+        root.bind("<F6>", lambda e: self._overlay_angle(-1))
+        root.bind("<F8>", lambda e: self._set_origin_at_cross())
+        root.bind("<F9>", lambda e: self._teach_at_cross())
+        root.bind("<F10>", lambda e: self._show_panel_info())
+        self.canvas.bind("<ButtonPress-3>", self._right_press)
+        self.canvas.bind("<B3-Motion>", self._right_move)
+        self.canvas.bind("<ButtonRelease-3>", self._right_release)
+
+    def _build_demo_toolbar(self) -> None:
+        bar = tk.Frame(self.root, bg="#1c1c1c")
+        bar.place(x=220, y=4)
+        items = (
+            ("打开文件", self.open_import, "#3a6ea5"),
+            ("清空图层", self.clear_layers, "#c46a2b"),
+            ("合并", self.merge_visible_layers, "#3a8a4a"),
+            ("PDF", self.export_dialog, "#8a4a8a"),
+            ("存档", self.save_archive, "#2a6a9a"),
+            ("读档", self.load_archive, "#2a6a6a"),
+        )
+        for text, cmd, bg in items:
+            tk.Button(
+                bar,
+                text=text,
+                command=cmd,
+                bg=bg,
+                fg="#fff",
+                font=FONT_UI,
+                relief=tk.RAISED,
+                bd=1,
+                padx=6,
+                pady=1,
+            ).pack(side=tk.LEFT, padx=2)
+        self._sel_pad_lbl = tk.Label(bar, text="已选焊盘:0", fg="#ff9a3a", bg="#1c1c1c", font=FONT_MONO)
+        self._sel_pad_lbl.pack(side=tk.LEFT, padx=8)
+        self._sel_comp_lbl = tk.Label(bar, text="已选元件:0", fg="#7dff7d", bg="#1c1c1c", font=FONT_MONO)
+        self._sel_comp_lbl.pack(side=tk.LEFT, padx=4)
+
+        foot = tk.Frame(self.root, bg="#111111")
+        foot.place(relx=0.0, rely=1.0, y=-22, relwidth=1.0, height=22)
+        self._rel_lbl = tk.Label(
+            foot,
+            text="相对坐标: (0.000, 0.000) [基准 (0.000, 0.000)]",
+            fg="#dddddd",
+            bg="#111111",
+            font=FONT_MONO,
+            anchor="w",
+        )
+        self._rel_lbl.pack(side=tk.LEFT, padx=8)
+        self._status_meta = tk.Label(
+            foot,
+            text="库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]",
+            fg="#c8c8c8",
+            bg="#111111",
+            font=FONT_MONO,
+            anchor="e",
+        )
+        self._status_meta.pack(side=tk.RIGHT, padx=8)
+
+    def _build_mark_table(self, parent) -> None:
+        box = tk.Frame(parent, bg="#1a1a1a")
+        box.grid(row=0, column=2, rowspan=10, padx=6, sticky="nw")
+        hdr = ("信息", "坐标X", "坐标Y", "角度R")
+        for c, h in enumerate(hdr):
+            tk.Label(box, text=h, fg="#ffe14a", bg="#1a1a1a", font=FONT_UI).grid(row=0, column=c)
+        self._mark_vars = []
+        for r, mark in enumerate(self._marks, start=1):
+            tk.Label(box, text=mark["name"], fg="#ddd", bg="#1a1a1a", font=FONT_UI).grid(row=r, column=0, sticky="w")
+            vx = tk.StringVar(value=f"{mark['x']:.2f}")
+            vy = tk.StringVar(value=f"{mark['y']:.2f}")
+            vr = tk.StringVar(value=f"{mark['r']:.2f}")
+            for c, var in enumerate((vx, vy, vr), start=1):
+                tk.Entry(box, textvariable=var, width=7, font=FONT_MONO).grid(row=r, column=c, padx=1)
+            self._mark_vars.append((vx, vy, vr))
+            tk.Button(
+                box,
+                text="装配",
+                font=FONT_UI,
+                command=lambda i=r - 1: self._assemble_mark(i),
+            ).grid(row=r, column=4, padx=2)
+        tk.Button(box, text="正反拼板", font=FONT_UI, command=self.open_front_back).grid(
+            row=4, column=0, columnspan=2, pady=4
+        )
+        tk.Button(box, text="焊盘反识别", font=FONT_UI, command=self.reverse_sot).grid(
+            row=4, column=2, columnspan=2, pady=4
+        )
+        tk.Button(box, text="球栅编辑", font=FONT_UI, command=self.open_bga_editor).grid(
+            row=5, column=0, columnspan=4, pady=2
+        )
+
+    def refresh_demo_status(self) -> None:
+        n_comp = len(getattr(self, "_boxed", []) or [])
+        n_pad = len(getattr(self, "_pad_sel", []) or [])
+        if n_pad == 0:
+            rows = self.placements()
+            for i in self._boxed:
+                if 0 <= i < len(rows):
+                    n_pad += len(getattr(rows[i], "pads", None) or ())
+        if self._sel_pad_lbl is not None:
+            self._sel_pad_lbl.config(text=f"已选焊盘:{n_pad}")
+        if self._sel_comp_lbl is not None:
+            self._sel_comp_lbl.config(text=f"已选元件:{n_comp}")
+        item = None
+        rows = self.placements()
+        if self._sel_i is not None and 0 <= self._sel_i < len(rows):
+            item = rows[self._sel_i]
+        elif self._boxed and 0 <= self._boxed[0] < len(rows):
+            item = rows[self._boxed[0]]
+        if self._status_meta is not None:
+            if item is None:
+                self._status_meta.config(text="库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]")
+            else:
+                self._status_meta.config(
+                    text=(
+                        f"库号[{getattr(item, 'library', '') or ''}] "
+                        f"物料编码[{getattr(item, 'material', '') or ''}] "
+                        f"规格型号[{getattr(item, 'part', '') or ''}] "
+                        f"角度[{item.rotation:.1f}] 焊盘数[{item.pad_count}]"
+                    )
+                )
+        self._sync_rel_label(*getattr(self, "cross", (0, 0)))
+
+    def _sync_rel_label(self, cx: float, cy: float) -> None:
+        if self._rel_lbl is None:
+            return
+        try:
+            x, y = self._canvas_to_mm(cx, cy)
+        except Exception:
+            x, y = 0.0, 0.0
+        ox, oy = self.origin_mm
+        self._rel_lbl.config(
+            text=f"相对坐标: ({x - ox:.3f}, {y - oy:.3f}) [基准 ({ox:.3f}, {oy:.3f})]"
+        )
+
+    def _cancel_long_pan(self) -> None:
+        job = getattr(self, "_long_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._long_job = None
+
+    def _arm_long_pan(self) -> None:
+        self._cancel_long_pan()
+        self._long_job = self.root.after(380, self._fire_long_pan)
+
+    def _fire_long_pan(self) -> None:
+        self._long_job = None
+        try:
+            if not self.root.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if getattr(self, "_marquee_drag", False):
+            return
+        if not getattr(self, "_marquee", None):
+            return
+        self._press_mode = "pan"
+        x0, y0 = self._marquee
+        self._drag = (x0, y0)
+        self._marquee = None
+        self.canvas.delete("marquee")
+        self.canvas.delete("marquee_invert")
+
+    def _select_all(self) -> None:
+        rows = self.placements()
+        self._boxed = list(range(len(rows)))
+        self._pad_sel = [
+            (i, j) for i, p in enumerate(rows) for j in range(len(getattr(p, "pads", None) or ()))
+        ]
+        self._select_mm = None
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _toggle_index(self, i: int) -> None:
+        if i in self._boxed:
+            self._boxed = [x for x in self._boxed if x != i]
+        else:
+            self._boxed = list(self._boxed) + [i]
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _unselect_nearest(self, x: float, y: float) -> None:
+        i = self._nearest_index(x, y)
+        if i is None:
+            return
+        self._boxed = [x for x in self._boxed if x != i]
+        self._pad_sel = [t for t in self._pad_sel if t[0] != i]
+        if self._sel_i == i:
+            self._sel_i = None
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _pads_in_rect(self, x0, y0, x1, y1) -> list[tuple[int, int]]:
+        left, right = (x0, x1) if x0 <= x1 else (x1, x0)
+        top, bottom = (y0, y1) if y0 <= y1 else (y1, y0)
+        hit = []
+        for i, item in enumerate(self.placements()):
+            for j, pad in enumerate(getattr(item, "pads", None) or ()):
+                cx, cy = self._mm_to_canvas(pad[0], pad[1])
+                if left <= cx <= right and top <= cy <= bottom:
+                    hit.append((i, j))
+        return hit
+
+    def _snapshot_placements(self) -> list[Placement]:
+        return [copy.deepcopy(p) for p in self.placements()]
+
+    def _on_delete_key(self, evt=None) -> None:
+        if evt is not None and evt_alt(evt):
+            self._delete_selected_pads()
+            return
+        if evt is not None and evt_shift(evt):
+            self._delete_boxed()
+            return
+        self._delete_under_mouse()
+
+    def _on_shift_delete(self, _evt=None) -> None:
+        self._delete_boxed()
+
+    def _on_alt_delete(self, _evt=None) -> None:
+        self._delete_selected_pads()
+
+    def _delete_under_mouse(self) -> None:
+        cx, cy = getattr(self, "cross", (0, 0))
+        x, y = self._canvas_to_mm(cx, cy)
+        i = self._nearest_index(x, y)
+        if i is None or self.result is None:
+            return
+        self.result.placements = [p for n, p in enumerate(self.result.placements) if n != i]
+        self._boxed = []
+        self._pad_sel = []
+        self._sel_i = None
+        self._clear_boxed()
+        self.refresh_status()
+        self._redraw_labels()
+        self.refresh_demo_status()
+
+    def _delete_selected_pads(self) -> None:
+        if self.result is None:
+            return
+        sel = list(self._pad_sel)
+        if not sel and self._boxed:
+            rows = self.placements()
+            for i in self._boxed:
+                if 0 <= i < len(rows):
+                    for j in range(len(getattr(rows[i], "pads", None) or ())):
+                        sel.append((i, j))
+        if not sel:
+            return
+        self._pad_undo.append(self._snapshot_placements())
+        drop: dict[int, set[int]] = {}
+        for i, j in sel:
+            drop.setdefault(i, set()).add(j)
+        new = []
+        for i, p in enumerate(self.result.placements):
+            gone = drop.get(i)
+            if not gone:
+                new.append(p)
+                continue
+            pads = [pad for j, pad in enumerate(p.pads or ()) if j not in gone]
+            new.append(replace(p, pads=pads, pad_count=len(pads)))
+        self.result.placements = new
+        self._pad_sel = []
+        self._redraw_boxes()
+        self.refresh_status()
+        self._redraw_labels()
+        self.refresh_demo_status()
+
+    def _undo_pads(self, _evt=None):
+        if not self._pad_undo or self.result is None:
+            return "break"
+        self.result.placements = self._pad_undo.pop()
+        self._redraw_boxes()
+        self.refresh_status()
+        self._redraw_labels()
+        self.refresh_demo_status()
+        return "break"
+
+    def _context_menu(self, evt) -> None:
+        menu = tk.Menu(self.root, tearoff=0, font=FONT_UI)
+        menu.add_command(label="选中元件", command=lambda: self._click_select(evt, force=True))
+        menu.add_command(
+            label="取消元件",
+            command=lambda: self._unselect_nearest(*self._canvas_to_mm(evt.x, evt.y)),
+        )
+        menu.add_command(label="全部选中", command=self._select_all)
+        menu.add_command(label="全部取消", command=self._clear_boxed)
+        menu.add_separator()
+        menu.add_command(label="光绘全选中", command=self._select_all)
+        menu.add_command(label="光绘全取消", command=self._clear_boxed)
+        menu.add_command(label="拼块识别", command=self._show_panel_info)
+        x_root = getattr(evt, "x_root", 0) or (self.root.winfo_rootx() + getattr(evt, "x", 0))
+        y_root = getattr(evt, "y_root", 0) or (self.root.winfo_rooty() + getattr(evt, "y", 0))
+        try:
+            menu.tk_popup(int(x_root), int(y_root))
+        except tk.TclError:
+            pass
+        finally:
+            try:
+                menu.grab_release()
+            except tk.TclError:
+                pass
+
+    def _click_select(self, evt, *, force: bool = False) -> None:
+        x, y = self._canvas_to_mm(evt.x, evt.y)
+        i = self._nearest_index(x, y)
+        if i is None:
+            return
+        if force or i not in self._boxed:
+            if i not in self._boxed:
+                self._boxed.append(i)
+        self._sel_i = i
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _right_press(self, evt) -> None:
+        self._r_origin = (evt.x, evt.y)
+        self._r_drag = False
+        self._marquee_add = evt_alt(evt) or evt_shift(evt)
+
+    def _right_move(self, evt) -> None:
+        if not getattr(self, "_r_origin", None):
+            return
+        x0, y0 = self._r_origin
+        if not self._r_drag:
+            if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
+                return
+            self._r_drag = True
+            self._marquee = (x0, y0)
+            self._marquee_drag = True
+            if not getattr(self, "_marquee_add", False):
+                self._boxed = []
+                self._pad_sel = []
+                self._invert_photos = []
+                self._select_mm = None
+                self.canvas.delete("boxed")
+                self.canvas.delete("invert")
+            self.canvas.delete("marquee")
+            self.canvas.create_rectangle(
+                x0, y0, evt.x, evt.y, outline="#ffffff", dash=(4, 3), width=1, tags="marquee"
+            )
+        self._marquee_move(evt)
+
+    def _right_release(self, evt) -> None:
+        origin = getattr(self, "_r_origin", None)
+        self._r_origin = None
+        if not origin:
+            return
+        if not getattr(self, "_r_drag", False):
+            if evt_shift(evt):
+                x, y = self._canvas_to_mm(evt.x, evt.y)
+                self._unselect_nearest(x, y)
+            else:
+                self._context_menu(evt)
+            return
+        self._marquee_end(evt)
+
+    def _set_origin_at_cross(self, evt=None) -> None:
+        cx, cy = getattr(self, "cross", (0, 0))
+        if evt is not None and hasattr(evt, "x"):
+            cx, cy = evt.x, evt.y
+        self.origin_mm = self._canvas_to_mm(cx, cy)
+        self.refresh_demo_status()
+
+    def _teach_at_cross(self) -> None:
+        cx, cy = getattr(self, "cross", (0, 0))
+        self._teach = self._canvas_to_mm(cx, cy)
+        x, y = self._teach
+        i = self._nearest_index(x, y)
+        if i is not None and self.result is not None:
+            item = self.result.placements[i]
+            item.x, item.y = x, y
+            self._sel_i = i
+        self._redraw_labels()
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _overlay_angle(self, sign: int) -> None:
+        step = F5_STEPS[self._f5_i % len(F5_STEPS)]
+        self._f5_i += 1
+        self._nudge_angle(sign * step)
+
+    def _mirror_layer(self, axis: str = "x") -> None:
+        layers = getattr(self, "view_layers", [])
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if 0 <= i < len(layers) and layers[i].kind == "gerber":
+            if axis == "x":
+                layers[i].flip_x = not layers[i].flip_x
+            else:
+                layers[i].flip_y = not getattr(layers[i], "flip_y", False)
+            self._on_view_layers_changed()
+        if self.result is None:
+            return
+        ox, oy = self.origin_mm
+        if self._sel_i is not None and 0 <= self._sel_i < len(self.result.placements):
+            ox = self.result.placements[self._sel_i].x
+            oy = self.result.placements[self._sel_i].y
+        idxs = list(self._boxed) or None
+        self.result.placements = transform_many(
+            self.result.placements,
+            mirror_x=(axis == "x"),
+            mirror_y=(axis == "y"),
+            origin=(ox, oy),
+            indices=idxs,
+        )
+        self._redraw_labels()
+        self._redraw_boxes()
+
+    def _custom_rotate(self) -> None:
+        raw = simpledialog.askstring("自定义旋转", "图层旋转角度（度）:", parent=self.root)
+        if not raw:
+            return
+        try:
+            ang = float(raw)
+        except ValueError:
+            return
+        ox, oy = self.origin_mm
+        if self._sel_i is not None and self.result is not None:
+            item = self.result.placements[self._sel_i]
+            ox, oy = item.x, item.y
+        if self.result is not None:
+            idxs = list(self._boxed) or None
+            self.result.placements = transform_many(
+                self.result.placements, angle=ang, origin=(ox, oy), indices=idxs
+            )
+        layers = getattr(self, "view_layers", [])
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if 0 <= i < len(layers) and abs(ang) >= 90:
+            layers[i].rot180 = not layers[i].rot180
+            self._on_view_layers_changed()
+        self._redraw_labels()
+        self._redraw_boxes()
+
+    def _assemble_mark(self, i: int) -> None:
+        cx, cy = getattr(self, "cross", (0, 0))
+        x, y = self._canvas_to_mm(cx, cy)
+        if 0 <= i < len(self._marks):
+            self._marks[i]["x"] = x
+            self._marks[i]["y"] = y
+            if hasattr(self, "_mark_vars") and i < len(self._mark_vars):
+                vx, vy, vr = self._mark_vars[i]
+                vx.set(f"{x:.2f}")
+                vy.set(f"{y:.2f}")
+
+    def _read_marks(self) -> None:
+        if not hasattr(self, "_mark_vars"):
+            return
+        for i, (vx, vy, vr) in enumerate(self._mark_vars):
+            try:
+                self._marks[i]["x"] = float(vx.get())
+                self._marks[i]["y"] = float(vy.get())
+                self._marks[i]["r"] = float(vr.get())
+            except ValueError:
+                pass
+
+    def _show_panel_info(self) -> None:
+        pts = [(p.x, p.y) for p in self.placements()]
+        tiles = detect_tiles(pts)
+        if not tiles:
+            messagebox.showinfo(APP_TITLE, "未识别到拼块（需要重复间距的阵列）")
+            return
+        lines = [f"拼块 {t.index + 1}: 原点 ({t.x:.3f},{t.y:.3f}) 元件 {t.count}" for t in tiles]
+        messagebox.showinfo(APP_TITLE, f"共 {len(tiles)} 个拼块\n" + "\n".join(lines))
+        first = tiles[0]
+        self.origin_mm = (first.x, first.y)
+        self.highlight(first.x, first.y, index=None)
+        self.refresh_demo_status()
+
+    def clear_layers(self) -> None:
+        self.files = []
+        self.result = None
+        self.layer_name = "(未打开)"
+        self.view_layers = []
+        self.board_image = Image.new("RGB", (8, 8), (0, 0, 0))
+        self._boxed = []
+        self._pad_sel = []
+        self._sel_i = None
+        self.canvas.delete("board")
+        self.canvas.delete("labels")
+        self.canvas.delete("boxed")
+        self.canvas.delete("invert")
+        self._board_item = None
+        if self.layer_panel is not None:
+            self.layer_panel.rebuild()
+        self.refresh_status()
+        self.refresh_demo_status()
+
+    def merge_visible_layers(self) -> None:
+        vis = [L for L in self.view_layers if L.kind == "gerber" and L.visible and L.mask is not None]
+        if len(vis) < 2:
+            messagebox.showinfo(APP_TITLE, "至少需要两层可见 Gerber 才能合并差异")
+            return
+        a, b = vis[0], vis[1]
+        diff = xor_masks(a.display_mask(), b.display_mask())
+        layer = ViewLayer(
+            key=f"merge-{a.name}-{b.name}",
+            name=f"合并差 {a.name}/{b.name}",
+            kind="gerber",
+            color=(80, 220, 90),
+            visible=True,
+            mask=diff,
+            view_kind="unknown",
+        )
+        self.view_layers.append(layer)
+        self._layer_sel = len(self.view_layers) - 1
+        self._on_view_layers_changed()
+        if self.layer_panel is not None:
+            self.layer_panel.rebuild()
+
+    def save_archive(self) -> None:
+        path = filedialog.asksaveasfilename(
+            parent=self.root,
+            title="存档",
+            defaultextension=".kcjson",
+            filetypes=[("图纸存档", "*.kcjson *.kc"), ("JSON", "*.json")],
+        )
+        if not path:
+            return
+        self._read_marks()
+        dump_archive(
+            path,
+            files=self.files,
+            placements=self.placements(),
+            origin_mm=self.origin_mm,
+            marks=self._marks,
+            panel={
+                "offset_x": getattr(self, "_arr_ox", tk.StringVar(value="0")).get(),
+                "offset_y": getattr(self, "_arr_oy", tk.StringVar(value="0")).get(),
+            },
+            layer_name=self.layer_name,
+        )
+        messagebox.showinfo(APP_TITLE, f"已存档\n{path}")
+
+    def load_archive(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="读档",
+            filetypes=[("图纸存档", "*.kcjson *.kc *.json"), ("全部", "*.*")],
+        )
+        if not path:
+            return
+        data = load_archive(path)
+        files = [f for f in data["files"] if Path(f).exists()]
+        if files:
+            self._load_files(files, data.get("layer_name") or Path(files[0]).parent.name)
+        if self.result is not None:
+            self.result.placements = data["placements"]
+        self.origin_mm = data.get("origin_mm") or (0.0, 0.0)
+        if data.get("marks"):
+            self._marks = data["marks"]
+        self.show_markers = True
+        self.refresh_status()
+        self._redraw_labels()
+        self.refresh_demo_status()
+
+    def open_front_back(self) -> None:
+        rows = self.placements()
+        if not rows:
+            messagebox.showinfo(APP_TITLE, "请先抓取坐标")
+            return
+        xs = [p.x for p in rows]
+        pitch = max(xs) - min(xs) + 10.0
+        front, back = front_back_pair(rows, pitch_x=pitch)
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("720x420")
+        tk.Label(win, text="正反拼板", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        body = tk.Frame(win)
+        body.pack(fill=tk.BOTH, expand=True)
+        left = tk.Listbox(body, font=FONT_MONO, width=40)
+        right = tk.Listbox(body, font=FONT_MONO, width=40)
+        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4)
+        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4)
+        left.insert(tk.END, f"正面 {len(front)}")
+        right.insert(tk.END, f"反面 {len(back)}")
+        for p in front[:80]:
+            left.insert(tk.END, f"{(p.refdes or '-'):8s} {p.x:8.3f} {p.y:8.3f}")
+        for p in back[:80]:
+            right.insert(tk.END, f"{(p.refdes or '-'):8s} {p.x:8.3f} {p.y:8.3f}")
+        self._dual_win = win
+
+    def reverse_sot(self) -> None:
+        rows = self.placements()
+        targets = [i for i in self._boxed if 0 <= i < len(rows)]
+        if not targets and self._sel_i is not None:
+            targets = [self._sel_i]
+        if not targets:
+            targets = [i for i, p in enumerate(rows) if len(getattr(p, "pads", None) or ()) == 3]
+        n = 0
+        for i in targets:
+            pose = sot23_from_pads(list(rows[i].pads or ()))
+            if pose is None:
+                continue
+            item = rows[i]
+            item.x, item.y, item.rotation = pose.x, pose.y, pose.rotation
+            if not getattr(item, "part", ""):
+                item.part = pose.kind
+            n += 1
+        self._redraw_labels()
+        self._redraw_boxes()
+        messagebox.showinfo(APP_TITLE, f"已反识别 {n} 颗 SOT")
+
+    def open_bga_editor(self) -> None:
+        rows = self.placements()
+        item = None
+        if self._sel_i is not None and 0 <= self._sel_i < len(rows):
+            item = rows[self._sel_i]
+        elif self._boxed:
+            item = rows[self._boxed[0]]
+        else:
+            cands = [p for p in rows if len(getattr(p, "pads", None) or ()) >= 8]
+            item = max(cands, key=lambda p: p.pad_count, default=None)
+        if item is None or not item.pads:
+            messagebox.showinfo(APP_TITLE, "请先选中球栅元件")
+            return
+        grid = bga_from_pads(list(item.pads))
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("520x420")
+        tk.Label(win, text="随机球栅编辑", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        info = "未能拟合网格"
+        if grid:
+            info = (
+                f"中心 ({grid.x:.3f},{grid.y:.3f})  "
+                f"{grid.rows}x{grid.cols}  间距 {grid.pitch_x:.3f}/{grid.pitch_y:.3f}  "
+                f"缺球 {len(grid.missing)}"
+            )
+            item.x, item.y = grid.x, grid.y
+            item.part = item.part or f"BGA_{grid.rows}x{grid.cols}"
+        tk.Label(win, text=info, font=FONT_MONO).pack(anchor="w", padx=8)
+        cv = tk.Canvas(win, bg="#111", width=480, height=320, highlightthickness=0)
+        cv.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        if item.pads:
+            xs = [p[0] for p in item.pads]
+            ys = [p[1] for p in item.pads]
+            minx, maxx = min(xs), max(xs)
+            miny, maxy = min(ys), max(ys)
+            span = max(maxx - minx, maxy - miny, 1.0)
+            s = 280 / span
+            for x, y, w, h in item.pads:
+                px = 40 + (x - minx) * s
+                py = 300 - (y - miny) * s
+                r = max(2, min(w, h) * s * 0.35)
+                cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffe14a", fill="#444")
+        self._redraw_labels()

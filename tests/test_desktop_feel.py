@@ -105,7 +105,7 @@ def test_left_drag_boxes_only_parts_in_rect():
     app.root.destroy()
 
 
-def test_right_button_does_not_box_parts():
+def test_right_drag_boxes_parts_like_demo():
     from gerber_ocr.desktop import CadApp
 
     app = CadApp(SAMPLES)
@@ -116,9 +116,22 @@ def test_right_button_does_not_box_parts():
     app.canvas.event_generate("<B3-Motion>", x=int(cx) + 40, y=int(cy) + 40)
     app.canvas.event_generate("<ButtonRelease-3>", x=int(cx) + 40, y=int(cy) + 40)
     app.root.update()
+    assert app._boxed
+    assert app.canvas.find_withtag("boxed") or app.canvas.find_withtag("invert")
+    app.root.destroy()
+
+
+def test_right_click_without_drag_does_not_box():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = next(p for p in app.placements() if getattr(p, "pads", None))
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    app.canvas.event_generate("<ButtonPress-3>", x=int(cx), y=int(cy))
+    app.canvas.event_generate("<ButtonRelease-3>", x=int(cx) + 1, y=int(cy) + 1)
+    app.root.update()
     assert app._boxed == []
-    assert not app.canvas.find_withtag("boxed")
-    assert not app.canvas.find_withtag("invert")
     app.root.destroy()
 
 
@@ -273,4 +286,59 @@ def test_highlight_pans_and_keeps_viewport_small():
     assert app.canvas.find_withtag("hl")
     assert app.tk_board.width() <= cw + 24
     assert app.tk_board.height() <= ch + 24
+    app.root.destroy()
+
+
+def test_shift_toggle_select_all_and_pad_undo(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.archive import dump_archive, load_archive
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    assert len(rows) >= 10
+    i = next(n for n, p in enumerate(rows) if getattr(p, "pads", None))
+    app._toggle_index(i)
+    assert i in app._boxed
+    app._toggle_index(i)
+    assert i not in app._boxed
+    app._select_all()
+    assert len(app._boxed) == len(rows)
+    before = len(rows[i].pads)
+    app._boxed = [i]
+    app._pad_sel = [(i, 0)]
+    app._delete_selected_pads()
+    assert len(app.placements()[i].pads) == before - 1
+    app._undo_pads()
+    assert len(app.placements()[i].pads) == before
+    app.origin_mm = (1.5, 2.5)
+    app.cross = (10, 10)
+    app.refresh_demo_status()
+    assert "相对坐标" in app._rel_lbl.cget("text")
+    assert "基准 (1.500, 2.500)" in app._rel_lbl.cget("text")
+    path = dump_archive(
+        tmp_path / "a.kcjson",
+        files=app.files,
+        placements=app.placements()[:3],
+        origin_mm=app.origin_mm,
+        layer_name=app.layer_name,
+    )
+    data = load_archive(path)
+    assert len(data["placements"]) == 3
+    assert app.root.title() == "Gerber 位号识别"
+    app.root.destroy()
+
+
+def test_toolbar_and_marks_are_mapped():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert app._sel_pad_lbl is not None
+    assert "已选焊盘" in app._sel_pad_lbl.cget("text")
+    assert "已选元件" in app._sel_comp_lbl.cget("text")
+    assert any(m["name"] == "Mark1" for m in app._marks)
+    assert any(m["name"] == "拼板1" for m in app._marks)
+    names = [L.name for L in app.view_layers]
+    assert names
     app.root.destroy()

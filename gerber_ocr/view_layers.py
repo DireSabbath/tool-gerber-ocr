@@ -1,4 +1,4 @@
-"""按文件拆开的预览层：坐标层 + 每个 Gerber，可单独上色、开关、叠画。"""
+"""按文件拆开的预览层：坝标层 + 毝个 Gerber，坯坕独上色〝开关〝坠画。"""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
 
 
 def view_kind_for(path: str) -> str:
-    """预览角色：铜/锡膏/阻焊只画焊盘开口，丝印和外形画笔画。"""
+    """预览角色：铜/锡膝/阻焊坪画焊盘开坣，丝坰和外形画笔画。"""
     name = Path(path).name
     low = name.lower()
     ext = _suffix(name)
@@ -86,6 +86,8 @@ class ViewLayer:
     rot180: bool = False
     parsed: GerberLayer | None = None
     view_kind: str = "unknown"
+    flip_y: bool = False
+    count: int = 0
 
     @property
     def hex_color(self) -> str:
@@ -97,6 +99,8 @@ class ViewLayer:
             return None
         if self.flip_x:
             m = np.fliplr(m)
+        if getattr(self, "flip_y", False):
+            m = np.flipud(m)
         if self.rot180:
             m = np.rot90(m, 2)
         return m
@@ -158,6 +162,7 @@ def build_view_layers(
                 mask=np.array(img) > 20,
                 parsed=g,
                 view_kind=kind,
+                count=len(g.flashes) + len(getattr(g, "draws", ()) or ()) + len(g.regions),
             )
         )
     if dxfs:
@@ -185,6 +190,7 @@ def build_view_layers(
                     path=path,
                     mask=mask > 20 if mask.ndim == 2 else mask.max(axis=2) > 20,
                     view_kind="silk",
+                    count=len(drawing.entities) + len(drawing.texts),
                 )
             )
     return out, origin, ppm
@@ -215,7 +221,7 @@ def compose_window(
     *,
     negative: bool = False,
 ) -> Image.Image:
-    """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。"""
+    """按坯视毫米窗坣从矢針針绘，放大时靿兝整板佝图被拉戝马赛克。"""
     gerbers = [L for L in layers if L.kind == "gerber" and L.visible and L.parsed is not None]
     if not gerbers:
         return Image.new("RGB", (8, 8), BG)
@@ -243,6 +249,8 @@ def compose_window(
         m = gray > 20
         if layer.flip_x:
             m = np.fliplr(m)
+        if getattr(layer, "flip_y", False):
+            m = np.flipud(m)
         if layer.rot180:
             m = np.rot90(m, 2)
         rgb[m] = layer.color
@@ -293,7 +301,7 @@ def _shapes_from_gerber(layer: GerberLayer) -> list[tuple[float, float, tuple[tu
 
 
 def collect_pad_shapes(layers: list[ViewLayer]) -> list[tuple[float, float, tuple[tuple[float, float], ...]]]:
-    """焊盘真实轮廓（旋转矩形/开口），供白框贴边。优先铜皮/锡膏，其次阻焊。"""
+    """焊盘真实轮廓（旋转矩形/开坣），供白框贴边。优先铜皮/锡膝，其次阻焊。"""
     for want in (("paste", "copper"), ("mask",)):
         acc: list[tuple[float, float, tuple[tuple[float, float], ...]]] = []
         for layer in layers:

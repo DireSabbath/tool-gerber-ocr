@@ -59,6 +59,18 @@ def extend_array(placements: list[Placement], spec: PanelSpec) -> list[Placement
     return out
 
 
+@dataclass
+class Fiducial:
+    name: str
+    x: float = 0.0
+    y: float = 0.0
+    r: float = 0.0
+
+
+def default_marks() -> list[Fiducial]:
+    return [Fiducial("Mark1"), Fiducial("Mark2"), Fiducial("拼板1")]
+
+
 def front_back_pair(placements: list[Placement], pitch_x: float) -> tuple[list[Placement], list[Placement]]:
     """正反拼板：正面原样，反面绕 X 镜像并平移一块板宽。"""
     front = extend_array(placements, PanelSpec())

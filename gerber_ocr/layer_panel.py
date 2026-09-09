@@ -56,6 +56,10 @@ class LayerPanel:
             b.bind("<Enter>", lambda e, t=tip: self._hint(t))
         self.hint = tk.Label(self.frame, text="", bg=PANEL_BG, fg="#aaaaaa", font=FONT, anchor="w")
         self.hint.pack(fill=tk.X, padx=6)
+        head = tk.Frame(self.frame, bg=PANEL_BG)
+        head.pack(fill=tk.X, padx=6)
+        tk.Label(head, text="图层", bg=PANEL_BG, fg=TEXT_FG, font=FONT).pack(side=tk.LEFT)
+        tk.Label(head, text="数量", bg=PANEL_BG, fg=TEXT_FG, font=FONT).pack(side=tk.RIGHT)
         self.rows_host = tk.Frame(self.frame, bg=PANEL_BG)
         self.rows_host.pack(fill=tk.BOTH, expand=True, padx=2, pady=(0, 4))
         self._row_widgets: list[tk.Frame] = []
@@ -99,7 +103,10 @@ class LayerPanel:
             fg = "#111111" if i == sel else TEXT_FG
             lab = tk.Label(row, text=layer.name, bg=bg, fg=fg, font=FONT, anchor="w")
             lab.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
-            for w in (row, sw, lab):
+            n = int(getattr(layer, "count", 0) or 0)
+            cnt = tk.Label(row, text=str(n) if n else "", bg=bg, fg=fg, font=FONT, width=6, anchor="e")
+            cnt.pack(side=tk.RIGHT, padx=4)
+            for w in (row, sw, lab, cnt):
                 w.bind("<Button-1>", lambda e, idx=i: self._select(idx))
             self._row_widgets.append(row)
 
@@ -191,6 +198,8 @@ class LayerPanel:
             mask=layer.mask.copy(),
             flip_x=layer.flip_x,
             rot180=layer.rot180,
+            flip_y=getattr(layer, "flip_y", False),
+            count=getattr(layer, "count", 0),
             parsed=layer.parsed,
             view_kind=getattr(layer, "view_kind", "unknown"),
         )

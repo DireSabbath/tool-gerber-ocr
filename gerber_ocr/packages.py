@@ -1,0 +1,178 @@
+"""封装几何：SOT 焊盘反识别、BGA 球栅、拼块聚类。"""
+
+from __future__ import annotations
+
+import math
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+
+@dataclass
+class SotPose:
+    x: float
+    y: float
+    rotation: float
+    kind: str = "SOT-23"
+    pitch: float = 0.0
+
+
+@dataclass
+class BgaGrid:
+    x: float
+    y: float
+    pitch_x: float
+    pitch_y: float
+    rows: int
+    cols: int
+    missing: list[tuple[int, int]] = field(default_factory=list)
+    balls: list[tuple[float, float]] = field(default_factory=list)
+
+
+@dataclass
+class TileInfo:
+    index: int
+    x: float
+    y: float
+    count: int
+    pitch_x: float
+    pitch_y: float
+
+
+def _roundish(w: float, h: float) -> bool:
+    mn, mx = min(w, h), max(w, h)
+    return mn > 1e-6 and mx / mn <= 1.35
+
+
+def sot23_from_pads(pads: list[tuple[float, float, float, float]]) -> SotPose | None:
+    """三焊盘反推封装中心与角度。单侧两脚、对侧一脚为 SOT-23。"""
+    if len(pads) != 3:
+        return None
+    pts = [(float(p[0]), float(p[1])) for p in pads]
+    cx = sum(p[0] for p in pts) / 3.0
+    cy = sum(p[1] for p in pts) / 3.0
+    odd_i, odd_d = 0, -1.0
+    for i, (x, y) in enumerate(pts):
+        others = [pts[j] for j in range(3) if j != i]
+        mx = (others[0][0] + others[1][0]) / 2
+        my = (others[0][1] + others[1][1]) / 2
+        d = math.hypot(x - mx, y - my)
+        if d > odd_d:
+            odd_i, odd_d = i, d
+    ox, oy = pts[odd_i]
+    ang = math.degrees(math.atan2(oy - cy, ox - cx))
+    pair = [pts[j] for j in range(3) if j != odd_i]
+    pitch = math.hypot(pair[0][0] - pair[1][0], pair[0][1] - pair[1][1])
+    kind = "SOT-23"
+    spans = [max(p[2], p[3]) for p in pads]
+    if max(spans) >= 1.35:
+        kind = "SOT-89"
+    return SotPose(x=round(cx, 4), y=round(cy, 4), rotation=round(ang % 360, 3), kind=kind, pitch=round(pitch, 4))
+
+
+def _unique_axis(vals: list[float], eps: float) -> list[float]:
+    if not vals:
+        return []
+    ordered = sorted(vals)
+    bins = [ordered[0]]
+    for v in ordered[1:]:
+        if abs(v - bins[-1]) > eps:
+            bins.append(v)
+        else:
+            bins[-1] = (bins[-1] + v) / 2
+    return bins
+
+
+def _pitch_of(axis: list[float]) -> float:
+    if len(axis) < 2:
+        return 0.0
+    gaps = [axis[i + 1] - axis[i] for i in range(len(axis) - 1)]
+    gaps = [g for g in gaps if g > 1e-4]
+    if not gaps:
+        return 0.0
+    gaps.sort()
+    return round(gaps[len(gaps) // 2], 4)
+
+
+def bga_from_pads(pads: list[tuple[float, float, float, float]], *, min_balls: int = 8) -> BgaGrid | None:
+    """从圆焊盘阵列提取行列间距与缺球。"""
+    balls = []
+    for x, y, w, h in pads:
+        if _roundish(w, h) or min(w, h) >= 0.15:
+            balls.append((float(x), float(y)))
+    if len(balls) < min_balls:
+        return None
+    xs = [p[0] for p in balls]
+    ys = [p[1] for p in balls]
+    span = max(max(xs) - min(xs), max(ys) - min(ys), 1.0)
+    eps = max(0.08, span / 80.0)
+    cols = _unique_axis(xs, eps)
+    rows = _unique_axis(ys, eps)
+    if len(cols) < 2 or len(rows) < 2:
+        return None
+    px, py = _pitch_of(cols), _pitch_of(rows)
+    occupied = {(round(x, 3), round(y, 3)) for x, y in balls}
+    missing = []
+    for ri, y in enumerate(rows):
+        for ci, x in enumerate(cols):
+            if not any(math.hypot(x - ox, y - oy) < max(eps, 0.35) for ox, oy in occupied):
+                missing.append((ri, ci))
+    cx = (min(xs) + max(xs)) / 2
+    cy = (min(ys) + max(ys)) / 2
+    return BgaGrid(
+        x=round(cx, 4),
+        y=round(cy, 4),
+        pitch_x=px,
+        pitch_y=py,
+        rows=len(rows),
+        cols=len(cols),
+        missing=missing,
+        balls=balls,
+    )
+
+
+def detect_tiles(points: list[tuple[float, float]], *, min_count: int = 4) -> list[TileInfo]:
+    """按重复间距把坐标分成拼块，原点取每块最小 XY。"""
+    if len(points) < min_count * 2:
+        return []
+    xs = sorted({round(p[0], 2) for p in points})
+    ys = sorted({round(p[1], 2) for p in points})
+
+    def cluster_pitch(axis: list[float]):
+        if len(axis) < 2:
+            return None
+        gaps = [axis[i + 1] - axis[i] for i in range(len(axis) - 1)]
+        big = [g for g in gaps if g > 8.0]
+        if not big:
+            return None
+        big.sort()
+        mid = big[len(big) // 2]
+        return mid if mid >= 10.0 else None
+
+    px = cluster_pitch(xs)
+    py = cluster_pitch(ys)
+    if px is None and py is None:
+        return []
+    px = px or 1e9
+    py = py or 1e9
+    buckets: dict[tuple[int, int], list[tuple[float, float]]] = defaultdict(list)
+    xmin = min(p[0] for p in points)
+    ymin = min(p[1] for p in points)
+    for x, y in points:
+        ix = int(round((x - xmin) / px)) if px < 1e8 else 0
+        iy = int(round((y - ymin) / py)) if py < 1e8 else 0
+        buckets[(ix, iy)].append((x, y))
+    tiles = []
+    for i, ((ix, iy), pts) in enumerate(sorted(buckets.items())):
+        if not pts:
+            continue
+        tiles.append(
+            TileInfo(
+                index=i,
+                x=round(min(p[0] for p in pts), 4),
+                y=round(min(p[1] for p in pts), 4),
+                count=len(pts),
+                pitch_x=0.0 if px > 1e8 else round(px, 4),
+                pitch_y=0.0 if py > 1e8 else round(py, 4),
+            )
+        )
+    return tiles if len(tiles) >= 2 else []

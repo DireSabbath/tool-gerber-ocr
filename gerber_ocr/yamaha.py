@@ -242,6 +242,55 @@ def write_yamaha_bom(rows: list[TableRow], path: str | Path, sep: str = ",") -> 
     return path
 
 
+def precheck_bom(rows: list[TableRow], sep: str = ",", dash: str = "-") -> dict:
+    """操作前预检：展开位号、重复、数量不一致。"""
+    expanded: list[str] = []
+    dup = []
+    mismatch = []
+    seen: dict[str, int] = {}
+    for i, row in enumerate(rows):
+        names = expand_refdes(row.refdes, sep=sep, dash=dash)
+        qty = row.extra.get("count") or row.extra.get("数量") or row.extra.get("qty")
+        n = len(names)
+        if qty not in (None, ""):
+            try:
+                q = int(float(str(qty).strip()))
+            except ValueError:
+                q = n
+            if q != n:
+                mismatch.append({"row": i, "refdes": row.refdes, "expanded": n, "qty": q})
+        if not names:
+            mismatch.append({"row": i, "refdes": row.refdes, "expanded": 0, "qty": 1})
+        for name in names:
+            key = name.upper()
+            if key in seen:
+                dup.append(name)
+            seen[key] = i
+            expanded.append(name)
+    return {
+        "rows": len(rows),
+        "unique": len(seen),
+        "expanded": len(expanded),
+        "duplicates": dup,
+        "mismatch": mismatch,
+        "ok": not dup and not mismatch,
+    }
+
+
+def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
+    """Yamaha 设备库文本子集（.fdx 风格 P 记录），可再读回。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["$$YAMAHA_FDX", "P,NAME,X,Y,R,PART,LIBRARY"]
+    for row in rows:
+        lib = row.extra.get("library") or row.extra.get("库号") or ""
+        lines.append(
+            f"P,{row.refdes},{row.x:.4f},{row.y:.4f},{row.rotation:.3f},{row.part},{lib}"
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def write_merged_csv(rows: list[TableRow], path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
