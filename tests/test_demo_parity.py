@@ -333,3 +333,43 @@ def test_front_back_pair_keeps_counts():
     front, back = front_back_pair(rows, pitch_x=20.0)
     assert len(front) == 2 and len(back) == 2
     assert back[0].x != front[0].x
+
+
+def test_viewlayer_offset_and_angle_transform_mask():
+    import numpy as np
+    from gerber_ocr.view_layers import ViewLayer
+    mask = np.zeros((8, 8), dtype=bool)
+    mask[2:4, 2:4] = True
+    layer = ViewLayer("k", "n", "gerber", (1, 1, 1), mask=mask, offset_x=2)
+    shown = layer.display_mask()
+    assert bool(shown[2:4, 4:6].all())
+    layer.offset_x = 0
+    layer.angle = 90
+    rotated = layer.display_mask()
+    assert int(rotated.sum()) == 4
+
+
+def test_parse_yamaha_fdx_binary_islands(tmp_path: Path):
+    from gerber_ocr.yamaha import parse_yamaha_fdx
+    path = tmp_path / "lib.fdx"
+    path.write_bytes(b"\x00\xffP,C9,2.5,3.5,0,10k,R0603\x00\x01")
+    rows = parse_yamaha_fdx(path)
+    assert any(r.refdes == "C9" for r in rows)
+    hit = next(r for r in rows if r.refdes == "C9")
+    assert abs(hit.x - 2.5) < 1e-9
+    assert hit.part == "10k"
+    assert hit.extra.get("library") == "R0603"
+
+
+def test_add_image_layer_accepts_page(tmp_path: Path):
+    from PIL import Image
+    from gerber_ocr.view_layers import ViewLayer, add_image_layer
+    import numpy as np
+    img = Image.new("L", (16, 12), 255)
+    img.putpixel((4, 4), 0)
+    path = tmp_path / "silk.png"
+    img.save(path)
+    layers = [ViewLayer("coord", "coord", "coord", (1, 1, 1), mask=np.zeros((12, 16), dtype=bool))]
+    overlay = add_image_layer(layers, path, page=1)
+    assert overlay.selectable is False
+    assert overlay.mask is not None

@@ -388,7 +388,22 @@ class OcrCorrectionWindow:
         self.win.bind("<F2>", lambda e: self.next())
         self.win.bind("<Prior>", lambda e: self.prev())
         self.win.bind("<Next>", lambda e: self.next())
+        self.win.bind("<Left>", lambda e: self.prev() or "break")
+        self.win.bind("<Right>", lambda e: self.next() or "break")
+        self.win.bind("<Up>", lambda e: self.prev() or "break")
+        self.win.bind("<Down>", lambda e: self.next() or "break")
+        self.zoom_k = 1.0
+        self.view.bind("<MouseWheel>", self._on_ocr_wheel)
+        self.view.bind("<Button-4>", self._on_ocr_wheel)
+        self.view.bind("<Button-5>", self._on_ocr_wheel)
         self.reload()
+
+    def _on_ocr_wheel(self, evt) -> None:
+        up = getattr(evt, "delta", 0) > 0 or getattr(evt, "num", 0) == 4
+        factor = 1.12 if up else 1 / 1.12
+        self.zoom_k = max(0.4, min(6.0, float(getattr(self, "zoom_k", 1.0) or 1.0) * factor))
+        self.show(self.idx)
+        return "break"
 
     def _on_auto(self) -> None:
         self.app.auto_label = bool(self.auto.get())
@@ -435,7 +450,7 @@ class OcrCorrectionWindow:
             return
         h = img.height
         cx, cy = mm_to_px(item.x, item.y, origin, ppm, h)
-        r = max(80, int(8.0 * ppm))
+        r = max(40, int(8.0 * ppm / max(float(getattr(self, 'zoom_k', 1.0) or 1.0), 0.4)))
         x0, y0 = int(cx - r), int(cy - r)
         x1, y1 = int(cx + r), int(cy + r)
         crop = img.crop((x0, y0, x1, y1)).resize((640, 420), Image.NEAREST)
@@ -796,6 +811,12 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="状态栏显示绝对坐标", command=lambda: self.set_coord_mode("abs"))
         menu.add_command(label="状态栏显示相对坐标", command=lambda: self.set_coord_mode("rel"))
         menu.add_command(label="导入PDF", command=self.import_overlay)
+        menu.add_command(label="查找元件", command=self.find_component)
+        menu.add_command(label="跳到序号", command=self.goto_index)
+        menu.add_command(label="锁定十字", command=self.toggle_cross_lock)
+        menu.add_command(label="跳到中心", command=self.jump_to_center)
+        menu.add_command(label="从拼块填入", command=self.fill_array_from_tiles)
+        menu.add_command(label="导出", command=self.export_dialog)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def open_import(self) -> None:
@@ -1124,6 +1145,10 @@ class CadApp(ViewerToolsMixin):
             if suf in {".dxf", ".dwg"}:
                 try:
                     dxf_parsed[path] = parse_dxf(path)
+                except ValueError as exc:
+                    from tkinter import messagebox as _mb
+                    _mb.showinfo(APP_TITLE, str(exc))
+                    continue
                 except Exception:
                     continue
                 continue
@@ -1384,11 +1409,12 @@ class CadApp(ViewerToolsMixin):
             self._blit_board()
 
     def _on_move(self, evt) -> None:
-        self.cross = (evt.x, evt.y)
+        if not getattr(self, "_cross_frozen", False):
+            self.cross = (evt.x, evt.y)
+            self._sync_cross()
         x, y = self._canvas_to_mm(evt.x, evt.y)
         self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
         self._sync_rel_label(evt.x, evt.y)
-        self._sync_cross()
         if getattr(self, "_follow_rotate", False):
             self._follow_rotate_at(x, y)
 
@@ -1992,8 +2018,17 @@ class CadApp(ViewerToolsMixin):
         self._redraw_boxes()
 
     def _on_arrow(self, dx_px: float, dy_px: float, sx: int, sy: int) -> None:
+        try:
+            focus = self.root.focus_get()
+            if focus is not None and focus.winfo_class() in ("Entry", "Text", "Spinbox", "TEntry"):
+                return
+        except Exception:
+            pass
         if self._selected_indices():
             self._nudge_selected(sx, sy)
+            return
+        if getattr(self, "ocr_dlg", None) is not None:
+            self._step_component(-1 if (sx < 0 or sy > 0) else 1)
             return
         self._nudge(dx_px, dy_px)
 
@@ -2122,6 +2157,9 @@ class CadApp(ViewerToolsMixin):
         )
         tk.Button(box, text='隐藏阵列', font=FONT_UI, command=self.toggle_array_panel).grid(
             row=len(rows) + 2, column=0, columnspan=2, pady=2
+        )
+        tk.Button(box, text="从拼块填入", font=FONT_UI, command=self.fill_array_from_tiles).grid(
+            row=len(rows) + 3, column=0, columnspan=2, pady=2
         )
         self._build_mark_table(box)
 

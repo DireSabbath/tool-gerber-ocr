@@ -81,7 +81,15 @@ def convert_dwg(path: str | Path) -> Path:
     out_dir = Path(tempfile.mkdtemp(prefix="dwg2dxf-"))
     dest = out_dir / (path.stem + ".dxf")
     bins = []
-    for name in ("dwg2dxf", "ODAFileConverter", "odafileconverter", "dwg2dxf.exe"):
+    for name in (
+        "dwg2dxf",
+        "ODAFileConverter",
+        "odafileconverter",
+        "dwg2dxf.exe",
+        "TeighaFileConverter",
+        "teighafileconverter",
+        "dwgread",
+    ):
         found = shutil.which(name)
         if found:
             bins.append(found)

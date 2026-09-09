@@ -92,6 +92,9 @@ class ViewLayer:
     count: int = 0
     selectable: bool = True
     positive: bool = True
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    angle: float = 0.0
 
     @property
     def hex_color(self) -> str:
@@ -110,6 +113,15 @@ class ViewLayer:
         m = np.asarray(m, dtype=bool)
         if not getattr(self, "positive", True):
             m = np.logical_not(m)
+        ox = int(round(float(getattr(self, "offset_x", 0.0) or 0.0)))
+        oy = int(round(float(getattr(self, "offset_y", 0.0) or 0.0)))
+        if ox or oy:
+            m = np.roll(m, (oy, ox), axis=(0, 1))
+        ang = float(getattr(self, "angle", 0.0) or 0.0)
+        if abs(ang) > 1e-6:
+            img = Image.fromarray((m.astype(np.uint8) * 255))
+            img = img.rotate(ang, resample=Image.NEAREST, fillcolor=0)
+            m = np.asarray(img) > 127
         return m
 
 
@@ -164,7 +176,7 @@ def pdf_info(path: str | Path) -> dict:
     return info
 
 
-def _pdf_first_page(path: Path) -> Image.Image:
+def _pdf_first_page(path: Path, page: int = 1) -> Image.Image:
     try:
         return Image.open(path)
     except Exception:
@@ -178,7 +190,7 @@ def _pdf_first_page(path: Path) -> Image.Image:
     pdftoppm = shutil.which("pdftoppm")
     if pdftoppm:
         subprocess.run(
-            [pdftoppm, "-png", "-f", "1", "-l", "1", str(path), str(stem)],
+            [pdftoppm, "-png", "-f", str(page), "-l", str(page), str(path), str(stem)],
             check=False,
             capture_output=True,
         )
@@ -190,7 +202,7 @@ def _pdf_first_page(path: Path) -> Image.Image:
         out = tmp / "page.png"
         subprocess.run(
             [gs, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r150",
-             f"-sOutputFile={out}", "-dFirstPage=1", "-dLastPage=1", str(path)],
+             f"-sOutputFile={out}", f"-dFirstPage={page}", f"-dLastPage={page}", str(path)],
             check=False,
             capture_output=True,
         )
@@ -199,10 +211,10 @@ def _pdf_first_page(path: Path) -> Image.Image:
     raise ValueError("PDF 请先导出为 PNG / JPG")
 
 
-def mask_from_image(path: str | Path, shape: tuple[int, int] | None = None) -> np.ndarray:
+def mask_from_image(path: str | Path, shape: tuple[int, int] | None = None, page: int = 1) -> np.ndarray:
     path = Path(path)
     if path.suffix.lower() == ".pdf":
-        img = _pdf_first_page(path)
+        img = _pdf_first_page(path, page=page)
     else:
         img = Image.open(path)
     img = img.convert("L")
@@ -214,14 +226,14 @@ def mask_from_image(path: str | Path, shape: tuple[int, int] | None = None) -> n
     return arr > 40
 
 
-def add_image_layer(layers: list[ViewLayer], path: str | Path, color=(248, 248, 255)) -> ViewLayer:
+def add_image_layer(layers: list[ViewLayer], path: str | Path, color=(248, 248, 255), page: int = 1) -> ViewLayer:
     path = Path(path)
     shape = None
     for layer in layers:
         if layer.mask is not None:
             shape = layer.mask.shape
             break
-    mask = mask_from_image(path, shape)
+    mask = mask_from_image(path, shape, page=page)
     layer = ViewLayer(
         key=str(path),
         name=path.name,

@@ -544,3 +544,53 @@ def test_boxed_pair_shows_measure():
     txt = app._status_meta.cget("text")
     assert "测距" in txt or "中心" in txt
     app.root.destroy()
+
+
+def test_cross_lock_and_find_component():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    rows = app.placements()
+    assert rows
+    app.cross = (40, 50)
+    app._cross_frozen = True
+    app._on_move(_Evt(200, 220))
+    assert app.cross == (40, 50)
+    app.toggle_cross_lock()
+    assert app._cross_frozen is False
+    named = next(p for p in rows if (p.refdes or "").strip())
+    from unittest.mock import patch
+    with patch("gerber_ocr.viewer_tools.simpledialog.askstring", return_value=named.refdes):
+        app.find_component()
+    assert app._sel_i is not None
+    assert rows[app._sel_i].refdes == named.refdes
+    app._boxed = [0, 1] if len(rows) > 1 else [0]
+    app.jump_to_center()
+    assert app.cross
+    app.root.destroy()
+
+
+def test_fill_array_from_tiles_writes_pitch():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+    from unittest.mock import patch
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    pts = []
+    for i in range(2):
+        for j in range(2):
+            for k in range(6):
+                pts.append(Placement(
+                    f"R{i}{j}{k}", i * 40.0 + k * 1.0, j * 40.0 + 1.0, 0, 1, 1, 1, 1, "geom",
+                    pads=[(i * 40.0 + k * 1.0, j * 40.0 + 1.0, 0.4, 0.4)],
+                ))
+    app.result.placements = pts
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo", lambda *a, **k: None):
+        app.fill_array_from_tiles()
+    assert float(app._arr_px.get()) >= 30
+    assert int(app._arr_nx.get()) >= 2
+    app.root.destroy()

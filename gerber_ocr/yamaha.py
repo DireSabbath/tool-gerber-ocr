@@ -292,38 +292,87 @@ def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
 
 
 
-def parse_yamaha_fdx(path: str | Path) -> list[TableRow]:
-    """读回文本 FDX 的 P 记录，便于 COMMON 数据库重新链接。"""
-    text = Path(path).read_text(encoding="utf-8", errors="replace")
+def _parse_fdx_text(text: str) -> list[TableRow]:
     rows: list[TableRow] = []
     for line in text.splitlines():
         s = line.strip()
-        if not s.startswith("P,") or s.startswith("P,NAME"):
+        if not s or s.startswith("#") or s.startswith("$$"):
             continue
-        parts = [p.strip() for p in s.split(",")]
-        if len(parts) < 2:
+        if s.upper().startswith("P,NAME") or s.upper().startswith("P\tNAME"):
             continue
-        name = parts[1]
-        def f(i, default=0.0):
-            if i >= len(parts) or parts[i] == "":
-                return default
+        if s.startswith("P,") or s.startswith("P\t") or s.startswith("P "):
+            parts = [p.strip() for p in re.split(r"[,;\t]+", s)]
+            if parts and parts[0].upper() == "P":
+                parts = parts[1:]
+        elif "," in s or "\t" in s or ";" in s:
+            parts = [p.strip() for p in re.split(r"[,;\t]+", s)]
+        else:
+            parts = s.split()
+        if not parts:
+            continue
+        name = parts[0]
+        if name.upper() in {"NAME", "REF", "REFDES", "位号", "P"}:
+            continue
+        if not re.match(r"^[A-Za-z][A-Za-z0-9_\-]*$", name):
+            continue
+        nums = []
+        rest = []
+        for tok in parts[1:]:
             try:
-                return float(parts[i])
+                nums.append(float(tok))
             except ValueError:
-                return default
-        part = parts[5] if len(parts) > 5 else ""
-        lib = parts[6] if len(parts) > 6 else ""
+                if tok:
+                    rest.append(tok)
+        x = nums[0] if nums else 0.0
+        y = nums[1] if len(nums) > 1 else 0.0
+        rot = nums[2] if len(nums) > 2 else 0.0
+        part = rest[0] if rest else ""
+        lib = rest[1] if len(rest) > 1 else ""
         rows.append(
             TableRow(
                 refdes=name,
-                x=f(2),
-                y=f(3),
-                rotation=f(4),
+                x=x,
+                y=y,
+                rotation=rot,
                 part=part,
                 extra={"library": lib, "库号": lib},
             )
         )
-    return rows
+    seen: dict[str, TableRow] = {}
+    for row in rows:
+        seen[(row.refdes or "").upper()] = row
+    return list(seen.values())
+
+
+def parse_yamaha_fdx(path: str | Path) -> list[TableRow]:
+    """读回文本/二进制 FDX 中的设备记录，便于 COMMON 数据库重新链接。"""
+    raw = Path(path).read_bytes()
+    texts: list[str] = []
+    for enc in ("utf-8-sig", "utf-8", "gbk", "utf-16", "latin-1"):
+        try:
+            texts.append(raw.decode(enc))
+        except Exception:
+            continue
+    buf: list[str] = []
+    islands: list[str] = []
+    for b in raw:
+        if 32 <= b < 127:
+            buf.append(chr(b))
+        else:
+            if len(buf) >= 3:
+                islands.append("".join(buf))
+            buf = []
+    if len(buf) >= 3:
+        islands.append("".join(buf))
+    if islands:
+        texts.append("\n".join(islands))
+    best: list[TableRow] = []
+    for blob in texts:
+        rows = _parse_fdx_text(blob)
+        if len(rows) > len(best):
+            best = rows
+    return best
+
 
 
 def write_merged_csv(rows: list[TableRow], path: str | Path) -> Path:

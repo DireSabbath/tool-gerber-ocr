@@ -86,6 +86,9 @@ class ViewerToolsMixin:
         self._arr_hidden = False
         self._bga_clip = []
         self._move_lbl = None
+        self._cross_frozen = False
+        self._nav_sort = "refdes"
+        self._ocr_zoom = 1.0
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -119,6 +122,17 @@ class ViewerToolsMixin:
         root.bind("<F7>", lambda e: self.teach_inspect())
         root.bind("<F9>", lambda e: self._teach_at_cross())
         root.bind("<F10>", lambda e: self._show_panel_info())
+        root.bind("<F4>", lambda e: self.jump_to_center())
+        root.bind("<F12>", lambda e: self.export_dialog())
+        root.bind("<Alt-z>", lambda e: self._set_origin_at_cross())
+        root.bind("<Alt-Z>", lambda e: self._set_origin_at_cross())
+        root.bind("<Alt-f>", lambda e: self.find_component())
+        root.bind("<Alt-F>", lambda e: self.find_component())
+        root.bind("<Alt-g>", lambda e: self.goto_index())
+        root.bind("<Alt-G>", lambda e: self.goto_index())
+        root.bind("<Alt-q>", lambda e: self.cycle_nav_sort())
+        root.bind("<Alt-Q>", lambda e: self.cycle_nav_sort())
+        root.bind("<space>", self.toggle_cross_lock)
         root.bind("<Key-1>", lambda e: self.set_move_step(MOVE_STEPS[0], e))
         root.bind("<Key-2>", lambda e: self.set_move_step(MOVE_STEPS[1], e))
         root.bind("<Key-3>", lambda e: self.set_move_step(MOVE_STEPS[2], e))
@@ -222,15 +236,20 @@ class ViewerToolsMixin:
             for i in self._boxed:
                 if 0 <= i < len(rows):
                     pts.append((float(rows[i].x), float(rows[i].y)))
+        extra = ""
+        if getattr(self, "_cross_frozen", False):
+            extra += "  锁定十字"
+        mode = getattr(self, "_nav_sort", "refdes")
+        extra += f"  {mode}"
         if len(pts) == 2:
             dx = pts[1][0] - pts[0][0]
             dy = pts[1][1] - pts[0][1]
-            return f"  测距 {math.hypot(dx, dy):.3f} mm"
+            return f"  测距 {math.hypot(dx, dy):.3f} mm" + extra
         if pts:
             cx = sum(p[0] for p in pts) / len(pts)
             cy = sum(p[1] for p in pts) / len(pts)
-            return f"  中心 ({cx:.3f},{cy:.3f})"
-        return ""
+            return f"  中心 ({cx:.3f},{cy:.3f})" + extra
+        return extra
 
     def refresh_demo_status(self) -> None:
         n_comp = len(getattr(self, "_boxed", []) or [])
@@ -604,6 +623,15 @@ class ViewerToolsMixin:
     def _overlay_angle(self, sign: int) -> None:
         step = F5_STEPS[self._f5_i % len(F5_STEPS)]
         self._f5_i += 1
+        layers = getattr(self, "view_layers", []) or []
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if 0 <= i < len(layers) and not bool(getattr(layers[i], "selectable", True)):
+            layers[i].angle = (float(getattr(layers[i], "angle", 0.0) or 0.0) + sign * step) % 360
+            changed = getattr(self, "_on_view_layers_changed", None)
+            if callable(changed):
+                changed()
+            self.refresh_demo_status()
+            return
         self._nudge_angle(sign * step)
 
     def _mirror_layer(self, axis: str = "x") -> None:
@@ -700,6 +728,187 @@ class ViewerToolsMixin:
         self.origin_mm = (first.x, first.y)
         self.highlight(first.x, first.y, index=None)
         self.refresh_demo_status()
+
+    def _entry_focused(self, evt=None) -> bool:
+        try:
+            w = getattr(evt, "widget", None) if evt is not None else None
+            if w is None:
+                w = self.root.focus_get()
+            return w is not None and w.winfo_class() in ("Entry", "Text", "Spinbox", "TEntry")
+        except Exception:
+            return False
+
+    def toggle_cross_lock(self, evt=None):
+        if self._entry_focused(evt):
+            return
+        self._cross_frozen = not bool(getattr(self, "_cross_frozen", False))
+        self.refresh_demo_status()
+        return "break"
+
+    def jump_to_center(self, evt=None):
+        rows = self.placements()
+        pts = []
+        for i, j in getattr(self, "_pad_sel", []) or []:
+            if not (0 <= i < len(rows)):
+                continue
+            pads = list(getattr(rows[i], "pads", None) or ())
+            if 0 <= j < len(pads):
+                pts.append((float(pads[j][0]), float(pads[j][1])))
+        if len(pts) < 1:
+            for i in list(getattr(self, "_boxed", []) or []) or (
+                [self._sel_i] if getattr(self, "_sel_i", None) is not None else []
+            ):
+                if i is None or not (0 <= i < len(rows)):
+                    continue
+                pts.append((float(rows[i].x), float(rows[i].y)))
+        if not pts:
+            return
+        mx = sum(p[0] for p in pts) / len(pts)
+        my = sum(p[1] for p in pts) / len(pts)
+        cx, cy = self._mm_to_canvas(mx, my)
+        cw = max(self.canvas.winfo_width(), 2)
+        ch = max(self.canvas.winfo_height(), 2)
+        if cx < 8 or cy < 8 or cx > cw - 8 or cy > ch - 8:
+            self._shift_pan(cw / 2 - cx, ch / 2 - cy)
+            cx, cy = self._mm_to_canvas(mx, my)
+        self.cross = (cx, cy)
+        self._sync_cross()
+        self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
+        self.refresh_demo_status()
+
+    def _nav_order_indices(self) -> list[int]:
+        rows = self.placements()
+        order = list(range(len(rows)))
+        mode = getattr(self, "_nav_sort", "refdes") or "refdes"
+        if mode == "x":
+            order.sort(key=lambda i: (rows[i].x, rows[i].y, i))
+        elif mode == "y":
+            order.sort(key=lambda i: (rows[i].y, rows[i].x, i))
+        else:
+            from gerber_ocr.desktop import _refdes_sort_key
+            order.sort(key=lambda i: _refdes_sort_key(rows[i].refdes, i))
+        return order
+
+    def _focus_index(self, i: int) -> None:
+        rows = self.placements()
+        if not (0 <= i < len(rows)):
+            return
+        self._sel_i = i
+        self._boxed = [i]
+        item = rows[i]
+        cx, cy = self._mm_to_canvas(item.x, item.y)
+        cw = max(self.canvas.winfo_width(), 2)
+        ch = max(self.canvas.winfo_height(), 2)
+        self._shift_pan(cw / 2 - cx, ch / 2 - cy)
+        self.highlight(item.x, item.y, index=i)
+        self._redraw_boxes()
+        self.refresh_demo_status()
+        dlg = getattr(self, "ocr_dlg", None)
+        if dlg is not None:
+            dlg.show_placement(i)
+
+    def _step_component(self, delta: int) -> None:
+        order = self._nav_order_indices()
+        if not order:
+            return
+        cur = getattr(self, "_sel_i", None)
+        if cur is None and getattr(self, "_boxed", None):
+            cur = self._boxed[0]
+        try:
+            pos = order.index(cur)
+        except ValueError:
+            pos = 0
+        self._focus_index(order[(pos + delta) % len(order)])
+
+    def find_component(self, evt=None):
+        if self._entry_focused(evt):
+            return
+        raw = simpledialog.askstring(APP_TITLE, "查找元件", parent=self.root)
+        if not raw:
+            return
+        key = raw.strip().upper()
+        rows = self.placements()
+        hit = next((i for i, p in enumerate(rows) if (p.refdes or "").upper() == key), None)
+        if hit is None:
+            hit = next((i for i, p in enumerate(rows) if key in (p.refdes or "").upper()), None)
+        if hit is None:
+            messagebox.showinfo(APP_TITLE, "未找到元件 " + raw)
+            return
+        self._focus_index(hit)
+
+    def goto_index(self, evt=None):
+        if self._entry_focused(evt):
+            return
+        raw = simpledialog.askstring(APP_TITLE, "跳到序号", parent=self.root)
+        if not raw:
+            return
+        try:
+            n = int(float(raw.strip()))
+        except ValueError:
+            return
+        order = self._nav_order_indices()
+        if not order:
+            return
+        if 1 <= n <= len(order):
+            self._focus_index(order[n - 1])
+        elif 0 <= n < len(self.placements()):
+            self._focus_index(n)
+
+    def cycle_nav_sort(self, evt=None):
+        if self._entry_focused(evt):
+            return
+        seq = ("refdes", "x", "y")
+        cur = getattr(self, "_nav_sort", "refdes")
+        self._nav_sort = seq[(seq.index(cur) + 1) % len(seq)] if cur in seq else "x"
+        dlg = getattr(self, "ocr_dlg", None)
+        if dlg is not None:
+            dlg.reload()
+        self.refresh_demo_status()
+
+    def fill_array_from_tiles(self) -> None:
+        pts = [(p.x, p.y) for p in self.placements()]
+        tiles = detect_tiles(pts)
+        if not tiles:
+            messagebox.showinfo(APP_TITLE, "未识别到拼块（需要重复间距的阵列）")
+            return
+        xs = sorted({round(t.x, 3) for t in tiles})
+        ys = sorted({round(t.y, 3) for t in tiles})
+        pitch_x = (xs[1] - xs[0]) if len(xs) >= 2 else float(tiles[0].pitch_x or 0)
+        pitch_y = (ys[1] - ys[0]) if len(ys) >= 2 else float(tiles[0].pitch_y or 0)
+        if hasattr(self, "_arr_px"):
+            self._arr_px.set(f"{pitch_x:.3f}")
+            self._arr_py.set(f"{pitch_y:.3f}")
+            self._arr_nx.set(str(max(1, len(xs))))
+            self._arr_ny.set(str(max(1, len(ys))))
+            self._arr_ox.set("0")
+            self._arr_oy.set("0")
+        filled = marks_from_tiles(tiles)
+        self._marks = filled
+        if hasattr(self, "_mark_vars"):
+            for i, mark in enumerate(filled):
+                if i < len(self._mark_vars):
+                    vx, vy, vr = self._mark_vars[i]
+                    vx.set(f"{mark['x']:.2f}")
+                    vy.set(f"{mark['y']:.2f}")
+                    vr.set(f"{mark['r']:.2f}")
+        messagebox.showinfo(
+            APP_TITLE,
+            f"从拼块填入 {len(tiles)} 块  X{len(xs)} x Y{len(ys)}  间距 {pitch_x:.3f}/{pitch_y:.3f}",
+        )
+
+    def shift_overlay(self, dx: float, dy: float) -> None:
+        layers = getattr(self, "view_layers", []) or []
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if not (0 <= i < len(layers)):
+            return
+        layer = layers[i]
+        if bool(getattr(layer, "selectable", True)):
+            return
+        layer.offset_x = float(getattr(layer, "offset_x", 0.0) or 0.0) + dx
+        layer.offset_y = float(getattr(layer, "offset_y", 0.0) or 0.0) + dy
+        changed = getattr(self, "_on_view_layers_changed", None)
+        if callable(changed):
+            changed()
 
 
     def _on_e_key(self, evt=None):
@@ -986,17 +1195,27 @@ class ViewerToolsMixin:
         )
         if not path:
             return
+        page = 1
         if Path(path).suffix.lower() == ".pdf":
             from .view_layers import pdf_info
             info = pdf_info(path)
+            pages = int(info.get("pages") or 1)
             messagebox.showinfo(
                 APP_TITLE,
                 f"PDF {info.get('title') or Path(path).name}\n"
-                f"页数 {info.get('pages')}  "
+                f"页数 {pages}  "
                 f"尺寸 {info.get('width_pt'):.1f}x{info.get('height_pt'):.1f} pt",
             )
+            if pages > 1:
+                raw = simpledialog.askstring(
+                    APP_TITLE, f"PDF 页码 1-{pages}:", parent=self.root
+                )
+                try:
+                    page = max(1, min(pages, int(float(raw or 1))))
+                except (TypeError, ValueError):
+                    page = 1
         try:
-            add_image_layer(self.view_layers, path)
+            add_image_layer(self.view_layers, path, page=page)
         except Exception as exc:
             messagebox.showinfo(APP_TITLE, "无法导入：" + str(exc))
             return
@@ -1750,7 +1969,62 @@ class ViewerToolsMixin:
         dbbar = tk.Frame(win)
         dbbar.pack(pady=2)
         tk.Label(win, text="简易倒装芯片 / 标准片式元件 / 特殊形状", font=FONT_UI).pack()
-        tk.Label(win, text="机器控制  标记帮助  元件信息  标记信息  元件帮助", font=FONT_UI).pack()
+        from tkinter import ttk
+        nb = ttk.Notebook(win)
+        nb.pack(fill=tk.X, padx=8, pady=4)
+        frm_mc = tk.Frame(nb)
+        frm_mh = tk.Frame(nb)
+        frm_ci = tk.Frame(nb)
+        frm_mi = tk.Frame(nb)
+        frm_ch = tk.Frame(nb)
+        nb.add(frm_mc, text="机器控制")
+        nb.add(frm_mh, text="标记帮助")
+        nb.add(frm_ci, text="元件信息")
+        nb.add(frm_mi, text="标记信息")
+        nb.add(frm_ch, text="元件帮助")
+        feeder_var = tk.StringVar(value="自动托盘交换器")
+        nozzle_var = tk.StringVar(value="CN065")
+        pick_var = tk.StringVar(value="0.000")
+        speed_var = tk.StringVar(value="100")
+        for r, lab, var in (
+            (0, "供料器", feeder_var),
+            (1, "吸嘴", nozzle_var),
+            (2, "拾取角度", pick_var),
+            (3, "速度", speed_var),
+        ):
+            tk.Label(frm_mc, text=lab, font=FONT_UI).grid(row=r, column=0, sticky="e", padx=6, pady=2)
+            tk.Entry(frm_mc, textvariable=var, width=22, font=FONT_MONO).grid(row=r, column=1, padx=6, pady=2)
+        tk.Label(
+            frm_mh,
+            text="Mark1 / Mark2 用于进板对准。在主视图十字线处点装配。",
+            font=FONT_UI,
+            wraplength=520,
+            justify="left",
+        ).pack(anchor="w", padx=8, pady=8)
+        tk.Label(
+            frm_ci,
+            text=f"{item.refdes or ''}  {getattr(item, 'part', '') or ''}  "
+            f"{float(item.width or 0):.3f}x{float(item.height or 0):.3f} mm  "
+            f"焊盘 {len(state['pads'])}",
+            font=FONT_MONO,
+            justify="left",
+        ).pack(anchor="w", padx=8, pady=8)
+        tk.Label(
+            frm_mi,
+            text="\n".join(
+                f"{m.get('name')}: X={float(m.get('x') or 0):.3f} Y={float(m.get('y') or 0):.3f} R={float(m.get('r') or 0):.3f}"
+                for m in (getattr(self, "_marks", None) or [])
+            ) or "Mark1 / Mark2",
+            font=FONT_MONO,
+            justify="left",
+        ).pack(anchor="w", padx=8, pady=8)
+        tk.Label(
+            frm_ch,
+            text="复制/粘贴/插入/添加/删除 编辑球位；导入导出 .pos；OK 写回封装。",
+            font=FONT_UI,
+            wraplength=520,
+            justify="left",
+        ).pack(anchor="w", padx=8, pady=8)
         for lab, cmd in (
             ("用户数据库", lambda: _open_db("user")),
             ("COMMON数据库", lambda: _open_db("common")),
