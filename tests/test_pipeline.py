@@ -88,8 +88,10 @@ def test_desktop_window_strings():
     assert "cad与bom" not in src
     assert "by_QQ" not in src
     assert "位号OCR实时校正" in src
-    assert "上一个(F1)" in src
-    assert "下一个(F2)" in src
+    assert "上一个（F1）" in src
+    assert "下一个（F2）" in src
+    assert "def toggle_ocr_correction" in src
+    assert "def ocr_index_caption" in src
     assert "请选择坐标所属面别" in src
     assert "抓坐标" in src
     assert "自动标注" in src

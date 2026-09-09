@@ -3272,3 +3272,88 @@ def test_delete_pads_and_undo_flash_hud():
     assert len(app.placements()[i].pads) == before
     assert "\u64a4\u9500\u5df2\u5220\u9664\u710a\u76d8" in hud.cget("text")
     app.root.destroy()
+
+
+def test_ocr_index_caption_is_total_colon_current():
+    from gerber_ocr.desktop import CadApp, OcrCorrectionWindow, ocr_index_caption
+
+    assert ocr_index_caption(62, 0) == "62:1"
+    assert ocr_index_caption(62, 61) == "62:62"
+    assert ocr_index_caption(0, 0) == "0:0"
+    app = CadApp(SAMPLES)
+    app.root.update()
+    dlg = OcrCorrectionWindow(app)
+    app.root.update()
+    n = len(dlg.order)
+    assert n >= 3
+    assert dlg.index_caption() == f"{n}:1"
+    assert dlg.idx_lbl.cget("text") == f"{n}:1"
+    found = False
+    for item in dlg.view.find_all():
+        if dlg.view.type(item) == "text" and dlg.view.itemcget(item, "text") == f"{n}:1":
+            found = True
+            break
+    assert found
+    dlg.show(n - 1)
+    app.root.update()
+    assert dlg.index_caption() == f"{n}:{n}"
+    assert dlg.idx_lbl.cget("text") == f"{n}:{n}"
+    assert int(dlg.size_scale.get()) >= 4
+    dlg.win.destroy()
+    app.root.destroy()
+
+
+def test_alt_u_toggles_ocr_correction_window():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert app.placements()
+    assert app.ocr_dlg is None or not getattr(getattr(app.ocr_dlg, "win", None), "winfo_exists", lambda: False)()
+    app.toggle_ocr_correction()
+    app.root.update()
+    assert app.ocr_dlg is not None
+    assert app.ocr_dlg.win.winfo_exists()
+    app.toggle_ocr_correction()
+    app.root.update()
+    assert app.ocr_dlg is None
+    app.toggle_ocr_correction()
+    app.root.update()
+    assert app.ocr_dlg is not None
+    app.ocr_dlg.win.destroy()
+    app.root.update()
+    assert app.ocr_dlg is None
+    app.root.destroy()
+
+
+def test_ocr_scale_and_click_assigns_nearby_silk():
+    from gerber_ocr.desktop import CadApp, OcrCorrectionWindow
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    dlg = OcrCorrectionWindow(app)
+    app.root.update()
+    before = float(dlg.zoom_k)
+    dlg.size_scale.set(20)
+    app.root.update()
+    assert abs(dlg.zoom_k - 2.0) < 1e-6
+    dlg.size_scale.set(10)
+    app.root.update()
+    assert abs(dlg.zoom_k - 1.0) < 1e-6
+    cur = dlg.order[dlg.idx]
+    others = [h for h in dlg._silk_hits if h[5] != cur and (h[4] or "")]
+    if not others:
+        dlg.show(min(5, len(dlg.order) - 1))
+        app.root.update()
+        cur = dlg.order[dlg.idx]
+        others = [h for h in dlg._silk_hits if h[5] != cur and (h[4] or "")]
+    assert others
+    hit = others[0]
+    mx = int((hit[0] + hit[2]) / 2)
+    my = int((hit[1] + hit[3]) / 2)
+    assert dlg.pick_silk_at(mx, my)
+    app.root.update()
+    assert dlg.var.get().strip().upper() == hit[4].strip().upper()
+    assert app.placements()[cur].refdes == hit[4].strip().upper()
+    dlg.win.destroy()
+    app.root.destroy()

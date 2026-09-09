@@ -336,8 +336,17 @@ class ExportDialog:
         self.win.destroy()
 
 
+def ocr_index_caption(total: int, idx: int) -> str:
+    """Video 11/21 corner index: total:current, last item is n:n."""
+    n = max(0, int(total))
+    if n <= 0:
+        return "0:0"
+    cur = max(0, min(n - 1, int(idx))) + 1
+    return f"{n}:{cur}"
+
+
 class OcrCorrectionWindow:
-    """位号OCR实时校正：左放大、右列表、F1/F2。"""
+    """位号OCR实时校正\uff1a左放大、右列表、F1/F2。"""
 
     def __init__(self, app: "CadApp"):
         self.app = app
@@ -346,15 +355,18 @@ class OcrCorrectionWindow:
         self.win.geometry("920x560")
         self.win.configure(bg="#f0f0f0")
         self.win.transient(app.root)
+        self.win.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.win.bind("<Destroy>", self._on_win_destroy, add="+")
         self.idx = 0
         self.order: list[int] = []
         self.photo = None
+        self._silk_hits: list = []
+        self._silk_sel = None
+        self._scale_lock = True
+        self.zoom_k = max(0.4, min(6.0, float(getattr(app, "_ocr_zoom", 1.0) or 1.0)))
 
         body = tk.Frame(self.win, bg="#f0f0f0")
         body.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
-
-        self.view = tk.Canvas(body, bg="black", width=640, height=420, highlightthickness=1, cursor="none")
-        self.view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         right = tk.Frame(body, bg="#f0f0f0", width=220)
         right.pack(side=tk.RIGHT, fill=tk.Y)
@@ -362,6 +374,25 @@ class OcrCorrectionWindow:
         self.listbox = tk.Listbox(right, font=("Consolas", 11), width=18, bg="white")
         self.listbox.pack(fill=tk.BOTH, expand=True)
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
+
+        self.size_scale = tk.Scale(
+            body,
+            from_=4,
+            to=40,
+            orient=tk.VERTICAL,
+            length=420,
+            showvalue=True,
+            resolution=1,
+            bg="#f0f0f0",
+            highlightthickness=0,
+            command=self._on_ocr_scale,
+        )
+        self.size_scale.set(int(round(self.zoom_k * 10)))
+        self.size_scale.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 2))
+        self._scale_lock = False
+
+        self.view = tk.Canvas(body, bg="black", width=640, height=420, highlightthickness=1, cursor="none")
+        self.view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         bar = tk.Frame(self.win, bg="#f0f0f0")
         bar.pack(fill=tk.X, padx=8, pady=4)
@@ -379,11 +410,13 @@ class OcrCorrectionWindow:
             font=FONT_UI,
             command=self._on_auto,
         ).pack(side=tk.LEFT, padx=8)
+        self.idx_lbl = tk.Label(bar, text="0:0", bg="#f0f0f0", font=FONT_MONO)
+        self.idx_lbl.pack(side=tk.RIGHT, padx=8)
 
         nav = tk.Frame(self.win, bg="#f0f0f0")
         nav.pack(fill=tk.X, padx=8, pady=(0, 8))
-        _btn(nav, "上一个(F1)", self.prev, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
-        _btn(nav, "下一个(F2)", self.next, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
+        _btn(nav, "上一个（F1）", self.prev, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
+        _btn(nav, "下一个（F2）", self.next, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
 
         self.win.bind("<F1>", lambda e: self.prev())
         self.win.bind("<F2>", lambda e: self.next())
@@ -393,22 +426,67 @@ class OcrCorrectionWindow:
         self.win.bind("<Right>", lambda e: self.next() or "break")
         self.win.bind("<Up>", lambda e: self.prev() or "break")
         self.win.bind("<Down>", lambda e: self.next() or "break")
-        self.zoom_k = 1.0
+        self.win.bind("<Delete>", self._on_ocr_delete)
         self.view.bind("<MouseWheel>", self._on_ocr_wheel)
         self.view.bind("<Button-4>", self._on_ocr_wheel)
         self.view.bind("<Button-5>", self._on_ocr_wheel)
+        self.view.bind("<Button-1>", self._on_ocr_click)
         self.reload()
+
+    def _on_close(self) -> None:
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+
+    def _on_win_destroy(self, evt) -> None:
+        if getattr(evt, "widget", None) is not self.win:
+            return
+        try:
+            if getattr(self.app, "ocr_dlg", None) is self:
+                self.app.ocr_dlg = None
+        except Exception:
+            pass
+
+    def index_caption(self) -> str:
+        return ocr_index_caption(len(self.order), self.idx)
+
+    def _on_ocr_scale(self, _val=None) -> None:
+        if getattr(self, "_scale_lock", False):
+            return
+        try:
+            raw = float(self.size_scale.get())
+        except (tk.TclError, ValueError, AttributeError):
+            return
+        self.zoom_k = max(0.4, min(6.0, raw / 10.0))
+        self.app._ocr_zoom = self.zoom_k
+        if self.order:
+            self.show(self.idx)
+
+    def _sync_scale(self) -> None:
+        self._scale_lock = True
+        try:
+            self.size_scale.set(int(round(max(0.4, min(6.0, float(self.zoom_k))) * 10)))
+        except tk.TclError:
+            pass
+        finally:
+            self._scale_lock = False
 
     def _on_ocr_wheel(self, evt) -> None:
         up = getattr(evt, "delta", 0) > 0 or getattr(evt, "num", 0) == 4
         factor = 1.12 if up else 1 / 1.12
         self.zoom_k = max(0.4, min(6.0, float(getattr(self, "zoom_k", 1.0) or 1.0) * factor))
+        self.app._ocr_zoom = self.zoom_k
+        self._sync_scale()
         self.show(self.idx)
         return "break"
 
     def _on_auto(self) -> None:
         self.app.auto_label = bool(self.auto.get())
         self.app._redraw_labels()
+        if self.order:
+            self._silk_sel = None
+            self.show(self.idx)
 
     def _nav_order(self) -> list[int]:
         rows = self.app.placements()
@@ -422,6 +500,11 @@ class OcrCorrectionWindow:
             self.listbox.insert(tk.END, rows[i].refdes or "?")
         if self.order:
             self.show(min(self.idx, len(self.order) - 1))
+        else:
+            try:
+                self.idx_lbl.config(text="0:0")
+            except tk.TclError:
+                pass
 
     def show_placement(self, pi: int) -> None:
         if not self.order:
@@ -442,16 +525,21 @@ class OcrCorrectionWindow:
         self.listbox.selection_set(self.idx)
         self.listbox.see(self.idx)
         self._draw_zoom(item)
+        try:
+            self.idx_lbl.config(text=self.index_caption())
+        except tk.TclError:
+            pass
         self.app.highlight(item.x, item.y, index=self.order[self.idx])
 
     def _draw_zoom(self, item) -> None:
         img = self.app.board_image
         origin, ppm = self.app.origin, self.app.ppm
+        self._silk_hits = []
         if img is None:
             return
         h = img.height
         cx, cy = mm_to_px(item.x, item.y, origin, ppm, h)
-        r = max(40, int(8.0 * ppm / max(float(getattr(self, 'zoom_k', 1.0) or 1.0), 0.4)))
+        r = max(40, int(8.0 * ppm / max(float(getattr(self, "zoom_k", 1.0) or 1.0), 0.4)))
         x0, y0 = int(cx - r), int(cy - r)
         x1, y1 = int(cx + r), int(cy + r)
         crop = img.crop((x0, y0, x1, y1)).resize((640, 420), Image.NEAREST)
@@ -484,8 +572,8 @@ class OcrCorrectionWindow:
             pads = list(getattr(pitem, "pads", None) or ())
             drew = False
             lookup = getattr(self.app, "_shape_near", None)
-            for px, py, w, h in pads:
-                pts = lookup(px, py, max(w, h, 0.8) * 0.9 + 0.45) if lookup else None
+            for px, py, w, hh in pads:
+                pts = lookup(px, py, max(w, hh, 0.8) * 0.9 + 0.45) if lookup else None
                 if pts and len(pts) >= 3:
                     self.view.create_polygon(
                         view_poly(pts), outline=color, fill="", width=width
@@ -494,27 +582,129 @@ class OcrCorrectionWindow:
             if not drew:
                 self.view.create_rectangle(*view_union(pitem), outline=color, width=width)
 
-        key = _group_key(item)
-        for other in self.app.placements():
+        rows = self.app.placements()
+        cur_pi = self.order[self.idx] if self.order else None
+        for pi, other in enumerate(rows):
             ox, oy = mm_to_px(other.x, other.y, origin, ppm, h)
             if ox < x0 - 8 or oy < y0 - 8 or ox > x1 + 8 or oy > y1 + 8:
                 continue
-            color = "#ffffff" if _group_key(other) == key else "#d0d0d0"
+            color = "#ffffff" if _group_key(other) == _group_key(item) else "#d0d0d0"
             paint_outline(other, color, 1)
+            box = view_union(other)
+            text = (other.ocr_text or other.refdes or "").strip()
+            self._silk_hits.append((box[0], box[1], box[2], box[3], text, pi))
+            if text:
+                self.view.create_text(
+                    (box[0] + box[2]) / 2,
+                    box[1] - 6,
+                    text=text,
+                    fill="#ffff66",
+                    anchor="s",
+                    font=FONT_MONO,
+                )
+
+        # auto-label: select nearest other silk
+        if bool(self.auto.get()) and self._silk_sel is None:
+            others = [h for h in self._silk_hits if h[5] != cur_pi]
+            if others:
+                def dist(hit):
+                    mx = (hit[0] + hit[2]) / 2
+                    my = (hit[1] + hit[3]) / 2
+                    return (mx - 320) ** 2 + (my - 210) ** 2
+                best = min(others, key=dist)
+                self._silk_sel = (best[4], best[5])
+
+        sel = self._silk_sel
+        if sel is not None:
+            for hx0, hy0, hx1, hy1, text, pi in self._silk_hits:
+                if (text, pi) == sel or pi == sel[1]:
+                    self.view.create_rectangle(hx0, hy0, hx1, hy1, outline="#ffe14a", width=2)
+
         paint_outline(item, "#ffffff", 2)
         paint_outline(item, "#ff4040", 1)
         self.view.create_text(
             628,
             408,
-            text=f"{int(self.app.view_zoom * 160)}:{self.idx + 1}",
+            text=self.index_caption(),
             fill="white",
             anchor="se",
             font=FONT_MONO,
         )
 
+    def _hit_at(self, x: float, y: float):
+        best = None
+        best_d = 1e9
+        for hx0, hy0, hx1, hy1, text, pi in self._silk_hits:
+            if hx0 - 8 <= x <= hx1 + 8 and hy0 - 10 <= y <= hy1 + 8:
+                mx = (hx0 + hx1) / 2
+                my = (hy0 + hy1) / 2
+                d = (mx - x) ** 2 + (my - y) ** 2
+                if d < best_d:
+                    best_d = d
+                    best = (hx0, hy0, hx1, hy1, text, pi)
+        return best
+
+    def pick_silk_at(self, x: float, y: float) -> bool:
+        hit = self._hit_at(x, y)
+        if hit is None:
+            return False
+        self._apply_silk_hit(hit)
+        return True
+
+    def _apply_silk_hit(self, hit) -> None:
+        _x0, _y0, _x1, _y1, text, pi = hit
+        self._silk_sel = (text, pi)
+        cur = self.order[self.idx] if self.order else None
+        if pi == cur:
+            self.entry.focus_set()
+            try:
+                self.entry.select_range(0, tk.END)
+            except tk.TclError:
+                pass
+            self.show(self.idx)
+            return
+        if text:
+            self.var.set(text)
+            self._commit()
+        self.show(self.idx)
+
+    def _on_ocr_click(self, evt) -> None:
+        self.pick_silk_at(float(evt.x), float(evt.y))
+
+    def _on_ocr_delete(self, evt=None):
+        try:
+            focus = self.win.focus_get()
+        except tk.TclError:
+            focus = None
+        if focus is self.entry:
+            try:
+                if self.entry.selection_present():
+                    self.entry.delete(tk.SEL_FIRST, tk.SEL_LAST)
+                    self.var.set(self.entry.get())
+                    self._commit()
+                    return "break"
+            except tk.TclError:
+                pass
+            return None
+        sel = self._silk_sel
+        if sel is not None and sel[0]:
+            cur = self.var.get()
+            needle = sel[0]
+            if needle and needle in cur:
+                self.var.set(cur.replace(needle, "", 1))
+            else:
+                self.var.set("")
+            self._silk_sel = None
+            self._commit()
+            if self.order:
+                self.show(self.idx)
+            return "break"
+        return None
+
     def _on_select(self, _evt=None) -> None:
         sel = self.listbox.curselection()
         if sel:
+            self._silk_sel = None
             self.show(int(sel[0]))
 
     def _commit(self) -> None:
@@ -531,10 +721,12 @@ class OcrCorrectionWindow:
 
     def prev(self) -> None:
         self._commit()
+        self._silk_sel = None
         self.show(self.idx - 1)
 
     def next(self) -> None:
         self._commit()
+        self._silk_sel = None
         self.show(self.idx + 1)
 
 
@@ -617,8 +809,8 @@ class CadApp(ViewerToolsMixin):
         from .dnd import bind_file_drop
         bind_file_drop(self.root, self._on_os_drop)
         bind_file_drop(self.canvas, self._on_os_drop)
-        self.root.bind("<F1>", lambda e: self.ocr_dlg.prev() if self.ocr_dlg else None)
-        self.root.bind("<F2>", lambda e: self.ocr_dlg.next() if self.ocr_dlg else None)
+        self.root.bind("<F1>", lambda e: self._ocr_step(-1))
+        self.root.bind("<F2>", lambda e: self._ocr_step(1))
         self.root.bind("<Control-o>", lambda e: self.open_import())
         self.root.bind("<Control-e>", lambda e: self.export_dialog())
         self.root.bind("<Left>", lambda e: self._on_arrow(40, 0, -1, 0))
@@ -1042,6 +1234,42 @@ class CadApp(ViewerToolsMixin):
                 self._jobs.put(("err", exc, jid))
 
         threading.Thread(target=work, daemon=True, name="gerber-ocr").start()
+
+    def toggle_ocr_correction(self, evt=None):
+        dlg = getattr(self, "ocr_dlg", None)
+        if dlg is not None:
+            try:
+                exists = bool(dlg.win.winfo_exists())
+            except tk.TclError:
+                exists = False
+            if exists:
+                dlg._on_close()
+                return "break"
+            self.ocr_dlg = None
+        if not self.placements():
+            self.recognize()
+            return "break"
+        self.ocr_dlg = OcrCorrectionWindow(self)
+        try:
+            self.ocr_dlg.win.lift()
+            self.ocr_dlg.win.focus_force()
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _ocr_step(self, delta: int) -> None:
+        dlg = getattr(self, "ocr_dlg", None)
+        if dlg is None:
+            return
+        try:
+            if not dlg.win.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if delta < 0:
+            dlg.prev()
+        else:
+            dlg.next()
 
     def _set_busy_ui(self, busy: bool) -> None:
         if hasattr(self, "btn_rec"):
