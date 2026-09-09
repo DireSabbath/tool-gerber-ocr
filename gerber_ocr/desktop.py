@@ -1539,10 +1539,25 @@ class CadApp:
             else None
         )
         if sel_item is not None:
-            box = self._mm_rect_to_canvas(_pad_union_mm(sel_item))
-            self.canvas.create_rectangle(
-                box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
-            )
+            pads = list(getattr(sel_item, "pads", None) or ())
+            drew_hl = False
+            for px, py, w, h in pads:
+                pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
+                if not pts or len(pts) < 3:
+                    continue
+                coords = []
+                for x, y in pts:
+                    cx, cy = self._mm_to_canvas(x, y)
+                    coords.extend((cx, cy))
+                self.canvas.create_polygon(
+                    coords, outline="#ff4040", fill="", width=1, tags="hl"
+                )
+                drew_hl = True
+            if not drew_hl:
+                box = self._mm_rect_to_canvas(_pad_union_mm(sel_item))
+                self.canvas.create_rectangle(
+                    box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
+                )
         elif self.hl:
             hx, hy = self._mm_to_canvas(*self.hl)
             self.canvas.create_rectangle(
