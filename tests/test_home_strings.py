@@ -242,3 +242,12 @@ def test_delete_hud_strings_in_desktop_and_tools():
     assert "\u5220\u9664\u9009\u4e2d\u5143\u4ef6" in desk[i:j]
     assert "\u5df2\u5220\u9664\u9f20\u6807\u4e0b\u5143\u4ef6" in tools
     assert "\u64a4\u9500\u5df2\u5220\u9664\u710a\u76d8" in tools
+    di = tools.find("def _dual_delete_boxed")
+    dj = tools.find("def _dual_nearest_at")
+    assert di != -1 and dj != -1
+    assert "askokcancel" not in tools[di:dj]
+    assert "\u5220\u9664\u9009\u4e2d\u5143\u4ef6" in tools[di:dj]
+    assert "def _dual_on_delete" in tools
+    assert "def _dual_undo_pads" in tools
+    assert "win.bind(\"<Shift-Delete>\"" in tools
+    assert "win.bind(\"<Control-z>\"" in tools

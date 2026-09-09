@@ -3450,3 +3450,92 @@ def test_teach_inspect_columns_put_machine_under_header():
     assert "\u8d34\u88c5" in row
     win.destroy()
     app.root.destroy()
+
+
+def test_dual_delete_boxed_drops_view_items_not_main():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    st = app._dual_views[0]
+    app._dual_active = st
+    main_n = len(app.placements())
+    n0 = len(st["items"])
+    assert n0 >= 3
+    app._boxed = [0, 1]
+    app._dual_delete_boxed()
+    assert len(st["items"]) == n0 - 2
+    assert len(app.placements()) == main_n
+    assert app._boxed == []
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5220\u9664\u9009\u4e2d\u5143\u4ef6" in hud.cget("text")
+    assert "2" in hud.cget("text")
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_delete_under_cross_drops_nearest_item():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    st = app._dual_views[0]
+    app._dual_active = st
+    n0 = len(st["items"])
+    assert n0 >= 2
+    target = st["items"][1]
+    cx, cy = app._dual_mm_xy(st, target.x, target.y)
+    st["cross"] = (cx, cy)
+    keep = {id(p) for i, p in enumerate(st["items"]) if i != 1}
+    app._dual_delete_under_cross()
+    assert len(st["items"]) == n0 - 1
+    assert {id(p) for p in st["items"]} == keep
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5df2\u5220\u9664\u9f20\u6807\u4e0b\u5143\u4ef6" in hud.cget("text")
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_delete_key_shift_alt_and_pad_undo():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.viewer_tools import ALT, SHIFT
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    st = app._dual_views[0]
+    app._dual_active = st
+    main_n = len(app.placements())
+    pads = app._dual_select_pads(st, 0, 0, 20000, 20000)
+    assert len(pads) >= 2
+    n0 = sum(len(getattr(p, "pads", None) or ()) for p in st["items"])
+    st["pad_sel"] = [pads[0]]
+
+    class Evt:
+        def __init__(self, state):
+            self.state = state
+
+    app._dual_on_delete(Evt(ALT))
+    n1 = sum(len(getattr(p, "pads", None) or ()) for p in st["items"])
+    assert n1 == n0 - 1
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5df2\u5220\u9664\u710a\u76d8" in hud.cget("text")
+    app._dual_undo_pads()
+    n2 = sum(len(getattr(p, "pads", None) or ()) for p in st["items"])
+    assert n2 == n0
+    assert "\u64a4\u9500\u5df2\u5220\u9664\u710a\u76d8" in hud.cget("text")
+    n_items = len(st["items"])
+    app._boxed = [0]
+    app._dual_on_delete(Evt(SHIFT))
+    assert len(st["items"]) == n_items - 1
+    assert len(app.placements()) == main_n
+    app._dual_win.destroy()
+    app.root.destroy()

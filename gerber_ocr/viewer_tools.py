@@ -2336,6 +2336,7 @@ class ViewerToolsMixin:
                 "drag": None,
                 "mq": None,
                 "pad_sel": [],
+                "pad_undo": [],
                 "pitch_x": pitch,
                 "src_kind": "",
             },
@@ -2350,6 +2351,7 @@ class ViewerToolsMixin:
                 "drag": None,
                 "mq": None,
                 "pad_sel": [],
+                "pad_undo": [],
                 "pitch_x": pitch,
                 "src_kind": back_kind,
             },
@@ -3212,23 +3214,98 @@ class ViewerToolsMixin:
             _apply_pad_hits(st, [k for k in _dual_all_pad_keys(st) if k not in cur], False)
             _refresh_sel()
 
+        def _dual_flash(msg):
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash(msg)
+
+        def _dual_snap_pads(st):
+            stack = list(st.get("pad_undo") or [])
+            stack.append([copy.deepcopy(p) for p in st.get("items") or []])
+            st["pad_undo"] = stack
+
+        def _dual_clear_sel(st):
+            self._boxed = []
+            self._sel_i = None
+            st["pad_sel"] = []
+            self._dual_pad_sel = []
+
         def _dual_delete_graphics(evt=None):
             st, rows = _dual_rows()
             sel = list(st.get("pad_sel") or [])
             if not sel:
                 return "break"
+            _dual_snap_pads(st)
             drop: dict[int, set[int]] = {}
             for i, j in sel:
                 drop.setdefault(i, set()).add(j)
+            items = st["items"]
             for i, gone in drop.items():
-                if not (0 <= i < len(rows)):
+                if not (0 <= i < len(items)):
                     continue
-                pads = [pad for j, pad in enumerate(getattr(rows[i], "pads", None) or ()) if j not in gone]
-                rows[i].pads = pads
-                rows[i].pad_count = len(pads)
+                pads = [pad for j, pad in enumerate(getattr(items[i], "pads", None) or ()) if j not in gone]
+                items[i].pads = pads
+                items[i].pad_count = len(pads)
             st["pad_sel"] = []
             self._dual_pad_sel = []
             _refresh_sel()
+            _dual_flash("已删除焊盘")
+            return "break"
+
+        def _dual_delete_boxed(evt=None):
+            st, rows = _dual_rows()
+            idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(rows)]
+            if not idxs:
+                return "break"
+            n = len(idxs)
+            drop = set(idxs)
+            st["items"] = [p for i, p in enumerate(st["items"]) if i not in drop]
+            _dual_clear_sel(st)
+            _refresh_sel()
+            _dual_flash("删除选中元件{0}个".format(n))
+            return "break"
+
+        def _dual_nearest_at(st, cx, cy, max_d=24.0):
+            best, bd = None, float(max_d)
+            for i, p in enumerate(st.get("items") or []):
+                ix, iy = _item_xy(st, p)
+                d = ((float(cx) - ix) ** 2 + (float(cy) - iy) ** 2) ** 0.5
+                if d < bd:
+                    best, bd = i, d
+            return best
+
+        def _dual_delete_under_cross(evt=None):
+            st, _rows = _dual_rows()
+            pos = st.get("cross")
+            if not pos:
+                return "break"
+            i = _dual_nearest_at(st, pos[0], pos[1])
+            if i is None:
+                return "break"
+            st["items"] = [p for n, p in enumerate(st["items"]) if n != i]
+            _dual_clear_sel(st)
+            _refresh_sel()
+            _dual_flash("已删除鼠标下元件")
+            return "break"
+
+        def _dual_on_delete(evt=None):
+            if evt is not None and evt_alt(evt):
+                return _dual_delete_graphics(evt)
+            if evt is not None and evt_shift(evt):
+                return _dual_delete_boxed(evt)
+            return _dual_delete_under_cross(evt)
+
+        def _dual_undo_pads(evt=None):
+            st, _rows = _dual_rows()
+            stack = list(st.get("pad_undo") or [])
+            if not stack:
+                return "break"
+            st["items"] = stack.pop()
+            st["pad_undo"] = stack
+            st["pad_sel"] = []
+            self._dual_pad_sel = []
+            _refresh_sel()
+            _dual_flash("撤销已删除焊盘")
             return "break"
 
         def _popup_dual(menu, evt=None):
@@ -3259,6 +3336,7 @@ class ViewerToolsMixin:
             menu.add_command(label="一键反选元件", command=_dual_invert_components)
             menu.add_command(label="元件全取消", command=_dual_clear_components)
             menu.add_command(label="光绘全取消", command=_dual_clear_graphics)
+            menu.add_command(label="删除选中元件", command=_dual_delete_boxed)
             self._dual_comp_menu = menu
             _popup_dual(menu, evt)
 
@@ -3302,8 +3380,11 @@ class ViewerToolsMixin:
         win.bind("<Key-1>", lambda e: self.set_move_step(MOVE_STEPS[0], e))
         win.bind("<Key-2>", lambda e: self.set_move_step(MOVE_STEPS[1], e))
         win.bind("<Key-3>", lambda e: self.set_move_step(MOVE_STEPS[2], e))
-        win.bind("<Delete>", _dual_delete_graphics)
-        win.bind("<Alt-Delete>", _dual_delete_graphics)
+        win.bind("<Delete>", _dual_on_delete)
+        win.bind("<Shift-Delete>", _dual_on_delete)
+        win.bind("<Alt-Delete>", _dual_on_delete)
+        win.bind("<Control-z>", _dual_undo_pads)
+        win.bind("<Control-Z>", _dual_undo_pads)
         self._dual_photos = photos
         self._dual_win = win
         self._dual_views = views
@@ -3313,6 +3394,10 @@ class ViewerToolsMixin:
         self._dual_select_all_graphics = _dual_select_all_graphics
         self._dual_clear_graphics = _dual_clear_graphics
         self._dual_delete_graphics = _dual_delete_graphics
+        self._dual_delete_boxed = _dual_delete_boxed
+        self._dual_delete_under_cross = _dual_delete_under_cross
+        self._dual_on_delete = _dual_on_delete
+        self._dual_undo_pads = _dual_undo_pads
         self._dual_xy_mm = _xy_mm
         self._dual_mm_xy = _mm_xy
         self._dual_local_zoom = _local_zoom
