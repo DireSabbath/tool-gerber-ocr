@@ -191,6 +191,8 @@ class LayerPanel:
             mask=layer.mask.copy(),
             flip_x=layer.flip_x,
             rot180=layer.rot180,
+            parsed=layer.parsed,
+            view_kind=getattr(layer, "view_kind", "unknown"),
         )
         self.app.view_layers.append(copy)
         self.app._layer_sel = len(self.app.view_layers) - 1

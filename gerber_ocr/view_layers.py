@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, union_bounds
-from .render import rasterize_layers
+from .render import _is_large_outline, rasterize_layers
 
 COORD_KEY = "coord"
 COORD_NAME = "坐标层"
@@ -44,6 +44,30 @@ def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
     return _PALETTE[index % len(_PALETTE)]
 
 
+def view_kind_for(path: str) -> str:
+    """预览角色：铜/锡膏/阻焊只画焊盘开口，丝印和外形画笔画。"""
+    name = Path(path).name
+    low = name.lower()
+    ext = _suffix(name)
+    if ext in ("gko", "gm1"):
+        return "outline"
+    if ext in ("gtl", "gbl"):
+        return "copper"
+    if ext in ("gts", "gbs"):
+        return "mask"
+    if ext in ("gto", "gbo") or "sy" in low or "silk" in low:
+        return "silk"
+    if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in low:
+        return "paste"
+    return "unknown"
+
+
+def raster_kwargs_for(kind: str) -> dict:
+    if kind in ("copper", "paste", "mask"):
+        return {"skip_large_outlines": True, "draw_strokes": False}
+    return {"skip_large_outlines": False, "draw_strokes": True, "max_stroke_mm": 1e9}
+
+
 def _hex(color: tuple[int, int, int]) -> str:
     return "#%02x%02x%02x" % color
 
@@ -59,6 +83,8 @@ class ViewLayer:
     mask: np.ndarray | None = None
     flip_x: bool = False
     rot180: bool = False
+    parsed: GerberLayer | None = None
+    view_kind: str = "unknown"
 
     @property
     def hex_color(self) -> str:
@@ -104,15 +130,14 @@ def build_view_layers(
         ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False),
     ]
     for i, (path, g) in enumerate(gerbers):
+        kind = view_kind_for(path)
         img, origin, ppm = rasterize_layers(
             [g],
             dpi=dpi,
             bounds=bounds,
             bg=0,
             fg=255,
-            skip_large_outlines=False,
-            draw_strokes=True,
-            max_stroke_mm=1e9,
+            **raster_kwargs_for(kind),
         )
         out.append(
             ViewLayer(
@@ -120,9 +145,11 @@ def build_view_layers(
                 name=Path(path).name,
                 kind="gerber",
                 color=color_for_filename(path, i),
-                visible=True,
+                visible=kind != "mask",
                 path=path,
                 mask=np.array(img) > 20,
+                parsed=g,
+                view_kind=kind,
             )
         )
     return out, origin, ppm
@@ -146,6 +173,49 @@ def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Im
     return Image.fromarray(rgb, "RGB")
 
 
+def compose_window(
+    layers: list[ViewLayer],
+    bounds_mm: tuple[float, float, float, float],
+    dpi: float,
+    *,
+    negative: bool = False,
+) -> Image.Image:
+    """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。"""
+    gerbers = [L for L in layers if L.kind == "gerber" and L.visible and L.parsed is not None]
+    if not gerbers:
+        return Image.new("RGB", (8, 8), BG)
+    ppm = dpi / 25.4
+    xmin, ymin, xmax, ymax = bounds_mm
+    w = max(8, int(round((xmax - xmin) * ppm)))
+    h = max(8, int(round((ymax - ymin) * ppm)))
+    rgb = np.zeros((h, w, 3), dtype=np.uint8)
+    for layer in reversed(layers):
+        if layer.kind != "gerber" or not layer.visible or layer.parsed is None:
+            continue
+        img, _, _ = rasterize_layers(
+            [layer.parsed],
+            dpi=int(round(dpi)),
+            pad_mm=0.0,
+            bounds=bounds_mm,
+            bg=0,
+            fg=255,
+            **raster_kwargs_for(layer.view_kind),
+        )
+        gray = np.array(img)
+        if gray.shape != (h, w):
+            img = img.resize((w, h), Image.NEAREST)
+            gray = np.array(img)
+        m = gray > 20
+        if layer.flip_x:
+            m = np.fliplr(m)
+        if layer.rot180:
+            m = np.rot90(m, 2)
+        rgb[m] = layer.color
+    if negative:
+        rgb = 255 - rgb
+    return Image.fromarray(rgb, "RGB")
+
+
 def gerber_union_mask(layers: list[ViewLayer]) -> np.ndarray:
     masks = [L.display_mask() for L in layers if L.kind == "gerber" and L.visible]
     masks = [m for m in masks if m is not None]
@@ -156,3 +226,47 @@ def gerber_union_mask(layers: list[ViewLayer]) -> np.ndarray:
         if m.shape == acc.shape:
             acc |= m
     return acc
+
+
+def _dedupe_ring(pts: list[tuple[float, float]]) -> tuple[tuple[float, float], ...]:
+    if len(pts) >= 2 and pts[0] == pts[-1]:
+        pts = pts[:-1]
+    return tuple(pts)
+
+
+def _shapes_from_gerber(layer: GerberLayer) -> list[tuple[float, float, tuple[tuple[float, float], ...]]]:
+    out: list[tuple[float, float, tuple[tuple[float, float], ...]]] = []
+    for f in layer.flashes:
+        outline = getattr(f, "outline", ()) or ()
+        if len(outline) >= 3:
+            pts = _dedupe_ring([(f.x + dx, f.y + dy) for dx, dy in outline])
+            if len(pts) >= 3:
+                out.append((f.x, f.y, pts))
+    for r in layer.regions:
+        if r.polarity != "D":
+            continue
+        if _is_large_outline(r):
+            continue
+        if r.width < 0.05 or r.height < 0.05:
+            continue
+        pts = _dedupe_ring(list(r.points))
+        if len(pts) < 3:
+            continue
+        cx, cy = r.center
+        out.append((cx, cy, pts))
+    return out
+
+
+def collect_pad_shapes(layers: list[ViewLayer]) -> list[tuple[float, float, tuple[tuple[float, float], ...]]]:
+    """焊盘真实轮廓（旋转矩形/开口），供白框贴边。优先铜皮/锡膏，其次阻焊。"""
+    for want in (("paste", "copper"), ("mask",)):
+        acc: list[tuple[float, float, tuple[tuple[float, float], ...]]] = []
+        for layer in layers:
+            if layer.kind != "gerber" or layer.parsed is None:
+                continue
+            if layer.view_kind not in want:
+                continue
+            acc.extend(_shapes_from_gerber(layer.parsed))
+        if acc:
+            return acc
+    return []

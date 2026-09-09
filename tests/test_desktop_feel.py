@@ -36,16 +36,20 @@ def test_mousemove_does_not_rebuild_labels():
     app.root.destroy()
 
 
-def test_pan_moves_canvas_without_new_photo():
+def test_pan_keeps_viewport_photo_small():
     from gerber_ocr.desktop import CadApp
 
     app = CadApp(SAMPLES)
     app.root.update()
-    photo = app.tk_board
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
+    assert app.tk_board.width() <= cw + 24
+    assert app.tk_board.height() <= ch + 24
     app._pan_start(_Evt(100, 120))
     app._pan_move(_Evt(160, 150))
     app.root.update()
-    assert app.tk_board is photo
+    assert app.tk_board.width() <= cw + 24
+    assert app.tk_board.height() <= ch + 24
     app.root.destroy()
 
 
@@ -166,10 +170,12 @@ def test_grab_coords_then_marquee_inverts_pads():
     app.root.update()
     assert app._boxed
     assert app.canvas.find_withtag("invert")
-    assert not app.canvas.find_withtag("marquee_invert")
-    photo = app._invert_photos[0]
-    assert photo.width() >= 4
-    assert photo.height() >= 4
+    fills = [
+        app.canvas.itemcget(i, "fill")
+        for i in app.canvas.find_withtag("invert")
+        if app.canvas.type(i) == "polygon"
+    ]
+    assert any(f.lower() in ("#ffffff", "white") for f in fills) or app._invert_photos
     app.root.event_generate("<Escape>")
     app.root.update()
     assert app._boxed == []
@@ -197,8 +203,12 @@ def test_ocr_zoom_boxes_nearby_components():
     app.root.update()
     dlg = OcrCorrectionWindow(app)
     app.root.update()
-    rects = [i for i in dlg.view.find_all() if dlg.view.type(i) == "rectangle"]
-    assert len(rects) >= 3
+    boxes = [
+        i
+        for i in dlg.view.find_all()
+        if dlg.view.type(i) in ("rectangle", "polygon")
+    ]
+    assert len(boxes) >= 3
     dlg.win.destroy()
     app.root.destroy()
 
@@ -250,15 +260,17 @@ def test_recognize_returns_before_pipeline_finishes():
     app.root.destroy()
 
 
-def test_highlight_pans_without_replacing_photo():
+def test_highlight_pans_and_keeps_viewport_small():
     from gerber_ocr.desktop import CadApp
 
     app = CadApp(SAMPLES)
     app.root.update()
-    photo = app.tk_board
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
     item = app.placements()[0]
     app.highlight(item.x, item.y, index=0)
     app.root.update()
-    assert app.tk_board is photo
     assert app.canvas.find_withtag("hl")
+    assert app.tk_board.width() <= cw + 24
+    assert app.tk_board.height() <= ch + 24
     app.root.destroy()

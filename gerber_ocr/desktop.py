@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import queue
 import re
 import threading
@@ -10,7 +11,7 @@ from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
 import numpy as np
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from .export import write_csv, write_pdf_map, write_xlsx
 from .fonts import mono_font, ui_font
@@ -18,7 +19,14 @@ from .gerber import content_bounds
 from .layer_panel import LayerPanel
 from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_sample_jobs, run_pipeline
 from .render import mm_to_px, rasterize_layers
-from .view_layers import COORD_KEY, build_view_layers, compose_view, gerber_union_mask
+from .view_layers import (
+    COORD_KEY,
+    build_view_layers,
+    collect_pad_shapes,
+    compose_view,
+    compose_window,
+    gerber_union_mask,
+)
 
 APP_TITLE = "Gerber 位号识别"
 APP_TITLE_SHORT = "Gerber 位号识别"
@@ -436,19 +444,36 @@ class OcrCorrectionWindow:
             vx1, vy1 = to_view(max(p0[0], p1[0]), max(p0[1], p1[1]))
             return vx0, vy0, vx1, vy1
 
+        def view_poly(pts_mm):
+            coords = []
+            for x, y in pts_mm:
+                px, py = mm_to_px(x, y, origin, ppm, h)
+                coords.extend(to_view(px, py))
+            return coords
+
+        def paint_outline(pitem, color: str, width: int) -> None:
+            pads = list(getattr(pitem, "pads", None) or ())
+            drew = False
+            lookup = getattr(self.app, "_shape_near", None)
+            for px, py, w, h in pads:
+                pts = lookup(px, py, max(w, h, 0.8) * 0.9 + 0.45) if lookup else None
+                if pts and len(pts) >= 3:
+                    self.view.create_polygon(
+                        view_poly(pts), outline=color, fill="", width=width
+                    )
+                    drew = True
+            if not drew:
+                self.view.create_rectangle(*view_union(pitem), outline=color, width=width)
+
         key = _group_key(item)
         for other in self.app.placements():
             ox, oy = mm_to_px(other.x, other.y, origin, ppm, h)
             if ox < x0 - 8 or oy < y0 - 8 or ox > x1 + 8 or oy > y1 + 8:
                 continue
-            box = view_union(other)
-            outline = "#ffffff" if _group_key(other) == key else "#d0d0d0"
-            self.view.create_rectangle(*box, outline=outline, width=1)
-        vx0, vy0, vx1, vy1 = view_union(item)
-        self.view.create_rectangle(vx0, vy0, vx1, vy1, outline="#ffffff", width=1)
-        self.view.create_rectangle(
-            vx0 - 2, vy0 - 2, vx1 + 2, vy1 + 2, outline="#ff4040", width=1
-        )
+            color = "#ffffff" if _group_key(other) == key else "#d0d0d0"
+            paint_outline(other, color, 1)
+        paint_outline(item, "#ffffff", 2)
+        paint_outline(item, "#ff4040", 1)
         self.view.create_text(
             628,
             408,
@@ -497,6 +522,11 @@ class CadApp:
         self._photo_cache: dict = {}
         self._board_item = None
         self._frame_item = None
+        self._viewport_xy = (0.0, 0.0)
+        self._hires_job = None
+        self._canvas_wh = (0, 0)
+        self._pad_shapes: list = []
+        self._pad_grid: dict = {}
         self._id_h = None
         self._id_v = None
         self._id_dot = None
@@ -931,6 +961,7 @@ class CadApp:
                 layer.rot180 = prev.rot180
         self.view_layers = layers
         self.origin, self.ppm = origin, ppm
+        self._index_pad_shapes()
         self._apply_composed_board()
 
     def _add_view_files(self, paths: list[str]) -> None:
@@ -973,46 +1004,130 @@ class CadApp:
         self.refresh_status()
         self.layer_lbl.config(text=self._layer_caption())
 
-    def _shown(self) -> Image.Image:
+    def _index_pad_shapes(self) -> None:
+        self._pad_shapes = collect_pad_shapes(self.view_layers)
+        grid: dict = {}
+        cell = 2.0
+        for i, (x, y, _pts) in enumerate(self._pad_shapes):
+            grid.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append(i)
+        self._pad_grid = grid
+
+    def _shape_near(self, x: float, y: float, maxd: float):
+        cell = 2.0
+        gx, gy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        best = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for i in self._pad_grid.get((gx + dx, gy + dy), ()):
+                    sx, sy, pts = self._pad_shapes[i]
+                    dist = math.hypot(sx - x, sy - y)
+                    if dist <= maxd and (best is None or dist < best[0]):
+                        best = (dist, pts)
+        return None if best is None else best[1]
+
+    def _canvas_board_crop(self):
+        img = self.board_image
+        z = max(float(self.view_zoom), 1e-6)
+        cw = max(self.canvas.winfo_width(), 2)
+        ch = max(self.canvas.winfo_height(), 2)
+        if img is None:
+            return 0, 0, 0, 0, cw, ch
+        x0 = (0 - self.pan[0]) / z
+        y0 = (0 - self.pan[1]) / z
+        x1 = (cw - self.pan[0]) / z
+        y1 = (ch - self.pan[1]) / z
+        ix0 = max(0, int(math.floor(x0)))
+        iy0 = max(0, int(math.floor(y0)))
+        ix1 = min(img.width, int(math.ceil(x1)))
+        iy1 = min(img.height, int(math.ceil(y1)))
+        return ix0, iy0, ix1, iy1, cw, ch
+
+    def _raster_viewport(self, ix0: int, iy0: int, ix1: int, iy1: int, dw: int, dh: int):
+        if self.board_image is None or not self.view_layers:
+            return None
+        if not any(
+            L.kind == "gerber" and L.visible and L.parsed is not None for L in self.view_layers
+        ):
+            return None
+        xmin, ymin, _, _ = self.origin
+        h = self.board_image.height
+        ppm = max(float(self.ppm), 1e-6)
+        bounds = (
+            xmin + ix0 / ppm,
+            ymin + (h - 1 - iy1) / ppm,
+            xmin + ix1 / ppm,
+            ymin + (h - 1 - iy0) / ppm,
+        )
+        dpi = max(40.0, min(720.0, ppm * 25.4 * float(self.view_zoom)))
+        img = compose_window(self.view_layers, bounds, dpi, negative=False)
+        if img.size != (dw, dh):
+            img = img.resize((dw, dh), Image.BILINEAR)
+        return img
+
+    def _make_viewport(self, *, hires: bool = False):
         img = self.board_image
         if img is None:
-            return Image.new("RGB", (8, 8), BG)
+            return Image.new("RGB", (8, 8), BG), 0.0, 0.0
+        z = max(float(self.view_zoom), 1e-6)
+        ix0, iy0, ix1, iy1, cw, ch = self._canvas_board_crop()
+        if ix1 <= ix0 or iy1 <= iy0:
+            empty = Image.new("RGB", (8, 8), BG)
+            return empty, self.pan[0], self.pan[1]
+        dw = max(1, min(cw + 16, int(round((ix1 - ix0) * z))))
+        dh = max(1, min(ch + 16, int(round((iy1 - iy0) * z))))
+        cx = self.pan[0] + ix0 * z
+        cy = self.pan[1] + iy0 * z
+        if hires:
+            hi = self._raster_viewport(ix0, iy0, ix1, iy1, dw, dh)
+            if hi is not None:
+                if self.negative:
+                    hi = Image.fromarray(255 - np.array(hi))
+                return hi, cx, cy
+        base = img
         if self.negative:
-            arr = 255 - np.array(img)
-            img = Image.fromarray(arr)
-        if abs(self.view_zoom - 1.0) < 0.01:
-            return img
-        w = max(8, int(img.width * self.view_zoom))
-        h = max(8, int(img.height * self.view_zoom))
-        return img.resize((w, h), Image.NEAREST)
+            base = Image.fromarray(255 - np.array(img))
+        crop = base.crop((ix0, iy0, ix1, iy1))
+        filt = Image.BILINEAR if z < 0.999 else Image.NEAREST
+        return crop.resize((dw, dh), filt), cx, cy
 
-    def _view_fp(self):
-        return tuple(
-            (L.key, L.visible, L.color, L.flip_x, L.rot180) for L in self.view_layers
-        )
+    def _schedule_hires(self) -> None:
+        if self._hires_job is not None:
+            try:
+                self.root.after_cancel(self._hires_job)
+            except tk.TclError:
+                pass
+            self._hires_job = None
+        if self.view_zoom <= 1.2 or self.board_image is None:
+            return
+        try:
+            self._hires_job = self.root.after(70, self._apply_hires)
+        except tk.TclError:
+            self._hires_job = None
 
-    def _photo_for_view(self):
-        key = (round(self.view_zoom, 3), self.negative, self._view_fp())
-        photo = self._photo_cache.get(key)
-        if photo is None:
-            shown = self._shown()
-            photo = ImageTk.PhotoImage(shown, master=self.root)
-            if len(self._photo_cache) >= 5:
-                self._photo_cache.pop(next(iter(self._photo_cache)))
-            self._photo_cache[key] = photo
-        return photo
+    def _apply_hires(self) -> None:
+        self._hires_job = None
+        if self.view_zoom <= 1.2 or self.board_image is None:
+            return
+        self._blit_board(hires=True)
+        if self._boxed or self._select_mm is not None:
+            self._paint_boxed_invert()
+            self.canvas.tag_raise("boxed")
+            self.canvas.tag_raise("hl")
+            self.canvas.tag_raise("cross")
 
-    def _blit_board(self) -> None:
+    def _blit_board(self, *, hires: bool = False) -> None:
         if self.board_image is None:
             return
-        self.tk_board = self._photo_for_view()
+        shown, vx, vy = self._make_viewport(hires=hires)
+        self._viewport_xy = (vx, vy)
+        self.tk_board = ImageTk.PhotoImage(shown, master=self.root)
         if self._board_item is None:
             self._board_item = self.canvas.create_image(
-                self.pan[0], self.pan[1], anchor="nw", image=self.tk_board, tags="board"
+                vx, vy, anchor="nw", image=self.tk_board, tags="board"
             )
         else:
             self.canvas.itemconfig(self._board_item, image=self.tk_board)
-            self.canvas.coords(self._board_item, self.pan[0], self.pan[1])
+            self.canvas.coords(self._board_item, vx, vy)
         self._sync_frame()
         self.canvas.tag_lower("frame")
         self.canvas.tag_lower("board")
@@ -1021,11 +1136,15 @@ class CadApp:
         self.side.lift()
         if self.layer_panel is not None:
             self.layer_panel.lift()
+        if not hires:
+            self._schedule_hires()
 
     def _sync_frame(self) -> None:
-        if self.tk_board is None:
+        if self.board_image is None:
             return
-        w, h = self.tk_board.width(), self.tk_board.height()
+        z = max(float(self.view_zoom), 1e-6)
+        w = self.board_image.width * z
+        h = self.board_image.height * z
         x0, y0 = self.pan[0], self.pan[1]
         if self._frame_item is None:
             self._frame_item = self.canvas.create_rectangle(
@@ -1077,6 +1196,12 @@ class CadApp:
         self.hud.lift()
         if hasattr(self, "side"):
             self.side.lift()
+        if self.layer_panel is not None:
+            self.layer_panel.lift()
+        wh = (self.canvas.winfo_width(), self.canvas.winfo_height())
+        if self.board_image is not None and wh != self._canvas_wh and min(wh) > 4:
+            self._canvas_wh = wh
+            self._blit_board()
 
     def _on_move(self, evt) -> None:
         self.cross = (evt.x, evt.y)
@@ -1108,18 +1233,36 @@ class CadApp:
         box = self._mm_rect_to_canvas(_pad_union_mm(item))
         self.canvas.create_rectangle(*box, outline=outline, width=width, tags=tag)
 
+    def _paint_pad_outline(self, px: float, py: float, w: float, h: float, tag: str) -> bool:
+        pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
+        if pts and len(pts) >= 3:
+            coords = []
+            for x, y in pts:
+                cx, cy = self._mm_to_canvas(x, y)
+                coords.extend((cx, cy))
+            self.canvas.create_polygon(
+                coords, outline="#ffe14a", fill="", width=2, tags=tag
+            )
+            return True
+        box = self._mm_rect_to_canvas((px - w / 2, py - h / 2, px + w / 2, py + h / 2))
+        self.canvas.create_rectangle(
+            box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1,
+            outline="#ffe14a",
+            width=2,
+            tags=tag,
+        )
+        return False
+
     def _paint_item_boxes(self, item, tag: str = "boxed") -> None:
         pads = list(getattr(item, "pads", None) or ())
-        if 2 <= len(pads) <= 4:
+        n_poly = 0
+        if pads:
             for px, y, w, h in pads:
-                box = self._mm_rect_to_canvas((px - w / 2, y - h / 2, px + w / 2, y + h / 2))
-                self.canvas.create_rectangle(
-                    box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1,
-                    outline="#ffffff",
-                    width=2,
-                    tags=tag,
-                )
-        self._draw_box(tag, item, "#ffffff", 2)
+                if self._paint_pad_outline(px, y, w, h, tag):
+                    n_poly += 1
+            if n_poly and len(pads) <= 4:
+                return
+        self._draw_box(tag, item, "#ffe14a", 2)
 
     def _on_screen(self, item) -> bool:
         cx, cy = self._mm_to_canvas(item.x, item.y)
@@ -1214,11 +1357,56 @@ class CadApp:
         bx0, by0, bx1, by1 = self._mm_rect_to_canvas(_pad_union_mm(item))
         return not (bx1 < left or bx0 > right or by1 < top or by0 > bottom)
 
-    def _invert_region_photo(self, x0: float, y0: float, x1: float, y1: float):
+    def _board_arr(self):
+        arr = np.asarray(self.board_image)
+        if self.negative:
+            arr = 255 - arr
+        return arr
+
+    def _photo_from_crop(self, crop, ix0: int, iy0: int, z: float):
+        dw = max(1, int(round(crop.shape[1] * z)))
+        dh = max(1, int(round(crop.shape[0] * z)))
+        shown = Image.fromarray(crop, "RGB")
+        if shown.size != (dw, dh):
+            shown = shown.resize((dw, dh), Image.NEAREST)
+        photo = ImageTk.PhotoImage(shown, master=self.root)
+        cx = ix0 * z + self.pan[0]
+        cy = iy0 * z + self.pan[1]
+        return photo, (cx, cy)
+
+    def _invert_polygon_array(self, pts_mm):
+        if self.board_image is None or len(pts_mm) < 3:
+            return None
+        arr = self._board_arr()
+        ih, iw = arr.shape[:2]
+        z = max(float(self.view_zoom), 1e-6)
+        h = self.board_image.height
+        pts = [mm_to_px(x, y, self.origin, self.ppm, h) for x, y in pts_mm]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        ix0 = max(0, min(iw, int(np.floor(min(xs)))))
+        iy0 = max(0, min(ih, int(np.floor(min(ys)))))
+        ix1 = max(0, min(iw, int(np.ceil(max(xs)))))
+        iy1 = max(0, min(ih, int(np.ceil(max(ys)))))
+        if ix1 - ix0 < 1 or iy1 - iy0 < 1:
+            return None
+        crop = np.array(arr[iy0:iy1, ix0:ix1], copy=True)
+        mask = Image.new("L", (crop.shape[1], crop.shape[0]), 0)
+        local = [(x - ix0, y - iy0) for x, y in pts]
+        ImageDraw.Draw(mask).polygon(local, fill=255)
+        m = np.array(mask) > 0
+        gfx = m & (crop.max(axis=2) > 18)
+        if self.negative:
+            gfx = m & (crop.min(axis=2) < 248)
+        if not np.any(gfx):
+            return None
+        crop[gfx] = (255, 255, 255) if not self.negative else (0, 0, 0)
+        return crop, ix0, iy0, z
+
+    def _invert_region_array(self, x0: float, y0: float, x1: float, y1: float):
         if self.board_image is None:
-            return None, None
-        shown = self._shown()
-        arr = np.asarray(shown)
+            return None
+        arr = self._board_arr()
         ih, iw = arr.shape[:2]
         z = max(float(self.view_zoom), 1e-6)
         px0 = (min(x0, x1) - self.pan[0]) / z
@@ -1230,21 +1418,25 @@ class CadApp:
         ix1 = max(0, min(iw, int(np.ceil(px1))))
         iy1 = max(0, min(ih, int(np.ceil(py1))))
         if ix1 - ix0 < 1 or iy1 - iy0 < 1:
-            return None, None
+            return None
         crop = np.array(arr[iy0:iy1, ix0:ix1], copy=True)
         if crop.size == 0:
-            return None, None
+            return None
+        gfx = crop.max(axis=2) > 18
         if self.negative:
             gfx = crop.min(axis=2) < 248
-        else:
-            gfx = crop.max(axis=2) > 18
         if not np.any(gfx):
+            return None
+        # 反白：选中的 Gerber 图形变成白色，而不是 RGB 取反变绿。
+        crop[gfx] = (255, 255, 255) if not self.negative else (0, 0, 0)
+        return crop, ix0, iy0, z
+
+    def _invert_region_photo(self, x0: float, y0: float, x1: float, y1: float):
+        packed = self._invert_region_array(x0, y0, x1, y1)
+        if packed is None:
             return None, None
-        crop[gfx] = 255 - crop[gfx]
-        photo = ImageTk.PhotoImage(Image.fromarray(crop, "RGB"), master=self.root)
-        cx = ix0 * z + self.pan[0]
-        cy = iy0 * z + self.pan[1]
-        return photo, (cx, cy)
+        crop, ix0, iy0, z = packed
+        return self._photo_from_crop(crop, ix0, iy0, z)
 
     def _paint_rect_invert(self, x0, y0, x1, y1, *, tag: str, store: str) -> None:
         self.canvas.delete(tag)
@@ -1272,21 +1464,43 @@ class CadApp:
     def _paint_boxed_invert(self) -> None:
         self.canvas.delete("invert")
         self._invert_photos = []
-        rects_mm = []
-        if self._select_mm is not None:
-            rects_mm.append(self._select_mm)
-        else:
-            rows = self.placements()
-            for i in self._boxed:
-                if 0 <= i < len(rows):
-                    rects_mm.append(_pad_union_mm(rows[i]))
-        for mm in rects_mm:
-            box = self._mm_rect_to_canvas(mm)
-            photo, pos = self._invert_region_photo(*box)
-            if photo is None:
+        rows = self.placements()
+        polys = []
+        for i in self._boxed:
+            if not (0 <= i < len(rows)):
                 continue
-            self._invert_photos.append(photo)
-            self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
+            item = rows[i]
+            pads = list(getattr(item, "pads", None) or ())
+            for px, py, w, h in pads:
+                pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
+                if pts and len(pts) >= 3:
+                    polys.append(pts)
+        for pts in polys:
+            coords = []
+            for x, y in pts:
+                cx, cy = self._mm_to_canvas(x, y)
+                coords.extend((cx, cy))
+            if len(coords) < 6:
+                continue
+            self.canvas.create_polygon(
+                coords, fill="#ffffff", outline="", tags="invert"
+            )
+            self._invert_photos.append(True)
+        if not self.canvas.find_withtag("invert"):
+            rects_mm = []
+            if self._select_mm is not None:
+                rects_mm.append(self._select_mm)
+            else:
+                for i in self._boxed:
+                    if 0 <= i < len(rows):
+                        rects_mm.append(_pad_union_mm(rows[i]))
+            for mm in rects_mm:
+                box = self._mm_rect_to_canvas(mm)
+                photo, pos = self._invert_region_photo(*box)
+                if photo is None:
+                    continue
+                self._invert_photos.append(photo)
+                self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
         if self.canvas.find_withtag("invert"):
             self.canvas.tag_raise("invert")
 
@@ -1325,10 +1539,25 @@ class CadApp:
             else None
         )
         if sel_item is not None:
-            box = self._mm_rect_to_canvas(_pad_union_mm(sel_item))
-            self.canvas.create_rectangle(
-                box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
-            )
+            pads = list(getattr(sel_item, "pads", None) or ())
+            drew_hl = False
+            for px, py, w, h in pads:
+                pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
+                if not pts or len(pts) < 3:
+                    continue
+                coords = []
+                for x, y in pts:
+                    cx, cy = self._mm_to_canvas(x, y)
+                    coords.extend((cx, cy))
+                self.canvas.create_polygon(
+                    coords, outline="#ff4040", fill="", width=1, tags="hl"
+                )
+                drew_hl = True
+            if not drew_hl:
+                box = self._mm_rect_to_canvas(_pad_union_mm(sel_item))
+                self.canvas.create_rectangle(
+                    box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
+                )
         elif self.hl:
             hx, hy = self._mm_to_canvas(*self.hl)
             self.canvas.create_rectangle(
@@ -1403,12 +1632,7 @@ class CadApp:
         dx = w / 2 - cx
         dy = h / 2 - cy
         if abs(dx) >= 1 or abs(dy) >= 1:
-            self.pan[0] += dx
-            self.pan[1] += dy
-            self.canvas.move("board", dx, dy)
-            self.canvas.move("frame", dx, dy)
-            self.canvas.move("labels", dx, dy)
-            self.canvas.move("invert", dx, dy)
+            self._shift_pan(dx, dy)
         self._redraw_boxes()
         self._sync_cross()
 
@@ -1431,13 +1655,14 @@ class CadApp:
     def _pan_start(self, evt) -> None:
         self._drag = (evt.x, evt.y)
 
-    def _nudge(self, dx: float, dy: float) -> None:
+    def _shift_pan(self, dx: float, dy: float) -> None:
         self.pan[0] += dx
         self.pan[1] += dy
-        self.canvas.move("board", dx, dy)
-        self.canvas.move("frame", dx, dy)
+        self._blit_board()
         self.canvas.move("labels", dx, dy)
-        self.canvas.move("invert", dx, dy)
+
+    def _nudge(self, dx: float, dy: float) -> None:
+        self._shift_pan(dx, dy)
         self._redraw_boxes()
 
     def _pan_move(self, evt) -> None:
@@ -1446,12 +1671,7 @@ class CadApp:
         dx = evt.x - self._drag[0]
         dy = evt.y - self._drag[1]
         self._drag = (evt.x, evt.y)
-        self.pan[0] += dx
-        self.pan[1] += dy
-        self.canvas.move("board", dx, dy)
-        self.canvas.move("frame", dx, dy)
-        self.canvas.move("labels", dx, dy)
-        self.canvas.move("invert", dx, dy)
+        self._shift_pan(dx, dy)
         self.cross = (evt.x, evt.y)
         mx, my = self._canvas_to_mm(evt.x, evt.y)
         self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
@@ -1473,7 +1693,7 @@ class CadApp:
 
     def _zoom(self, factor: float, evt) -> None:
         old = self.view_zoom
-        self.view_zoom = max(0.2, min(8.0, self.view_zoom * factor))
+        self.view_zoom = max(0.2, min(16.0, self.view_zoom * factor))
         self.pan[0] = evt.x - (evt.x - self.pan[0]) * (self.view_zoom / old)
         self.pan[1] = evt.y - (evt.y - self.pan[1]) * (self.view_zoom / old)
         self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")

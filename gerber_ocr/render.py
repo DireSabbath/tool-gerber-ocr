@@ -51,6 +51,9 @@ def rasterize_layers(
     def to_px(pt: tuple[float, float]) -> tuple[float, float]:
         return mm_to_px(pt[0], pt[1], origin, ppm, h)
 
+    def visible(x: float, y: float, rad: float = 0.0) -> bool:
+        return (xmin - rad <= x <= xmax + rad) and (ymin - rad <= y <= ymax + rad)
+
     for layer in layers:
         if not skip_filled_regions:
             dark_regions = [r for r in layer.regions if r.polarity == "D"]
@@ -58,14 +61,25 @@ def rasterize_layers(
             for r in dark_regions:
                 if skip_large_outlines and _is_large_outline(r):
                     continue
+                cx, cy = r.center
+                if not visible(cx, cy, max(r.width, r.height)):
+                    continue
                 _fill_region(draw, r, to_px, fg)
             for r in clear_regions:
+                cx, cy = r.center
+                if not visible(cx, cy, max(r.width, r.height)):
+                    continue
                 _fill_region(draw, r, to_px, bg)
             for f in layer.flashes:
+                if not visible(f.x, f.y, max(f.width, f.height)):
+                    continue
                 _fill_flash(draw, f, to_px, ppm, fg)
         if draw_strokes:
             for s in getattr(layer, "draws", ()) or ():
                 if skip_large_outlines and s.length > max_stroke_mm:
+                    continue
+                rad = max(s.width, 0.5)
+                if not (visible(s.x0, s.y0, rad) or visible(s.x1, s.y1, rad)):
                     continue
                 _stroke(draw, s, to_px, ppm, fg if s.polarity != "C" else bg)
     return img, origin, ppm
