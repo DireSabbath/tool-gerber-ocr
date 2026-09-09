@@ -61,4 +61,5 @@ def test_home_and_new_modules_keep_product_title():
     assert "仍然继续" in ysrc
     assert "取消（先处理）" in ysrc
     assert "同名 .dxf" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert "1-yg200" in Path(yamaha.__file__).read_text(encoding="utf-8")
 

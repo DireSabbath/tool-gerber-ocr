@@ -81,6 +81,15 @@ def upsert_part(part: LibPart, which: str = "user", root: str | Path | None = No
     return kept
 
 
+def lib_row_text(part: LibPart) -> str:
+    """COMMON/user db row: library name feeder kind W H."""
+    lib = str(part.library or part.material or "0")
+    name = str(part.name or "")
+    feeder = str(part.feeder or "8mm带式")
+    kind = str(part.kind or "标准片式元件")
+    return f"{lib} {name} {feeder} {kind} {float(part.width or 0):.3f} {float(part.height or 0):.3f}"
+
+
 def part_from_placement(p, *, kind: str = "标准片式元件") -> LibPart:
     return LibPart(
         name=getattr(p, "refdes", "") or getattr(p, "part", "") or "part",

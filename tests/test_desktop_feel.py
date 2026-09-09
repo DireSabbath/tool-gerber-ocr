@@ -1218,3 +1218,43 @@ def test_dual_ds2_without_gbl_mirrors_front():
     assert len(views[1]["items"]) == n
     app._dual_win.destroy()
     app.root.destroy()
+
+
+def test_goto_index_opens_ysup_list():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    rows = app.placements()
+    assert rows
+    rows[0].library = "155"
+    rows[0].material = "311000027"
+    rows[0].extra = dict(getattr(rows[0], "extra", None) or {})
+    rows[0].extra["machine"] = "1-yg200"
+    app._sel_i = 0
+    app.goto_index()
+    app.root.update()
+    win = getattr(app, "_list_win", None)
+    assert win is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
+    buttons = [w.cget("text") for w in walk(win) if w.winfo_class() == "Button"]
+    assert "\u8df3\u5230\u5e8f\u53f7" in labels
+    assert "\u8df3\u5230\u5e8f\u53f7" in buttons
+    lb = next(w for w in walk(win) if w.winfo_class() == "Listbox")
+    line = lb.get(0)
+    assert line.startswith("1 *1 ")
+    assert "1-yg200" in line
+    assert "155" in line
+    app._jump_to_number("2")
+    app.root.update()
+    assert app._sel_i == 1
+    win.destroy()
+    app.root.destroy()

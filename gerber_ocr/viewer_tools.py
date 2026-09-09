@@ -36,6 +36,7 @@ from .view_layers import COORD_KEY, add_image_layer, compose_side, layer_side
 from .gerber import path_side
 from .pipeline import run_pipeline
 from .panel import front_back_pair, marks_from_tiles
+from .yamaha import ysup_placement_line
 from .view_layers import ViewLayer
 
 SHIFT = 0x0001
@@ -931,20 +932,60 @@ class ViewerToolsMixin:
     def goto_index(self, evt=None):
         if self._entry_focused(evt):
             return
-        raw = simpledialog.askstring(APP_TITLE, "跳到序号", parent=self.root)
-        if not raw:
-            return
+        self.open_placement_list()
+
+    def _jump_to_number(self, raw) -> None:
         try:
-            n = int(float(raw.strip()))
-        except ValueError:
+            n = int(float(str(raw).strip()))
+        except (TypeError, ValueError):
             return
-        order = self._nav_order_indices()
-        if not order:
+        rows = self.placements()
+        if 1 <= n <= len(rows):
+            self._focus_index(n - 1)
             return
-        if 1 <= n <= len(order):
-            self._focus_index(order[n - 1])
-        elif 0 <= n < len(self.placements()):
+        if 0 <= n < len(rows):
             self._focus_index(n)
+
+    def open_placement_list(self) -> None:
+        rows = self.placements()
+        if not rows:
+            messagebox.showinfo(APP_TITLE, "请先抓取坐标")
+            return
+        old = getattr(self, "_list_win", None)
+        if old is not None:
+            try:
+                if old.winfo_exists():
+                    old.destroy()
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("780x440")
+        tk.Label(win, text="跳到序号", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        bar = tk.Frame(win)
+        bar.pack(fill=tk.X, padx=8)
+        var = tk.StringVar()
+        tk.Entry(bar, textvariable=var, width=8, font=FONT_MONO).pack(side=tk.LEFT)
+        tk.Button(
+            bar, text="跳到序号", font=FONT_UI, command=lambda: self._jump_to_number(var.get())
+        ).pack(side=tk.LEFT, padx=6)
+        lb = tk.Listbox(win, font=FONT_MONO)
+        lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+        cur = getattr(self, "_sel_i", None)
+        for i, p in enumerate(rows):
+            lb.insert(tk.END, ysup_placement_line(i, p, current=(i == cur)))
+        if cur is not None and 0 <= cur < len(rows):
+            lb.see(cur)
+            lb.selection_set(cur)
+
+        def _pick(_evt=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            self._focus_index(int(sel[0]))
+
+        lb.bind("<Double-Button-1>", _pick)
+        self._list_win = win
 
     def cycle_nav_sort(self, evt=None):
         if self._entry_focused(evt):
@@ -2345,8 +2386,9 @@ class ViewerToolsMixin:
             )
             lb = tk.Listbox(dlg, font=FONT_MONO, width=48)
             lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+            from .library import lib_row_text
             for part in parts:
-                lb.insert(tk.END, f"{part.name}  {part.kind}  {part.width:.3f}x{part.height:.3f}")
+                lb.insert(tk.END, lib_row_text(part))
 
             def _pick() -> None:
                 sel = lb.curselection()

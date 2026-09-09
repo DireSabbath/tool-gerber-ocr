@@ -602,3 +602,37 @@ def test_bga_ball_name_jedec():
     assert grid is not None
     assert bga_ball_label(0.0, 0.0, grid) == "A1"
     assert bga_ball_label(2.0, 1.0, grid) == "B3"
+
+def test_ysup_placement_line_matches_demo():
+    from gerber_ocr.yamaha import ysup_placement_line
+    p = _p("QB16", 5.86, 156.56, [(5.86, 156.56, 0.5, 0.5)])
+    p.rotation = 33.0
+    p.library = "153"
+    p.material = "311_000006"
+    p.extra = {"machine": "1-yg200"}
+    line = ysup_placement_line(16, p, current=True)
+    assert line.startswith("17 *17 ")
+    assert "5.860" in line and "156.560" in line
+    assert "33.000" in line
+    assert "1-yg200" in line
+    assert "153" in line
+    assert "311_000006" in line
+    plain = ysup_placement_line(13, p, current=False)
+    assert plain.startswith("14 14 ")
+    assert "*" not in plain.split()[1]
+
+
+def test_lib_row_text_has_feeder_and_kind():
+    from gerber_ocr.library import LibPart, lib_row_text
+    part = LibPart(
+        name="1nF",
+        kind="\u6807\u51c6\u7247\u5f0f\u5143\u4ef6",
+        feeder="8mm\u5e26\u5f0f",
+        width=0.75,
+        height=1.5,
+        library="1001",
+    )
+    text = lib_row_text(part)
+    assert text.startswith("1001 ")
+    assert "1nF" in text
+    assert "0.750" in text and "1.500" in text

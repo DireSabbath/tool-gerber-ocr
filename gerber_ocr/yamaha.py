@@ -510,3 +510,27 @@ def ask_cad_bom_continue(parent, detail: str = "") -> bool:
     win.grab_set()
     win.wait_window()
     return bool(held["ok"])
+
+def ysup_placement_line(index: int, p, *, current: bool = False) -> str:
+    """YSUP-style CAD row: n *n X Y R 1-yg200 library."""
+    n = int(index) + 1
+    star = "*" if current else ""
+    extra = dict(getattr(p, "extra", None) or {})
+    machine = str(extra.get("machine") or extra.get("line") or "1-yg200")
+    if machine.startswith("生产线"):
+        machine = "1-yg200"
+    lib = str(
+        getattr(p, "library", "")
+        or extra.get("库号")
+        or extra.get("library")
+        or getattr(p, "material", "")
+        or "0"
+    )
+    mat = str(getattr(p, "material", "") or extra.get("material") or "")
+    tail = f" {lib}"
+    if mat and mat != lib:
+        tail += f" {mat}"
+    return (
+        f"{n} {star}{n} {float(p.x):.3f} {float(p.y):.3f} "
+        f"{float(getattr(p, 'rotation', 0) or 0):.3f} {machine}{tail}"
+    )
