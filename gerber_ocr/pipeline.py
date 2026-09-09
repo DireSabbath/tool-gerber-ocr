@@ -144,6 +144,7 @@ def run_pipeline(
         files = collect_gerbers(files)
     elif isinstance(files, (str, Path)):
         files = [str(files)]
+    files = [str(f) for f in files if Path(f).suffix.lower() not in {".dxf", ".dwg"}]
     if not files:
         raise FileNotFoundError("未找到 Gerber 文件")
 

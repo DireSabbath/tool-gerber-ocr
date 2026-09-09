@@ -10,6 +10,7 @@ from PIL import Image
 
 from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, union_bounds
 from .render import _is_large_outline, rasterize_layers
+from .dxf_io import parse_dxf, rasterize_dxf
 
 COORD_KEY = "coord"
 COORD_NAME = "坐标层"
@@ -110,7 +111,11 @@ def build_view_layers(
     files = [str(f) for f in files]
     parsed = dict(parsed or {})
     gerbers: list[tuple[str, GerberLayer]] = []
+    dxfs: list[str] = []
     for path in files:
+        if Path(path).suffix.lower() in {".dxf", ".dwg"}:
+            dxfs.append(path)
+            continue
         g = parsed.get(path)
         if g is None:
             g = parse_gerber(path)
@@ -118,14 +123,17 @@ def build_view_layers(
         gerbers.append((path, g))
     layers_g = [g for _, g in gerbers]
     ppm = dpi / 25.4
-    if not layers_g:
+    if not layers_g and not dxfs:
         coord = ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False)
         return [coord], (0.0, 0.0, 0.0, 0.0), ppm
-    try:
-        bounds = content_bounds(layers_g)
-    except Exception:
-        bounds = union_bounds(layers_g)
-    origin = bounds
+    if layers_g:
+        try:
+            bounds = content_bounds(layers_g)
+        except Exception:
+            bounds = union_bounds(layers_g)
+        origin = bounds
+    else:
+        bounds = origin = (0.0, 0.0, 1.0, 1.0)
     out: list[ViewLayer] = [
         ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False),
     ]
@@ -152,6 +160,33 @@ def build_view_layers(
                 view_kind=kind,
             )
         )
+    if dxfs:
+        drawings = []
+        for path in dxfs:
+            try:
+                drawings.append((path, parse_dxf(path)))
+            except Exception:
+                continue
+        if drawings and not layers_g:
+            bounds = drawings[0][1].bounds
+            for _p, d in drawings[1:]:
+                b = d.bounds
+                bounds = (min(bounds[0], b[0]), min(bounds[1], b[1]), max(bounds[2], b[2]), max(bounds[3], b[3]))
+            origin = bounds
+        for i, (path, drawing) in enumerate(drawings):
+            img, origin, ppm, mask = rasterize_dxf(drawing, dpi=dpi, bounds=origin)
+            out.append(
+                ViewLayer(
+                    key=path,
+                    name=Path(path).name,
+                    kind="gerber",
+                    color=color_for_filename(path, i + len(gerbers)),
+                    visible=True,
+                    path=path,
+                    mask=mask > 20 if mask.ndim == 2 else mask.max(axis=2) > 20,
+                    view_kind="silk",
+                )
+            )
     return out, origin, ppm
 
 

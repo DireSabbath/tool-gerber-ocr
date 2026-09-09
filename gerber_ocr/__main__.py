@@ -39,7 +39,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     from .desktop import launch
 
-    launch(Path(args.samples) if args.samples else Path.cwd())
+    launch(
+        Path(args.samples) if args.samples else Path.cwd(),
+        home=not getattr(args, "viewer", False),
+    )
     return 0
 
 
@@ -70,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("serve", help="打开独立程序窗口")
     s.add_argument("--samples", default=".", help="示例 Gerber 根目录")
+    s.add_argument("--viewer", action="store_true", help="直接打开图纸窗口，跳过启动台")
     s.set_defaults(func=cmd_serve)
 
     w = sub.add_parser("web", help="可选：网页版")

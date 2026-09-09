@@ -19,6 +19,8 @@ from .gerber import content_bounds
 from .layer_panel import LayerPanel
 from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_sample_jobs, run_pipeline
 from .render import mm_to_px, rasterize_layers
+from .dxf_io import parse_dxf, placements_from_dxf, collect_drawings
+from .panel import PanelSpec, extend_array
 from .view_layers import (
     COORD_KEY,
     build_view_layers,
@@ -215,7 +217,9 @@ class ImportDialog:
             title="文件导入",
             initialdir=str(self.folder),
             filetypes=[
-                (FILE_FILTER, "*.*"),
+                (FILE_FILTER, "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gtp *.gts *.gko *.dxf *.dwg *.*"),
+                ("Gerber", "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gtp *.gts *.gko"),
+                ("DXF / DWG", "*.dxf *.dwg"),
                 ("所有文件", "*.*"),
             ],
         )
@@ -223,8 +227,11 @@ class ImportDialog:
             folder = Path(paths[0]).parent
             self.folder = folder
             self.path_var.set(str(folder))
-            if len(paths) > 1:
-                self.choice = [str(x) for x in paths]
+            chosen = [str(x) for x in paths]
+            if any(Path(x).suffix.lower() in {".dxf", ".dwg"} for x in chosen):
+                self.choice = chosen
+            elif len(paths) > 1:
+                self.choice = chosen
             else:
                 self.choice = collect_job_gerbers(paths[0])
             self.win.destroy()
@@ -590,8 +597,12 @@ class CadApp:
         self.root.bind("<minus>", lambda e: self._zoom_at_center(1 / 1.12))
         self.root.bind("<equal>", lambda e: self._zoom_at_center(1.12))
         self.root.bind("<Escape>", lambda e: self._clear_boxed())
+        self.root.bind("<Delete>", lambda e: self._delete_boxed())
+        self.root.bind("<bracketleft>", lambda e: self._nudge_angle(-0.5))
+        self.root.bind("<bracketright>", lambda e: self._nudge_angle(0.5))
 
         self._build_hud()
+        self._build_array_panel()
         self.layer_panel = LayerPanel(self)
         self.root.after(40, self._drain)
         self._try_autoload()
@@ -733,7 +744,7 @@ class CadApp:
             self._load_dir(Path(d))
 
     def _load_dir(self, folder: Path) -> None:
-        self._load_files(collect_gerbers(folder), folder.name)
+        self._load_files(collect_gerbers(folder) + collect_drawings(folder), folder.name)
 
     def _load_files(self, files, name: str | None = None) -> None:
         files = [str(f) for f in files]
@@ -974,7 +985,30 @@ class CadApp:
 
     def _render_layers(self, *, do_ocr: bool) -> None:
 
-        self.result = run_pipeline(self.files, do_ocr=do_ocr, roi_ocr=do_ocr)
+        gerber_files = [f for f in self.files if Path(f).suffix.lower() not in {".dxf", ".dwg"}]
+        dxf_files = [f for f in self.files if Path(f).suffix.lower() == ".dxf"]
+        if gerber_files:
+            self.result = run_pipeline(gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr)
+        else:
+            from .pipeline import PipelineResult
+            self.result = PipelineResult(
+                roles={},
+                components=[],
+                placements=[],
+                bounds=(0, 0, 1, 1),
+                silk=[],
+                paste=[],
+                pads=[],
+                notes=["DXF"],
+            )
+        for path in dxf_files:
+            try:
+                drawing = parse_dxf(path)
+            except Exception:
+                continue
+            extra = placements_from_dxf(drawing)
+            self.result.placements.extend(extra)
+            self.result.notes.append(f"DXF {Path(path).name} 文字 {len(extra)}")
         self._result_key = tuple(self.files)
         self._rebuild_view_layers(keep_settings=False)
         self._photo_cache.clear()
@@ -1749,5 +1783,83 @@ class CadApp:
         self.root.mainloop()
 
 
-def launch(samples_root: str | Path = ".") -> None:
+    def _build_array_panel(self) -> None:
+        self._arr_ox = tk.StringVar(value="0")
+        self._arr_oy = tk.StringVar(value="0")
+        self._arr_r = tk.StringVar(value="0")
+        self._arr_px = tk.StringVar(value="0")
+        self._arr_py = tk.StringVar(value="0")
+        self._arr_nx = tk.StringVar(value="1")
+        self._arr_ny = tk.StringVar(value="1")
+        box = tk.Frame(self.root, bg="#1a1a1a", bd=1, relief=tk.GROOVE)
+        box.place(relx=1.0, x=-10, y=280, anchor="ne")
+        tk.Label(box, text="拼板阵列", fg="#ffe14a", bg="#1a1a1a", font=FONT_UI).grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2
+        )
+        rows = (
+            ("偏移X", self._arr_ox),
+            ("偏移Y", self._arr_oy),
+            ("角度R", self._arr_r),
+            ("间距X", self._arr_px),
+            ("间距Y", self._arr_py),
+            ("数量X", self._arr_nx),
+            ("数量Y", self._arr_ny),
+        )
+        for i, (lab, var) in enumerate(rows, start=1):
+            tk.Label(box, text=lab, fg="#ddd", bg="#1a1a1a", font=FONT_UI).grid(row=i, column=0, sticky="e")
+            tk.Entry(box, textvariable=var, width=8, font=FONT_MONO).grid(row=i, column=1, padx=4, pady=1)
+        tk.Button(box, text="确认扩展", font=FONT_UI, command=self._confirm_extend).grid(
+            row=len(rows) + 1, column=0, columnspan=2, pady=4
+        )
+
+    def _confirm_extend(self) -> None:
+        if self.result is None or not self.result.placements:
+            return
+        def f(var, cast=float):
+            try:
+                return cast(var.get())
+            except (TypeError, ValueError):
+                return cast(0)
+        spec = PanelSpec(
+            offset_x=f(self._arr_ox),
+            offset_y=f(self._arr_oy),
+            angle=f(self._arr_r),
+            pitch_x=f(self._arr_px),
+            pitch_y=f(self._arr_py),
+            count_x=max(1, int(f(self._arr_nx, float) or 1)),
+            count_y=max(1, int(f(self._arr_ny, float) or 1)),
+        )
+        self.result.placements = extend_array(self.result.placements, spec)
+        self.refresh_status()
+        self._redraw_labels()
+
+    def _delete_boxed(self) -> None:
+        if self.result is None or not self._boxed:
+            return
+        drop = set(self._boxed)
+        self.result.placements = [
+            p for i, p in enumerate(self.result.placements) if i not in drop
+        ]
+        self._clear_boxed()
+        self.refresh_status()
+        self._redraw_labels()
+
+    def _nudge_angle(self, delta: float) -> None:
+        if self.result is None:
+            return
+        idxs = list(self._boxed)
+        if not idxs and self._sel_i is not None:
+            idxs = [self._sel_i]
+        for i in idxs:
+            if 0 <= i < len(self.result.placements):
+                item = self.result.placements[i]
+                item.rotation = (item.rotation + delta) % 360
+        self._redraw_labels()
+
+
+def launch(samples_root: str | Path = ".", *, home: bool = True) -> None:
+    if home:
+        from .home import launch_home
+        launch_home(Path(samples_root))
+        return
     CadApp(Path(samples_root)).run()

@@ -1,0 +1,215 @@
+"""启动台：BOM / Yamaha 模板 / Gerber·DXF 处理 / PDF 参数。窗口标题必须是 Gerber 位号识别。"""
+
+from __future__ import annotations
+
+import tkinter as tk
+from pathlib import Path
+from tkinter import colorchooser, filedialog, messagebox
+
+from .fonts import ui_font
+from .yamaha import (
+    backup_directory,
+    merge_cad_bom,
+    parse_table,
+    simplify_bom,
+    write_merged_csv,
+    write_yamaha_bom,
+    write_yamaha_cad,
+)
+
+APP_TITLE = "Gerber 位号识别"
+FONT = ui_font(10)
+
+
+def _btn(parent, text, cmd, **kw):
+    opts = dict(bg="#e8e8e8", fg="#111", relief=tk.RAISED, bd=1, font=FONT, command=cmd)
+    opts.update(kw)
+    return tk.Button(parent, text=text, **opts)
+
+
+class HomeWindow:
+    def __init__(self, samples_root: Path):
+        self.samples_root = Path(samples_root)
+        self.root = tk.Tk()
+        self.root.title(APP_TITLE)
+        self.root.geometry("560x380")
+        self.root.minsize(520, 340)
+        self.bom_path = tk.StringVar()
+        self.save_name = tk.StringVar(value="out")
+        self.sep = tk.StringVar(value=",")
+        self.dash = tk.StringVar(value="-")
+        self.font_size = tk.StringVar(value="16")
+        self.dpi = tk.StringVar(value="600")
+        self.margin = tk.StringVar(value="0.5")
+        self.font_color = "#222222"
+        self._cad_rows = []
+        self._bom_rows = []
+        self._dropped = []
+        self._build()
+
+    def _build(self) -> None:
+        pad = dict(padx=6, pady=3)
+        row = tk.Frame(self.root)
+        row.pack(fill=tk.X, **pad)
+        _btn(row, "选择BOM文件", self._pick_bom).pack(side=tk.LEFT)
+        tk.Entry(row, textvariable=self.bom_path, font=FONT).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
+
+        row = tk.Frame(self.root)
+        row.pack(fill=tk.X, **pad)
+        tk.Label(row, text="输入要保存的文件名:", font=FONT).pack(side=tk.LEFT)
+        tk.Entry(row, textvariable=self.save_name, width=18, font=FONT).pack(side=tk.LEFT, padx=6)
+        _btn(row, "点击处理BOM", self._process_bom).pack(side=tk.LEFT)
+
+        drop = tk.Label(
+            self.root,
+            text="请把csv格式的cad或bom文件拖进来!",
+            bg="#f4f4f4",
+            relief=tk.SUNKEN,
+            height=3,
+            font=FONT,
+        )
+        drop.pack(fill=tk.X, padx=8, pady=6)
+        drop.bind("<Button-1>", lambda e: self._pick_csv())
+
+        row = tk.Frame(self.root)
+        row.pack(fill=tk.X, **pad)
+        _btn(row, "转化yamahaCAD模板", self._yamaha_cad).pack(side=tk.LEFT, padx=2)
+        _btn(row, "转化yamahaBOM模板", self._yamaha_bom).pack(side=tk.LEFT, padx=2)
+        _btn(row, "处理Gerber或Dxf", self._open_drawings).pack(side=tk.LEFT, padx=2)
+
+        grid = tk.Frame(self.root)
+        grid.pack(fill=tk.X, padx=8, pady=4)
+        self._labeled(grid, "位号分隔符:", self.sep, 0, 0)
+        self._labeled(grid, "位号缩写符:", self.dash, 1, 0)
+        self._labeled(grid, "字体大小:", self.font_size, 0, 2)
+        tk.Label(grid, text="字体颜色:", font=FONT).grid(row=1, column=2, sticky="e")
+        _btn(grid, "选取", self._pick_color, width=8).grid(row=1, column=3, padx=4)
+        self._labeled(grid, "图片DPI:", self.dpi, 0, 4)
+        self._labeled(grid, "边距PDF:", self.margin, 1, 4)
+
+        row = tk.Frame(self.root)
+        row.pack(fill=tk.X, **pad)
+        _btn(row, "合并CAD与BOM", self._merge).pack(side=tk.LEFT, padx=2)
+        _btn(row, "处理图纸与坐标", self._open_drawings).pack(side=tk.LEFT, padx=2)
+        _btn(row, "简化BOM", self._process_bom).pack(side=tk.LEFT, padx=2)
+        _btn(row, "目录备份", self._backup).pack(side=tk.LEFT, padx=2)
+        _btn(row, "查看PDF与坐标", self._view_pdf).pack(side=tk.LEFT, padx=2)
+
+    def _labeled(self, grid, text, var, r, c):
+        tk.Label(grid, text=text, font=FONT).grid(row=r, column=c, sticky="e")
+        tk.Entry(grid, textvariable=var, width=8, font=FONT).grid(row=r, column=c + 1, padx=4)
+
+    def _out_dir(self) -> Path:
+        d = Path(self.bom_path.get()).parent if self.bom_path.get() else self.samples_root
+        if not d.exists():
+            d = self.samples_root
+        return d
+
+    def _stem(self) -> str:
+        return self.save_name.get().strip() or "out"
+
+    def _pick_bom(self) -> None:
+        p = filedialog.askopenfilename(
+            parent=self.root,
+            title="选择BOM文件",
+            filetypes=[("CSV / Excel", "*.csv *.xlsx *.xls"), ("全部", "*.*")],
+        )
+        if p:
+            self.bom_path.set(p)
+            self._bom_rows = parse_table(p)
+
+    def _pick_csv(self) -> None:
+        p = filedialog.askopenfilename(
+            parent=self.root,
+            title="CAD 或 BOM CSV",
+            filetypes=[("CSV", "*.csv"), ("全部", "*.*")],
+        )
+        if not p:
+            return
+        rows = parse_table(p)
+        if any(r.x or r.y for r in rows):
+            self._cad_rows = rows
+        else:
+            self._bom_rows = rows
+            self.bom_path.set(p)
+        messagebox.showinfo(APP_TITLE, f"已载入 {len(rows)} 行")
+
+    def _process_bom(self) -> None:
+        if not self._bom_rows:
+            if self.bom_path.get():
+                self._bom_rows = parse_table(self.bom_path.get())
+            else:
+                self._pick_bom()
+        if not self._bom_rows:
+            return
+        simple = simplify_bom(self._bom_rows, sep=self.sep.get() or ",", dash=self.dash.get() or "-")
+        out = write_yamaha_bom(simple, self._out_dir() / f"{self._stem()}_简化BOM.csv", sep=self.sep.get() or ",")
+        messagebox.showinfo(APP_TITLE, f"已简化 BOM\n{out}")
+
+    def _yamaha_cad(self) -> None:
+        rows = self._cad_rows
+        if not rows:
+            self._pick_csv()
+            rows = self._cad_rows
+        if not rows:
+            return
+        out = write_yamaha_cad(rows, self._out_dir() / f"{self._stem()}_yamahaCAD.csv")
+        messagebox.showinfo(APP_TITLE, f"已写出 Yamaha CAD\n{out}")
+
+    def _yamaha_bom(self) -> None:
+        rows = self._bom_rows or self._cad_rows
+        if not rows:
+            self._pick_bom()
+            rows = self._bom_rows
+        if not rows:
+            return
+        out = write_yamaha_bom(rows, self._out_dir() / f"{self._stem()}_yamahaBOM.csv", sep=self.sep.get() or ",")
+        messagebox.showinfo(APP_TITLE, f"已写出 Yamaha BOM\n{out}")
+
+    def _merge(self) -> None:
+        if not self._cad_rows:
+            self._pick_csv()
+        if not self._bom_rows:
+            self._pick_bom()
+        if not self._cad_rows:
+            return
+        merged = merge_cad_bom(self._cad_rows, self._bom_rows, sep=self.sep.get() or ",", dash=self.dash.get() or "-")
+        out = write_merged_csv(merged, self._out_dir() / f"{self._stem()}_合并.csv")
+        messagebox.showinfo(APP_TITLE, f"已合并 {len(merged)} 条\n{out}")
+
+    def _backup(self) -> None:
+        d = filedialog.askdirectory(parent=self.root, title="选择要备份的目录", initialdir=str(self.samples_root))
+        if not d:
+            return
+        dest = backup_directory(d)
+        messagebox.showinfo(APP_TITLE, f"已备份到\n{dest}")
+
+    def _pick_color(self) -> None:
+        rgb, hx = colorchooser.askcolor(title="选取字体颜色", parent=self.root)
+        if hx:
+            self.font_color = hx
+
+    def _open_drawings(self) -> None:
+        from .desktop import CadApp
+
+        samples = self.samples_root
+        self.root.destroy()
+        app = CadApp(samples)
+        app.open_import()
+        app.run()
+
+    def _view_pdf(self) -> None:
+        from .desktop import CadApp
+
+        samples = self.samples_root
+        self.root.destroy()
+        app = CadApp(samples)
+        app.run()
+        # 打开后用户可点导出；启动台「查看」直接进图纸窗口。
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+def launch_home(samples_root: str | Path = ".") -> None:
+    HomeWindow(Path(samples_root)).run()

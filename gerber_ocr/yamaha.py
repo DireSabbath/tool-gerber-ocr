@@ -1,0 +1,264 @@
+"""Yamaha / CAD / BOM 表格：模板转换、位号展开、合并、目录备份。"""
+
+from __future__ import annotations
+
+import csv
+import re
+import shutil
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+REF_RANGE = re.compile(
+    r"^([A-Za-z]+[A-Za-z]*)(\d+)\s*[-~到至]\s*([A-Za-z]*?)(\d+)$"
+)
+REF_TOKEN = re.compile(r"[A-Za-z]+\d+[A-Za-z0-9]*")
+
+
+@dataclass
+class TableRow:
+    refdes: str
+    x: float = 0.0
+    y: float = 0.0
+    rotation: float = 0.0
+    part: str = ""
+    extra: dict = field(default_factory=dict)
+
+    def as_cad(self) -> dict:
+        return {
+            "位号": self.refdes,
+            "X(mm)": round(self.x, 4),
+            "Y(mm)": round(self.y, 4),
+            "旋转": round(self.rotation, 3),
+            "规格型号": self.part,
+        }
+
+
+def expand_refdes(text: str, sep: str = ",", dash: str = "-") -> list[str]:
+    """C1,C2 或 C1-C5 / R10~R12 展开成独立位号。"""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    parts = [p.strip() for p in re.split(rf"[{re.escape(sep)}\s/;]+", raw) if p.strip()]
+    out: list[str] = []
+    dash_chars = dash + "-~～到至"
+    for part in parts:
+        m = re.match(
+            rf"^([A-Za-z]+)(\d+)\s*[{re.escape(dash_chars)}]\s*([A-Za-z]*)(\d+)$",
+            part,
+        )
+        if m:
+            pre, a, pre2, b = m.group(1), int(m.group(2)), m.group(3), int(m.group(4))
+            if pre2 and pre2.upper() != pre.upper():
+                out.append(part)
+                continue
+            lo, hi = (a, b) if a <= b else (b, a)
+            width = max(len(m.group(2)), len(m.group(4)))
+            for i in range(lo, hi + 1):
+                out.append(f"{pre}{i:0{width}d}" if m.group(2).startswith("0") else f"{pre}{i}")
+            continue
+        out.append(part)
+    # 去重保序
+    seen = set()
+    uniq = []
+    for r in out:
+        k = r.upper()
+        if k in seen:
+            continue
+        seen.add(k)
+        uniq.append(r)
+    return uniq
+
+
+def _num(v, default=0.0) -> float:
+    if v is None or v == "":
+        return float(default)
+    s = str(v).strip().replace(",", "")
+    s = re.sub(r"[^0-9.+-]", "", s)
+    try:
+        return float(s) if s else float(default)
+    except ValueError:
+        return float(default)
+
+
+_HEADER_MAP = {
+    "位号": "refdes",
+    "元件位号": "refdes",
+    "ref": "refdes",
+    "refdes": "refdes",
+    "designator": "refdes",
+    "p": "refdes",
+    "name": "refdes",
+    "x": "x",
+    "x(mm)": "x",
+    "坐标x": "x",
+    "y": "y",
+    "y(mm)": "y",
+    "坐标y": "y",
+    "r": "rotation",
+    "旋转": "rotation",
+    "角度": "rotation",
+    "角度r": "rotation",
+    "rotation": "rotation",
+    "规格": "part",
+    "规格型号": "part",
+    "型号": "part",
+    "物料编码": "part",
+    "料号": "part",
+    "part": "part",
+    "comment": "part",
+    "封装": "footprint",
+    "footprint": "footprint",
+}
+
+
+def _norm_header(h: str) -> str:
+    s = re.sub(r"\s+", "", (h or "").strip().lower())
+    s = s.replace("（", "(").replace("）", ")")
+    return _HEADER_MAP.get(s, s)
+
+
+def parse_table(path: str | Path) -> list[TableRow]:
+    path = Path(path)
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    if not text.strip():
+        text = path.read_text(encoding="gbk", errors="replace")
+    sample = text[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t ")
+    except csv.Error:
+        dialect = csv.excel
+    rows: list[TableRow] = []
+    reader = csv.reader(text.splitlines(), dialect)
+    header = None
+    for raw in reader:
+        if not raw or all(not str(c).strip() for c in raw):
+            continue
+        cells = [str(c).strip() for c in raw]
+        if header is None:
+            mapped = [_norm_header(c) for c in cells]
+            if "refdes" in mapped or "x" in mapped:
+                header = mapped
+                continue
+            # Yamaha P-line: P,name,x,y,r,...
+            if cells[0].upper() in ("P", "C") and len(cells) >= 4:
+                rows.append(
+                    TableRow(
+                        refdes=cells[1],
+                        x=_num(cells[2]),
+                        y=_num(cells[3]),
+                        rotation=_num(cells[4] if len(cells) > 4 else 0),
+                        part=cells[5] if len(cells) > 5 else "",
+                    )
+                )
+                continue
+            if REF_TOKEN.fullmatch(cells[0]) and len(cells) >= 3:
+                rows.append(
+                    TableRow(
+                        refdes=cells[0],
+                        x=_num(cells[1]),
+                        y=_num(cells[2]),
+                        rotation=_num(cells[3] if len(cells) > 3 else 0),
+                        part=cells[4] if len(cells) > 4 else "",
+                    )
+                )
+                continue
+            header = mapped
+            continue
+        data = {}
+        for k, v in zip(header, cells):
+            data[k] = v
+        ref = data.get("refdes") or data.get("p") or (cells[0] if cells else "")
+        if not ref or ref.startswith("#") or ref.startswith("$$"):
+            continue
+        rows.append(
+            TableRow(
+                refdes=ref,
+                x=_num(data.get("x")),
+                y=_num(data.get("y")),
+                rotation=_num(data.get("rotation")),
+                part=data.get("part") or data.get("footprint") or "",
+                extra=data,
+            )
+        )
+    return rows
+
+
+def simplify_bom(rows: list[TableRow], sep: str = ",", dash: str = "-") -> list[TableRow]:
+    """按规格合并，位号展开后写入 extra['位号表']。"""
+    groups: dict[str, list[TableRow]] = {}
+    order: list[str] = []
+    for row in rows:
+        names = expand_refdes(row.refdes, sep=sep, dash=dash) or [row.refdes]
+        key = (row.part or "").strip() or row.refdes
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        for name in names:
+            groups[key].append(TableRow(refdes=name, x=row.x, y=row.y, rotation=row.rotation, part=row.part))
+    out = []
+    for key in order:
+        items = groups[key]
+        refs = [i.refdes for i in items]
+        head = TableRow(refdes=sep.join(refs), part=key, extra={"count": len(refs), "位号表": refs})
+        out.append(head)
+    return out
+
+
+def merge_cad_bom(cad: list[TableRow], bom: list[TableRow], sep: str = ",", dash: str = "-") -> list[TableRow]:
+    bom_map: dict[str, TableRow] = {}
+    for row in bom:
+        for name in expand_refdes(row.refdes, sep=sep, dash=dash) or [row.refdes]:
+            bom_map[name.upper()] = row
+    out = []
+    for row in cad:
+        hit = bom_map.get(row.refdes.upper())
+        part = hit.part if hit else row.part
+        out.append(TableRow(refdes=row.refdes, x=row.x, y=row.y, rotation=row.rotation, part=part))
+    return out
+
+
+def write_yamaha_cad(rows: list[TableRow], path: str | Path) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["$$ YAMAHA CAD", "P,NAME,X,Y,R,PART"]
+    for row in rows:
+        lines.append(
+            f"P,{row.refdes},{row.x:.4f},{row.y:.4f},{row.rotation:.3f},{row.part}"
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_yamaha_bom(rows: list[TableRow], path: str | Path, sep: str = ",") -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["位号", "数量", "规格型号"])
+        for row in simplify_bom(rows, sep=sep):
+            n = row.extra.get("count", 1)
+            w.writerow([row.refdes, n, row.part])
+    return path
+
+
+def write_merged_csv(rows: list[TableRow], path: str | Path) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["位号", "X(mm)", "Y(mm)", "旋转", "规格型号"])
+        w.writeheader()
+        for row in rows:
+            w.writerow(row.as_cad())
+    return path
+
+
+def backup_directory(src: str | Path, dest_root: str | Path | None = None) -> Path:
+    src = Path(src)
+    if not src.is_dir():
+        raise NotADirectoryError(str(src))
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    dest_root = Path(dest_root) if dest_root else src.parent
+    dest = dest_root / f"{src.name}_备份_{stamp}"
+    shutil.copytree(src, dest, dirs_exist_ok=False)
+    return dest
