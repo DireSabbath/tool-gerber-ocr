@@ -608,9 +608,11 @@ def test_fill_array_from_tiles_writes_pitch():
                     pads=[(i * 40.0 + k * 1.0, j * 40.0 + 1.0, 0.4, 0.4)],
                 ))
     app.result.placements = pts
-    with patch("gerber_ocr.viewer_tools.messagebox.showinfo", lambda *a, **k: None):
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
         app.fill_array_from_tiles()
+    info.assert_not_called()
     assert float(app._arr_px.get()) >= 30
+    assert "\u5df2\u4ece\u62fc\u5757\u586b\u5165" in app._load_hud.cget("text")
     assert int(app._arr_nx.get()) >= 2
     app.root.destroy()
 
@@ -2544,3 +2546,75 @@ def test_ask_saved_dxf_source_has_no_showinfo():
     block = src[i:j]
     assert "showinfo" not in block
     assert "\u9009\u62e9\u5df2\u53e6\u5b58\u7684 DXF" in block
+
+def test_save_and_load_archive_flash_hud(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    path = tmp_path / "job.kcjson"
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info, patch.object(
+        viewer_tools.filedialog, "asksaveasfilename", return_value=str(path)
+    ):
+        app.save_archive()
+    info.assert_not_called()
+    assert path.is_file()
+    assert "\u5df2\u5b58\u6863" in app._load_hud.cget("text")
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info, patch.object(
+        viewer_tools.filedialog, "askopenfilename", return_value=str(path)
+    ):
+        app.load_archive()
+    info.assert_not_called()
+    assert "\u5df2\u8bfb\u6863" in app._load_hud.cget("text")
+    app.root.destroy()
+
+
+def test_find_missing_and_no_tiles_flash_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    with patch("gerber_ocr.viewer_tools.simpledialog.askstring", return_value="ZZZ999"), patch(
+        "gerber_ocr.viewer_tools.messagebox.showinfo"
+    ) as info:
+        app.find_component()
+    info.assert_not_called()
+    assert "\u672a\u627e\u5230\u5143\u4ef6" in app._load_hud.cget("text")
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        app.fill_array_from_tiles()
+    info.assert_not_called()
+    assert "\u672a\u8bc6\u522b\u5230\u62fc\u5757" in app._load_hud.cget("text")
+    saved = list(app.result.placements)
+    app.result.placements = []
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        app.open_placement_list()
+    info.assert_not_called()
+    assert getattr(app, "_list_win", None) is None
+    assert "\u8bf7\u5148\u6293\u53d6\u5750\u6807" in app._load_hud.cget("text")
+    app.result.placements = saved
+    app.root.destroy()
+
+
+def test_export_dialog_flashes_hud(tmp_path):
+    from gerber_ocr import desktop
+    from gerber_ocr.desktop import CadApp
+
+    class FakeExport:
+        def __init__(self, app):
+            self.side = "T"
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    with patch.object(desktop, "ExportDialog", FakeExport), patch.object(
+        desktop.filedialog, "askdirectory", return_value=str(tmp_path)
+    ), patch.object(desktop.messagebox, "showinfo") as info:
+        app.export_dialog()
+    info.assert_not_called()
+    assert "\u5df2\u5bfc\u51fa CSV" in app._load_hud.cget("text")
+    app.result.placements = []
+    with patch.object(desktop.messagebox, "showwarning") as warn:
+        app.export_dialog()
+    warn.assert_not_called()
+    assert "\u8bf7\u5148\u6293\u53d6\u5750\u6807\u6216\u8bc6\u522b" in app._load_hud.cget("text")
+    app.root.destroy()

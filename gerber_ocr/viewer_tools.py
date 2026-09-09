@@ -861,7 +861,7 @@ class ViewerToolsMixin:
         pts = [(p.x, p.y) for p in self.placements()]
         tiles = detect_tiles(pts)
         if not tiles:
-            messagebox.showinfo(APP_TITLE, "未识别到拼块（需要重复间距的阵列）")
+            self._flash_sel("未识别到拼块（需要重复间距的阵列）")
             return
         filled = marks_from_tiles(tiles)
         self._marks = filled
@@ -1089,7 +1089,7 @@ class ViewerToolsMixin:
         if hit is None:
             hit = next((i for i, p in enumerate(rows) if key in (p.refdes or "").upper()), None)
         if hit is None:
-            messagebox.showinfo(APP_TITLE, "未找到元件 " + raw)
+            self._flash_sel("未找到元件 " + raw)
             return
         self._focus_index(hit)
 
@@ -1113,7 +1113,7 @@ class ViewerToolsMixin:
     def open_placement_list(self) -> None:
         rows = self.placements()
         if not rows:
-            messagebox.showinfo(APP_TITLE, "请先抓取坐标")
+            self._flash_sel("请先抓取坐标")
             return
         old = getattr(self, "_list_win", None)
         if old is not None:
@@ -1166,7 +1166,7 @@ class ViewerToolsMixin:
         pts = [(p.x, p.y) for p in self.placements()]
         tiles = detect_tiles(pts)
         if not tiles:
-            messagebox.showinfo(APP_TITLE, "未识别到拼块（需要重复间距的阵列）")
+            self._flash_sel("未识别到拼块（需要重复间距的阵列）")
             return
         xs = sorted({round(t.x, 3) for t in tiles})
         ys = sorted({round(t.y, 3) for t in tiles})
@@ -1188,10 +1188,7 @@ class ViewerToolsMixin:
                     vx.set(f"{mark['x']:.2f}")
                     vy.set(f"{mark['y']:.2f}")
                     vr.set(f"{mark['r']:.2f}")
-        messagebox.showinfo(
-            APP_TITLE,
-            f"从拼块填入 {len(tiles)} 块  X{len(xs)} x Y{len(ys)}  间距 {pitch_x:.3f}/{pitch_y:.3f}",
-        )
+        self._flash_sel(f"已从拼块填入 {len(tiles)}")
 
     def shift_overlay(self, dx: float, dy: float) -> None:
         layers = getattr(self, "view_layers", []) or []
@@ -1779,7 +1776,7 @@ class ViewerToolsMixin:
             library=library,
             layers=layer_snapshot(self.view_layers),
         )
-        messagebox.showinfo(APP_TITLE, f"已存档\n{path}")
+        self._flash_sel("已存档")
 
     def load_archive(self) -> None:
         path = filedialog.askopenfilename(
@@ -1793,7 +1790,7 @@ class ViewerToolsMixin:
         from .archive import relink_archive_files
         missing = relink_archive_files(data, [Path(path).parent, getattr(self, "samples_root", Path.cwd())])
         if missing:
-            messagebox.showinfo(APP_TITLE, "档案文件带数据库导出需重新链接\n" + "\n".join(missing[:12]))
+            self._flash_sel("档案需重新链接 " + str(len(missing)) + " 个")
         lib = data.get("library") or {}
         if lib:
             from .library import LibPart, save_db
@@ -1840,8 +1837,8 @@ class ViewerToolsMixin:
         self.refresh_status()
         self._redraw_labels()
         self.refresh_demo_status()
-
-
+        if not missing:
+            self._flash_sel("已读档")
 
     def import_bom(self) -> None:
         from .yamaha import apply_bom_to_placements, parse_table
@@ -1854,7 +1851,7 @@ class ViewerToolsMixin:
             return
         rows = parse_table(path)
         if not rows:
-            messagebox.showinfo(APP_TITLE, "BOM 表为空")
+            self._flash_sel("BOM 表为空")
             return
         from .yamaha import ask_cad_bom_continue, bom_cad_report, merge_done_text
         preview = bom_cad_report(self.placements(), rows)
@@ -1904,7 +1901,7 @@ class ViewerToolsMixin:
             return
         rows = parse_table(path)
         if not rows:
-            messagebox.showinfo(APP_TITLE, "坐标表为空")
+            self._flash_sel("坐标表为空")
             return
         report = reconcile_placements(self.placements(), rows)
         self.show_markers = True
@@ -2162,7 +2159,7 @@ class ViewerToolsMixin:
     def open_front_back(self) -> None:
         rows = self.placements()
         if not rows:
-            messagebox.showinfo(APP_TITLE, "请先抓取坐标")
+            self._flash_sel("请先抓取坐标")
             return
         xs = [p.x for p in rows]
         pitch = max(xs) - min(xs) + 10.0

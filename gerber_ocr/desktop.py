@@ -2285,7 +2285,7 @@ class CadApp(ViewerToolsMixin):
 
     def export_dialog(self) -> None:
         if not self.placements():
-            messagebox.showwarning(APP_TITLE_SHORT, "请先抓取坐标或识别")
+            self._flash_hud("请先抓取坐标或识别")
             return
         dlg = ExportDialog(self)
         if not dlg.side:
@@ -2307,7 +2307,7 @@ class CadApp(ViewerToolsMixin):
             self.result.pads if self.result else []
         )
         write_pdf_map(silk, paste, self.placements(), out / f"{stem}_位号图.pdf")
-        messagebox.showinfo(APP_TITLE_SHORT, f"已导出 CSV / Excel / 位号图 PDF\n{out}")
+        self._flash_hud("已导出 CSV / Excel / 位号图 PDF")
 
     def run(self) -> None:
         self.root.mainloop()
