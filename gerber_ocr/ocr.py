@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -244,22 +247,41 @@ def match_char(bin_img: np.ndarray) -> tuple[str, float]:
     return best_ch, best_s
 
 
-_RAPID = None
+_tls = threading.local()
+_OCR_EXEC: ThreadPoolExecutor | None = None
+_OCR_EXEC_LOCK = threading.Lock()
+_OCR_WORKERS = max(1, min(4, os.cpu_count() or 2))
+
+
+def _ocr_workers() -> int:
+    raw = os.environ.get("GERBER_OCR_WORKERS", "").strip()
+    if raw.isdigit():
+        return max(1, int(raw))
+    return _OCR_WORKERS
 
 
 def _rapidocr():
-    global _RAPID
-    if _RAPID is False:
+    eng = getattr(_tls, "eng", None)
+    if eng is False:
         return None
-    if _RAPID is None:
+    if eng is None:
         try:
             from rapidocr_onnxruntime import RapidOCR
 
-            _RAPID = RapidOCR()
+            cv2.setNumThreads(1)
+            _tls.eng = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
         except Exception:
-            _RAPID = False
+            _tls.eng = False
             return None
-    return _RAPID
+    return _tls.eng
+
+
+def _ocr_executor() -> ThreadPoolExecutor:
+    global _OCR_EXEC
+    with _OCR_EXEC_LOCK:
+        if _OCR_EXEC is None:
+            _OCR_EXEC = ThreadPoolExecutor(max_workers=_ocr_workers())
+        return _OCR_EXEC
 
 
 def _px_to_mm(
@@ -300,7 +322,8 @@ def _rapid_detect(img_bgr: np.ndarray) -> list[tuple[str, float, list]]:
     if ocr is None:
         return []
     try:
-        rec, _ = ocr(img_bgr, use_det=True, use_cls=True, use_rec=True)
+        # 角度由我们自己转，关掉 0/180 分类器。
+        rec, _ = ocr(img_bgr, use_det=True, use_cls=False, use_rec=True)
     except Exception:
         return []
     if not rec:
@@ -316,9 +339,16 @@ def _rapid_detect(img_bgr: np.ndarray) -> list[tuple[str, float, list]]:
     return out
 
 
-# 斜排丝印（如 111 的 R2）需要非 90° 倍数；ROI 再加 270° / -15° 补漏。
+def _rapid_detect_many(images: list[np.ndarray]) -> list[list[tuple[str, float, list]]]:
+    if not images:
+        return []
+    if len(images) == 1 or _ocr_workers() == 1:
+        return [_rapid_detect(im) for im in images]
+    return list(_ocr_executor().map(_rapid_detect, images))
+
+
+# 斜排丝印（如 111 的 R2）需要非 90° 倍数。
 SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
-ROI_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0, 270.0, 345.0)
 
 
 def _rotate_gray(gray: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray | None]:
@@ -371,33 +401,106 @@ def _unmap_rotated(
     return cx, cy
 
 
+def _tokens_from_rapid(
+    rec: list[tuple[str, float, list]],
+    *,
+    angle: float,
+    matrix: np.ndarray | None,
+    src_w: int,
+    src_h: int,
+    scale: float = 1.0,
+    ox: float = 0.0,
+    oy: float = 0.0,
+) -> list[tuple[str, float, float, float, float, float, float]]:
+    out: list[tuple[str, float, float, float, float, float, float]] = []
+    for text, score, box in rec:
+        if score < 0.42:
+            continue
+        xs = [p[0] for p in box]
+        ys = [p[1] for p in box]
+        cxr = sum(xs) / len(xs)
+        cyr = sum(ys) / len(ys)
+        bw = max(xs) - min(xs)
+        bh = max(ys) - min(ys)
+        cx, cy = _unmap_rotated(cxr, cyr, src_w=src_w, src_h=src_h, angle=angle, matrix=matrix)
+        tokens = extract_refdes_tokens(text)
+        n = max(len(tokens), 1)
+        for i, tok in enumerate(tokens):
+            dx = (i - (len(tokens) - 1) / 2.0) * (bw / n)
+            out.append(
+                (
+                    tok,
+                    score,
+                    (cx + dx) / scale + ox,
+                    cy / scale + oy,
+                    bw / n / scale,
+                    bh / scale,
+                    angle,
+                )
+            )
+    return out
+
+
+def _enqueue_gray_angles(
+    gray: np.ndarray,
+    angles: tuple[float, ...],
+    *,
+    ox: float = 0.0,
+    oy: float = 0.0,
+    scale: float = 1.0,
+) -> tuple[list[np.ndarray], list[tuple]]:
+    if gray.size == 0 or gray.max() == 0:
+        return [], []
+    src_h, src_w = gray.shape[:2]
+    images: list[np.ndarray] = []
+    meta: list[tuple] = []
+    for angle in angles:
+        rot, matrix = _rotate_gray(gray, angle)
+        images.append(cv2.cvtColor(rot, cv2.COLOR_GRAY2BGR))
+        meta.append((angle, matrix, src_w, src_h, scale, ox, oy))
+    return images, meta
+
+
+def _tokens_from_jobs(
+    images: list[np.ndarray], meta: list[tuple]
+) -> list[tuple[str, float, float, float, float, float, float]]:
+    out: list[tuple[str, float, float, float, float, float, float]] = []
+    for rec, (angle, matrix, src_w, src_h, scale, ox, oy) in zip(
+        _rapid_detect_many(images), meta
+    ):
+        out.extend(
+            _tokens_from_rapid(
+                rec,
+                angle=angle,
+                matrix=matrix,
+                src_w=src_w,
+                src_h=src_h,
+                scale=scale,
+                ox=ox,
+                oy=oy,
+            )
+        )
+    return out
+
+
 def _detect_tokens_at_angles(
     gray: np.ndarray, angles: tuple[float, ...]
 ) -> list[tuple[str, float, float, float, float, float, float]]:
     """返回 (token, score, cx, cy, width_px, height_px, angle)。坐标在未旋转灰度图上。"""
-    if gray.size == 0 or gray.max() == 0:
-        return []
-    src_h, src_w = gray.shape[:2]
-    out: list[tuple[str, float, float, float, float, float, float]] = []
-    for angle in angles:
-        rot, matrix = _rotate_gray(gray, angle)
-        bgr = cv2.cvtColor(rot, cv2.COLOR_GRAY2BGR)
-        for text, score, box in _rapid_detect(bgr):
-            if score < 0.42:
-                continue
-            xs = [p[0] for p in box]
-            ys = [p[1] for p in box]
-            cxr = sum(xs) / len(xs)
-            cyr = sum(ys) / len(ys)
-            bw = max(xs) - min(xs)
-            bh = max(ys) - min(ys)
-            cx, cy = _unmap_rotated(cxr, cyr, src_w=src_w, src_h=src_h, angle=angle, matrix=matrix)
-            tokens = extract_refdes_tokens(text)
-            n = max(len(tokens), 1)
-            for i, tok in enumerate(tokens):
-                dx = (i - (len(tokens) - 1) / 2.0) * (bw / n)
-                out.append((tok, score, cx + dx, cy, bw / n, bh, angle))
-    return out
+    images, meta = _enqueue_gray_angles(gray, angles)
+    return _tokens_from_jobs(images, meta)
+
+
+def _roi_windows(h: int, w: int, *, dense: bool) -> list[tuple[int, int, int, int]]:
+    windows = [(0, 0, w, h)]
+    if not dense or h < 140 or w < 160:
+        return windows
+    hh = max(h * 3 // 5, 80)
+    ww = max(w * 3 // 5, 80)
+    for y0 in (0, max(0, h - hh)):
+        for x0 in (0, max(0, w - ww)):
+            windows.append((x0, y0, min(w, x0 + ww), min(h, y0 + hh)))
+    return windows
 
 
 def _detect_tokens_dense(
@@ -407,29 +510,23 @@ def _detect_tokens_dense(
     if gray.size == 0 or gray.max() == 0:
         return []
     h, w = gray.shape[:2]
-    windows = [(0, 0, w, h)]
-    if h >= 140 and w >= 160:
-        hh = max(h * 3 // 5, 80)
-        ww = max(w * 3 // 5, 80)
-        for y0 in (0, max(0, h - hh)):
-            for x0 in (0, max(0, w - ww)):
-                windows.append((x0, y0, min(w, x0 + ww), min(h, y0 + hh)))
-    out: list[tuple[str, float, float, float, float, float, float]] = []
-    for x0, y0, x1, y1 in windows:
+    images: list[np.ndarray] = []
+    meta: list[tuple] = []
+    for x0, y0, x1, y1 in _roi_windows(h, w, dense=True):
         crop = gray[y0:y1, x0:x1]
-        if crop.size == 0 or crop.max() == 0:
-            continue
-        for tok, score, cx, cy, bw, bh, ang in _detect_tokens_at_angles(crop, angles):
-            out.append((tok, score, cx + x0, cy + y0, bw, bh, ang))
+        ims, m = _enqueue_gray_angles(crop, angles, ox=x0, oy=y0)
+        images.extend(ims)
+        meta.extend(m)
     if max(h, w) <= 420:
         g3 = cv2.resize(gray, (w * 3, h * 3), interpolation=cv2.INTER_CUBIC)
-        for tok, score, cx, cy, bw, bh, ang in _detect_tokens_at_angles(g3, angles):
-            out.append((tok, score, cx / 3.0, cy / 3.0, bw / 3.0, bh / 3.0, ang))
-    return out
+        ims, m = _enqueue_gray_angles(g3, angles, scale=3.0)
+        images.extend(ims)
+        meta.extend(m)
+    return _tokens_from_jobs(images, meta)
 
 
-def _hits_from_gray(
-    gray: np.ndarray,
+def _hits_from_tokens(
+    tokens: list[tuple[str, float, float, float, float, float, float]],
     *,
     ox: int,
     oy: int,
@@ -438,17 +535,10 @@ def _hits_from_gray(
     height: int,
     seen: set[tuple],
     max_words: int,
-    angles: tuple[float, ...] = SILK_OCR_ANGLES,
-    source: str = "silk-ocr",
-    dense: bool | None = None,
+    source: str,
 ) -> list[OcrHit]:
-    """在白底黑字灰度图上跑多角度 RapidOCR，坐标映射回原图层。"""
     hits: list[OcrHit] = []
-    hh, ww = gray.shape[:2]
-    if dense is None:
-        dense = hh <= 480 and ww <= 480
-    detect = _detect_tokens_dense if dense else _detect_tokens_at_angles
-    for tok, score, cx, cy, bw, bh, angle in detect(gray, angles):
+    for tok, score, cx, cy, bw, bh, angle in tokens:
         mx, my = _px_to_mm(cx + ox, cy + oy, origin, ppm, height)
         key = (tok, round(mx, 2), round(my, 2))
         if key in seen:
@@ -469,6 +559,38 @@ def _hits_from_gray(
         if len(hits) >= max_words:
             return hits
     return hits
+
+
+def _hits_from_gray(
+    gray: np.ndarray,
+    *,
+    ox: int,
+    oy: int,
+    origin: tuple[float, float, float, float],
+    ppm: float,
+    height: int,
+    seen: set[tuple],
+    max_words: int,
+    angles: tuple[float, ...] = SILK_OCR_ANGLES,
+    source: str = "silk-ocr",
+    dense: bool | None = None,
+) -> list[OcrHit]:
+    """在白底黑字灰度图上跑多角度 RapidOCR，坐标映射回原图层。"""
+    hh, ww = gray.shape[:2]
+    if dense is None:
+        dense = hh <= 480 and ww <= 480
+    detect = _detect_tokens_dense if dense else _detect_tokens_at_angles
+    return _hits_from_tokens(
+        detect(gray, angles),
+        ox=ox,
+        oy=oy,
+        origin=origin,
+        ppm=ppm,
+        height=height,
+        seen=seen,
+        max_words=max_words,
+        source=source,
+    )
 
 
 def _choose_dpi(bounds: tuple[float, float, float, float], target_px: int = 3400) -> int:
@@ -500,15 +622,42 @@ def ocr_silk_layer(
     )
     arr = np.array(img)
     h, w = arr.shape[:2]
-    hits: list[OcrHit] = []
-    seen: set[tuple] = set()
+    images: list[np.ndarray] = []
+    meta: list[tuple] = []
+    tiles_origin: list[tuple[int, int]] = []
+    tile_slices: list[tuple[int, int]] = []
     for x0, y0, x1, y1 in _tiles(h, w):
         crop = arr[y0:y1, x0:x1]
         if crop.max() == 0:
             continue
         gray = 255 - crop
-        extra = _hits_from_gray(
-            gray,
+        start = len(images)
+        ims, m = _enqueue_gray_angles(gray, SILK_OCR_ANGLES)
+        images.extend(ims)
+        meta.extend(m)
+        tiles_origin.append((x0, y0))
+        tile_slices.append((start, len(images)))
+    hits: list[OcrHit] = []
+    seen: set[tuple] = set()
+    recs = _rapid_detect_many(images)
+    for (x0, y0), (a, b) in zip(tiles_origin, tile_slices):
+        tokens: list[tuple[str, float, float, float, float, float, float]] = []
+        for rec, item in zip(recs[a:b], meta[a:b]):
+            angle, matrix, src_w, src_h, scale, ox, oy = item
+            tokens.extend(
+                _tokens_from_rapid(
+                    rec,
+                    angle=angle,
+                    matrix=matrix,
+                    src_w=src_w,
+                    src_h=src_h,
+                    scale=scale,
+                    ox=ox,
+                    oy=oy,
+                )
+            )
+        extra = _hits_from_tokens(
+            tokens,
             ox=x0,
             oy=y0,
             origin=origin,
@@ -516,13 +665,50 @@ def ocr_silk_layer(
             height=h,
             seen=seen,
             max_words=max_words - len(hits),
-            angles=SILK_OCR_ANGLES,
             source="silk-ocr",
         )
         hits.extend(extra)
         if len(hits) >= max_words:
             return hits
     return hits
+
+
+def _roi_token_keep(text: str) -> bool:
+    """ROI 窗口里保留位号，丢掉板名碎片；R/C 也留下，避免 IC 裁块把旁边的 R20S 扔掉。"""
+    t = (text or "").upper()
+    if not t:
+        return False
+    for pref in ("NTC", "LED", "EC", "RX", "CX", "RS", "RL", "LF", "TP", "SW"):
+        if t.startswith(pref):
+            return True
+    return t[:1] in "RCULDQJFB"
+
+
+def _roi_wanted_prefixes(comp) -> tuple[str, ...]:
+    n = getattr(comp, "pad_count", 2)
+    src = getattr(comp, "source", "")
+    span = max(getattr(comp, "width", 0.0), getattr(comp, "height", 0.0))
+    thin = min(getattr(comp, "width", 0.0), getattr(comp, "height", 0.0))
+    if src == "silk-body":
+        return ("EC",)
+    if n == 3:
+        return ("Q",)
+    if 4 <= n <= 8 and span >= 4.0 and thin <= 1.6:
+        return ("J",)
+    if n == 6:
+        return ("B", "SW")
+    if n == 5 or n >= 8:
+        return ("U",)
+    if n == 2:
+        return ("R", "C", "L", "D", "NTC", "EC", "F")
+    return ("R", "C", "U", "L", "D", "Q", "J", "B")
+
+
+def _token_matches_wanted(text: str, wanted: tuple[str, ...]) -> bool:
+    t = (text or "").upper()
+    if not t or not _roi_token_keep(t):
+        return False
+    return any(t.startswith(p) for p in wanted)
 
 
 def ocr_component_rois(
@@ -545,8 +731,9 @@ def ocr_component_rois(
     arr = np.array(img)
     h, w = arr.shape[:2]
     xmin, ymin, _, _ = origin
-    hits: list[OcrHit] = []
-    seen: set[tuple] = set()
+    images: list[np.ndarray] = []
+    meta: list[tuple] = []
+    origins: list[tuple[int, int]] = []
     for comp in components:
         px0 = int((comp.x - radius_mm - xmin) * ppm)
         px1 = int((comp.x + radius_mm - xmin) * ppm)
@@ -562,8 +749,50 @@ def ocr_component_rois(
         gray = 255 - crop
         n = getattr(comp, "pad_count", 2)
         span = max(getattr(comp, "width", 0.0), getattr(comp, "height", 0.0))
-        extra = _hits_from_gray(
-            gray,
+        thin = min(getattr(comp, "width", 0.0), getattr(comp, "height", 0.0))
+        is_q = n == 3
+        is_j = 4 <= n <= 8 and span >= 4.0 and thin <= 1.6
+        is_ic = n == 5 or n >= 8
+        if is_q:
+            angles: tuple[float, ...] = (0.0, 90.0, 270.0)
+            dense, upsample = False, True
+        elif is_j or is_ic:
+            angles = (0.0, 90.0, 180.0, 270.0)
+            dense, upsample = False, False
+        else:
+            angles = (0.0, 90.0, 180.0)
+            dense = n == 6 or (n == 2 and span >= 4.0)
+            upsample = dense
+        gh, gw = gray.shape[:2]
+        variants: list[tuple[np.ndarray, float, float, float]] = []
+        for x0, y0, x1, y1 in _roi_windows(gh, gw, dense=dense):
+            variants.append((gray[y0:y1, x0:x1], 1.0, float(x0), float(y0)))
+        if upsample and max(gh, gw) <= 520:
+            g3 = cv2.resize(gray, (gw * 3, gh * 3), interpolation=cv2.INTER_CUBIC)
+            variants.append((g3, 3.0, 0.0, 0.0))
+        start = len(images)
+        for piece, scale, ox, oy in variants:
+            ims, m = _enqueue_gray_angles(piece, angles, ox=ox, oy=oy, scale=scale)
+            images.extend(ims)
+            meta.extend(m)
+        origins.extend([(px0, py0)] * (len(images) - start))
+
+    hits: list[OcrHit] = []
+    seen: set[tuple] = set()
+    recs = _rapid_detect_many(images)
+    for rec, item, (px0, py0) in zip(recs, meta, origins):
+        angle, matrix, src_w, src_h, scale, ox, oy = item
+        extra = _hits_from_tokens(
+            _tokens_from_rapid(
+                rec,
+                angle=angle,
+                matrix=matrix,
+                src_w=src_w,
+                src_h=src_h,
+                scale=scale,
+                ox=ox,
+                oy=oy,
+            ),
             ox=px0,
             oy=py0,
             origin=origin,
@@ -571,24 +800,11 @@ def ocr_component_rois(
             height=h,
             seen=seen,
             max_words=80,
-            angles=ROI_OCR_ANGLES,
             source="roi-ocr",
-            dense=(n in (3, 6, 8) or n >= 13 or (n == 2 and span >= 4.0)),
         )
         extra = [hit for hit in extra if _roi_token_keep(hit.text)]
         hits.extend(extra)
     return hits
-
-
-def _roi_token_keep(text: str) -> bool:
-    """ROI 窗口里保留位号，丢掉板名碎片；R/C 也留下，避免 IC 裁块把旁边的 R20S 扔掉。"""
-    t = (text or "").upper()
-    if not t:
-        return False
-    for pref in ("NTC", "LED", "EC", "RX", "CX", "RS", "RL", "LF", "TP", "SW"):
-        if t.startswith(pref):
-            return True
-    return t[:1] in "RCULDQJFB"
 
 
 def extract_char_boxes(silk: GerberLayer) -> list[tuple[float, float, float, float]]:

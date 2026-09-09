@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import queue
+import re
+import threading
 import tkinter as tk
-from tkinter import colorchooser, filedialog, messagebox
 from pathlib import Path
+from tkinter import colorchooser, filedialog, messagebox
 
 import numpy as np
 from PIL import Image, ImageTk
@@ -27,6 +30,19 @@ YELLOW = "#f2e14a"
 FONT_UI = ui_font(10)
 FONT_MONO = mono_font(10)
 FONT_BTN = ui_font(10)
+FILE_FILTER = "RS274X 或 DXF 文件"
+
+_REF_KEY = re.compile(r"([A-Z]+)(\d+)([A-Z]*)")
+
+
+def _compose_rgb(silk_mask, paste_mask, pad_color, silk_color) -> Image.Image:
+    h, w = silk_mask.shape
+    rgb = np.zeros((h, w, 3), dtype=np.uint8)
+    rgb[paste_mask] = tuple(pad_color)
+    rgb[silk_mask] = tuple(silk_color)
+    mix = tuple(int((a + b) / 2) for a, b in zip(pad_color, silk_color))
+    rgb[paste_mask & silk_mask] = mix
+    return Image.fromarray(rgb, "RGB")
 
 
 def _cad_image(
@@ -35,11 +51,12 @@ def _cad_image(
     dpi: int = 200,
     pad_color=PAD_COLOR,
     silk_color=SILK_COLOR,
-) -> tuple[Image.Image, tuple, float]:
+) -> tuple[Image.Image, tuple, float, np.ndarray, np.ndarray]:
     layers = list(paste or []) + list(silk or [])
     if not layers:
+        z = np.zeros((8, 8), dtype=bool)
         img = Image.new("RGB", (8, 8), BG)
-        return img, (0, 0, 0, 0), dpi / 25.4
+        return img, (0, 0, 0, 0), dpi / 25.4, z, z
     bounds = content_bounds(layers)
     silk_img, origin, ppm = rasterize_layers(
         silk or paste,
@@ -62,12 +79,33 @@ def _cad_image(
     )
     s = np.array(silk_img)
     p = np.array(paste_img)
-    rgb = np.zeros((s.shape[0], s.shape[1], 3), dtype=np.uint8)
-    rgb[p > 20] = tuple(pad_color)
-    rgb[s > 20] = tuple(silk_color)
-    mix = tuple(int((a + b) / 2) for a, b in zip(pad_color, silk_color))
-    rgb[(p > 20) & (s > 20)] = mix
-    return Image.fromarray(rgb, "RGB"), origin, ppm
+    silk_mask = s > 20
+    paste_mask = p > 20
+    img = _compose_rgb(silk_mask, paste_mask, pad_color, silk_color)
+    return img, origin, ppm, silk_mask, paste_mask
+
+
+def _pad_union_mm(item) -> tuple[float, float, float, float]:
+    pads = list(getattr(item, "pads", None) or ())
+    if pads:
+        xs0 = [p[0] - p[2] / 2 for p in pads]
+        ys0 = [p[1] - p[3] / 2 for p in pads]
+        xs1 = [p[0] + p[2] / 2 for p in pads]
+        ys1 = [p[1] + p[3] / 2 for p in pads]
+        pad = 0.08
+        return min(xs0) - pad, min(ys0) - pad, max(xs1) + pad, max(ys1) + pad
+    w = max(float(getattr(item, "width", 0) or 0), 0.6)
+    h = max(float(getattr(item, "height", 0) or 0), 0.4)
+    x, y = float(item.x), float(item.y)
+    return x - w / 2, y - h / 2, x + w / 2, y + h / 2
+
+
+def _refdes_sort_key(refdes: str, idx: int):
+    r = (refdes or "").upper()
+    m = _REF_KEY.fullmatch(r)
+    if m:
+        return (0, m.group(1), int(m.group(2)), m.group(3), idx)
+    return (1, r or "~", 0, "", idx)
 
 
 def _btn(parent, text, cmd, **kw):
@@ -143,6 +181,22 @@ class ImportDialog:
         self.win.wait_window()
 
     def _browse(self) -> None:
+        paths = filedialog.askopenfilenames(
+            parent=self.win,
+            title="文件导入",
+            initialdir=str(self.folder),
+            filetypes=[
+                (FILE_FILTER, "*.*"),
+                ("所有文件", "*.*"),
+            ],
+        )
+        if paths:
+            folder = Path(paths[0]).parent
+            self.folder = folder
+            self.path_var.set(str(folder))
+            self.choice = collect_gerbers(folder) or [str(p) for p in paths]
+            self.win.destroy()
+            return
         d = filedialog.askdirectory(initialdir=str(self.folder), parent=self.win)
         if d:
             self.folder = Path(d)
@@ -160,7 +214,17 @@ class ImportDialog:
             if p.is_dir():
                 self.listbox.insert(tk.END, f"[DIR] {p.name}")
             elif p.suffix.lower() in {
-                ".gbr", ".gbx", ".gto", ".gtl", ".gts", ".gko", ".gtp", ".gbl", ".gbs", ".pho", ".ger",
+                ".gbr",
+                ".gbx",
+                ".gto",
+                ".gtl",
+                ".gts",
+                ".gko",
+                ".gtp",
+                ".gbl",
+                ".gbs",
+                ".pho",
+                ".ger",
             } or p.suffix == "":
                 self.listbox.insert(tk.END, p.name)
 
@@ -179,7 +243,11 @@ class ImportDialog:
                 self.path_var.set(str(self.folder))
                 self._refresh()
                 return
-            files = [str(folder / self.listbox.get(i)) for i in sel if not str(self.listbox.get(i)).startswith("[DIR]")]
+            files = [
+                str(folder / self.listbox.get(i))
+                for i in sel
+                if not str(self.listbox.get(i)).startswith("[DIR]")
+            ]
             if files:
                 # 选中一个 Gerber 时加载同目录全部层
                 self.choice = collect_gerbers(folder) or files
@@ -233,6 +301,7 @@ class OcrCorrectionWindow:
         self.win.configure(bg="#f0f0f0")
         self.win.transient(app.root)
         self.idx = 0
+        self.order: list[int] = []
         self.photo = None
 
         body = tk.Frame(self.win, bg="#f0f0f0")
@@ -262,7 +331,7 @@ class OcrCorrectionWindow:
             variable=self.auto,
             bg="#f0f0f0",
             font=FONT_UI,
-            command=lambda: self.app._draw_overlay(),
+            command=self._on_auto,
         ).pack(side=tk.LEFT, padx=8)
 
         nav = tk.Frame(self.win, bg="#f0f0f0")
@@ -276,25 +345,43 @@ class OcrCorrectionWindow:
         self.win.bind("<Next>", lambda e: self.next())
         self.reload()
 
+    def _on_auto(self) -> None:
+        self.app.auto_label = bool(self.auto.get())
+        self.app._redraw_labels()
+
+    def _nav_order(self) -> list[int]:
+        rows = self.app.placements()
+        return sorted(range(len(rows)), key=lambda i: _refdes_sort_key(rows[i].refdes, i))
+
     def reload(self) -> None:
+        self.order = self._nav_order()
         self.listbox.delete(0, tk.END)
-        for p in self.app.placements():
-            self.listbox.insert(tk.END, p.refdes or "?")
-        if self.app.placements():
-            self.show(min(self.idx, len(self.app.placements()) - 1))
+        rows = self.app.placements()
+        for i in self.order:
+            self.listbox.insert(tk.END, rows[i].refdes or "?")
+        if self.order:
+            self.show(min(self.idx, len(self.order) - 1))
+
+    def show_placement(self, pi: int) -> None:
+        if not self.order:
+            self.order = self._nav_order()
+        try:
+            self.show(self.order.index(pi))
+        except ValueError:
+            self.show(0)
 
     def show(self, i: int) -> None:
         rows = self.app.placements()
-        if not rows:
+        if not rows or not self.order:
             return
-        self.idx = max(0, min(i, len(rows) - 1))
-        item = rows[self.idx]
+        self.idx = max(0, min(i, len(self.order) - 1))
+        item = rows[self.order[self.idx]]
         self.var.set(item.refdes)
         self.listbox.selection_clear(0, tk.END)
         self.listbox.selection_set(self.idx)
         self.listbox.see(self.idx)
         self._draw_zoom(item)
-        self.app.highlight(item.x, item.y)
+        self.app.highlight(item.x, item.y, index=self.order[self.idx])
 
     def _draw_zoom(self, item) -> None:
         img = self.app.board_image
@@ -312,16 +399,19 @@ class OcrCorrectionWindow:
         self.view.create_image(0, 0, anchor="nw", image=self.photo)
         self.view.create_line(0, 210, 640, 210, fill="#ffffff")
         self.view.create_line(320, 0, 320, 420, fill="#ffffff")
-        span = max(float(item.width or 0), float(item.height or 0), 0.8)
-        scale = 640.0 / max(2 * r, 1)
-        bw = max(18, min(200, span * ppm * scale * 0.55))
-        bh = max(14, min(160, min(item.width, item.height) * ppm * scale * 0.55 if min(item.width, item.height) > 0 else bw * 0.6))
-        if item.width >= item.height:
-            rw, rh = bw, bh
-        else:
-            rw, rh = bh, bw
+        cw, ch = max(x1 - x0, 1), max(y1 - y0, 1)
+
+        def to_view(px: float, py: float) -> tuple[float, float]:
+            return (px - x0) * 640.0 / cw, (py - y0) * 420.0 / ch
+
+        ux0, uy0, ux1, uy1 = _pad_union_mm(item)
+        p0 = mm_to_px(ux0, uy1, origin, ppm, h)
+        p1 = mm_to_px(ux1, uy0, origin, ppm, h)
+        vx0, vy0 = to_view(min(p0[0], p1[0]), min(p0[1], p1[1]))
+        vx1, vy1 = to_view(max(p0[0], p1[0]), max(p0[1], p1[1]))
+        self.view.create_rectangle(vx0, vy0, vx1, vy1, outline="#ffffff", width=1)
         self.view.create_rectangle(
-            320 - rw, 210 - rh, 320 + rw, 210 + rh, outline="#ff4040", width=2
+            vx0 - 2, vy0 - 2, vx1 + 2, vy1 + 2, outline="#ff4040", width=1
         )
         self.view.create_text(
             628,
@@ -339,13 +429,15 @@ class OcrCorrectionWindow:
 
     def _commit(self) -> None:
         rows = self.app.placements()
-        if not rows:
+        if not rows or not self.order:
             return
-        rows[self.idx].refdes = self.var.get().strip().upper()
-        rows[self.idx].match = "手工校正"
+        pi = self.order[self.idx]
+        rows[pi].refdes = self.var.get().strip().upper()
+        rows[pi].match = "手工校正"
         self.listbox.delete(self.idx)
-        self.listbox.insert(self.idx, rows[self.idx].refdes)
+        self.listbox.insert(self.idx, rows[pi].refdes)
         self.app.refresh_status()
+        self.app._redraw_labels()
 
     def prev(self) -> None:
         self._commit()
@@ -361,22 +453,38 @@ class CadApp:
         self.samples_root = Path(samples_root)
         self.result: PipelineResult | None = None
         self.board_image: Image.Image | None = None
+        self.silk_mask = None
+        self.paste_mask = None
         self.origin = (0.0, 0.0, 0.0, 0.0)
         self.ppm = 1.0
         self.tk_board = None
+        self._photo_cache: dict = {}
+        self._board_item = None
+        self._frame_item = None
+        self._id_h = None
+        self._id_v = None
+        self._id_dot = None
         self.view_zoom = 1.0
         self.pan = [80, 90]
         self.cross = (200, 200)
         self.hl = None
+        self._hover_i = None
+        self._sel_i = None
         self.negative = False
         self.show_markers = False
         self.ocr_dlg: OcrCorrectionWindow | None = None
         self.files: list[str] = []
+        self._result_key: tuple[str, ...] = ()
         self.layer_name = "(未打开)"
         self.pad_rgb = PAD_COLOR
         self.silk_rgb = SILK_COLOR
         self.marker_color = "#e8c44a"
         self.auto_label = True
+        self._busy = False
+        self._job_id = 0
+        self._jobs: queue.Queue = queue.Queue()
+        self._zoom_job = None
+        self._drag = None
 
         self.root = tk.Tk()
         self.root.title(APP_TITLE)
@@ -395,25 +503,29 @@ class CadApp:
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", lambda e: self._zoom(1.12, e))
         self.canvas.bind("<Button-5>", lambda e: self._zoom(1 / 1.12, e))
-        self.canvas.bind("<Configure>", lambda e: self._draw_overlay())
+        self.canvas.bind("<Configure>", self._on_configure)
         self.root.bind("<F1>", lambda e: self.ocr_dlg.prev() if self.ocr_dlg else None)
         self.root.bind("<F2>", lambda e: self.ocr_dlg.next() if self.ocr_dlg else None)
         self.root.bind("<Control-o>", lambda e: self.open_import())
         self.root.bind("<Control-e>", lambda e: self.export_dialog())
+        self.root.bind("<Left>", lambda e: self._nudge(40, 0))
+        self.root.bind("<Right>", lambda e: self._nudge(-40, 0))
+        self.root.bind("<Up>", lambda e: self._nudge(0, 40))
+        self.root.bind("<Down>", lambda e: self._nudge(0, -40))
+        self.root.bind("<plus>", lambda e: self._zoom_at_center(1.12))
+        self.root.bind("<minus>", lambda e: self._zoom_at_center(1 / 1.12))
+        self.root.bind("<equal>", lambda e: self._zoom_at_center(1.12))
 
         self._build_hud()
-        self._drag = None
+        self.root.after(40, self._drain)
         self._try_autoload()
 
     def _build_hud(self) -> None:
         self.hud = tk.Frame(self.root, bg=HUD_BG)
         self.hud.place(x=6, y=4)
-        self.hud.lift()
 
         cluster = tk.Frame(self.hud, bg=HUD_BG)
         cluster.pack(side=tk.LEFT, anchor="n")
-        actions = tk.Frame(self.hud, bg=HUD_BG)
-        actions.pack(side=tk.LEFT, anchor="n", padx=(10, 0))
 
         row0 = tk.Frame(cluster, bg=HUD_BG)
         row0.pack(anchor="w")
@@ -428,8 +540,14 @@ class CadApp:
         )
         self.count_lbl.pack(side=tk.LEFT, padx=4)
         self.zero_lbl = tk.Label(
-            row0, text=" 0 ", fg="#eee", bg="#111", font=FONT_MONO, width=4,
-            highlightbackground="#fff", highlightthickness=1,
+            row0,
+            text=" 0 ",
+            fg="#eee",
+            bg="#111",
+            font=FONT_MONO,
+            width=4,
+            highlightbackground="#fff",
+            highlightthickness=1,
         )
         self.zero_lbl.pack(side=tk.LEFT, padx=2)
 
@@ -468,16 +586,31 @@ class CadApp:
         )
         self.layer_lbl.pack(side=tk.LEFT)
 
-        for text, cmd in (
-            ("打开", self.open_import),
-            ("抓坐标", self.grab_coords),
-            ("识别", self.recognize),
-            ("导出", self.export_dialog),
-        ):
-            _btn(actions, text, cmd, width=8, pady=2).pack(pady=2, anchor="w")
+        self.side = tk.Frame(self.root, bg=HUD_BG)
+        self.side.place(relx=1.0, x=-10, y=10, anchor="ne")
+        self.btn_open = _btn(self.side, "打开", self.open_import, width=8, pady=2)
+        self.btn_open.pack(pady=2, anchor="e")
+        self.btn_grab = _btn(self.side, "抓坐标", self.grab_coords, width=8, pady=2)
+        self.btn_grab.pack(pady=2, anchor="e")
+        self.btn_rec = _btn(self.side, "识别", self.recognize, width=8, pady=2)
+        self.btn_rec.pack(pady=2, anchor="e")
+        self.btn_exp = _btn(self.side, "导出", self.export_dialog, width=8, pady=2)
+        self.btn_exp.pack(pady=2, anchor="e")
+        _btn(self.side, "正片", lambda: self._set_polarity(False), width=8, pady=2).pack(pady=2, anchor="e")
+        _btn(self.side, "负片", lambda: self._set_polarity(True), width=8, pady=2).pack(pady=2, anchor="e")
+        _btn(self.side, "选色", lambda: self._pick_color("pad"), width=8, pady=2).pack(
+            pady=2, anchor="e"
+        )
 
     def placements(self):
         return [] if self.result is None else self.result.placements
+
+    def _layer_caption(self) -> str:
+        extra = ""
+        if self.result and self.result.roles.get("silk"):
+            extra = "/" + Path(self.result.roles["silk"][0]).name
+        busy = "  识别中" if self._busy else ""
+        return f"{self.layer_name}{extra}{busy}"
 
     def _try_autoload(self) -> None:
         for name in ("DS2L02196A", "111"):
@@ -485,12 +618,12 @@ class CadApp:
             if p.is_dir() and collect_gerbers(p):
                 self.files = collect_gerbers(p)
                 self.layer_name = name
-                self.layer_lbl.config(text=name)
                 self._render_layers(do_ocr=False)
                 return
 
     def _menu_file(self) -> None:
         menu = tk.Menu(self.root, tearoff=0, font=FONT_UI)
+        menu.add_command(label="文件导入", command=self.open_import)
         menu.add_command(label="打开文件", command=self.open_import)
         menu.add_command(label="打开文件夹", command=self.open_folder)
         samples = [
@@ -518,7 +651,6 @@ class CadApp:
         if dlg.choice:
             self.files = dlg.choice
             self.layer_name = Path(self.files[0]).parent.name
-            self.layer_lbl.config(text=self.layer_name)
             self._render_layers(do_ocr=False)
 
     def open_folder(self) -> None:
@@ -534,14 +666,13 @@ class CadApp:
             messagebox.showerror(APP_TITLE_SHORT, "未找到 Gerber 文件")
             return
         self.layer_name = folder.name
-        self.layer_lbl.config(text=folder.name)
         self._render_layers(do_ocr=False)
 
     def _set_polarity(self, negative: bool) -> None:
         self.negative = negative
         self._sync_polarity_ui()
         if self.board_image is not None:
-            self._blit()
+            self._blit_board()
 
     def _sync_polarity_ui(self) -> None:
         if not hasattr(self, "pos_btn"):
@@ -571,52 +702,103 @@ class CadApp:
         if role in ("pad", "silk"):
             self._recolor()
         else:
-            self._draw_overlay()
+            self._redraw_labels()
 
     def _recolor(self) -> None:
-        if self.result is None:
-            return
-        img, origin, ppm = _cad_image(
-            self.result.silk,
-            self.result.paste or self.result.pads,
-            dpi=180,
-            pad_color=self.pad_rgb,
-            silk_color=self.silk_rgb,
-        )
-        self.board_image, self.origin, self.ppm = img, origin, ppm
-        self._blit()
+        if self.silk_mask is None or self.paste_mask is None:
+            if self.result is None:
+                return
+            img, origin, ppm, sm, pm = _cad_image(
+                self.result.silk,
+                self.result.paste or self.result.pads,
+                dpi=180,
+                pad_color=self.pad_rgb,
+                silk_color=self.silk_rgb,
+            )
+            self.board_image, self.origin, self.ppm = img, origin, ppm
+            self.silk_mask, self.paste_mask = sm, pm
+        else:
+            self.board_image = _compose_rgb(
+                self.silk_mask, self.paste_mask, self.pad_rgb, self.silk_rgb
+            )
+        self._photo_cache.clear()
+        self._blit_board()
 
     def _toggle_markers(self) -> None:
         self.show_markers = not self.show_markers
-        self._draw_overlay()
+        self._redraw_labels()
 
     def grab_coords(self) -> None:
         if not self.files:
             self.open_import()
             if not self.files:
                 return
-        self._render_layers(do_ocr=False)
+        if self.result is None:
+            self._render_layers(do_ocr=False)
         self.show_markers = True
         n = len(self.placements())
         self.count_lbl.config(text=f" {n} ")
-        self._draw_overlay()
+        self._redraw_labels()
 
     def recognize(self) -> None:
+        if self._busy:
+            return
         if not self.files:
             self.open_import()
             if not self.files:
                 return
-        self.root.config(cursor="watch")
-        self.root.update()
+        self._busy = True
+        self._job_id += 1
+        jid = self._job_id
+        files = list(self.files)
+        existing = self.result if self._result_key == tuple(files) else None
+        self._set_busy_ui(True)
+
+        def work() -> None:
+            try:
+                result = run_pipeline(files, do_ocr=True, roi_ocr=True, existing=existing)
+                self._jobs.put(("ok", result, jid))
+            except Exception as exc:
+                self._jobs.put(("err", exc, jid))
+
+        threading.Thread(target=work, daemon=True, name="gerber-ocr").start()
+
+    def _set_busy_ui(self, busy: bool) -> None:
+        if hasattr(self, "btn_rec"):
+            self.btn_rec.config(
+                text="识别中" if busy else "识别",
+                state=(tk.DISABLED if busy else tk.NORMAL),
+            )
+        if hasattr(self, "layer_lbl"):
+            self.layer_lbl.config(text=self._layer_caption())
+
+    def _drain(self) -> None:
         try:
-            self._render_layers(do_ocr=True)
-        except Exception as exc:
-            messagebox.showerror(APP_TITLE_SHORT, str(exc))
-            return
-        finally:
-            self.root.config(cursor="")
+            while True:
+                kind, payload, jid = self._jobs.get_nowait()
+                if jid != self._job_id:
+                    continue
+                if kind == "ok":
+                    self._on_ocr_done(payload)
+                else:
+                    self._busy = False
+                    self._set_busy_ui(False)
+                    messagebox.showerror(APP_TITLE_SHORT, str(payload))
+        except queue.Empty:
+            pass
+        try:
+            self.root.after(40, self._drain)
+        except tk.TclError:
+            pass
+
+    def _on_ocr_done(self, result: PipelineResult) -> None:
+        self._busy = False
+        self.result = result
+        self._result_key = tuple(self.files)
         self.show_markers = True
-        self.count_lbl.config(text=f" {len(self.placements())} ")
+        self.refresh_status()
+        self._set_busy_ui(False)
+        self._redraw_labels()
         if self.ocr_dlg is None or not self.ocr_dlg.win.winfo_exists():
             self.ocr_dlg = OcrCorrectionWindow(self)
         else:
@@ -625,8 +807,9 @@ class CadApp:
 
     def _render_layers(self, *, do_ocr: bool) -> None:
         self.result = run_pipeline(self.files, do_ocr=do_ocr, roi_ocr=do_ocr)
+        self._result_key = tuple(self.files)
         silk, paste = self.result.silk, self.result.paste
-        img, origin, ppm = _cad_image(
+        img, origin, ppm, sm, pm = _cad_image(
             silk,
             paste or self.result.pads,
             dpi=180,
@@ -634,10 +817,24 @@ class CadApp:
             silk_color=self.silk_rgb,
         )
         self.board_image, self.origin, self.ppm = img, origin, ppm
+        self.silk_mask, self.paste_mask = sm, pm
+        self._photo_cache.clear()
         self.view_zoom = 1.0
         self.pan = [90, 100]
-        self._blit()
+        self._hover_i = None
+        self._sel_i = None
+        self.hl = None
+        self.canvas.delete("board")
+        self.canvas.delete("frame")
+        self.canvas.delete("labels")
+        self.canvas.delete("hover")
+        self.canvas.delete("hl")
+        self._board_item = None
+        self._frame_item = None
+        self._blit_board()
+        self._draw_overlay()
         self.refresh_status()
+        self.layer_lbl.config(text=self._layer_caption())
 
     def _shown(self) -> Image.Image:
         img = self.board_image
@@ -652,31 +849,50 @@ class CadApp:
         h = max(8, int(img.height * self.view_zoom))
         return img.resize((w, h), Image.NEAREST)
 
-    def _blit(self) -> None:
+    def _photo_for_view(self):
+        key = (round(self.view_zoom, 3), self.negative)
+        photo = self._photo_cache.get(key)
+        if photo is None:
+            shown = self._shown()
+            photo = ImageTk.PhotoImage(shown)
+            if len(self._photo_cache) >= 5:
+                self._photo_cache.pop(next(iter(self._photo_cache)))
+            self._photo_cache[key] = photo
+        return photo
+
+    def _blit_board(self) -> None:
         if self.board_image is None:
             return
-        shown = self._shown()
-        self.tk_board = ImageTk.PhotoImage(shown)
-        self.canvas.delete("board")
-        self.canvas.create_image(
-            self.pan[0], self.pan[1], anchor="nw", image=self.tk_board, tags="board"
-        )
+        self.tk_board = self._photo_for_view()
+        if self._board_item is None:
+            self._board_item = self.canvas.create_image(
+                self.pan[0], self.pan[1], anchor="nw", image=self.tk_board, tags="board"
+            )
+        else:
+            self.canvas.itemconfig(self._board_item, image=self.tk_board)
+            self.canvas.coords(self._board_item, self.pan[0], self.pan[1])
+        self._sync_frame()
+        self.canvas.tag_lower("frame")
         self.canvas.tag_lower("board")
-        # 板框
-        w, h = shown.width, shown.height
-        self.canvas.delete("frame")
-        self.canvas.create_rectangle(
-            self.pan[0],
-            self.pan[1],
-            self.pan[0] + w,
-            self.pan[1] + h,
-            outline="#ffffff",
-            dash=(6, 4),
-            tags="frame",
-        )
         self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
-        self._draw_overlay()
         self.hud.lift()
+        self.side.lift()
+
+    def _sync_frame(self) -> None:
+        if self.tk_board is None:
+            return
+        w, h = self.tk_board.width(), self.tk_board.height()
+        x0, y0 = self.pan[0], self.pan[1]
+        if self._frame_item is None:
+            self._frame_item = self.canvas.create_rectangle(
+                x0, y0, x0 + w, y0 + h, outline="#ffffff", dash=(6, 4), tags="frame"
+            )
+        else:
+            self.canvas.coords(self._frame_item, x0, y0, x0 + w, y0 + h)
+
+    def _blit(self) -> None:
+        self._blit_board()
+        self._draw_overlay()
 
     def _canvas_to_mm(self, cx: float, cy: float) -> tuple[float, float]:
         px = (cx - self.pan[0]) / max(self.view_zoom, 1e-6)
@@ -692,28 +908,117 @@ class CadApp:
         px, py = mm_to_px(x, y, self.origin, self.ppm, h)
         return px * self.view_zoom + self.pan[0], py * self.view_zoom + self.pan[1]
 
+    def _ensure_chrome(self) -> None:
+        if self._id_h is not None:
+            return
+        self._id_h = self.canvas.create_line(0, 0, 1, 0, fill="#ffffff", tags="cross")
+        self._id_v = self.canvas.create_line(0, 0, 0, 1, fill="#ffffff", tags="cross")
+        self._id_dot = self.canvas.create_oval(
+            0, 0, 1, 1, fill="#ff3030", outline="", tags="cross"
+        )
+
+    def _sync_cross(self) -> None:
+        self._ensure_chrome()
+        x, y = self.cross
+        w = max(self.canvas.winfo_width(), 2)
+        h = max(self.canvas.winfo_height(), 2)
+        self.canvas.coords(self._id_h, 0, y, w, y)
+        self.canvas.coords(self._id_v, x, 0, x, h)
+        self.canvas.coords(self._id_dot, x - 3, y - 3, x + 3, y + 3)
+        self.canvas.tag_raise("cross")
+
+    def _on_configure(self, _evt=None) -> None:
+        self._sync_cross()
+        self._draw_compass()
+        self.hud.lift()
+        if hasattr(self, "side"):
+            self.side.lift()
+
     def _on_move(self, evt) -> None:
         self.cross = (evt.x, evt.y)
         x, y = self._canvas_to_mm(evt.x, evt.y)
         self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
-        self._draw_overlay()
+        self._sync_cross()
+        self._update_hover(x, y)
+
+    def _nearest_index(self, x: float, y: float) -> int | None:
+        rows = self.placements()
+        if not rows:
+            return None
+        best_i, best_d = 0, 1e18
+        for i, p in enumerate(rows):
+            d = (p.x - x) ** 2 + (p.y - y) ** 2
+            if d < best_d:
+                best_i, best_d = i, d
+        span = max(rows[best_i].width, rows[best_i].height, 2.4)
+        if best_d > max(6.0, span * 1.6) ** 2:
+            return None
+        return best_i
+
+    def _mm_rect_to_canvas(self, box: tuple[float, float, float, float]):
+        x0, y0, x1, y1 = box
+        c0 = self._mm_to_canvas(x0, y1)
+        c1 = self._mm_to_canvas(x1, y0)
+        return min(c0[0], c1[0]), min(c0[1], c1[1]), max(c0[0], c1[0]), max(c0[1], c1[1])
+
+    def _draw_box(self, tag: str, item, outline: str, width: int) -> None:
+        box = self._mm_rect_to_canvas(_pad_union_mm(item))
+        self.canvas.create_rectangle(*box, outline=outline, width=width, tags=tag)
+
+    def _paint_hover(self, item) -> None:
+        pads = list(getattr(item, "pads", None) or ())
+        if len(pads) >= 2:
+            for px, y, w, h in pads:
+                box = self._mm_rect_to_canvas((px - w / 2, y - h / 2, px + w / 2, y + h / 2))
+                self.canvas.create_rectangle(
+                    box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1,
+                    outline="#ffffff",
+                    width=2,
+                    tags="hover",
+                )
+        self._draw_box("hover", item, "#ffffff", 2)
+
+    def _update_hover(self, x: float, y: float) -> None:
+        idx = self._nearest_index(x, y)
+        if idx == self._hover_i:
+            return
+        self._hover_i = idx
+        self.canvas.delete("hover")
+        if idx is None:
+            return
+        self._paint_hover(self.placements()[idx])
+        self.canvas.tag_raise("hover")
+        self.canvas.tag_raise("hl")
+        self.canvas.tag_raise("cross")
+
+    def _redraw_boxes(self) -> None:
+        self.canvas.delete("hover")
+        self.canvas.delete("hl")
+        rows = self.placements()
+        if self._hover_i is not None and 0 <= self._hover_i < len(rows):
+            self._paint_hover(rows[self._hover_i])
+        if self._sel_i is not None and 0 <= self._sel_i < len(rows):
+            item = rows[self._sel_i]
+            self._draw_box("hl", item, "#ffffff", 1)
+            box = self._mm_rect_to_canvas(_pad_union_mm(item))
+            self.canvas.create_rectangle(
+                box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
+            )
+        elif self.hl:
+            hx, hy = self._mm_to_canvas(*self.hl)
+            self.canvas.create_rectangle(
+                hx - 12, hy - 12, hx + 12, hy + 12, outline="#ff4040", width=2, tags="hl"
+            )
+        self.canvas.tag_raise("cross")
 
     def _draw_overlay(self) -> None:
-        self.canvas.delete("cross")
-        self.canvas.delete("markers")
-        self.canvas.delete("compass")
-        x, y = self.cross
-        w = max(self.canvas.winfo_width(), 2)
-        h = max(self.canvas.winfo_height(), 2)
-        self.canvas.create_line(0, y, w, y, fill="#ffffff", tags="cross")
-        self.canvas.create_line(x, 0, x, h, fill="#ffffff", tags="cross")
-        self.canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill="#ff3030", outline="", tags="cross")
-        if self.hl:
-            hx, hy = self._mm_to_canvas(*self.hl)
-            r = 12
-            self.canvas.create_rectangle(
-                hx - r, hy - r, hx + r, hy + r, outline="#ff4040", width=2, tags="cross"
-            )
+        self._sync_cross()
+        self._draw_compass()
+        self._redraw_labels()
+        self._redraw_boxes()
+
+    def _redraw_labels(self) -> None:
+        self.canvas.delete("labels")
         auto = self.auto_label
         if self.ocr_dlg is not None:
             try:
@@ -721,22 +1026,33 @@ class CadApp:
                     auto = bool(self.ocr_dlg.auto.get())
             except tk.TclError:
                 pass
-        if self.show_markers:
-            for p in self.placements():
-                mx, my = self._mm_to_canvas(p.x, p.y)
-                self.canvas.create_rectangle(
-                    mx - 2, my - 2, mx + 2, my + 2, fill=self.marker_color, outline="", tags="markers"
+        if not self.show_markers:
+            return
+        font = ui_font(8)
+        for p in self.placements():
+            mx, my = self._mm_to_canvas(p.x, p.y)
+            self.canvas.create_rectangle(
+                mx - 2, my - 2, mx + 2, my + 2, fill=self.marker_color, outline="", tags="labels"
+            )
+            if auto and p.refdes:
+                self.canvas.create_text(
+                    mx + 6,
+                    my - 8,
+                    text=p.refdes,
+                    fill="#ffff88",
+                    anchor="sw",
+                    font=font,
+                    tags="labels",
                 )
-                if auto and p.refdes:
-                    self.canvas.create_text(
-                        mx + 6,
-                        my - 8,
-                        text=p.refdes,
-                        fill="#ffff88",
-                        anchor="sw",
-                        font=ui_font(8),
-                        tags="markers",
-                    )
+        self.canvas.tag_raise("hover")
+        self.canvas.tag_raise("hl")
+        self.canvas.tag_raise("compass")
+        self.canvas.tag_raise("cross")
+
+    def _draw_compass(self) -> None:
+        self.canvas.delete("compass")
+        w = max(self.canvas.winfo_width(), 2)
+        h = max(self.canvas.winfo_height(), 2)
         cx, cy = w // 2, h - 48
         self.canvas.create_line(cx - 36, cy, cx + 36, cy, fill="#ffffff", tags="compass")
         self.canvas.create_line(cx, cy - 28, cx, cy + 28, fill="#ffffff", tags="compass")
@@ -744,55 +1060,109 @@ class CadApp:
         self.canvas.create_text(cx - 44, cy, text="x-", fill="#ffffff", font=FONT_MONO, tags="compass")
         self.canvas.create_text(cx, cy - 36, text="y+", fill="#ffffff", font=FONT_MONO, tags="compass")
         self.canvas.create_text(cx, cy + 36, text="y-", fill="#ffffff", font=FONT_MONO, tags="compass")
+        self.canvas.tag_raise("cross")
 
-    def highlight(self, x: float, y: float) -> None:
+    def highlight(self, x: float, y: float, index: int | None = None) -> None:
         self.hl = (x, y)
+        if index is not None:
+            self._sel_i = index
+            self.zero_lbl.config(text=f" {index + 1} ")
         cx, cy = self._mm_to_canvas(x, y)
-        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
-        self.pan[0] += w / 2 - cx
-        self.pan[1] += h / 2 - cy
-        self._blit()
+        w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
+        dx = w / 2 - cx
+        dy = h / 2 - cy
+        if abs(dx) >= 1 or abs(dy) >= 1:
+            self.pan[0] += dx
+            self.pan[1] += dy
+            self.canvas.move("board", dx, dy)
+            self.canvas.move("frame", dx, dy)
+            self.canvas.move("labels", dx, dy)
+        self._redraw_boxes()
+        self._sync_cross()
 
     def _on_click(self, evt) -> None:
         if not self.placements():
             return
         x, y = self._canvas_to_mm(evt.x, evt.y)
-        best_i, best_d = 0, 1e9
-        for i, p in enumerate(self.placements()):
-            d = (p.x - x) ** 2 + (p.y - y) ** 2
-            if d < best_d:
-                best_i, best_d = i, d
+        best_i = self._nearest_index(x, y)
+        if best_i is None:
+            best_i, best_d = 0, 1e9
+            for i, p in enumerate(self.placements()):
+                d = (p.x - x) ** 2 + (p.y - y) ** 2
+                if d < best_d:
+                    best_i, best_d = i, d
         if self.ocr_dlg is None or not self.ocr_dlg.win.winfo_exists():
             self.ocr_dlg = OcrCorrectionWindow(self)
-        self.ocr_dlg.show(best_i)
+        self.ocr_dlg.show_placement(best_i)
 
     def _pan_start(self, evt) -> None:
-        self._drag = (evt.x, evt.y, self.pan[0], self.pan[1])
+        self._drag = (evt.x, evt.y)
+
+    def _nudge(self, dx: float, dy: float) -> None:
+        self.pan[0] += dx
+        self.pan[1] += dy
+        self.canvas.move("board", dx, dy)
+        self.canvas.move("frame", dx, dy)
+        self.canvas.move("labels", dx, dy)
+        self._redraw_boxes()
 
     def _pan_move(self, evt) -> None:
         if not self._drag:
             return
-        x0, y0, px, py = self._drag
-        self.pan[0] = px + (evt.x - x0)
-        self.pan[1] = py + (evt.y - y0)
-        self._blit()
+        dx = evt.x - self._drag[0]
+        dy = evt.y - self._drag[1]
+        self._drag = (evt.x, evt.y)
+        self.pan[0] += dx
+        self.pan[1] += dy
+        self.canvas.move("board", dx, dy)
+        self.canvas.move("frame", dx, dy)
+        self.canvas.move("labels", dx, dy)
+        self.cross = (evt.x, evt.y)
+        mx, my = self._canvas_to_mm(evt.x, evt.y)
+        self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
+        self._sync_cross()
+        self._redraw_boxes()
 
     def _on_wheel(self, evt) -> None:
         factor = 1.12 if evt.delta > 0 else 1 / 1.12
         self._zoom(factor, evt)
+
+    def _zoom_at_center(self, factor: float) -> None:
+        class _E:
+            pass
+
+        e = _E()
+        e.x = max(self.canvas.winfo_width(), 2) // 2
+        e.y = max(self.canvas.winfo_height(), 2) // 2
+        self._zoom(factor, e)
 
     def _zoom(self, factor: float, evt) -> None:
         old = self.view_zoom
         self.view_zoom = max(0.2, min(8.0, self.view_zoom * factor))
         self.pan[0] = evt.x - (evt.x - self.pan[0]) * (self.view_zoom / old)
         self.pan[1] = evt.y - (evt.y - self.pan[1]) * (self.view_zoom / old)
-        self._blit()
+        self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
+        if self._zoom_job is not None:
+            try:
+                self.root.after_cancel(self._zoom_job)
+            except tk.TclError:
+                pass
+        self._zoom_job = self.root.after(16, self._apply_zoom)
+
+    def _apply_zoom(self) -> None:
+        self._zoom_job = None
+        self._blit_board()
+        self._redraw_labels()
+        self._redraw_boxes()
+        self._draw_compass()
+        self._sync_cross()
 
     def refresh_status(self) -> None:
-        n = len(self.placements())
         named = sum(1 for p in self.placements() if p.refdes)
         self.count_lbl.config(text=f" {named} ")
         self.root.title(f"{APP_TITLE}")
+        if hasattr(self, "layer_lbl"):
+            self.layer_lbl.config(text=self._layer_caption())
 
     def export_dialog(self) -> None:
         if not self.placements():

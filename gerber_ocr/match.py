@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .ocr import OcrHit, REFDES_RE
 from .pads import Component
@@ -23,6 +23,7 @@ class Placement:
     match: str
     ocr_text: str = ""
     source: str = "paste"
+    pads: list[tuple[float, float, float, float]] = field(default_factory=list)
 
     def to_row(self) -> dict:
         return {
@@ -386,6 +387,7 @@ def match_hits_to_components(
                     match=h.source,
                     ocr_text=h.text,
                     source=comp.source,
+                    pads=list(comp.pads or ()),
                 )
             )
         else:
@@ -401,6 +403,7 @@ def match_hits_to_components(
                     score=0.0,
                     match="坐标未匹配",
                     source=comp.source,
+                    pads=list(comp.pads or ()),
                 )
             )
 
