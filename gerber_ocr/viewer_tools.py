@@ -1435,7 +1435,9 @@ class ViewerToolsMixin:
             return
         self._overlay_align_msg = f"已复制到剪贴板 {len(idxs)} 项"
         self.refresh_demo_status()
-        messagebox.showinfo(APP_TITLE, f"已复制到剪贴板 {len(idxs)} 项")
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"已复制到剪贴板 {len(idxs)} 项")
 
     def edit_component(self, evt=None) -> None:
         rows = self.placements()

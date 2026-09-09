@@ -799,8 +799,12 @@ def test_copy_coords_clip_writes_tsv():
     app.grab_coords()
     app.root.update()
     app._boxed = [0]
-    with patch("gerber_ocr.viewer_tools.messagebox.showinfo"):
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
         app.copy_coords_clip()
+    info.assert_not_called()
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "已复制到剪贴板" in hud.cget("text")
     clip = app.root.clipboard_get()
     assert "X(mm)" in clip
     assert app.placements()[0].refdes in clip
