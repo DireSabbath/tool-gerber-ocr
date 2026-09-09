@@ -283,13 +283,117 @@ def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = ["$$YAMAHA_FDX", "# COMMON数据库", "P,NAME,X,Y,R,PART,LIBRARY"]
     for row in rows:
-        lib = row.extra.get("library") or row.extra.get("库号") or ""
-        lines.append(
-            f"P,{row.refdes},{row.x:.4f},{row.y:.4f},{row.rotation:.3f},{row.part},{lib}"
-        )
+        extra = row.extra or {}
+        lib = extra.get("library") or extra.get("库号") or ""
+        line = f"P,{row.refdes},{row.x:.4f},{row.y:.4f},{row.rotation:.3f},{row.part},{lib}"
+        feeder = extra.get("feeder") or extra.get("供料器") or ""
+        kind = extra.get("kind") or extra.get("种类") or ""
+        w = extra.get("width")
+        h = extra.get("height")
+        if feeder or kind or w not in (None, "", 0, 0.0) or h not in (None, "", 0, 0.0):
+            line += f",{feeder},{kind},{float(w or 0):.3f},{float(h or 0):.3f}"
+        lines.append(line)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
+
+
+def _is_fdx_float(tok: str) -> bool:
+    try:
+        float(tok)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _parse_device_lib_line(s: str) -> TableRow | None:
+    """COMMON 设备库行：L,库号,名称,供料器,种类,W,H 或 序号 库号 名称 W H [T]。"""
+    raw = (s or "").strip()
+    if not raw or raw.startswith("#") or raw.startswith("$$"):
+        return None
+    up = raw.upper()
+    if up.startswith("P,") or up.startswith("P\t") or up.startswith("P "):
+        return None
+    if up.startswith("P,NAME") or up.startswith("L,NAME"):
+        return None
+    if up.startswith("L,") or up.startswith("L\t") or up.startswith("L "):
+        parts = [p.strip() for p in re.split(r"[,;\t]+", raw) if p.strip()]
+        if parts and parts[0].upper() == "L":
+            parts = parts[1:]
+        if len(parts) < 2:
+            return None
+        lib, name = parts[0], parts[1]
+        rest, nums = [], []
+        for tok in parts[2:]:
+            if _is_fdx_float(tok) and abs(float(tok)) <= 80:
+                nums.append(float(tok))
+            elif tok:
+                rest.append(tok)
+        feeder = rest[0] if rest else ""
+        kind = rest[1] if len(rest) > 1 else ""
+        w = nums[0] if nums else 0.0
+        h = nums[1] if len(nums) > 1 else 0.0
+        t = nums[2] if len(nums) > 2 else 0.0
+        ref = name if re.match(r"^[A-Za-z]", name) else (
+            lib if re.match(r"^[A-Za-z]", lib) else f"L{lib}"
+        )
+        return TableRow(
+            refdes=ref,
+            part=name,
+            extra={
+                "library": lib,
+                "库号": lib,
+                "name": name,
+                "feeder": feeder,
+                "kind": kind,
+                "width": w,
+                "height": h,
+                "thickness": t,
+            },
+        )
+    parts = (
+        [p.strip() for p in re.split(r"[,;\t]+", raw) if p.strip()]
+        if ("," in raw or "\t" in raw or ";" in raw)
+        else raw.split()
+    )
+    if len(parts) < 3 or not re.fullmatch(r"\d+", parts[0]):
+        return None
+    idx = int(parts[0])
+    tail = parts[1:]
+    n_end = len(tail)
+    nums: list[float] = []
+    while n_end > 0 and _is_fdx_float(tail[n_end - 1]):
+        nums.insert(0, float(tail[n_end - 1]))
+        n_end -= 1
+    head = tail[:n_end]
+    if not head or len(nums) < 2 or len(nums) > 4:
+        return None
+    if any(abs(v) < 0.04 or abs(v) > 80 for v in nums[: min(3, len(nums))]):
+        return None
+    if len(head) >= 2 and re.fullmatch(r"\d{3,}", head[0]):
+        lib = head[0]
+        name = " ".join(head[1:])
+    elif len(head) == 1:
+        lib = name = head[0]
+    else:
+        name = head[0]
+        lib = head[1]
+    w, h = nums[0], nums[1]
+    t = nums[2] if len(nums) > 2 else 0.0
+    ref = name if re.match(r"^[A-Za-z]", name) else f"L{idx}"
+    return TableRow(
+        refdes=ref,
+        part=name,
+        extra={
+            "library": lib,
+            "库号": lib,
+            "name": name,
+            "width": w,
+            "height": h,
+            "thickness": t,
+            "index": idx,
+        },
+    )
 
 
 def _parse_fdx_text(text: str) -> list[TableRow]:
@@ -299,6 +403,10 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
         if not s or s.startswith("#") or s.startswith("$$"):
             continue
         if s.upper().startswith("P,NAME") or s.upper().startswith("P\tNAME"):
+            continue
+        lib_row = _parse_device_lib_line(s)
+        if lib_row is not None:
+            rows.append(lib_row)
             continue
         if s.startswith("P,") or s.startswith("P\t") or s.startswith("P "):
             parts = [p.strip() for p in re.split(r"[,;\t]+", s)]
@@ -311,7 +419,7 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
         if not parts:
             continue
         name = parts[0]
-        if name.upper() in {"NAME", "REF", "REFDES", "位号", "P"}:
+        if name.upper() in {"NAME", "REF", "REFDES", "位号", "P", "L"}:
             continue
         if not re.match(r"^[A-Za-z][A-Za-z0-9_\-]*$", name):
             continue
@@ -328,6 +436,15 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
         rot = nums[2] if len(nums) > 2 else 0.0
         part = rest[0] if rest else ""
         lib = rest[1] if len(rest) > 1 else ""
+        extra = {"library": lib, "库号": lib}
+        if len(rest) > 2:
+            extra["feeder"] = rest[2]
+        if len(rest) > 3:
+            extra["kind"] = rest[3]
+        if len(nums) > 3:
+            extra["width"] = nums[3]
+        if len(nums) > 4:
+            extra["height"] = nums[4]
         rows.append(
             TableRow(
                 refdes=name,
@@ -335,7 +452,7 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
                 y=y,
                 rotation=rot,
                 part=part,
-                extra={"library": lib, "库号": lib},
+                extra=extra,
             )
         )
     seen: dict[str, TableRow] = {}
@@ -510,6 +627,35 @@ def ask_cad_bom_continue(parent, detail: str = "") -> bool:
     win.grab_set()
     win.wait_window()
     return bool(held["ok"])
+
+DEFAULT_YSUP_LINE_ROOT = r"C:\YSUPLine3-555"
+
+
+def ysup_line_name(line: str = "") -> str:
+    """生产线3-3-C:\\YSUPLine3-555 -> 生产线3。"""
+    text = str(line or "").strip()
+    m = re.search(r"生产线\s*(\d+)", text)
+    if m:
+        return f"生产线{int(m.group(1))}"
+    if "yg200" in text.lower() or text.startswith("1-yg"):
+        return "生产线3"
+    m = re.search(r"(\d+)", text)
+    n = int(m.group(1)) if m else 3
+    return f"生产线{n}"
+
+
+def ysup_line_path(line: str = "", *, slot: int | None = None, root: str = "") -> str:
+    """Yamaha 生产线路径：生产线3-3-C:\\YSUPLine3-555。"""
+    text = str(line or "").strip()
+    if re.search(r"[A-Za-z]:[\\/]", text) and "YSUPLine" in text:
+        return text
+    name = ysup_line_name(text)
+    m = re.search(r"(\d+)", name)
+    n = int(m.group(1)) if m else 3
+    slot_n = int(slot) if slot is not None else n
+    path = root or DEFAULT_YSUP_LINE_ROOT
+    return f"{name}-{slot_n}-{path}"
+
 
 def ysup_placement_line(index: int, p, *, current: bool = False) -> str:
     """YSUP-style CAD row: n *n X Y R 1-yg200 library."""

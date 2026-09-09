@@ -401,6 +401,22 @@ def bga_ball_label(x: float, y: float, grid: BgaGrid | None, *, fallback: str = 
     return bga_ball_name(ri, ci) or fallback
 
 
+def invert_pick_angle(angle) -> float:
+    """逆设置：拾取角度翻转 180 度。"""
+    try:
+        a = float(angle)
+    except (TypeError, ValueError):
+        a = 0.0
+    return round((a + 180.0) % 360.0, 3)
+
+
+def invert_machine_settings(item) -> None:
+    extra = dict(getattr(item, "extra", None) or {})
+    extra["pick_angle"] = f"{invert_pick_angle(extra.get('pick_angle')):.3f}"
+    extra["reverse"] = "0" if str(extra.get("reverse") or "") in {"1", "true", "True"} else "1"
+    item.extra = extra
+
+
 def set_machine_fields(
     item,
     *,
@@ -417,6 +433,9 @@ def set_machine_fields(
     extra["pick_angle"] = str(pick_angle)
     extra["speed"] = str(speed)
     extra["line"] = str(line)
+    if line:
+        from .yamaha import ysup_line_path
+        extra["line_path"] = ysup_line_path(line)
     if kind:
         extra["bga_kind"] = str(kind)
     item.extra = extra

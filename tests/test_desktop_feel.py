@@ -1090,6 +1090,21 @@ def test_bga_editor_speed_presets_and_reverse_set():
     app.root.update()
     entries = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
     assert "40" in entries
+    assert any("YSUPLine3-555" in (txt or "") for txt in labels + entries)
+    from gerber_ocr.packages import invert_pick_angle
+    rev = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u9006\u8bbe\u7f6e")
+    before = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
+    rev.invoke()
+    app.root.update()
+    after = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
+    flipped = False
+    for old, new in zip(before, after):
+        try:
+            if old != new and abs(float(new) - invert_pick_angle(old)) < 1e-6:
+                flipped = True
+        except ValueError:
+            pass
+    assert flipped
     win.destroy()
     app.root.destroy()
 

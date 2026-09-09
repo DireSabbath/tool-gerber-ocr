@@ -226,21 +226,11 @@ class HomeWindow:
         )
         if not p:
             return
-        from .library import LibPart, upsert_part
+        from .library import part_from_fdx_row, upsert_part
         rows = parse_yamaha_fdx(p)
         n = 0
         for row in rows:
-            upsert_part(
-                LibPart(
-                    name=row.refdes or row.part or "part",
-                    kind="标准片式元件",
-                    width=0.0,
-                    height=0.0,
-                    library=str((row.extra or {}).get("library") or ""),
-                    material=row.part,
-                ),
-                "common",
-            )
+            upsert_part(part_from_fdx_row(row), "common")
             n += 1
         messagebox.showinfo(APP_TITLE, f"已写入 COMMON数据库 {n} 条")
 

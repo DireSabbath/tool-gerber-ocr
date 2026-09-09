@@ -65,4 +65,10 @@ def test_home_and_new_modules_keep_product_title():
     assert "取消（先处理）" in ysrc
     assert "同名 .dxf" in Path(dxf_io.__file__).read_text(encoding="utf-8")
     assert "1-yg200" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "YSUPLine3-555" in ysrc
+    assert "ysup_line_path" in ysrc
+    assert "雅马哈数据库" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "part_from_fdx_row" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "invert_pick_angle" in Path(packages.__file__).read_text(encoding="utf-8")
+    assert "ysup_line_path" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
 

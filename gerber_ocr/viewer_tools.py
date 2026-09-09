@@ -24,6 +24,7 @@ from .packages import (
     estimate_rotation,
     next_bga_ball,
     pad_fingerprint,
+    invert_pick_angle,
     set_machine_fields,
     parse_pos_balls,
     shift_item,
@@ -36,7 +37,7 @@ from .view_layers import COORD_KEY, add_image_layer, compose_side, layer_side
 from .gerber import path_side
 from .pipeline import run_pipeline
 from .panel import front_back_pair, marks_from_tiles
-from .yamaha import ysup_placement_line
+from .yamaha import ysup_line_path, ysup_placement_line
 from .view_layers import ViewLayer
 
 SHIFT = 0x0001
@@ -1293,7 +1294,7 @@ class ViewerToolsMixin:
             ("物料编码", getattr(item, "material", "") or ""),
             ("供料器", str(extra.get("feeder") or "")),
             ("吸嘴", str(extra.get("nozzle") or "")),
-            ("生产线", str(extra.get("line") or "")),
+            ("生产线", str(extra.get("line_path") or extra.get("line") or ysup_line_path("生产线3"))),
             ("机器", str(extra.get("machine") or "1-yg200")),
         )
         vars_ = []
@@ -2421,8 +2422,10 @@ class ViewerToolsMixin:
             messagebox.showinfo(APP_TITLE, f"已写入{'COMMON数据库' if which == 'common' else '用户数据库'}")
 
         def _open_db(which: str) -> None:
-            from .library import load_db, apply_part
-            parts = load_db(which, getattr(self, "_lib_root", None))
+            from .library import apply_part, default_common_parts, load_db
+            parts = load_db(which, getattr(self, "_lib_root", None), fill_defaults=which == "common")
+            if not parts and which == "common":
+                parts = default_common_parts()
             dlg = tk.Toplevel(win)
             dlg.title(APP_TITLE)
             tk.Label(dlg, text="COMMON数据库" if which == "common" else "用户数据库", font=FONT_UI).pack(
@@ -2447,10 +2450,25 @@ class ViewerToolsMixin:
 
             row = tk.Frame(dlg)
             row.pack(pady=4)
-            tk.Button(row, text="逆设置", font=FONT_UI, command=lambda: (_save_to_db(which), dlg.destroy())).pack(side=tk.LEFT, padx=2)
+            def _reverse_pick() -> None:
+                pick_var.set(f"{invert_pick_angle(pick_var.get()):.3f}")
+                sel = lb.curselection()
+                if sel:
+                    apply_part(item, parts[sel[0]])
+                dlg.destroy()
+
+            tk.Button(row, text="逆设置", font=FONT_UI, command=_reverse_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="复制&设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="关闭", font=FONT_UI, command=dlg.destroy).pack(side=tk.LEFT, padx=2)
+
+        def _reverse_set() -> None:
+            pick_var.set(f"{invert_pick_angle(pick_var.get()):.3f}")
+            extra = dict(getattr(item, "extra", None) or {})
+            extra["pick_angle"] = pick_var.get()
+            extra["reverse"] = "1"
+            extra["line_path"] = ysup_line_path(line_var.get())
+            item.extra = extra
 
         dbbar = tk.Frame(win)
         dbbar.pack(pady=2)
@@ -2473,7 +2491,9 @@ class ViewerToolsMixin:
         nozzle_var = tk.StringVar(value=str(ex.get("nozzle") or "CN065"))
         pick_var = tk.StringVar(value=str(ex.get("pick_angle") or "0.000"))
         speed_var = tk.StringVar(value=str(ex.get("speed") or "100"))
-        line_var = tk.StringVar(value=str(ex.get("line") or "生产线3"))
+        line_var = tk.StringVar(
+            value=str(ex.get("line_path") or ysup_line_path(ex.get("line") or "生产线3"))
+        )
         for r, lab, var in (
             (0, "供料器", feeder_var),
             (1, "吸嘴", nozzle_var),
@@ -2489,6 +2509,9 @@ class ViewerToolsMixin:
             tk.Button(spd, text=str(n), font=FONT_UI, width=4, command=lambda v=n: speed_var.set(str(v))).pack(
                 side=tk.LEFT, padx=2
             )
+        tk.Label(frm_mc, text=ysup_line_path(line_var.get()), font=FONT_MONO).grid(
+            row=6, column=0, columnspan=2, sticky="w", padx=6, pady=2
+        )
         tk.Label(
             frm_mh,
             text="Mark1 / Mark2 用于进板对准。在主视图十字线处点装配。",
@@ -2523,7 +2546,7 @@ class ViewerToolsMixin:
         for lab, cmd in (
             ("用户数据库", lambda: _open_db("user")),
             ("COMMON数据库", lambda: _open_db("common")),
-            ("逆设置", lambda: _save_to_db("user")),
+            ("逆设置", _reverse_set),
             ("设置", lambda: _save_to_db("user")),
             ("复制&设置", lambda: _save_to_db("common")),
             ("关闭", win.destroy),

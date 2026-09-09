@@ -636,3 +636,93 @@ def test_lib_row_text_has_feeder_and_kind():
     assert text.startswith("1001 ")
     assert "1nF" in text
     assert "0.750" in text and "1.500" in text
+
+
+def test_ysup_line_path_matches_demo():
+    from gerber_ocr.yamaha import ysup_line_name, ysup_line_path
+    caption = ysup_line_path("\u751f\u4ea7\u7ebf3")
+    assert caption == "\u751f\u4ea7\u7ebf3-3-C:\\YSUPLine3-555"
+    assert caption.startswith("\u751f\u4ea7\u7ebf3-3-")
+    assert "YSUPLine3-555" in caption
+    assert ysup_line_name(caption) == "\u751f\u4ea7\u7ebf3"
+    assert ysup_line_path(caption) == caption
+
+
+def test_parse_yamaha_fdx_device_library_rows(tmp_path: Path):
+    from gerber_ocr.library import part_from_fdx_row
+    from gerber_ocr.yamaha import parse_yamaha_fdx
+    path = tmp_path / "common.fdx"
+    path.write_text(
+        "\n".join(
+            [
+                "$$YAMAHA_FDX",
+                "# COMMON\u6570\u636e\u5e93",
+                "19 C1812 4.600 3.000 0.600",
+                "22 305000040 1nF10%50V0603 1.500 0.750 0.800",
+                "L,255,BGA,\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668,\u5012\u88c5\u82af\u7247,3.500,3.500",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rows = parse_yamaha_fdx(path)
+    by_part = {r.part: r for r in rows}
+    assert "C1812" in by_part
+    assert abs(by_part["C1812"].extra["width"] - 4.6) < 1e-9
+    hit = next(r for r in rows if "1nF" in (r.part or ""))
+    assert hit.extra.get("library") == "305000040"
+    assert abs(float(hit.extra["height"]) - 0.75) < 1e-9
+    bga = next(r for r in rows if r.part == "BGA")
+    assert bga.extra.get("feeder") == "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668"
+    part = part_from_fdx_row(hit)
+    assert part.library == "305000040"
+    assert part.width == 1.5
+
+
+def test_write_yamaha_fdx_keeps_feeder_size(tmp_path: Path):
+    from gerber_ocr.yamaha import TableRow, parse_yamaha_fdx, write_yamaha_fdx
+    src = [
+        TableRow(
+            refdes="C1",
+            x=1.2,
+            y=3.4,
+            rotation=90,
+            part="100nF",
+            extra={
+                "library": "C0603",
+                "feeder": "8mm\u5e26\u5f0f",
+                "kind": "\u6807\u51c6\u7247\u5f0f\u5143\u4ef6",
+                "width": 0.75,
+                "height": 1.5,
+            },
+        )
+    ]
+    path = write_yamaha_fdx(src, tmp_path / "lib.fdx")
+    text = path.read_text(encoding="utf-8")
+    assert "$$YAMAHA_FDX" in text
+    assert "8mm\u5e26\u5f0f" in text
+    rows = parse_yamaha_fdx(path)
+    assert rows[0].refdes == "C1"
+    assert rows[0].extra.get("feeder") == "8mm\u5e26\u5f0f"
+    assert abs(float(rows[0].extra["width"]) - 0.75) < 1e-9
+
+
+def test_invert_pick_angle_flips_180():
+    from gerber_ocr.packages import invert_machine_settings, invert_pick_angle
+    assert invert_pick_angle(0) == 180.0
+    assert invert_pick_angle(33) == 213.0
+    assert invert_pick_angle("180") == 0.0
+    p = _p("U1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)])
+    p.extra = {"pick_angle": "90.000"}
+    invert_machine_settings(p)
+    assert p.extra["pick_angle"] == "270.000"
+    assert p.extra["reverse"] == "1"
+
+
+def test_common_db_defaults_when_missing(tmp_path: Path):
+    from gerber_ocr.library import load_db
+    parts = load_db("common", tmp_path, fill_defaults=True)
+    names = [p.name for p in parts]
+    assert any("1nF" in n for n in names)
+    assert any(p.library == "305000040" for p in parts)
+    assert any(p.kind == "\u5012\u88c5\u82af\u7247" for p in parts)

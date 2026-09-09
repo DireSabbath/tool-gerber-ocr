@@ -32,9 +32,11 @@ def db_path(which: str = "user", root: str | Path | None = None) -> Path:
     return db_dir(root) / name
 
 
-def load_db(which: str = "user", root: str | Path | None = None) -> list[LibPart]:
+def load_db(which: str = "user", root: str | Path | None = None, *, fill_defaults: bool = False) -> list[LibPart]:
     path = db_path(which, root)
     if not path.is_file():
+        if fill_defaults and which in ("common", "COMMON", "COMMON数据库"):
+            return default_common_parts()
         return []
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -88,6 +90,70 @@ def lib_row_text(part: LibPart) -> str:
     feeder = str(part.feeder or "8mm带式")
     kind = str(part.kind or "标准片式元件")
     return f"{lib} {name} {feeder} {kind} {float(part.width or 0):.3f} {float(part.height or 0):.3f}"
+
+
+def default_common_parts() -> list[LibPart]:
+    """对照演示 COMMON 库里的片式 / 倒装默认条目。"""
+    chip = "标准片式元件"
+    tape = "8mm带式"
+    return [
+        LibPart(
+            name="1nF10%_50V0603",
+            kind=chip,
+            feeder=tape,
+            width=0.75,
+            height=1.5,
+            library="305000040",
+            material="1nF10%_50V0603",
+        ),
+        LibPart(
+            name="0R_0603_5%",
+            kind=chip,
+            feeder=tape,
+            width=0.8,
+            height=1.6,
+            library="1002",
+            material="0R_0603_5%",
+        ),
+        LibPart(
+            name="BGA",
+            kind="倒装芯片",
+            feeder="自动托盘交换器",
+            width=3.5,
+            height=3.5,
+            library="255",
+            material="BGA",
+        ),
+        LibPart(
+            name="SPECIAL",
+            kind="特殊形状",
+            feeder=tape,
+            width=30.0,
+            height=30.0,
+            library="255",
+            material="SPECIAL",
+        ),
+    ]
+
+
+def part_from_fdx_row(row) -> LibPart:
+    extra = dict(getattr(row, "extra", None) or {})
+    name = str(
+        extra.get("name")
+        or getattr(row, "part", "")
+        or getattr(row, "refdes", "")
+        or "part"
+    )
+    return LibPart(
+        name=name,
+        kind=str(extra.get("kind") or "标准片式元件"),
+        feeder=str(extra.get("feeder") or "8mm带式"),
+        width=float(extra.get("width") or 0),
+        height=float(extra.get("height") or 0),
+        library=str(extra.get("library") or extra.get("库号") or ""),
+        material=str(getattr(row, "part", "") or extra.get("material") or name),
+        extra=dict(extra),
+    )
 
 
 def part_from_placement(p, *, kind: str = "标准片式元件") -> LibPart:
