@@ -673,6 +673,9 @@ def test_ysup_placement_line_matches_demo():
     assert "B\u5de5\u4f5c\u53f0" in other
     assert "TYPE-204" in other
     assert "A\u5de5\u4f5c\u53f0" not in other
+    p.extra["work_table"] = "A\u5de5\u4f5c\u53f0"
+    assert "B\u5de5\u4f5c\u53f0" in ysup_placement_line(0, p, back=True)
+    assert "A\u5de5\u4f5c\u53f0" in ysup_placement_line(0, p, back=False)
 
 
 def test_lib_row_text_has_feeder_and_kind():

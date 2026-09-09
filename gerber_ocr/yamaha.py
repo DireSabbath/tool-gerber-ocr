@@ -1137,12 +1137,14 @@ NOZZLE_TYPES = ("TYPE-201", "TYPE-202", "TYPE-203", "TYPE-204")
 def ysup_work_table(p, *, back: bool = False) -> str:
     extra = dict(getattr(p, "extra", None) or {})
     raw = str(extra.get("work_table") or extra.get("工作台") or "").strip()
-    if raw:
-        if "工作台" not in raw:
-            letter = raw[0].upper() if raw else "A"
-            raw = f"{letter}工作台" if letter in "ABCD" else "A工作台"
-        return raw
-    return "B工作台" if back else "A工作台"
+    if raw and "工作台" not in raw:
+        letter = raw[0].upper() if raw else "A"
+        raw = f"{letter}工作台" if letter in "ABCD" else "A工作台"
+    if back:
+        if raw in ("B工作台", "C工作台", "D工作台"):
+            return raw
+        return "B工作台"
+    return raw or "A工作台"
 
 
 def ysup_nozzle_type(p) -> str:
