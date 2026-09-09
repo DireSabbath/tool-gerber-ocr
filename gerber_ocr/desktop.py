@@ -1588,6 +1588,8 @@ class CadApp(ViewerToolsMixin):
         self.canvas.tag_raise("cross")
 
     def _on_configure(self, _evt=None) -> None:
+        if not hasattr(self, "hud"):
+            return
         self._sync_cross()
         self._draw_compass()
         self.hud.lift()

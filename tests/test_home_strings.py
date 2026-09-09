@@ -213,6 +213,8 @@ def test_drop_and_empty_gerber_hud_hooks():
     assert "\u672a\u627e\u5230 Gerber \u6587\u4ef6" in desk[i:j]
     assert "bind_file_drop" in Path(dnd.__file__).read_text(encoding="utf-8")
     assert "split_drop_data" in Path(dnd.__file__).read_text(encoding="utf-8")
+    assert "_bind_x11_xdnd" in Path(dnd.__file__).read_text(encoding="utf-8")
+    assert "send_xdnd_drop" in Path(dnd.__file__).read_text(encoding="utf-8")
 
 
 def test_drop_folder_hud_string_in_desktop():
