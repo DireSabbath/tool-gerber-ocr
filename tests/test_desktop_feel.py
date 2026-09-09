@@ -2027,3 +2027,49 @@ def test_dual_move_step_shows_mm():
     assert lbl.cget("text") == "1.000 mm"
     win.destroy()
     app.root.destroy()
+
+
+def test_dual_delete_graphics_drops_selected_pads():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    st = app._dual_views[0]
+    app._dual_active = st
+    pads = app._dual_select_pads(st, 0, 0, 20000, 20000)
+    assert len(pads) >= 2
+    n0 = sum(len(getattr(p, "pads", None) or ()) for p in st["items"])
+    st["pad_sel"] = [pads[0]]
+    app._dual_delete_graphics()
+    n1 = sum(len(getattr(p, "pads", None) or ()) for p in st["items"])
+    assert n1 == n0 - 1
+    assert st["pad_sel"] == []
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_keys_set_move_step_mm():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    win = app._dual_win
+    win.focus_force()
+    app.root.update()
+    win.event_generate("<Key-2>")
+    app.root.update()
+    assert app._dual_step_lbl.cget("text") == "0.100 mm"
+    win.event_generate("<Key-3>")
+    app.root.update()
+    assert app._dual_step_lbl.cget("text") == "1.000 mm"
+    win.event_generate("<Key-1>")
+    app.root.update()
+    assert app._dual_step_lbl.cget("text") == "0.010 mm"
+    win.destroy()
+    app.root.destroy()

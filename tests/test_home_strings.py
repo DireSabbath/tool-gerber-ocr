@@ -96,6 +96,7 @@ def test_home_and_new_modules_keep_product_title():
     assert "askopenfilename" in home_src[home_src.find("def _view_pdf"):]
     assert "import_overlay(path)" in home_src
     assert ".3f} mm" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "删除选中光绘" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "x+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "X+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "struct.pack" in Path(yamaha.__file__).read_text(encoding="utf-8")

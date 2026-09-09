@@ -2664,6 +2664,25 @@ class ViewerToolsMixin:
             _apply_pad_hits(st, [k for k in _dual_all_pad_keys(st) if k not in cur], False)
             _refresh_sel()
 
+        def _dual_delete_graphics(evt=None):
+            st, rows = _dual_rows()
+            sel = list(st.get("pad_sel") or [])
+            if not sel:
+                return "break"
+            drop: dict[int, set[int]] = {}
+            for i, j in sel:
+                drop.setdefault(i, set()).add(j)
+            for i, gone in drop.items():
+                if not (0 <= i < len(rows)):
+                    continue
+                pads = [pad for j, pad in enumerate(getattr(rows[i], "pads", None) or ()) if j not in gone]
+                rows[i].pads = pads
+                rows[i].pad_count = len(pads)
+            st["pad_sel"] = []
+            self._dual_pad_sel = []
+            _refresh_sel()
+            return "break"
+
         def _popup_dual(menu, evt=None):
             try:
                 if evt is not None and hasattr(evt, "x_root"):
@@ -2702,6 +2721,7 @@ class ViewerToolsMixin:
             menu.add_command(label="一键反选光绘", command=_dual_invert_graphics)
             menu.add_command(label="光绘框选", command=lambda: setattr(self, "_dual_sel_kind", "graphic"))
             menu.add_command(label="元件框选", command=lambda: setattr(self, "_dual_sel_kind", "component"))
+            menu.add_command(label="删除选中光绘", command=_dual_delete_graphics)
             self._dual_gfx_menu = menu
             _popup_dual(menu, evt)
 
@@ -2724,6 +2744,11 @@ class ViewerToolsMixin:
         win.bind("<Right>", lambda e: _dual_nudge(1, 0))
         win.bind("<Up>", lambda e: _dual_nudge(0, 1))
         win.bind("<Down>", lambda e: _dual_nudge(0, -1))
+        win.bind("<Key-1>", lambda e: self.set_move_step(MOVE_STEPS[0], e))
+        win.bind("<Key-2>", lambda e: self.set_move_step(MOVE_STEPS[1], e))
+        win.bind("<Key-3>", lambda e: self.set_move_step(MOVE_STEPS[2], e))
+        win.bind("<Delete>", _dual_delete_graphics)
+        win.bind("<Alt-Delete>", _dual_delete_graphics)
         self._dual_photos = photos
         self._dual_win = win
         self._dual_views = views
@@ -2732,6 +2757,7 @@ class ViewerToolsMixin:
         self._dual_select_all_components = _dual_select_all_components
         self._dual_select_all_graphics = _dual_select_all_graphics
         self._dual_clear_graphics = _dual_clear_graphics
+        self._dual_delete_graphics = _dual_delete_graphics
         self._dual_sel_kind = getattr(self, "_dual_sel_kind", None) or "component"
         self._dual_pad_sel = []
         self._dual_active = views[0]
