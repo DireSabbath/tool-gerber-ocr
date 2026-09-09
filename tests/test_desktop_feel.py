@@ -2848,3 +2848,31 @@ def test_bga_footer_set_flashes_hud():
     assert "\u5df2\u8bbe\u7f6e" in app._load_hud.cget("text")
     win.destroy()
     app.root.destroy()
+
+
+def test_follow_rotate_turns_pads_with_mouse():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    idx = next(
+        i
+        for i, p in enumerate(rows)
+        if getattr(p, "pads", None) and len(p.pads) >= 2
+    )
+    app._sel_i = idx
+    app._boxed = [idx]
+    item = rows[idx]
+    pad0 = tuple(item.pads[0])
+    rot0 = float(item.rotation)
+    app.toggle_follow_rotate()
+    app._follow_rotate_at(item.x + 10.0, item.y)
+    assert tuple(item.pads[0]) == pad0
+    app._follow_rotate_at(item.x, item.y + 10.0)
+    app._flush_follow_rotate()
+    app.root.update()
+    assert abs(((float(item.rotation) - rot0 + 180.0) % 360.0) - 180.0 - 90.0) < 2.0
+    assert tuple(item.pads[0]) != pad0
+    app._follow_rotate = False
+    app.root.destroy()

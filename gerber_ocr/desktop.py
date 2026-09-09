@@ -1153,6 +1153,13 @@ class CadApp(ViewerToolsMixin):
             except Exception:
                 pass
             self._drain_job = None
+        job = getattr(self, "_follow_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._follow_job = None
         home = getattr(self, "_home", None)
         if home is not None:
             try:

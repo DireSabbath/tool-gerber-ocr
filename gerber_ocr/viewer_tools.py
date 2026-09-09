@@ -90,6 +90,7 @@ class ViewerToolsMixin:
         self._move_step_i = 0
         self._follow_rotate = False
         self._follow_job = None
+        self._follow_ang = None
         self._arr_hidden = False
         self._bga_clip = []
         self._back_placements = None
@@ -2065,6 +2066,14 @@ class ViewerToolsMixin:
 
     def toggle_follow_rotate(self) -> None:
         self._follow_rotate = not getattr(self, "_follow_rotate", False)
+        job = getattr(self, "_follow_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._follow_job = None
+        self._follow_ang = None
         self.refresh_demo_status()
         flash = getattr(self, "_flash_hud", None)
         if callable(flash):
@@ -2110,14 +2119,25 @@ class ViewerToolsMixin:
         if not idxs or self.result is None:
             return
         item = self.result.placements[idxs[0]]
-        ang = math.degrees(math.atan2(y - item.y, x - item.x)) % 360
+        ang = math.degrees(math.atan2(y - item.y, x - item.x)) % 360.0
+        prev = getattr(self, "_follow_ang", None)
+        if prev is None:
+            self._follow_ang = ang
+            self._pad_undo.append(self._snapshot_placements())
+            return
+        delta = (ang - float(prev) + 180.0) % 360.0 - 180.0
+        if abs(delta) < 0.15:
+            return
+        self._follow_ang = ang
         for i in idxs:
-            self.result.placements[i].rotation = ang
+            rotate_item(self.result.placements[i], delta)
         if getattr(self, "_follow_job", None) is None:
-            self._follow_job = self.root.after(80, self._flush_follow_rotate)
+            self._follow_job = self.root.after(40, self._flush_follow_rotate)
 
     def _flush_follow_rotate(self) -> None:
         self._follow_job = None
+        self._redraw_labels()
+        self._redraw_boxes()
         self.refresh_demo_status()
 
     def _back_layer_files(self) -> list[str]:
