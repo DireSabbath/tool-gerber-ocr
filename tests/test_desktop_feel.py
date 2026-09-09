@@ -1056,3 +1056,35 @@ def test_dwg_without_sidecar_picks_dxf(tmp_path):
     names = [L.name for L in app.view_layers]
     assert any("saved.dxf" in n or "board.dwg" in n for n in names)
     app.root.destroy()
+
+
+def test_bga_editor_speed_presets_and_reverse_set():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.packages import BGA_KINDS
+
+    assert "\u7b80\u6613\u5012\u88c5\u7247" in BGA_KINDS
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
+    app._sel_i = idx
+    app.open_bga_editor()
+    win = getattr(app, "_bga_win", None)
+    assert win is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(win) if w.winfo_class() == "Button"]
+    assert "\u9006\u8bbe\u7f6e" in texts
+    for n in ("20", "40", "60", "80"):
+        assert n in texts
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "40")
+    btn.invoke()
+    app.root.update()
+    entries = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
+    assert "40" in entries
+    win.destroy()
+    app.root.destroy()

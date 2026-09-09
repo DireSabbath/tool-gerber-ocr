@@ -329,7 +329,7 @@ def write_pos_balls(pads, path) -> None:
 
 
 MOVE_STEPS = (0.01, 0.10, 1.00)
-BGA_KINDS = ("Ball元件", "简易BGA", "BGA", "简易倒装芯片", "倒装芯片", "标准")
+BGA_KINDS = ("Ball元件", "简易BGA", "BGA", "简易倒装芯片", "简易倒装片", "倒装芯片", "标准")
 
 
 def shift_item(item, dx: float, dy: float) -> None:

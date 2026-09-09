@@ -2090,6 +2090,7 @@ class ViewerToolsMixin:
                 r = max(2, min(w, h) * s * 0.35)
                 fill = "#ffe14a" if state["sel"] == i else "#444"
                 cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffe14a", fill=fill, tags="ball")
+                cv.create_text(px, py - r - 8, text=str(i + 1), fill="#ffe14a", font=FONT_MONO, tags="ball")
 
         def _hit_ball(evt):
             pads = state["pads"]
@@ -2259,6 +2260,7 @@ class ViewerToolsMixin:
 
             row = tk.Frame(dlg)
             row.pack(pady=4)
+            tk.Button(row, text="逆设置", font=FONT_UI, command=lambda: (_save_to_db(which), dlg.destroy())).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="复制&设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="关闭", font=FONT_UI, command=dlg.destroy).pack(side=tk.LEFT, padx=2)
@@ -2292,6 +2294,12 @@ class ViewerToolsMixin:
         ):
             tk.Label(frm_mc, text=lab, font=FONT_UI).grid(row=r, column=0, sticky="e", padx=6, pady=2)
             tk.Entry(frm_mc, textvariable=var, width=22, font=FONT_MONO).grid(row=r, column=1, padx=6, pady=2)
+        spd = tk.Frame(frm_mc)
+        spd.grid(row=4, column=0, columnspan=2, pady=4)
+        for n in (20, 40, 60, 80):
+            tk.Button(spd, text=str(n), font=FONT_UI, width=4, command=lambda v=n: speed_var.set(str(v))).pack(
+                side=tk.LEFT, padx=2
+            )
         tk.Label(
             frm_mh,
             text="Mark1 / Mark2 用于进板对准。在主视图十字线处点装配。",
@@ -2326,10 +2334,12 @@ class ViewerToolsMixin:
         for lab, cmd in (
             ("用户数据库", lambda: _open_db("user")),
             ("COMMON数据库", lambda: _open_db("common")),
+            ("逆设置", lambda: _save_to_db("user")),
             ("设置", lambda: _save_to_db("user")),
             ("复制&设置", lambda: _save_to_db("common")),
             ("关闭", win.destroy),
         ):
             tk.Button(dbbar, text=lab, font=FONT_UI, command=cmd).pack(side=tk.LEFT, padx=2)
+        self._bga_win = win
         _redraw_balls()
         self._redraw_labels()
