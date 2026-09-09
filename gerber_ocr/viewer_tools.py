@@ -3339,15 +3339,18 @@ class ViewerToolsMixin:
         else:
             self._flash_sel(msg)
 
-    def _pack_machine_control(self, parent, extra=None, *, start_row: int = 0) -> dict:
+    def _pack_machine_control(self, parent, extra=None, *, start_row: int = 0, columns: int = 1) -> dict:
         seed = {**(getattr(self, "_machine_control", None) or {}), **dict(extra or {})}
         values = machine_control_values(seed)
         vars_ = {}
+        cols = max(1, int(columns))
         for i, (key, lab, choices, _default) in enumerate(MACHINE_CONTROL_FIELDS):
             var = tk.StringVar(value=values[key])
             vars_[key] = var
-            tk.Label(parent, text=lab, font=FONT_UI).grid(row=start_row + i, column=0, sticky="e", padx=6, pady=2)
-            tk.OptionMenu(parent, var, *choices).grid(row=start_row + i, column=1, sticky="w", padx=6, pady=2)
+            r = start_row + i // cols
+            c = (i % cols) * 2
+            tk.Label(parent, text=lab, font=FONT_UI).grid(row=r, column=c, sticky="e", padx=6, pady=2)
+            tk.OptionMenu(parent, var, *choices).grid(row=r, column=c + 1, sticky="w", padx=6, pady=2)
         return vars_
 
     def open_machine_control(self) -> None:
@@ -3719,7 +3722,7 @@ class ViewerToolsMixin:
         tk.Label(frm_mc, text=ysup_line_path(line_var.get()), font=FONT_MONO).grid(
             row=6, column=0, columnspan=2, sticky="w", padx=6, pady=2
         )
-        mc_vars.update(self._pack_machine_control(frm_mc, ex, start_row=7))
+        mc_vars.update(self._pack_machine_control(frm_mc, ex, start_row=7, columns=2))
         win._mc_vars = mc_vars
         tk.Label(
             frm_mh,
