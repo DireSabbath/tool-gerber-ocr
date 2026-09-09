@@ -1759,12 +1759,14 @@ class ViewerToolsMixin:
         issues = []
         for i, p in enumerate(rows):
             pads = list(getattr(p, "pads", None) or ())
+            extra = dict(getattr(p, "extra", None) or {})
+            machine = str(extra.get("machine") or extra.get("line") or "")
             if not pads:
-                issues.append((i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行"))
+                issues.append((i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行", machine))
                 continue
             areas = [max(a[2] * a[3], 1e-6) for a in pads]
             if min(areas) < 0.04:
-                issues.append((i, p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率"))
+                issues.append((i, p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率", machine))
             if 3 <= len(pads) <= 8:
                 fp = pad_fingerprint(pads)
                 if fp is not None and fp[1]:
@@ -1772,7 +1774,7 @@ class ViewerToolsMixin:
                     k = min(3, len(radii) - 1)
                     if radii[0] > 0 and (radii[0] - radii[k]) / radii[0] < 0.12:
                         issues.append(
-                            (i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行")
+                            (i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行", machine)
                         )
         prev = getattr(self, "_teach_win", None)
         if prev is not None:
@@ -1790,8 +1792,9 @@ class ViewerToolsMixin:
             lb.insert(tk.END, "无错误")
         else:
             lb.insert(tk.END, "种类    机器    贴装    元件    图样名          错误内容")
-            for n, (idx, name, err) in enumerate(issues[:200], start=1):
-                lb.insert(tk.END, f"{n}错误  元件  {idx+1:<6d}{name:12s}  {err}")
+            for n, (idx, name, err, machine) in enumerate(issues[:200], start=1):
+                mach = machine or "1-yg200"
+                lb.insert(tk.END, f"{n}错误  元件  {mach:8s} {idx+1:<6d}{name:12s}  {err}")
         self._teach_win = win
 
         rows_map = [None] + [it[0] for it in issues[:200]]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 import shutil
+import struct
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -278,7 +279,7 @@ def precheck_bom(rows: list[TableRow], sep: str = ",", dash: str = "-") -> dict:
 
 
 def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
-    """Yamaha 设备库文本子集（.fdx 风格 P 记录），可再读回。"""
+    """Yamaha 设备库 .fdx：YSFD 二进制盒 + UTF-8 P 记录岛，parse_yamaha_fdx 可读回。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = ["$$YAMAHA_FDX", "# COMMON数据库", "P,NAME,X,Y,R,PART,LIBRARY"]
@@ -293,7 +294,10 @@ def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
         if feeder or kind or w not in (None, "", 0, 0.0) or h not in (None, "", 0, 0.0):
             line += f",{feeder},{kind},{float(w or 0):.3f},{float(h or 0):.3f}"
         lines.append(line)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    payload = ("\n".join(lines) + "\n").encode("utf-8")
+    # high-bit magic so ASCII-island parser does not treat the header as a P/refdes row
+    header = b"\xff\xfe\x00\x01" + struct.pack("<I", len(payload)) + b"\x1a\xff"
+    path.write_bytes(header + payload + b"\x00")
     return path
 
 
@@ -466,6 +470,8 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
             continue
         if not re.match(r"^[A-Za-z][A-Za-z0-9_\-]*$", name):
             continue
+        if not re.search(r"\d", name):
+            continue
         nums = []
         rest = []
         for tok in parts[1:]:
@@ -509,6 +515,13 @@ def parse_yamaha_fdx(path: str | Path) -> list[TableRow]:
     """读回文本/二进制 FDX 中的设备记录，便于 COMMON 数据库重新链接。"""
     raw = Path(path).read_bytes()
     texts: list[str] = []
+    mark = raw.find(b"$$YAMAHA_FDX")
+    if mark >= 0:
+        chunk = raw[mark:].rstrip(b"\x00")
+        try:
+            texts.append(chunk.decode("utf-8"))
+        except UnicodeDecodeError:
+            texts.append(chunk.decode("utf-8", errors="replace"))
     for enc in ("utf-8-sig", "utf-8", "gbk", "utf-16", "latin-1"):
         try:
             texts.append(raw.decode(enc))
@@ -528,10 +541,12 @@ def parse_yamaha_fdx(path: str | Path) -> list[TableRow]:
     if islands:
         texts.append("\n".join(islands))
     best: list[TableRow] = []
+    best_score = -1
     for blob in texts:
         rows = _parse_fdx_text(blob)
-        if len(rows) > len(best):
-            best = rows
+        score = sum(1 for r in rows if any(ch.isdigit() for ch in (r.refdes or "")))
+        if score > best_score or (score == best_score and len(rows) > len(best)):
+            best, best_score = rows, score
     return best
 
 

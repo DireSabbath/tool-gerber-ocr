@@ -93,9 +93,10 @@ def test_yamaha_precheck_and_fdx(tmp_path: Path):
     assert check["unique"] >= 1
     assert check["mismatch"]
     fdx = write_yamaha_fdx(rows, tmp_path / "lib.fdx")
-    text = fdx.read_text(encoding="utf-8")
-    assert "$$YAMAHA_FDX" in text
-    assert "P,R1" in text or "P,C1" in text
+    raw = fdx.read_bytes()
+    assert raw.startswith(b"\xff\xfe")
+    assert b"$$YAMAHA_FDX" in raw
+    assert b"P,R1" in raw or b"P,C1" in raw
 
 
 def test_reconcile_exported_coords():
@@ -260,8 +261,9 @@ def test_parse_yamaha_fdx_roundtrip(tmp_path: Path):
     from gerber_ocr.yamaha import TableRow, parse_yamaha_fdx, write_yamaha_fdx
     src = [TableRow(refdes="C1", x=1.2, y=3.4, rotation=90, part="100nF", extra={"library": "C0603"})]
     path = write_yamaha_fdx(src, tmp_path / "lib.fdx")
-    text = path.read_text(encoding="utf-8")
-    assert "COMMON数据库" in text
+    raw = path.read_bytes()
+    assert raw.startswith(b"\xff\xfe")
+    assert "COMMON数据库".encode("utf-8") in raw
     rows = parse_yamaha_fdx(path)
     assert rows[0].refdes == "C1"
     assert abs(rows[0].x - 1.2) < 1e-6
@@ -700,9 +702,10 @@ def test_write_yamaha_fdx_keeps_feeder_size(tmp_path: Path):
         )
     ]
     path = write_yamaha_fdx(src, tmp_path / "lib.fdx")
-    text = path.read_text(encoding="utf-8")
-    assert "$$YAMAHA_FDX" in text
-    assert "8mm\u5e26\u5f0f" in text
+    raw = path.read_bytes()
+    assert raw.startswith(b"\xff\xfe")
+    assert b"$$YAMAHA_FDX" in raw
+    assert "8mm\u5e26\u5f0f".encode("utf-8") in raw
     rows = parse_yamaha_fdx(path)
     assert rows[0].refdes == "C1"
     assert rows[0].extra.get("feeder") == "8mm\u5e26\u5f0f"
@@ -764,3 +767,23 @@ def test_merge_done_text_matches_demo():
     )
     assert "BOM\u7ec4163|CAD824\u884c \u5339\u914d785|BOM\u72ec\u67091 CAD\u72ec\u670939" in text
     assert "\u5408\u5e76\u5b8c\u6210\uff1a\u5339\u914d785|BOM\u72ec\u67091CAD\u72ec\u670939" in text
+
+
+
+def test_write_yamaha_fdx_binary_container_roundtrip(tmp_path: Path):
+    from gerber_ocr.yamaha import TableRow, parse_yamaha_fdx, write_yamaha_fdx
+    src = [TableRow(refdes="R2", x=4.0, y=5.0, rotation=180, part="10k", extra={"library": "R0603"})]
+    path = write_yamaha_fdx(src, tmp_path / "bin.fdx")
+    raw = path.read_bytes()
+    assert raw.startswith(b"\xff\xfe")
+    assert b"\x00" in raw[:24]
+    assert b"\xff" in raw[:40]
+    try:
+        raw.decode("utf-8")
+        raise AssertionError("binary fdx should not be plain utf-8 text")
+    except UnicodeDecodeError:
+        pass
+    rows = parse_yamaha_fdx(path)
+    assert rows[0].refdes == "R2"
+    assert abs(rows[0].x - 4.0) < 1e-9
+    assert rows[0].extra.get("library") == "R0603"

@@ -92,3 +92,4 @@ def test_home_and_new_modules_keep_product_title():
     assert "元件动作" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "x+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "X+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "struct.pack" in Path(yamaha.__file__).read_text(encoding="utf-8")
