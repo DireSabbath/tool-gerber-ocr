@@ -1257,10 +1257,13 @@ class ViewerToolsMixin:
         if not idxs:
             idxs = list(range(len(rows)))
         lines = ["位号\tX(mm)\tY(mm)\t旋转"]
+        cur = getattr(self, "_sel_i", None)
+        ysup = []
         for i in idxs:
             item = rows[i]
             lines.append(f"{item.refdes}\t{item.x:.4f}\t{item.y:.4f}\t{item.rotation:.3f}")
-        text = "\n".join(lines)
+            ysup.append(ysup_placement_line(i, item, current=(i == cur)))
+        text = "\n".join(lines + ([""] + ysup if ysup else []))
         try:
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
@@ -1354,6 +1357,12 @@ class ViewerToolsMixin:
             if not getattr(item, "library", ""):
                 item.library = getattr(src, "library", "") or ""
             item.rotation = estimate_rotation(src.pads or (), item.pads or ())
+            extra = dict(getattr(item, "extra", None) or {})
+            src_ex = dict(getattr(src, "extra", None) or {})
+            for key in ("machine", "line", "line_path", "feeder", "nozzle"):
+                if src_ex.get(key) and not extra.get(key):
+                    extra[key] = src_ex[key]
+            item.extra = extra
         self._redraw_boxes()
         self.refresh_demo_status()
         self.teach_inspect()

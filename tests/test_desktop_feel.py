@@ -371,6 +371,15 @@ def test_teach_any_angle_boxes_similar_footprints():
         app.teach_any_angle()
     assert two[0] in app._boxed
     assert len(app._boxed) >= 2
+    seed = rows[two[0]]
+    seed.extra = dict(getattr(seed, "extra", None) or {})
+    seed.extra["machine"] = "1-yg200"
+    seed.extra["feeder"] = "8mm"
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo"):
+        app.teach_any_angle()
+    hit = next(i for i in app._boxed if i != two[0])
+    assert rows[hit].extra.get("machine") == "1-yg200"
+    assert rows[hit].extra.get("feeder") == "8mm"
     app.root.destroy()
 
 
@@ -794,6 +803,7 @@ def test_copy_coords_clip_writes_tsv():
     clip = app.root.clipboard_get()
     assert "X(mm)" in clip
     assert app.placements()[0].refdes in clip
+    assert "1-yg200" in clip
     app.root.destroy()
 
 
