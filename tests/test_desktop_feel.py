@@ -1014,6 +1014,16 @@ def test_status_meta_uses_library_no_and_pad_suffix():
     assert "\u89c4\u683c\u578b\u53f7[SOIC8]\u89d2\u5ea6" in txt
     assert "\u89d2\u5ea6180\u00b0" in txt
     assert f"\u710a\u76d8{item.pad_count}" in txt
+    assert "\u57fa\u51c6\u89d20" in txt
+    assert "\u653e\u7f6e\u89d2180" in txt
+    extra = dict(getattr(item, "extra", None) or {})
+    extra["base_angle"] = 15
+    extra["place_angle"] = 45
+    item.extra = extra
+    app.refresh_demo_status()
+    txt = app._status_meta.cget("text")
+    assert "\u57fa\u51c6\u89d215" in txt
+    assert "\u653e\u7f6e\u89d245" in txt
     app.root.destroy()
 
 
@@ -1387,7 +1397,7 @@ def test_edit_component_has_ysup_machine_fields():
             yield from walk(c)
 
     labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
-    for s in ("\u5e93\u53f7\u7801", "\u4f9b\u6599\u5668", "\u5438\u5634", "\u751f\u4ea7\u7ebf", "\u673a\u5668"):
+    for s in ("\u5e93\u53f7\u7801", "\u4f9b\u6599\u5668", "\u5438\u5634", "\u751f\u4ea7\u7ebf", "\u673a\u5668", "\u57fa\u51c6\u89d2", "\u653e\u7f6e\u89d2"):
         assert s in labels
     entries = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
     assert "1-yg200" in entries

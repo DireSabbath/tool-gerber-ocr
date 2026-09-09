@@ -95,6 +95,22 @@ def teach_inspect_row(n: int, idx: int, name: str, err: str, machine: str = "", 
     return "".join(parts)
 
 
+def item_base_place(item) -> tuple[str, str]:
+    extra = dict(getattr(item, "extra", None) or {})
+
+    def _num(val, fallback: str) -> str:
+        if val is None or val == "":
+            return fallback
+        try:
+            return f"{float(val):g}"
+        except (TypeError, ValueError):
+            return str(val)
+
+    base = extra.get("base_angle", extra.get('基准角', 0))
+    place = extra.get("place_angle", extra.get('放置角', getattr(item, "rotation", 0)))
+    return _num(base, "0"), _num(place, "0")
+
+
 def collect_teach_issues(rows) -> list:
     issues = []
     for i, p in enumerate(rows):
@@ -282,7 +298,7 @@ class ViewerToolsMixin:
         self._rel_lbl.pack(side=tk.LEFT, padx=8)
         self._status_meta = tk.Label(
             foot,
-            text="库号码[] 物料编码[] 规格型号[] 角度[] [焊盘]",
+            text="库号码[] 物料编码[] 规格型号[] 角度[] [焊盘]基准角[]放置角[]",
             fg="#c8c8c8",
             bg="#111111",
             font=FONT_MONO,
@@ -380,7 +396,7 @@ class ViewerToolsMixin:
         if self._status_meta is not None:
             if item is None:
                 self._status_meta.config(
-                    text="元件定位0/0:库号码[]物料编码[]规格型号[]角度[][焊盘]" + self._measure_text()
+                    text="元件定位0/0:库号码[]物料编码[]规格型号[]角度[][焊盘]基准角[]放置角[]" + self._measure_text()
                 )
             else:
                 loc_i = (self._sel_i if self._sel_i is not None else (self._boxed[0] if self._boxed else 0)) + 1
@@ -391,6 +407,7 @@ class ViewerToolsMixin:
                         f"物料编码[{getattr(item, 'material', '') or ''}]"
                         f"规格型号[{getattr(item, 'part', '') or ''}]"
                         f"角度{item.rotation:.0f}°[焊盘{item.pad_count}]"
+                        f"基准角{item_base_place(item)[0]}放置角{item_base_place(item)[1]}"
                         f"{self._measure_text()}"
                     )
                 )
@@ -1591,6 +1608,8 @@ class ViewerToolsMixin:
             ("吸嘴", str(extra.get("nozzle") or "")),
             ("生产线", str(extra.get("line_path") or extra.get("line") or ysup_line_path("生产线3"))),
             ("机器", str(extra.get("machine") or "1-yg200")),
+            ("基准角", str(extra.get("base_angle") or extra.get("基准角") or "0")),
+            ("放置角", str(extra.get("place_angle") or extra.get("放置角") or f"{item.rotation:.3f}")),
         )
         vars_ = []
         for r, (lab, val) in enumerate(fields):
@@ -1615,6 +1634,12 @@ class ViewerToolsMixin:
             extra["nozzle"] = vars_[8].get().strip()
             extra["line"] = vars_[9].get().strip()
             extra["machine"] = vars_[10].get().strip() or "1-yg200"
+            extra["base_angle"] = vars_[11].get().strip() or "0"
+            extra["place_angle"] = vars_[12].get().strip() or "0"
+            try:
+                item.rotation = float(vars_[12].get())
+            except ValueError:
+                pass
             item.extra = extra
             self._sel_i = i
             if i not in self._boxed:
