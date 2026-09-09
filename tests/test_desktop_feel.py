@@ -953,6 +953,8 @@ def test_teach_inspect_empty_pad_uses_demo_phrase():
     text = "\n".join(lb.get(i) for i in range(lb.size()))
     assert "\u56e0\u65e0\u6cd5\u7ee7\u7eed\u800c\u672a\u6267\u884c" in text
     assert "QZ9" in text
+    assert "1\u9519\u8bef" in text
+    assert "\u5143\u4ef6" in text
     win.destroy()
     app.root.destroy()
 

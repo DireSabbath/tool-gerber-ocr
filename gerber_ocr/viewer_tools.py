@@ -1662,16 +1662,16 @@ class ViewerToolsMixin:
                 pass
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("640x360")
+        win.geometry("720x380")
         tk.Label(win, text="自动示教 检查结果", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
         lb = tk.Listbox(win, font=FONT_MONO)
         lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
         if not issues:
             lb.insert(tk.END, "无错误")
         else:
-            lb.insert(tk.END, "种类    机器    贴装    元件          图样名          错误内容")
-            for idx, name, err in issues[:200]:
-                lb.insert(tk.END, f"错误    1       贴装    {idx+1:<6d}{name:12s}  {err}")
+            lb.insert(tk.END, "种类    机器    贴装    元件    图样名          错误内容")
+            for n, (idx, name, err) in enumerate(issues[:200], start=1):
+                lb.insert(tk.END, f"{n}错误  元件  {idx+1:<6d}{name:12s}  {err}")
         self._teach_win = win
 
         rows_map = [None] + [it[0] for it in issues[:200]]
