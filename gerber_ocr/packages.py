@@ -130,6 +130,41 @@ def bga_from_pads(pads: list[tuple[float, float, float, float]], *, min_balls: i
     )
 
 
+def _autocorr_pitch(vals: list[float], *, min_pitch: float = 18.0, max_pitch: float = 160.0) -> float | None:
+    """无工艺边缝时，用坐标自相关找拼板间距（约 2～6 拼）。"""
+    if len(vals) < 8:
+        return None
+    lo, hi = min(vals), max(vals)
+    span = hi - lo
+    if span < min_pitch * 1.6:
+        return None
+    nbin = max(8, int(span) + 2)
+    bins = [0] * nbin
+    for v in vals:
+        i = min(nbin - 1, max(0, int(v - lo)))
+        bins[i] += 1
+    best_p, best_s, second = None, 0.0, 0.0
+    lo_p = int(min_pitch)
+    hi_p = int(min(max_pitch, span / 1.6))
+    for pitch in range(lo_p, max(lo_p + 1, hi_p + 1)):
+        s = 0.0
+        for i in range(0, nbin - pitch):
+            s += bins[i] * bins[i + pitch]
+        if s > best_s:
+            second = best_s
+            best_s, best_p = s, float(pitch)
+        elif s > second:
+            second = s
+    if best_p is None or best_s <= 0:
+        return None
+    tiles = round(span / best_p)
+    if tiles < 2 or tiles > 6:
+        return None
+    if second > 0 and best_s < second * 1.15:
+        return None
+    return best_p
+
+
 def detect_tiles(points: list[tuple[float, float]], *, min_count: int = 4) -> list[TileInfo]:
     """按重复间距把坐标分成拼块，原点取每块最小 XY。"""
     if len(points) < min_count * 2:
@@ -150,6 +185,10 @@ def detect_tiles(points: list[tuple[float, float]], *, min_count: int = 4) -> li
 
     px = cluster_pitch(xs)
     py = cluster_pitch(ys)
+    if px is None:
+        px = _autocorr_pitch([p[0] for p in points])
+    if py is None:
+        py = _autocorr_pitch([p[1] for p in points])
     if px is None and py is None:
         return []
     px = px or 1e9
@@ -175,7 +214,13 @@ def detect_tiles(points: list[tuple[float, float]], *, min_count: int = 4) -> li
                 pitch_y=0.0 if py > 1e8 else round(py, 4),
             )
         )
-    return tiles if len(tiles) >= 2 else []
+    if len(tiles) < 2:
+        return []
+    counts = [t.count for t in tiles]
+    lo, hi = min(counts), max(counts)
+    if lo <= 0 or hi > lo * 2.4:
+        return []
+    return tiles
 
 def pad_fingerprint(pads):
     """Rotation-invariant pad pattern: count, radii, pairwise distances, sizes."""

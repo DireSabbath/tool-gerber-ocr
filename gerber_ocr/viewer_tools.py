@@ -64,6 +64,7 @@ class ViewerToolsMixin:
         self._rel_lbl = None
         self._coord_mode = "rel"
         self._lib_root = None
+        self._sel_kind = "both"
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -267,6 +268,7 @@ class ViewerToolsMixin:
         ]
 
     def _select_all_graphics(self) -> None:
+        self._sel_kind = "graphic"
         self._pad_sel = self._all_pad_keys()
         self._select_mm = None
         self._redraw_boxes()
@@ -284,6 +286,7 @@ class ViewerToolsMixin:
         self.refresh_demo_status()
 
     def _select_all_components(self) -> None:
+        self._sel_kind = "component"
         rows = self.placements()
         self._boxed = list(range(len(rows)))
         self._select_mm = None
@@ -1230,8 +1233,11 @@ class ViewerToolsMixin:
 
         _dots(left_c, front, mirror=False)
         _dots(right_c, back, mirror=False)
-        left_c.create_text(8, 350, text=f"正面 {len(front)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
-        right_c.create_text(8, 350, text=f"反面 {len(back)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
+        left_c.create_text(8, 350, text=f"主视图 正面 {len(front)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
+        right_c.create_text(8, 350, text=f"子视图 反面 {len(back)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
+        bar = tk.Frame(win)
+        bar.pack(fill=tk.X, pady=4)
+        tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=lambda: self._mirror_layer("x")).pack(side=tk.LEFT, padx=8)
         self._dual_photos = photos
         self._dual_win = win
 

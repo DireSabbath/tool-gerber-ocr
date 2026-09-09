@@ -10,7 +10,7 @@ def test_home_and_new_modules_keep_product_title():
         assert "cad与bom" not in src
         assert "by_QQ" not in src
     src = Path(home.__file__).read_text(encoding="utf-8")
-    for s in ("选择BOM文件", "转化yamahaCAD模板", "转化yamahaBOM模板", "处理Gerber或Dxf", "合并CAD与BOM", "目录备份", "查看PDF与坐标"):
+    for s in ("选择BOM文件", "转化yamahaCAD模板", "转化yamahaBOM模板", "处理Gerber或Dxf", "合并CAD与BOM", "目录备份", "查看PDF与坐标", "导入设备库"):
         assert s in src
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
     for s in ("打开文件", "清空图层", "存档", "读档", "选中元件", "相对坐标", "焊盘反识别", "正反拼板", "任意角度示教", "编辑元件", "复制画面", "导入图纸", "导入BOM", "一键反选", "同类元件", "删除空位号", "重复位号标注", "导入球位", "导出球位", "元件定位", "光绘动作", "元件动作", "光绘全选中", "元件全选中", "一键反选光绘", "选中同站位", "选中同部基准", "选中同坏板标记", "用户数据库", "COMMON数据库"):
@@ -22,6 +22,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "导入BOM" in desk
     assert "导入PDF" in desk
     assert "状态栏显示绝对坐标" in desk
+    assert "光绘框选" in desk
+    assert "元件框选" in desk
     assert "解析" in desk
     assert "正片（暗层）" in Path(layer_panel.__file__).read_text(encoding="utf-8")
     assert "用户数据库" in Path(library.__file__).read_text(encoding="utf-8")

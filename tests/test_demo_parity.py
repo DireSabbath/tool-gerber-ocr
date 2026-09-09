@@ -275,3 +275,38 @@ def test_archive_relink_by_filename(tmp_path: Path):
     missing = relink_archive_files(data, [tmp_path])
     assert missing == []
     assert Path(data["files"][0]).is_file()
+
+
+def test_parse_gerber_cache_returns_same_object():
+    from gerber_ocr.gerber import clear_parse_cache, parse_gerber
+    from pathlib import Path
+    files = sorted(Path("/workspace/111").glob("*.gbx"))
+    assert files
+    clear_parse_cache()
+    a = parse_gerber(files[0])
+    b = parse_gerber(files[0])
+    assert a is b
+
+
+def test_detect_tiles_repeating_grid_without_gutter():
+    from gerber_ocr.packages import detect_tiles
+    pts = []
+    for i in range(2):
+        for j in range(2):
+            for k in range(8):
+                pts.append((i * 40.0 + k * 1.0, j * 40.0 + 1.0))
+    tiles = detect_tiles(pts, min_count=4)
+    assert len(tiles) >= 2
+
+
+def test_fdx_import_writes_common_db(tmp_path: Path):
+    from gerber_ocr.library import load_db
+    from gerber_ocr.yamaha import TableRow, parse_yamaha_fdx, write_yamaha_fdx
+    src = [TableRow(refdes="R9", x=0, y=0, part="10k", extra={"library": "R0603"})]
+    path = write_yamaha_fdx(src, tmp_path / "lib.fdx")
+    rows = parse_yamaha_fdx(path)
+    assert rows[0].refdes == "R9"
+    from gerber_ocr.library import LibPart, upsert_part
+    upsert_part(LibPart(name=rows[0].refdes, library="R0603", material=rows[0].part), "common", tmp_path)
+    got = load_db("common", tmp_path)
+    assert got[0].name == "R9"

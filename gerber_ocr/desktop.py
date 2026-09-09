@@ -772,6 +772,8 @@ class CadApp(ViewerToolsMixin):
         comp.add_command(label="选中同部基准", command=self._select_fiducials)
         comp.add_command(label="选中同坏板标记", command=self._select_badmarks)
         menu.add_cascade(label="元件动作", menu=comp)
+        menu.add_command(label="光绘框选", command=lambda: setattr(self, "_sel_kind", "graphic"))
+        menu.add_command(label="元件框选", command=lambda: setattr(self, "_sel_kind", "component"))
         menu.add_command(label="状态栏显示绝对坐标", command=lambda: self.set_coord_mode("abs"))
         menu.add_command(label="状态栏显示相对坐标", command=lambda: self.set_coord_mode("rel"))
         menu.add_command(label="导入PDF", command=self.import_overlay)
@@ -1034,8 +1036,16 @@ class CadApp(ViewerToolsMixin):
 
     def _rebuild_view_layers(self, *, keep_settings: bool) -> None:
         old = {L.key: L for L in self.view_layers} if keep_settings else {}
+        parsed = {}
+        if self.result is not None:
+            for g in list(self.result.silk) + list(self.result.paste) + list(self.result.pads):
+                if getattr(g, "path", None):
+                    parsed[g.path] = g
         layers, origin, ppm = build_view_layers(
-            self.files, dpi=180, progress=getattr(self, "_set_load_progress", None)
+            self.files,
+            dpi=180,
+            parsed=parsed or None,
+            progress=getattr(self, "_set_load_progress", None),
         )
         if keep_settings:
             for layer in layers:
@@ -1081,8 +1091,16 @@ class CadApp(ViewerToolsMixin):
         gerber_files = [f for f in self.files if Path(f).suffix.lower() not in skip]
         dxf_files = [f for f in self.files if Path(f).suffix.lower() in {".dxf", ".dwg"}]
         nfiles = max(len(self.files), 1)
+        from .gerber import parse_gerber
+        parsed = {}
         for i, path in enumerate(self.files, start=1):
             self._set_load_progress(i, nfiles, Path(path).name)
+            if Path(path).suffix.lower() in skip:
+                continue
+            try:
+                parsed[path] = parse_gerber(path)
+            except Exception:
+                continue
         if gerber_files:
             self.result = run_pipeline(gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr)
         else:
@@ -1447,11 +1465,15 @@ class CadApp(ViewerToolsMixin):
             self._cancel_long_pan()
             self._marquee_drag = True
             if not getattr(self, "_marquee_add", False):
-                self._boxed = []
-                self._pad_sel = []
+                kind = getattr(self, "_sel_kind", "both") or "both"
+                if kind != "graphic":
+                    self._boxed = []
+                if kind != "component":
+                    self._pad_sel = []
                 self._invert_photos = []
                 self._select_mm = None
-                self.canvas.delete("boxed")
+                if kind != "graphic":
+                    self.canvas.delete("boxed")
                 self.canvas.delete("invert")
             self.canvas.delete("marquee")
             self.canvas.create_rectangle(
@@ -1640,6 +1662,8 @@ class CadApp(ViewerToolsMixin):
                 pads = list(getattr(rows[i], "pads", None) or ())
                 if 0 <= j < len(pads):
                     pad_items.append(pads[j])
+        if len(pad_items) > 720:
+            pad_items = pad_items[:720]
         for px, py, w, h in pad_items:
             pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
             if pts and len(pts) >= 3:
@@ -1688,7 +1712,14 @@ class CadApp(ViewerToolsMixin):
             self._redraw_boxes()
             return
         if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
-            self._boxed = []
+            kind = getattr(self, "_sel_kind", "both") or "both"
+            if kind == "graphic":
+                self._pad_sel = []
+            elif kind == "component":
+                self._boxed = []
+            else:
+                self._boxed = []
+                self._pad_sel = []
             self._select_mm = None
             self._redraw_boxes()
             return
@@ -1697,12 +1728,12 @@ class CadApp(ViewerToolsMixin):
             i for i, p in enumerate(rows) if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y)
         ]
         pads = self._pads_in_rect(x0, y0, evt.x, evt.y)
-        if getattr(self, "_marquee_add", False):
-            self._boxed = sorted(set(self._boxed) | set(hits))
-            self._pad_sel = sorted(set(self._pad_sel) | set(pads))
-        else:
-            self._boxed = hits
-            self._pad_sel = pads
+        kind = getattr(self, "_sel_kind", "both") or "both"
+        add = getattr(self, "_marquee_add", False)
+        if kind != "component":
+            self._pad_sel = sorted(set(self._pad_sel) | set(pads)) if add else pads
+        if kind != "graphic":
+            self._boxed = sorted(set(self._boxed) | set(hits)) if add else hits
         self._select_mm = self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)
         self._redraw_boxes()
         self.refresh_demo_status()

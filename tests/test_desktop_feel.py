@@ -461,3 +461,18 @@ def test_graphics_and_components_select_independently():
     app.layer_panel._toggle_positive(app.view_layers.index(gerber))
     assert gerber.positive is (not before)
     app.root.destroy()
+
+
+def test_graphic_marquee_mode_leaves_components():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    app._boxed = [0]
+    app._sel_kind = "graphic"
+    item = next(p for p in rows if getattr(p, "pads", None) and p.pad_count == 2)
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    _left_drag(app, cx - 20, cy - 20, cx + 20, cy + 20)
+    assert 0 in app._boxed
+    assert app._pad_sel
+    app.root.destroy()

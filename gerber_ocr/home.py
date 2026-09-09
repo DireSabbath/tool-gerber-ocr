@@ -11,6 +11,7 @@ from .yamaha import (
     backup_directory,
     merge_cad_bom,
     parse_table,
+    parse_yamaha_fdx,
     precheck_bom,
     simplify_bom,
     write_merged_csv,
@@ -96,6 +97,7 @@ class HomeWindow:
         _btn(row, "简化BOM", self._process_bom).pack(side=tk.LEFT, padx=2)
         _btn(row, "目录备份", self._backup).pack(side=tk.LEFT, padx=2)
         _btn(row, "查看PDF与坐标", self._view_pdf).pack(side=tk.LEFT, padx=2)
+        _btn(row, "导入设备库", self._import_fdx).pack(side=tk.LEFT, padx=2)
 
     def _labeled(self, grid, text, var, r, c):
         tk.Label(grid, text=text, font=FONT).grid(row=r, column=c, sticky="e")
@@ -210,14 +212,40 @@ class HomeWindow:
         app.open_import()
         app.run()
 
+    def _import_fdx(self) -> None:
+        p = filedialog.askopenfilename(
+            parent=self.root,
+            title="导入设备库",
+            filetypes=[("雅马哈数据库", "*.fdx *.txt *.csv"), ("全部", "*.*")],
+        )
+        if not p:
+            return
+        from .library import LibPart, upsert_part
+        rows = parse_yamaha_fdx(p)
+        n = 0
+        for row in rows:
+            upsert_part(
+                LibPart(
+                    name=row.refdes or row.part or "part",
+                    kind="标准片式元件",
+                    width=0.0,
+                    height=0.0,
+                    library=str((row.extra or {}).get("library") or ""),
+                    material=row.part,
+                ),
+                "common",
+            )
+            n += 1
+        messagebox.showinfo(APP_TITLE, f"已写入 COMMON数据库 {n} 条")
+
     def _view_pdf(self) -> None:
         from .desktop import CadApp
 
         samples = self.samples_root
         self.root.destroy()
         app = CadApp(samples)
+        app.import_overlay()
         app.run()
-        # 打开后用户可点导出；启动台「查看」直接进图纸窗口。
 
     def run(self) -> None:
         self.root.mainloop()
