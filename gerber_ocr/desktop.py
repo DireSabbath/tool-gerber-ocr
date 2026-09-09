@@ -998,7 +998,7 @@ class CadApp:
 
     def _paint_hover(self, item) -> None:
         pads = list(getattr(item, "pads", None) or ())
-        if len(pads) >= 2:
+        if 2 <= len(pads) <= 4:
             for px, y, w, h in pads:
                 box = self._mm_rect_to_canvas((px - w / 2, y - h / 2, px + w / 2, y + h / 2))
                 self.canvas.create_rectangle(
