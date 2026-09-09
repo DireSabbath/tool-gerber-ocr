@@ -63,6 +63,7 @@ WHEEL_MARKERS = (
     "scipy",
     "PIL",
     "openpyxl",
+    "xlrd",
     "reportlab",
     "rapidocr_onnxruntime",
     "onnxruntime",
@@ -168,6 +169,7 @@ def write_launchers(folder: Path) -> None:
         "    import scipy\n"
         "    import PIL\n"
         "    import openpyxl\n"
+        "    import xlrd\n"
         "    import reportlab\n"
         "    import rapidocr_onnxruntime\n"
         "    import gerber_ocr\n"

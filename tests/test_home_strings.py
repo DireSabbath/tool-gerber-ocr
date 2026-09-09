@@ -181,3 +181,19 @@ def test_home_and_new_modules_keep_product_title():
     i = tools.find("def reverse_sot")
     j = tools.find("def open_bga_editor")
     assert "showinfo" not in tools[i:j]
+
+
+def test_excel_table_hooks_in_home_and_yamaha():
+    from gerber_ocr import home, yamaha
+    home_src = Path(home.__file__).read_text(encoding="utf-8")
+    i = home_src.find("def _pick_csv")
+    j = home_src.find("def _process_bom")
+    assert "*.xlsx" in home_src[i:j]
+    assert "*.xls" in home_src[i:j]
+    ysrc = Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "\u8d34\u7247\u4f4d\u7f6e" in ysrc
+    assert "load_workbook" in ysrc
+    assert "xlrd" in ysrc
+    assert "_glued_refdes" in ysrc
+    assert "_read_xlsx_rows" in ysrc
+    assert "_read_xls_rows" in ysrc

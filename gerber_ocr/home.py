@@ -149,12 +149,13 @@ class HomeWindow:
         if p:
             self.bom_path.set(p)
             self._bom_rows = parse_table(p)
+            self._flash_status(f"已载入 {len(self._bom_rows)} 行")
 
     def _pick_csv(self) -> None:
         p = filedialog.askopenfilename(
             parent=self.root,
-            title="CAD 或 BOM CSV",
-            filetypes=[("CSV", "*.csv"), ("全部", "*.*")],
+            title="CAD 或 BOM",
+            filetypes=[("CSV / Excel", "*.csv *.xlsx *.xls"), ("全部", "*.*")],
         )
         if not p:
             return

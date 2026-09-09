@@ -220,3 +220,96 @@ def test_parse_binary_dxf_line_and_text(tmp_path: Path):
     hit = next(p for p in rows if p.refdes == "R12")
     assert abs(hit.x - 1.5) < 1e-6
     assert abs(hit.y - 2.5) < 1e-6
+
+
+def test_expand_glued_refdes_from_placement_column():
+    assert expand_refdes("M7M8M9M10") == ["M7", "M8", "M9", "M10"]
+    assert expand_refdes("Q27Q41Q43") == ["Q27", "Q41", "Q43"]
+    assert expand_refdes("R65R125") == ["R65", "R125"]
+    assert expand_refdes("LED12") == ["LED12"]
+    assert expand_refdes("U12A") == ["U12A"]
+
+
+def test_parse_table_skips_title_and_yamaha_dollar_header(tmp_path: Path):
+    cad = tmp_path / "yamahaCAD.csv"
+    cad.write_text(
+        "$$ YAMAHA CAD\nP,NAME,X,Y,R,PART\nP,C1,1.5,2.5,90,100nF\n",
+        encoding="utf-8",
+    )
+    rows = parse_table(cad)
+    assert rows[0].refdes == "C1"
+    assert abs(rows[0].x - 1.5) < 1e-9
+    assert rows[0].part == "100nF"
+    bom = tmp_path / "bom.csv"
+    bom.write_text(
+        "BOM title\n\n"
+        + "\u4f4d\u53f7,\u89c4\u683c\u578b\u53f7\nC1-C3,100nF\n",
+        encoding="utf-8",
+    )
+    rows = parse_table(bom)
+    assert rows[0].refdes == "C1-C3"
+    assert rows[0].part == "100nF"
+
+
+def test_parse_xlsx_cad_and_bom_title_rows(tmp_path: Path):
+    from openpyxl import Workbook
+    from gerber_ocr.yamaha import expand_refdes, merge_cad_bom
+
+    cad = tmp_path / "cad.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "cover"
+    ws.append(["cover"])
+    data = wb.create_sheet("coords")
+    data.append(["\u4f4d\u53f7", "X(mm)", "Y(mm)", "\u65cb\u8f6c", "\u89c4\u683c\u578b\u53f7"])
+    data.append(["M7", 1.1, 2.2, 0, ""])
+    data.append(["M8", 3.3, 4.4, 90, ""])
+    data.append(["M9", 5.5, 6.6, 180, ""])
+    wb.save(cad)
+    rows = parse_table(cad)
+    assert [r.refdes for r in rows] == ["M7", "M8", "M9"]
+    assert abs(rows[0].x - 1.1) < 1e-9
+
+    bom = tmp_path / "bom.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["B01 BOM"])
+    ws.append([])
+    ws.append(
+        [
+            "\u7269\u6599\u7f16\u7801",
+            "\u89c4\u683c\u578b\u53f7",
+            "\u7ec4\u6210\u7528\u91cf",
+            "\u8d34\u7247\u4f4d\u7f6e",
+        ]
+    )
+    ws.append(["303000407", "10k", 3, "M7M8M9"])
+    wb.save(bom)
+    brows = parse_table(bom)
+    assert len(brows) == 1
+    assert brows[0].part == "10k"
+    assert brows[0].extra.get("material") == "303000407"
+    assert brows[0].extra.get("qty") == "3"
+    assert expand_refdes(brows[0].refdes) == ["M7", "M8", "M9"]
+    merged = merge_cad_bom(rows, brows)
+    assert [m.part for m in merged] == ["10k", "10k", "10k"]
+
+
+def test_parse_xls_glued_placement_column():
+    from gerber_ocr.yamaha import expand_refdes
+
+    src = Path(__file__).parent / "fixtures" / "video05_bom.xls"
+    rows = parse_table(src)
+    assert len(rows) == 2
+    assert rows[0].part == "10k"
+    assert rows[0].extra.get("material") == "303000407"
+    assert expand_refdes(rows[0].refdes) == ["M7", "M8", "M9"]
+    assert expand_refdes(rows[1].refdes) == ["Q27", "Q41", "Q43"]
+
+
+def test_parse_table_csv_named_xls(tmp_path: Path):
+    src = tmp_path / "coord.xls"
+    src.write_text("\u4f4d\u53f7,X(mm),Y(mm)\nR2,3,4\n", encoding="utf-8")
+    rows = parse_table(src)
+    assert rows[0].refdes == "R2"
+    assert abs(rows[0].x - 3) < 1e-9

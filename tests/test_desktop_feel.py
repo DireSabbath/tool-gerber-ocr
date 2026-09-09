@@ -3123,3 +3123,29 @@ def test_home_load_and_backup_flash_status(tmp_path):
     assert not shown
     assert "\u5df2\u5907\u4efd\u5230" in win._status.cget("text")
     win.root.destroy()
+
+
+def test_home_xlsx_load_flash_status(tmp_path):
+    from openpyxl import Workbook
+    from gerber_ocr import home
+    from gerber_ocr.home import HomeWindow
+
+    xlsx = tmp_path / "cad.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["\u4f4d\u53f7", "X(mm)", "Y(mm)", "\u65cb\u8f6c"])
+    ws.append(["R1", 1.25, 2.5, 90])
+    wb.save(xlsx)
+    win = HomeWindow(tmp_path)
+    shown = []
+    with patch.object(home.messagebox, "showinfo", lambda *a, **k: shown.append(1)), patch.object(
+        home.filedialog, "askopenfilename", return_value=str(xlsx)
+    ):
+        win._pick_csv()
+    assert not shown
+    assert "\u5df2\u8f7d\u5165" in win._status.cget("text")
+    assert "1" in win._status.cget("text")
+    assert len(win._cad_rows) == 1
+    assert win._cad_rows[0].refdes == "R1"
+    assert abs(win._cad_rows[0].x - 1.25) < 1e-9
+    win.root.destroy()

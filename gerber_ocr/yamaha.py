@@ -35,6 +35,23 @@ class TableRow:
         }
 
 
+
+_GLUED_REF = re.compile(r"[A-Za-z]+\d+")
+
+
+def _glued_refdes(text: str) -> list[str] | None:
+    """M7M8M9 / Q27Q41Q43: BOM 贴片位置 often concatenates designators."""
+    s = (text or "").strip()
+    if not s:
+        return None
+    parts = _GLUED_REF.findall(s)
+    if len(parts) < 2:
+        return None
+    if "".join(parts) != s:
+        return None
+    return parts
+
+
 def expand_refdes(text: str, sep: str = ",", dash: str = "-") -> list[str]:
     """C1,C2 或 C1-C5 / R10~R12 展开成独立位号。"""
     raw = (text or "").strip()
@@ -57,6 +74,10 @@ def expand_refdes(text: str, sep: str = ",", dash: str = "-") -> list[str]:
             width = max(len(m.group(2)), len(m.group(4)))
             for i in range(lo, hi + 1):
                 out.append(f"{pre}{i:0{width}d}" if m.group(2).startswith("0") else f"{pre}{i}")
+            continue
+        glued = _glued_refdes(part)
+        if glued:
+            out.extend(glued)
             continue
         out.append(part)
     # 去重保序
@@ -104,12 +125,23 @@ _HEADER_MAP = {
     "规格": "part",
     "规格型号": "part",
     "型号": "part",
-    "物料编码": "part",
-    "料号": "part",
     "part": "part",
     "comment": "part",
     "封装": "footprint",
     "footprint": "footprint",
+    "贴片位置": "refdes",
+    "元件位置": "refdes",
+    "位号位置": "refdes",
+    "物料编码": "material",
+    "料号": "material",
+    "mpn": "material",
+    "material": "material",
+    "物料描述": "desc",
+    "组成用量": "qty",
+    "用量": "qty",
+    "数量": "qty",
+    "qty": "qty",
+    "quantity": "qty",
 }
 
 
@@ -119,70 +151,232 @@ def _norm_header(h: str) -> str:
     return _HEADER_MAP.get(s, s)
 
 
-def parse_table(path: str | Path) -> list[TableRow]:
-    path = Path(path)
-    text = path.read_text(encoding="utf-8-sig", errors="replace")
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_XLSX_SUFFIX = {".xlsx", ".xlsm", ".xltx", ".xltm"}
+_XLS_SUFFIX = {".xls", ".xlt"}
+
+
+def _cell_str(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "1" if v else "0"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        if v != v:
+            return ""
+        iv = int(v)
+        if v == iv and abs(v) < 1e15:
+            return str(iv)
+        return str(v)
+    if isinstance(v, datetime):
+        return v.strftime("%Y-%m-%d %H:%M:%S")
+    return str(v).strip()
+
+
+def _is_yamaha_p_data(cells: list[str]) -> bool:
+    if len(cells) < 4:
+        return False
+    if (cells[0] or "").strip().upper() not in ("P", "C"):
+        return False
+    second = (cells[1] or "").strip()
+    return bool(REF_TOKEN.fullmatch(second) or _glued_refdes(second))
+
+
+def _looks_like_header(cells: list[str]) -> bool:
+    if not cells or _is_yamaha_p_data(cells):
+        return False
+    mapped = [_norm_header(c) for c in cells]
+    if "refdes" in mapped:
+        idx = mapped.index("refdes")
+        raw = cells[idx] if idx < len(cells) else ""
+        if REF_TOKEN.fullmatch(raw) or _glued_refdes(raw):
+            return False
+        return True
+    return "x" in mapped and "y" in mapped
+
+
+def _sheet_score(rows: list[list[str]]) -> int:
+    best = 0
+    for cells in rows[:80]:
+        if not _looks_like_header(cells):
+            continue
+        mapped = [_norm_header(c) for c in cells]
+        s = 0
+        if "refdes" in mapped:
+            s += 4
+        if "x" in mapped:
+            s += 2
+        if "y" in mapped:
+            s += 2
+        if "part" in mapped:
+            s += 1
+        if "qty" in mapped:
+            s += 1
+        if "material" in mapped:
+            s += 1
+        best = max(best, s)
+    return best
+
+
+def _pick_sheet_rows(sheets: list[list[list[str]]]) -> list[list[str]]:
+    if not sheets:
+        return []
+    ranked = sorted(
+        sheets,
+        key=lambda rows: (_sheet_score(rows), sum(1 for r in rows if any(r))),
+        reverse=True,
+    )
+    return ranked[0]
+
+
+def _read_csv_rows(data: bytes) -> list[list[str]]:
+    text = data.decode("utf-8-sig", errors="replace")
     if not text.strip():
-        text = path.read_text(encoding="gbk", errors="replace")
+        text = data.decode("gbk", errors="replace")
     sample = text[:4096]
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=",;\t ")
     except csv.Error:
         dialect = csv.excel
-    rows: list[TableRow] = []
-    reader = csv.reader(text.splitlines(), dialect)
-    header = None
-    for raw in reader:
+    out: list[list[str]] = []
+    for raw in csv.reader(text.splitlines(), dialect):
         if not raw or all(not str(c).strip() for c in raw):
             continue
-        cells = [str(c).strip() for c in raw]
-        if header is None:
-            mapped = [_norm_header(c) for c in cells]
-            if "refdes" in mapped or "x" in mapped:
-                header = mapped
-                continue
-            # Yamaha P-line: P,name,x,y,r,...
-            if cells[0].upper() in ("P", "C") and len(cells) >= 4:
-                rows.append(
-                    TableRow(
-                        refdes=cells[1],
-                        x=_num(cells[2]),
-                        y=_num(cells[3]),
-                        rotation=_num(cells[4] if len(cells) > 4 else 0),
-                        part=cells[5] if len(cells) > 5 else "",
-                    )
-                )
-                continue
-            if REF_TOKEN.fullmatch(cells[0]) and len(cells) >= 3:
-                rows.append(
-                    TableRow(
-                        refdes=cells[0],
-                        x=_num(cells[1]),
-                        y=_num(cells[2]),
-                        rotation=_num(cells[3] if len(cells) > 3 else 0),
-                        part=cells[4] if len(cells) > 4 else "",
-                    )
-                )
-                continue
-            header = mapped
-            continue
-        data = {}
-        for k, v in zip(header, cells):
-            data[k] = v
-        ref = data.get("refdes") or data.get("p") or (cells[0] if cells else "")
-        if not ref or ref.startswith("#") or ref.startswith("$$"):
-            continue
-        rows.append(
-            TableRow(
-                refdes=ref,
-                x=_num(data.get("x")),
-                y=_num(data.get("y")),
-                rotation=_num(data.get("rotation")),
-                part=data.get("part") or data.get("footprint") or "",
-                extra=data,
-            )
+        out.append([_cell_str(c) for c in raw])
+    return out
+
+
+def _read_xlsx_rows(path: Path) -> list[list[str]]:
+    from openpyxl import load_workbook
+
+    wb = load_workbook(filename=str(path), read_only=True, data_only=True)
+    try:
+        sheets: list[list[list[str]]] = []
+        for ws in wb.worksheets:
+            rows: list[list[str]] = []
+            for row in ws.iter_rows(values_only=True):
+                cells = [_cell_str(c) for c in (row or ())]
+                if cells and any(cells):
+                    while cells and not cells[-1]:
+                        cells.pop()
+                    rows.append(cells)
+            sheets.append(rows)
+        return _pick_sheet_rows(sheets)
+    finally:
+        wb.close()
+
+
+def _read_xls_rows(data: bytes) -> list[list[str]]:
+    import xlrd
+
+    book = xlrd.open_workbook(file_contents=data, formatting_info=False)
+    sheets: list[list[list[str]]] = []
+    for i in range(book.nsheets):
+        sh = book.sheet_by_index(i)
+        rows: list[list[str]] = []
+        for r in range(sh.nrows):
+            cells = [_cell_str(sh.cell_value(r, c)) for c in range(sh.ncols)]
+            if cells and any(cells):
+                while cells and not cells[-1]:
+                    cells.pop()
+                rows.append(cells)
+        sheets.append(rows)
+    return _pick_sheet_rows(sheets)
+
+
+def _row_from_header(cells: list[str], header: list[str]) -> TableRow | None:
+    data = {}
+    for k, v in zip(header, cells):
+        data[k] = v
+    ref = data.get("refdes") or data.get("p") or ""
+    if not ref or ref.startswith("#") or ref.startswith("$$"):
+        return None
+    return TableRow(
+        refdes=ref,
+        x=_num(data.get("x")),
+        y=_num(data.get("y")),
+        rotation=_num(data.get("rotation")),
+        part=data.get("part") or data.get("footprint") or data.get("material") or "",
+        extra=data,
+    )
+
+
+def _row_from_loose(cells: list[str]) -> TableRow | None:
+    if cells[0].upper() in ("P", "C") and len(cells) >= 4:
+        return TableRow(
+            refdes=cells[1],
+            x=_num(cells[2]),
+            y=_num(cells[3]),
+            rotation=_num(cells[4] if len(cells) > 4 else 0),
+            part=cells[5] if len(cells) > 5 else "",
         )
+    if REF_TOKEN.fullmatch(cells[0]) and len(cells) >= 3:
+        return TableRow(
+            refdes=cells[0],
+            x=_num(cells[1]),
+            y=_num(cells[2]),
+            rotation=_num(cells[3] if len(cells) > 3 else 0),
+            part=cells[4] if len(cells) > 4 else "",
+        )
+    return None
+
+
+def _parse_cell_rows(raw_rows: list[list[str]]) -> list[TableRow]:
+    cleaned: list[list[str]] = []
+    for raw in raw_rows:
+        cells = [_cell_str(c) for c in raw]
+        if not cells or all(not c for c in cells):
+            continue
+        while cells and not cells[-1]:
+            cells.pop()
+        cleaned.append(cells)
+    header = None
+    start = 0
+    for i, cells in enumerate(cleaned[:80]):
+        if _looks_like_header(cells):
+            header = [_norm_header(c) for c in cells]
+            start = i + 1
+            break
+    rows: list[TableRow] = []
+    if header is None:
+        for cells in cleaned:
+            row = _row_from_loose(cells)
+            if row is not None:
+                rows.append(row)
+        return rows
+    for cells in cleaned[start:]:
+        row = _row_from_header(cells, header)
+        if row is not None:
+            rows.append(row)
     return rows
+
+
+def _is_xlsx_bytes(data: bytes, suffix: str) -> bool:
+    if suffix in _XLSX_SUFFIX:
+        return True
+    head = data[:8192]
+    return data.startswith(b"PK") and (b"xl/" in head or b"[Content_Types].xml" in head)
+
+
+def parse_table(path: str | Path) -> list[TableRow]:
+    path = Path(path)
+    data = path.read_bytes()
+    suffix = path.suffix.lower()
+    if _is_xlsx_bytes(data, suffix):
+        try:
+            return _parse_cell_rows(_read_xlsx_rows(path))
+        except Exception:
+            if data.startswith(b"PK"):
+                raise
+    if data.startswith(_OLE_MAGIC) or suffix in _XLS_SUFFIX:
+        try:
+            return _parse_cell_rows(_read_xls_rows(data))
+        except Exception:
+            if data.startswith(_OLE_MAGIC):
+                raise
+    return _parse_cell_rows(_read_csv_rows(data))
 
 
 def simplify_bom(rows: list[TableRow], sep: str = ",", dash: str = "-") -> list[TableRow]:
