@@ -436,3 +436,29 @@ def test_layer_snapshot_roundtrip(tmp_path: Path):
     data = load_archive(path)
     assert data["layers"][0]["offset_x"] == 3.5
     assert data["layers"][0]["selectable"] is False
+
+
+def test_display_mask_cache_until_offset_changes():
+    import numpy as np
+    from gerber_ocr.view_layers import ViewLayer
+    mask = np.zeros((8, 8), dtype=bool)
+    mask[2:4, 2:4] = True
+    layer = ViewLayer("k", "n", "gerber", (1, 1, 1), mask=mask, offset_x=1)
+    a = layer.display_mask()
+    b = layer.display_mask()
+    assert a is b
+    layer.offset_x = 2
+    c = layer.display_mask()
+    assert c is not a
+    assert bool(c[2:4, 4:6].all())
+
+
+def test_csv_includes_feeder_nozzle(tmp_path: Path):
+    from gerber_ocr.export import CSV_FIELDS, write_csv
+    from gerber_ocr.packages import set_machine_fields
+    p = _p("U1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)])
+    set_machine_fields(p, feeder="8mm", nozzle="CN065")
+    path = write_csv([p], tmp_path / "out.csv")
+    text = path.read_text(encoding="utf-8-sig")
+    assert "供料器" in CSV_FIELDS and "吸嘴" in CSV_FIELDS
+    assert "8mm" in text and "CN065" in text

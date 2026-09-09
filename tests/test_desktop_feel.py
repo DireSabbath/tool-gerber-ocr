@@ -778,3 +778,20 @@ def test_overlay_f9_rotation_pair():
     ang = float(layer.angle) % 360.0
     assert min(abs(ang - 90.0), abs(ang - 270.0)) < 1e-4
     app.root.destroy()
+
+
+def test_copy_coords_clip_writes_tsv():
+    from gerber_ocr.desktop import CadApp
+    from unittest.mock import patch
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app._boxed = [0]
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo"):
+        app.copy_coords_clip()
+    clip = app.root.clipboard_get()
+    assert "X(mm)" in clip
+    assert app.placements()[0].refdes in clip
+    app.root.destroy()

@@ -537,6 +537,7 @@ class ViewerToolsMixin:
         menu.add_cascade(label="元件动作", menu=comp)
         menu.add_command(label="拼块识别", command=self._show_panel_info)
         menu.add_command(label="复制画面", command=self.copy_view)
+        menu.add_command(label="到剪贴板", command=self.copy_coords_clip)
         menu.add_command(label="编辑元件", command=lambda: self.edit_component())
         menu.add_command(label="任意角度示教", command=self.teach_any_angle)
         menu.add_separator()
@@ -1191,6 +1192,25 @@ class ViewerToolsMixin:
         except tk.TclError:
             pass
         messagebox.showinfo(APP_TITLE, "已复制画面\n" + str(dest))
+
+    def copy_coords_clip(self) -> None:
+        rows = self.placements()
+        idxs = self._selected_indices()
+        if not idxs:
+            idxs = list(range(len(rows)))
+        lines = ["位号\tX(mm)\tY(mm)\t旋转"]
+        for i in idxs:
+            item = rows[i]
+            lines.append(f"{item.refdes}\t{item.x:.4f}\t{item.y:.4f}\t{item.rotation:.3f}")
+        text = "\n".join(lines)
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+        except tk.TclError:
+            return
+        self._overlay_align_msg = f"已复制到剪贴板 {len(idxs)} 行"
+        self.refresh_demo_status()
+        messagebox.showinfo(APP_TITLE, f"已复制到剪贴板 {len(idxs)} 行")
 
     def edit_component(self, evt=None) -> None:
         rows = self.placements()

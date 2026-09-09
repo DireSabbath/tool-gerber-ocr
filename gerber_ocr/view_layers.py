@@ -104,6 +104,19 @@ class ViewLayer:
         m = self.mask
         if m is None:
             return None
+        key = (
+            id(m),
+            bool(self.flip_x),
+            bool(getattr(self, "flip_y", False)),
+            bool(self.rot180),
+            bool(getattr(self, "positive", True)),
+            int(round(float(getattr(self, "offset_x", 0.0) or 0.0))),
+            int(round(float(getattr(self, "offset_y", 0.0) or 0.0))),
+            round(float(getattr(self, "angle", 0.0) or 0.0), 4),
+        )
+        cached = getattr(self, "_mask_cache", None)
+        if cached is not None and getattr(self, "_mask_cache_key", None) == key:
+            return cached
         if self.flip_x:
             m = np.fliplr(m)
         if getattr(self, "flip_y", False):
@@ -122,6 +135,8 @@ class ViewLayer:
             img = Image.fromarray((m.astype(np.uint8) * 255))
             img = img.rotate(ang, resample=Image.NEAREST, fillcolor=0)
             m = np.asarray(img) > 127
+        self._mask_cache_key = key
+        self._mask_cache = m
         return m
 
 

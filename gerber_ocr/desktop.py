@@ -819,6 +819,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="跳到中心", command=self.jump_to_center)
         menu.add_command(label="F9两点对齐", command=self._teach_at_cross)
         menu.add_command(label="从拼块填入", command=self.fill_array_from_tiles)
+        menu.add_command(label="到剪贴板", command=self.copy_coords_clip)
         menu.add_command(label="导出", command=self.export_dialog)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
