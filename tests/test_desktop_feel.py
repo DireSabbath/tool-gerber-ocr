@@ -3198,3 +3198,36 @@ def test_os_drop_skips_tables_keeps_board(tmp_path):
     app._on_os_drop([str(xlsx)])
     assert list(app.files) == before
     app.root.destroy()
+
+
+def test_os_drop_folder_loads_111_and_flashes():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert app.layer_name == "DS2L02196A"
+    app._on_os_drop([str(SAMPLES / "111")])
+    app.root.update()
+    assert app.layer_name == "111"
+    assert len(app.files) == 3
+    assert all(Path(f).suffix.lower() == ".gbx" for f in app.files)
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5df2\u62d6\u5165" in hud.cget("text")
+    assert "3" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_home_drop_handler_reads_event_data(tmp_path):
+    from gerber_ocr.home import HomeWindow
+
+    csv = tmp_path / "cad.csv"
+    csv.write_text("\u4f4d\u53f7,X(mm),Y(mm)\nR1,1,2\n", encoding="utf-8")
+    win = HomeWindow(tmp_path)
+    class Evt:
+        data = str(csv)
+    win._drop._file_drop_handler(Evt())
+    assert len(win._cad_rows) == 1
+    assert win._cad_rows[0].refdes == "R1"
+    assert "\u5df2\u8f7d\u5165" in win._status.cget("text")
+    win.root.destroy()

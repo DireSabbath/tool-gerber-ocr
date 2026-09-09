@@ -883,6 +883,10 @@ class CadApp(ViewerToolsMixin):
             files.append(str(path))
             folder_name = path.parent.name
         self._load_files(files, folder_name)
+        if files:
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("已拖入 {0} 个文件".format(len(files)))
 
     def _load_files(self, files, name: str | None = None) -> None:
         files = [str(f) for f in files]
