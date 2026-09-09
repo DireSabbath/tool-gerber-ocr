@@ -414,3 +414,18 @@ def test_invert_same_kind_and_empty_refdes():
     app._delete_empty_refdes()
     assert len(app.placements()) == before - 1
     app.root.destroy()
+
+def test_locator_status_and_block_copy():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._sel_i = 0
+    app.refresh_demo_status()
+    assert "元件定位" in app._status_meta.cget("text")
+    before = len(app.placements())
+    app._boxed = [0]
+    app._arr_px.set("5")
+    app._arr_nx.set("2")
+    app._confirm_block_copy()
+    assert len(app.placements()) == before + 1
+    app.root.destroy()

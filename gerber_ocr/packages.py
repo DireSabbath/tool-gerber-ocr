@@ -239,3 +239,45 @@ def estimate_rotation(src_pads, dst_pads) -> float:
         fx, fy = max(pts, key=lambda p: (p[0] - cx) ** 2 + (p[1] - cy) ** 2)
         return math.degrees(math.atan2(fy - cy, fx - cx))
     return (axis(dst_pads) - axis(src_pads)) % 360
+
+
+def parse_pos_balls(path, *, ball_size: float = 0.45) -> list[tuple[float, float, float, float]]:
+    """Read a BGA .pos / CSV of ball XY into pad tuples."""
+    from pathlib import Path as _P
+    text = _P(path).read_text(encoding="utf-8-sig", errors="replace")
+    pads = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(";") or line.startswith("$"):
+            continue
+        low = line.lower().replace(" ", "")
+        if low.startswith("ball") or low.startswith("name") or "x,y" in low:
+            continue
+        parts = [x for x in line.replace(";", ",").replace("\t", ",").split(",") if x.strip()]
+        if len(parts) < 2:
+            parts = line.split()
+        nums = []
+        for tok in parts:
+            tok = tok.strip().replace("mm", "")
+            try:
+                nums.append(float(tok))
+            except ValueError:
+                continue
+        if len(nums) >= 3 and abs(nums[0] - round(nums[0])) < 1e-9 and abs(nums[0]) <= 100000:
+            x, y = nums[1], nums[2]
+        elif len(nums) >= 2:
+            x, y = nums[0], nums[1]
+        else:
+            continue
+        pads.append((x, y, ball_size, ball_size))
+    return pads
+
+
+def write_pos_balls(pads, path) -> None:
+    from pathlib import Path as _P
+    dest = _P(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["Ball,X,Y"]
+    for i, pad in enumerate(pads or (), start=1):
+        lines.append(f"{i},{float(pad[0]):.4f},{float(pad[1]):.4f}")
+    dest.write_text("\n".join(lines) + "\n", encoding="utf-8")

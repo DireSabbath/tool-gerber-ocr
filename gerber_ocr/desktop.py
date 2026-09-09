@@ -1941,7 +1941,10 @@ class CadApp(ViewerToolsMixin):
             tk.Label(box, text=lab, fg="#ddd", bg="#1a1a1a", font=FONT_UI).grid(row=i, column=0, sticky="e")
             tk.Entry(box, textvariable=var, width=8, font=FONT_MONO).grid(row=i, column=1, padx=4, pady=1)
         tk.Button(box, text="确认扩展", font=FONT_UI, command=self._confirm_extend).grid(
-            row=len(rows) + 1, column=0, columnspan=2, pady=4
+            row=len(rows) + 1, column=0, pady=4
+        )
+        tk.Button(box, text="块复制", font=FONT_UI, command=self._confirm_block_copy).grid(
+            row=len(rows) + 1, column=1, pady=4
         )
         self._build_mark_table(box)
 
@@ -1965,6 +1968,35 @@ class CadApp(ViewerToolsMixin):
         self.result.placements = extend_array(self.result.placements, spec)
         self.refresh_status()
         self._redraw_labels()
+
+    def _array_spec(self):
+        def f(var, cast=float):
+            try:
+                return cast(var.get())
+            except (TypeError, ValueError):
+                return cast(0)
+        return PanelSpec(
+            offset_x=f(self._arr_ox),
+            offset_y=f(self._arr_oy),
+            angle=f(self._arr_r),
+            pitch_x=f(self._arr_px),
+            pitch_y=f(self._arr_py),
+            count_x=max(1, int(f(self._arr_nx, float) or 1)),
+            count_y=max(1, int(f(self._arr_ny, float) or 1)),
+        )
+
+    def _confirm_block_copy(self) -> None:
+        if self.result is None or not self._boxed:
+            return
+        spec = self._array_spec()
+        if spec.count_x * spec.count_y <= 1:
+            return
+        subset = [self.result.placements[i] for i in self._boxed if 0 <= i < len(self.result.placements)]
+        extra = extend_array(subset, spec)
+        self.result.placements.extend(extra[len(subset):])
+        self.refresh_status()
+        self._redraw_labels()
+        self._redraw_boxes()
 
     def _delete_boxed(self) -> None:
         if self.result is None or not self._boxed:

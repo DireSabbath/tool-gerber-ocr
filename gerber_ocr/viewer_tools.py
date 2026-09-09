@@ -14,7 +14,7 @@ from .archive import dump_archive, load_archive
 from .fonts import mono_font, ui_font
 from .layer_ops import transform_many, xor_masks
 from .match import Placement
-from .packages import bga_from_pads, detect_tiles, estimate_rotation, pad_fingerprint, similar_indices, sot23_from_pads
+from .packages import bga_from_pads, detect_tiles, estimate_rotation, pad_fingerprint, parse_pos_balls, similar_indices, sot23_from_pads, write_pos_balls
 from .view_layers import COORD_KEY, add_image_layer
 from .panel import front_back_pair, marks_from_tiles
 from .view_layers import ViewLayer
@@ -200,10 +200,12 @@ class ViewerToolsMixin:
             item = rows[self._boxed[0]]
         if self._status_meta is not None:
             if item is None:
-                self._status_meta.config(text="库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]")
+                self._status_meta.config(text="元件定位0/0: 库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]")
             else:
+                loc_i = (self._sel_i if self._sel_i is not None else (self._boxed[0] if self._boxed else 0)) + 1
                 self._status_meta.config(
                     text=(
+                        f"元件定位{loc_i}/{len(rows)}:{item.refdes or ''} "
                         f"库号[{getattr(item, 'library', '') or ''}] "
                         f"物料编码[{getattr(item, 'material', '') or ''}] "
                         f"规格型号[{getattr(item, 'part', '') or ''}] "
@@ -1141,7 +1143,65 @@ class ViewerToolsMixin:
             self._redraw_boxes()
             win.destroy()
 
+        def _import_pos() -> None:
+            path = filedialog.askopenfilename(
+                parent=win,
+                title="导入球位",
+                filetypes=[("POS / CSV", "*.pos *.csv *.txt"), ("全部", "*.*")],
+            )
+            if not path:
+                return
+            balls = parse_pos_balls(path)
+            if not balls:
+                messagebox.showinfo(APP_TITLE, "球位表为空")
+                return
+            state["pads"] = balls
+            _redraw_balls()
+
+        def _export_pos() -> None:
+            path = filedialog.asksaveasfilename(
+                parent=win,
+                title="导出球位",
+                defaultextension=".pos",
+                filetypes=[("POS", "*.pos"), ("CSV", "*.csv")],
+            )
+            if not path:
+                return
+            write_pos_balls(state["pads"], path)
+            messagebox.showinfo(APP_TITLE, f"已导出 {len(state['pads'])} 个球位")
+
+        def _add_ball() -> None:
+            pads = state["pads"]
+            if pads:
+                cx = sum(p[0] for p in pads) / len(pads)
+                cy = sum(p[1] for p in pads) / len(pads)
+                sz = pads[0][2]
+            else:
+                cx, cy, sz = 0.0, 0.0, 0.45
+            state["pads"].append((cx + 0.5, cy, sz, sz))
+            _redraw_balls()
+
+        def _copy_balls() -> None:
+            self._bga_clip = list(state["pads"])
+
+        def _paste_balls() -> None:
+            clip = getattr(self, "_bga_clip", None) or []
+            if not clip:
+                return
+            state["pads"] = list(clip)
+            _redraw_balls()
+
         cv.bind("<Button-1>", _click_ball)
-        tk.Button(win, text="应用缺球", font=FONT_UI, command=_apply_bga).pack(pady=4)
+        bar = tk.Frame(win)
+        bar.pack(pady=4)
+        for lab, cmd in (
+            ("导入球位", _import_pos),
+            ("导出球位", _export_pos),
+            ("添加", _add_ball),
+            ("复制", _copy_balls),
+            ("粘贴", _paste_balls),
+            ("应用缺球", _apply_bga),
+        ):
+            tk.Button(bar, text=lab, font=FONT_UI, command=cmd).pack(side=tk.LEFT, padx=2)
         _redraw_balls()
         self._redraw_labels()

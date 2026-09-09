@@ -158,3 +158,23 @@ def test_image_overlay_mask(tmp_path: Path):
     assert overlay.selectable is False
     rgb = compose_view(layers)
     assert rgb.size == (32, 24)
+
+
+def test_pos_balls_roundtrip(tmp_path: Path):
+    from gerber_ocr.packages import parse_pos_balls, write_pos_balls
+    pads = [(0.0, 0.0, 0.45, 0.45), (1.0, 0.5, 0.45, 0.45), (2.0, 1.0, 0.45, 0.45)]
+    path = tmp_path / "BGA_88.pos"
+    write_pos_balls(pads, path)
+    got = parse_pos_balls(path)
+    assert len(got) == 3
+    assert abs(got[1][0] - 1.0) < 1e-6
+    assert abs(got[2][1] - 1.0) < 1e-6
+
+
+def test_block_copy_extends_only_selection():
+    from gerber_ocr.panel import PanelSpec, extend_array
+    seed = [_p("R1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)]), _p("C1", 3.0, 2.0, [(3.0, 2.0, 0.5, 0.5)])]
+    extra = extend_array(seed, PanelSpec(pitch_x=10, count_x=2, count_y=1))
+    assert len(extra) == 4
+    copies = extra[2:]
+    assert {p.refdes for p in copies} == {"R1_10", "C1_10"} or all("_" in p.refdes for p in copies)
