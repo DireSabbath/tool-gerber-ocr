@@ -2293,3 +2293,56 @@ def test_flash_hud_keeps_relative_coord_status():
     app._cancel_hud_hide()
     app._hide_load_progress()
     app.root.destroy()
+
+
+def test_f4_pans_selection_to_canvas_center():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.geometry("1000x700+40+40")
+    app.root.update()
+    rows = app.placements()
+    assert rows
+    app._sel_i = 0
+    app._boxed = [0]
+    app._pad_sel = []
+    app.jump_to_center()
+    app.root.update()
+    cx, cy = app._mm_to_canvas(float(rows[0].x), float(rows[0].y))
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
+    assert abs(cx - cw / 2) < 12
+    assert abs(cy - ch / 2) < 12
+    assert abs(app.cross[0] - cx) < 1e-6
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u4e2d\u5fc3" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_home_view_pdf_keeps_launcher():
+    from gerber_ocr.home import HomeWindow
+    from PIL import Image
+
+    png = SAMPLES / ".tmp-home-overlay.png"
+    Image.new("RGB", (32, 24), (240, 240, 240)).save(png)
+    win = HomeWindow(SAMPLES)
+    win.root.geometry("640x440+20+40")
+    win.root.update()
+    with patch("gerber_ocr.home.filedialog.askopenfilename", return_value=str(png)):
+        win._view_pdf()
+    win.root.update()
+    assert win.root.winfo_exists()
+    assert win.root.state() == "withdrawn"
+    cad = win._cad_app
+    assert cad is not None
+    assert cad.root.winfo_exists()
+    assert cad.root.title() == "Gerber \u4f4d\u53f7\u8bc6\u522b"
+    cad.root.destroy()
+    win.root.update()
+    assert win.root.winfo_viewable()
+    win.root.destroy()
+    try:
+        png.unlink()
+    except OSError:
+        pass

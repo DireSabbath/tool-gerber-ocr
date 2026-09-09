@@ -1014,13 +1014,15 @@ class ViewerToolsMixin:
         cx, cy = self._mm_to_canvas(mx, my)
         cw = max(self.canvas.winfo_width(), 2)
         ch = max(self.canvas.winfo_height(), 2)
-        if cx < 8 or cy < 8 or cx > cw - 8 or cy > ch - 8:
-            self._shift_pan(cw / 2 - cx, ch / 2 - cy)
-            cx, cy = self._mm_to_canvas(mx, my)
+        self._shift_pan(cw / 2 - cx, ch / 2 - cy)
+        cx, cy = self._mm_to_canvas(mx, my)
         self.cross = (cx, cy)
         self._sync_cross()
         self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"中心 ({mx:.3f},{my:.3f})")
 
     def _nav_order_indices(self) -> list[int]:
         rows = self.placements()

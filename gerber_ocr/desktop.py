@@ -539,8 +539,9 @@ class OcrCorrectionWindow:
 
 
 class CadApp(ViewerToolsMixin):
-    def __init__(self, samples_root: Path):
+    def __init__(self, samples_root: Path, master=None):
         self.samples_root = Path(samples_root)
+        self._home = master
         self.result: PipelineResult | None = None
         self.board_image: Image.Image | None = None
         self.silk_mask = None
@@ -593,7 +594,7 @@ class CadApp(ViewerToolsMixin):
         self._dxf_parsed = {}
         self._load_hud = None
 
-        self.root = tk.Tk()
+        self.root = tk.Toplevel(master) if master is not None else tk.Tk()
         self.root.bind("<Destroy>", self._on_root_destroy, add="+")
         self.root.title(APP_TITLE)
         self.root.geometry("1280x800")
@@ -1147,6 +1148,13 @@ class CadApp(ViewerToolsMixin):
             except Exception:
                 pass
             self._drain_job = None
+        home = getattr(self, "_home", None)
+        if home is not None:
+            try:
+                home.deiconify()
+                home.lift()
+            except tk.TclError:
+                pass
 
     def _cancel_hud_hide(self) -> None:
         job = getattr(self, "_hud_hide_job", None)

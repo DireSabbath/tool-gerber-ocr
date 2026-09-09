@@ -217,14 +217,33 @@ class HomeWindow:
         if hx:
             self.font_color = hx
 
-    def _open_drawings(self) -> None:
+    def _launch_cad(self, *, overlay=None, open_import=False) -> None:
         from .desktop import CadApp
 
-        samples = self.samples_root
-        self.root.destroy()
-        app = CadApp(samples)
-        app.open_import()
-        app.run()
+        prev = getattr(self, "_cad_app", None)
+        if prev is not None:
+            try:
+                if prev.root.winfo_exists():
+                    prev.root.destroy()
+            except tk.TclError:
+                pass
+        app = CadApp(self.samples_root, master=self.root)
+        self._cad_app = app
+        self.root.withdraw()
+        try:
+            app.root.deiconify()
+            app.root.lift()
+            app.root.focus_force()
+        except tk.TclError:
+            pass
+        if overlay:
+            path = overlay
+            app.import_overlay(path)
+        if open_import:
+            app.open_import()
+
+    def _open_drawings(self) -> None:
+        self._launch_cad(open_import=True)
 
     def _show_common_db(self, parts) -> None:
         prev = getattr(self, "_lib_win", None)
@@ -266,8 +285,6 @@ class HomeWindow:
         self._show_common_db(parts)
 
     def _view_pdf(self) -> None:
-        from .desktop import CadApp
-
         path = filedialog.askopenfilename(
             parent=self.root,
             title="查看PDF与坐标",
@@ -278,11 +295,7 @@ class HomeWindow:
         )
         if not path:
             return
-        samples = self.samples_root
-        self.root.destroy()
-        app = CadApp(samples)
-        app.import_overlay(path)
-        app.run()
+        self._launch_cad(overlay=path)
 
     def run(self) -> None:
         self.root.mainloop()
