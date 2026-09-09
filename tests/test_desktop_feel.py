@@ -2134,3 +2134,93 @@ def test_f9_teaches_all_boxed_by_seed_delta():
     assert abs(float(rows[1].y) - (y1 + 3.0)) < 1e-6
     assert app._overlay_align_msg == "\u5df2\u793a\u6559\u4f4d\u7f6e"
     app.root.destroy()
+
+
+def _panel_grid_placements():
+    from gerber_ocr.match import Placement
+    rows = []
+    for tx in (0.0, 50.0):
+        for ty in (0.0, 40.0):
+            for i in range(3):
+                for j in range(3):
+                    x, y = tx + i * 2.0, ty + j * 2.0
+                    rows.append(
+                        Placement(
+                            refdes="R%d" % (len(rows) + 1),
+                            x=x,
+                            y=y,
+                            rotation=0,
+                            pad_count=1,
+                            width=1,
+                            height=1,
+                            score=1,
+                            match="geom",
+                            pads=[(x, y, 0.5, 0.5)],
+                        )
+                    )
+    return rows
+
+
+def test_panel_info_window_jumps_tile_origin():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.result.placements = _panel_grid_placements()
+    app._show_panel_info()
+    app.root.update()
+    win = app._tile_win
+    assert win is not None
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+    texts = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
+    assert any("\u62fc\u5757\u4fe1\u606f" in t for t in texts)
+    lb = app._tile_list
+    assert lb.size() == 4
+    assert "\u62fc\u5757 1" in lb.get(0)
+    t0 = app._tiles[0]
+    assert abs(app.origin_mm[0] - t0.x) < 1e-6
+    assert abs(app.origin_mm[1] - t0.y) < 1e-6
+    app._jump_tile(1)
+    app.root.update()
+    t1 = app._tiles[1]
+    assert abs(app.origin_mm[0] - t1.x) < 1e-6
+    assert abs(app.origin_mm[1] - t1.y) < 1e-6
+    assert "\u539f\u70b9" in (app._overlay_align_msg or "")
+    hidden = app._arr_hidden
+    app.toggle_array_panel()
+    app.root.update()
+    assert not win.winfo_viewable()
+    assert app._arr_hidden is hidden
+    app.toggle_array_panel()
+    app.root.update()
+    assert win.winfo_viewable()
+    win.destroy()
+    app.root.destroy()
+
+
+def test_f10_hides_tile_info_then_array_panel():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert app._arr_hidden is False
+    app.root.event_generate("<F10>")
+    app.root.update()
+    assert app._arr_hidden is True
+    app.root.event_generate("<F10>")
+    app.root.update()
+    assert app._arr_hidden is False
+    app.result.placements = _panel_grid_placements()
+    app._show_panel_info()
+    app.root.update()
+    win = app._tile_win
+    assert win.winfo_viewable()
+    app.root.event_generate("<F10>")
+    app.root.update()
+    assert not win.winfo_viewable()
+    assert app._arr_hidden is False
+    win.destroy()
+    app.root.destroy()

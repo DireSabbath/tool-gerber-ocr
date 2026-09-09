@@ -103,6 +103,10 @@ class ViewerToolsMixin:
         self._overlay_align_origin = None
         self._overlay_align_msg = ""
         self._overlay_align_done = False
+        self._tile_win = None
+        self._tile_list = None
+        self._tiles = []
+        self._tile_i = 0
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -839,7 +843,6 @@ class ViewerToolsMixin:
         if not tiles:
             messagebox.showinfo(APP_TITLE, "未识别到拼块（需要重复间距的阵列）")
             return
-        lines = [f"拼块 {t.index + 1}: 原点 ({t.x:.3f},{t.y:.3f}) 元件 {t.count}" for t in tiles]
         filled = marks_from_tiles(tiles)
         self._marks = filled
         if hasattr(self, "_mark_vars"):
@@ -849,11 +852,114 @@ class ViewerToolsMixin:
                     vx.set(f"{mark['x']:.2f}")
                     vy.set(f"{mark['y']:.2f}")
                     vr.set(f"{mark['r']:.2f}")
-        messagebox.showinfo(APP_TITLE, f"共 {len(tiles)} 个拼块\n" + "\n".join(lines))
-        first = tiles[0]
-        self.origin_mm = (first.x, first.y)
-        self.highlight(first.x, first.y, index=None)
+        self._tiles = list(tiles)
+        self._open_tile_win()
+        self._jump_tile(0)
+
+    def _open_tile_win(self) -> None:
+        prev = getattr(self, "_tile_win", None)
+        if prev is not None:
+            try:
+                if prev.winfo_exists():
+                    self._fill_tile_list()
+                    prev.deiconify()
+                    prev.lift()
+                    return
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("420x320")
+        tk.Label(win, text="拼块信息", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        lb = tk.Listbox(win, font=FONT_MONO)
+        lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        self._tile_list = lb
+        self._tile_win = win
+
+        def _on_sel(_evt=None):
+            if getattr(self, "_tile_filling", False):
+                return
+            sel = lb.curselection()
+            if sel and int(sel[0]) != int(getattr(self, "_tile_i", -1)):
+                self._jump_tile(int(sel[0]))
+
+        def _move(delta, _evt=None):
+            tiles = getattr(self, "_tiles", None) or []
+            if not tiles:
+                return "break"
+            i = int(getattr(self, "_tile_i", 0) or 0) + delta
+            i = max(0, min(len(tiles) - 1, i))
+            self._jump_tile(i)
+            return "break"
+
+        lb.bind("<<ListboxSelect>>", _on_sel)
+        lb.bind("<Up>", lambda e: _move(-1, e))
+        lb.bind("<Down>", lambda e: _move(1, e))
+        win.bind("<Up>", lambda e: _move(-1, e))
+        win.bind("<Down>", lambda e: _move(1, e))
+        win.bind("<F10>", lambda e: self.toggle_array_panel())
+
+        def _on_destroy(_e=None):
+            if getattr(self, "_tile_win", None) is win:
+                self._tile_win = None
+
+        win.bind("<Destroy>", _on_destroy, add="+")
+        self._fill_tile_list()
+
+    def _fill_tile_list(self) -> None:
+        lb = getattr(self, "_tile_list", None)
+        tiles = getattr(self, "_tiles", None) or []
+        if lb is None:
+            return
+        try:
+            self._tile_filling = True
+            lb.delete(0, tk.END)
+            for t in tiles:
+                lb.insert(
+                    tk.END,
+                    f"拼块 {t.index + 1}: 原点 ({t.x:.3f},{t.y:.3f}) 元件 {t.count}",
+                )
+            if tiles:
+                lb.selection_clear(0, tk.END)
+                lb.selection_set(0)
+                lb.activate(0)
+        except tk.TclError:
+            pass
+        finally:
+            self._tile_filling = False
+
+    def _jump_tile(self, i: int) -> None:
+        tiles = getattr(self, "_tiles", None) or []
+        if not (0 <= i < len(tiles)):
+            return
+        t = tiles[i]
+        self._tile_i = i
+        self.origin_mm = (float(t.x), float(t.y))
+        self._overlay_align_msg = f"拼块 {t.index + 1} 原点"
+        jump = getattr(self, "highlight", None)
+        if callable(jump):
+            jump(float(t.x), float(t.y), index=None)
+        cx, cy = self._mm_to_canvas(float(t.x), float(t.y))
+        self.cross = (cx, cy)
+        sync = getattr(self, "_sync_cross", None)
+        if callable(sync):
+            sync()
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"拼块 {t.index + 1} 原点")
+        lb = getattr(self, "_tile_list", None)
+        if lb is not None:
+            try:
+                self._tile_filling = True
+                lb.selection_clear(0, tk.END)
+                lb.selection_set(i)
+                lb.activate(i)
+                lb.see(i)
+            except tk.TclError:
+                pass
+            finally:
+                self._tile_filling = False
 
     def _entry_focused(self, evt=None) -> bool:
         try:
@@ -1903,6 +2009,18 @@ class ViewerToolsMixin:
         self.refresh_demo_status()
 
     def toggle_array_panel(self) -> None:
+        win = getattr(self, "_tile_win", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    if win.winfo_viewable():
+                        win.withdraw()
+                    else:
+                        win.deiconify()
+                        win.lift()
+                    return
+            except tk.TclError:
+                self._tile_win = None
         box = getattr(self, "_arr_box", None)
         if box is None:
             return
@@ -2754,6 +2872,7 @@ class ViewerToolsMixin:
             menu.add_command(label="光绘框选", command=lambda: setattr(self, "_dual_sel_kind", "graphic"))
             menu.add_command(label="元件框选", command=lambda: setattr(self, "_dual_sel_kind", "component"))
             menu.add_command(label="删除选中光绘", command=_dual_delete_graphics)
+            menu.add_command(label="拼块识别", command=self._show_panel_info)
             self._dual_gfx_menu = menu
             _popup_dual(menu, evt)
 
