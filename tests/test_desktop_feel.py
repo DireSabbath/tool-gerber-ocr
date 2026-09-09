@@ -2022,6 +2022,8 @@ def test_dual_gfx_action_selects_all_pads():
         "\u9009\u4e2d\u540c\u574f\u677f\u6807\u8bb0",
         "\u5143\u4ef6\u5168\u9009\u4e2d",
         "\u5143\u4ef6\u5168\u53d6\u6d88",
+        "\u7f16\u8f91\u5143\u4ef6",
+        "\u673a\u5668\u63a7\u5236",
     ):
         assert s in clabels, s
     win.destroy()
@@ -3670,4 +3672,152 @@ def test_rotate_board_entry_turns_gerber_layer():
         app.root.update()
         assert "\u6ca1\u6709\u5143\u4ef6" in app._load_hud.cget("text")
     finally:
+        app.root.destroy()
+
+
+def test_dual_edit_component_keeps_main_until_apply():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    try:
+        app.root.update()
+        app.open_front_back()
+        app.root.update()
+        st = app._dual_views[0]
+        app._dual_active = st
+        app._sel_i = 0
+        app._boxed = [0]
+        main = app.placements()[0]
+        view = st["items"][0]
+        assert id(main) != id(view)
+        main_ref = main.refdes
+        main_x = float(main.x)
+        app.edit_component()
+        app.root.update()
+        win = getattr(app, "_edit_win", None)
+        assert win is not None
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        entries = [w for w in walk(win) if w.winfo_class() == "Entry"]
+        assert entries
+        entries[0].delete(0, "end")
+        entries[0].insert(0, "DUAL1")
+        entries[1].delete(0, "end")
+        entries[1].insert(0, "12.3456")
+        btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
+        btn.invoke()
+        app.root.update()
+        assert st["items"][0].refdes == "DUAL1"
+        assert abs(float(st["items"][0].x) - 12.3456) < 1e-6
+        assert app.placements()[0].refdes == main_ref
+        assert abs(float(app.placements()[0].x) - main_x) < 1e-6
+        hud = getattr(app, "_load_hud", None)
+        assert hud is not None
+        assert "\u5df2\u7f16\u8f91\u5143\u4ef6" in hud.cget("text")
+        lb = getattr(app, "_dual_list", None)
+        assert lb is not None
+        assert any("12.346" in lb.get(i) for i in range(lb.size()))
+        app.apply_front_back()
+        app.root.update()
+        assert app.placements()[0].refdes == "DUAL1"
+        assert abs(float(app.placements()[0].x) - 12.3456) < 1e-6
+    finally:
+        for name in ("_edit_win", "_dual_win"):
+            win = getattr(app, name, None)
+            if win is not None:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+        app.root.destroy()
+
+
+def test_dual_machine_control_keeps_main_until_apply():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    try:
+        app.root.update()
+        app.open_front_back()
+        app.root.update()
+        st = app._dual_views[0]
+        app._dual_active = st
+        app._sel_i = 0
+        app._boxed = [0]
+        main = app.placements()[0]
+        view = st["items"][0]
+        main_extra = dict(getattr(main, "extra", None) or {})
+        app.open_machine_control()
+        app.root.update()
+        win = getattr(app, "_mc_win", None)
+        assert win is not None
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        vars_ = win._mc_vars
+        vars_["vacuum_confirm"].set("\u4e0d\u6267\u884c")
+        vars_["pre_pick"].set("\u6267\u884c")
+        btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
+        btn.invoke()
+        app.root.update()
+        view_ex = dict(getattr(st["items"][0], "extra", None) or {})
+        main_ex = dict(getattr(app.placements()[0], "extra", None) or {})
+        assert view_ex.get("vacuum_confirm") == "\u4e0d\u6267\u884c"
+        assert view_ex.get("pre_pick") == "\u6267\u884c"
+        assert main_ex.get("vacuum_confirm") != "\u4e0d\u6267\u884c"
+        assert (getattr(app.placements()[0], "extra", None) or {}).get("vacuum_confirm") != "\u4e0d\u6267\u884c"
+        hud = getattr(app, "_load_hud", None)
+        assert hud is not None
+        assert "\u673a\u5668\u63a7\u5236" in hud.cget("text")
+        app.apply_front_back()
+        app.root.update()
+        saved = dict(getattr(app.placements()[0], "extra", None) or {})
+        assert saved.get("vacuum_confirm") == "\u4e0d\u6267\u884c"
+        assert saved.get("pre_pick") == "\u6267\u884c"
+    finally:
+        for name in ("_mc_win", "_dual_win"):
+            win = getattr(app, name, None)
+            if win is not None:
+                try:
+                    win.destroy()
+                except Exception:
+                    pass
+        app.root.destroy()
+
+
+def test_dual_same_kind_and_copy_size_flash_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    try:
+        app.root.update()
+        app.open_front_back()
+        app.root.update()
+        st = app._dual_views[0]
+        app._dual_active = st
+        app._sel_i = 0
+        app._boxed = [0]
+        app._dual_select_same_kind()
+        app.root.update()
+        hud = getattr(app, "_load_hud", None)
+        assert hud is not None
+        assert "\u5df2\u9009\u540c\u7c7b" in hud.cget("text")
+        assert len(app._boxed) >= 1
+        app._dual_copy_size()
+        app.root.update()
+        assert "\u5df2\u540c\u5bbd\u9ad8" in app._load_hud.cget("text")
+    finally:
+        win = getattr(app, "_dual_win", None)
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
         app.root.destroy()

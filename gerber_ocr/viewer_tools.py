@@ -1651,10 +1651,50 @@ class ViewerToolsMixin:
         if callable(flash):
             flash(f"已复制到剪贴板 {len(idxs)} 项")
 
+    def _dual_alive(self) -> bool:
+        win = getattr(self, "_dual_win", None)
+        if win is None:
+            return False
+        try:
+            return bool(win.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def _edit_rows(self):
+        """Rows mutated by edit-component / machine-control dialogs."""
+        if self._dual_alive():
+            st = getattr(self, "_dual_active", None)
+            views = getattr(self, "_dual_views", None) or []
+            if st is None and views:
+                st = views[0]
+            if st is not None:
+                return list(st.get("items") or [])
+        return self.placements()
+
+    def _after_item_edit(self) -> None:
+        if self._dual_alive():
+            redraw = getattr(self, "_dual_redraw", None)
+            if callable(redraw):
+                for st in getattr(self, "_dual_views", None) or []:
+                    redraw(st)
+            refresh = getattr(self, "_refresh_dual_list", None)
+            if callable(refresh):
+                refresh()
+            return
+        redraw_l = getattr(self, "_redraw_labels", None)
+        if callable(redraw_l):
+            redraw_l()
+        redraw_b = getattr(self, "_redraw_boxes", None)
+        if callable(redraw_b):
+            redraw_b()
+        refresh = getattr(self, "refresh_demo_status", None)
+        if callable(refresh):
+            refresh()
+
     def edit_component(self, evt=None) -> None:
-        rows = self.placements()
+        rows = self._edit_rows()
         i = getattr(self, "_sel_i", None)
-        if evt is not None and hasattr(evt, "x"):
+        if evt is not None and hasattr(evt, "x") and not self._dual_alive():
             x, y = self._canvas_to_mm(evt.x, evt.y)
             i = self._nearest_index(x, y)
         if i is None and getattr(self, "_boxed", None):
@@ -1724,9 +1764,8 @@ class ViewerToolsMixin:
             self._sel_i = i
             if i not in self._boxed:
                 self._boxed = [i]
-            self._redraw_labels()
-            self._redraw_boxes()
-            self.refresh_demo_status()
+            self._after_item_edit()
+            self._flash_sel("已编辑元件")
             win.destroy()
 
         bar = tk.Frame(win)
@@ -3196,6 +3235,7 @@ class ViewerToolsMixin:
                 return
             _apply_comp_hits(similar_indices(rows, seed), False)
             _refresh_sel()
+            _dual_flash("已选同类 {0}".format(len(getattr(self, "_boxed", None) or [])))
 
         def _dual_select_same_field(field: str):
             import re
@@ -3288,11 +3328,14 @@ class ViewerToolsMixin:
                 return
             w, h = rows[seed].width, rows[seed].height
             targets = list(getattr(self, "_boxed", None) or []) or [seed]
+            n = 0
             for i in targets:
                 if 0 <= i < len(rows):
                     rows[i].width = w
                     rows[i].height = h
+                    n += 1
             _refresh_sel()
+            _dual_flash("已同宽高 {0}".format(n))
 
         def _dual_all_pad_keys(st):
             return [
@@ -3441,6 +3484,8 @@ class ViewerToolsMixin:
             menu.add_command(label="一键反选元件", command=_dual_invert_components)
             menu.add_command(label="元件全取消", command=_dual_clear_components)
             menu.add_command(label="光绘全取消", command=_dual_clear_graphics)
+            menu.add_command(label="编辑元件", command=lambda: self.edit_component())
+            menu.add_command(label="机器控制", command=self.open_machine_control)
             menu.add_command(label="删除选中元件", command=_dual_delete_boxed)
             self._dual_comp_menu = menu
             _popup_dual(menu, evt)
@@ -3496,6 +3541,8 @@ class ViewerToolsMixin:
         self._dual_select_rect = select_rect
         self._dual_select_pads = select_pads
         self._dual_select_all_components = _dual_select_all_components
+        self._dual_select_same_kind = _dual_select_same_kind
+        self._dual_copy_size = _dual_copy_size
         self._dual_select_all_graphics = _dual_select_all_graphics
         self._dual_clear_graphics = _dual_clear_graphics
         self._dual_delete_graphics = _dual_delete_graphics
@@ -3605,7 +3652,7 @@ class ViewerToolsMixin:
                 prev.destroy()
             except tk.TclError:
                 pass
-        rows = self.placements()
+        rows = self._edit_rows()
         idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(rows)]
         if not idxs:
             i = getattr(self, "_sel_i", None)
@@ -3627,6 +3674,7 @@ class ViewerToolsMixin:
             self._machine_control = machine_control_values(vals)
             for i in idxs:
                 apply_machine_control(rows[i], vals)
+            self._after_item_edit()
             self._flash_sel("已设置机器控制")
             win.destroy()
 

@@ -504,10 +504,16 @@ def test_csv_includes_feeder_nozzle(tmp_path: Path):
     from gerber_ocr.packages import set_machine_fields
     p = _p("U1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)])
     set_machine_fields(p, feeder="8mm", nozzle="CN065")
+    extra = dict(getattr(p, "extra", None) or {})
+    extra["work_table"] = "A工作台"
+    extra["nozzle_type"] = "TYPE-201"
+    p.extra = extra
     path = write_csv([p], tmp_path / "out.csv")
     text = path.read_text(encoding="utf-8-sig")
     assert "供料器" in CSV_FIELDS and "吸嘴" in CSV_FIELDS
+    assert "工作台" in CSV_FIELDS and "TYPE" in CSV_FIELDS
     assert "8mm" in text and "CN065" in text
+    assert "A工作台" in text and "TYPE-201" in text
 
 
 def test_detect_tiles_ds2_single_board_empty():

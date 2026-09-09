@@ -46,6 +46,8 @@ class Placement:
             "物料编码": self.material,
             "供料器": str((getattr(self, "extra", None) or {}).get("feeder") or ""),
             "吸嘴": str((getattr(self, "extra", None) or {}).get("nozzle") or ""),
+            "工作台": str((getattr(self, "extra", None) or {}).get("work_table") or (getattr(self, "extra", None) or {}).get("工作台") or ""),
+            "TYPE": str((getattr(self, "extra", None) or {}).get("nozzle_type") or (getattr(self, "extra", None) or {}).get("TYPE") or ""),
         }
 
 

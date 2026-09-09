@@ -290,3 +290,11 @@ def test_work_table_and_nozzle_type_hooks():
     assert "stamp_work_table(front" in tools
     assert "stamp_work_table(back" in tools
     assert 'back=bool(st.get("mirror"))' in tools
+    i = tools.find("def _dual_comp_menu")
+    j = tools.find("def _dual_gfx_menu")
+    block = tools[i:j]
+    assert "编辑元件" in block
+    assert "机器控制" in block
+    assert "已编辑元件" in tools
+    from gerber_ocr.export import CSV_FIELDS
+    assert "工作台" in CSV_FIELDS and "TYPE" in CSV_FIELDS
