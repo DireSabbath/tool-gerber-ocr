@@ -303,16 +303,16 @@ class ViewerToolsMixin:
         if self._status_meta is not None:
             if item is None:
                 self._status_meta.config(
-                    text="元件定位0/0: 库号码[] 物料编码[] 规格型号[] 角度[] [焊盘]" + self._measure_text()
+                    text="元件定位0/0:库号码[]物料编码[]规格型号[]角度[][焊盘]" + self._measure_text()
                 )
             else:
                 loc_i = (self._sel_i if self._sel_i is not None else (self._boxed[0] if self._boxed else 0)) + 1
                 self._status_meta.config(
                     text=(
-                        f"元件定位{loc_i}/{len(rows)}:{item.refdes or ''} "
-                        f"库号码[{getattr(item, 'library', '') or ''}] "
-                        f"物料编码[{getattr(item, 'material', '') or ''}] "
-                        f"规格型号[{getattr(item, 'part', '') or ''}] "
+                        f"元件定位{loc_i}/{len(rows)}:{item.refdes or ''}"
+                        f"库号码[{getattr(item, 'library', '') or ''}]"
+                        f"物料编码[{getattr(item, 'material', '') or ''}]"
+                        f"规格型号[{getattr(item, 'part', '') or ''}]"
                         f"角度{item.rotation:.0f}°[焊盘{item.pad_count}]"
                         f"{self._measure_text()}"
                     )
@@ -1726,6 +1726,8 @@ class ViewerToolsMixin:
             mask=diff,
             view_kind="unknown",
         )
+        a.visible = False
+        b.visible = False
         self.view_layers.append(layer)
         self._layer_sel = len(self.view_layers) - 1
         self._on_view_layers_changed()
@@ -3320,7 +3322,7 @@ class ViewerToolsMixin:
         if callable(flash):
             flash(msg)
         else:
-            messagebox.showinfo(APP_TITLE, msg)
+            self._flash_sel(msg)
 
     def open_bga_editor(self) -> None:
         rows = self.placements()

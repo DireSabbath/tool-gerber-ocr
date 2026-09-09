@@ -197,9 +197,130 @@ def resolve_dwg(path: str | Path, pick_dxf=None) -> Path:
         raise
 
 
+def dxf_group_kind(code: int) -> str:
+    if 0 <= code <= 9 or 100 <= code <= 109 or 300 <= code <= 369 or 390 <= code <= 399:
+        return "str"
+    if 410 <= code <= 419 or 430 <= code <= 439 or 470 <= code <= 479 or 480 <= code <= 481:
+        return "str"
+    if 999 <= code <= 1009:
+        return "str"
+    if 10 <= code <= 59 or 110 <= code <= 149 or 210 <= code <= 239:
+        return "f64"
+    if 460 <= code <= 469 or 1010 <= code <= 1059:
+        return "f64"
+    if 60 <= code <= 79 or 170 <= code <= 179 or 270 <= code <= 289:
+        return "i16"
+    if 370 <= code <= 389 or 400 <= code <= 409 or 1060 <= code <= 1070:
+        return "i16"
+    if 90 <= code <= 99 or 420 <= code <= 429 or 440 <= code <= 449 or 450 <= code <= 459 or code == 1071:
+        return "i32"
+    if 160 <= code <= 169:
+        return "i64"
+    if 290 <= code <= 299:
+        return "bool"
+    return "str"
+
+
+BINARY_DXF_MAGIC = b"AutoCAD Binary DXF"
+
+
+def is_binary_dxf(path: str | Path) -> bool:
+    try:
+        return Path(path).read_bytes()[:22].startswith(BINARY_DXF_MAGIC)
+    except OSError:
+        return False
+
+
+def _read_pairs_binary(data: bytes):
+    import struct
+
+    i = 0
+    if data.startswith(BINARY_DXF_MAGIC):
+        rest = data[len(BINARY_DXF_MAGIC) :]
+        if rest.startswith(b"\r\n\x1a\x00"):
+            i = len(BINARY_DXF_MAGIC) + 4
+        elif rest.startswith(b"\n\x1a\x00"):
+            i = len(BINARY_DXF_MAGIC) + 3
+        else:
+            j = data.find(b"\x1a\x00", len(BINARY_DXF_MAGIC))
+            i = j + 2 if j >= 0 else len(BINARY_DXF_MAGIC)
+    n = len(data)
+
+    def cstr(j: int) -> tuple[str, int]:
+        k = data.find(b"\x00", j)
+        if k < 0:
+            return data[j:].decode("latin-1", errors="replace"), n
+        return data[j:k].decode("latin-1", errors="replace"), k + 1
+
+    while i + 2 <= n:
+        code = int(struct.unpack_from("<h", data, i)[0])
+        i += 2
+        kind = dxf_group_kind(code)
+        if kind == "str":
+            val, i = cstr(i)
+        elif kind == "f64":
+            if i + 8 > n:
+                break
+            val = format(struct.unpack_from("<d", data, i)[0], ".16g")
+            i += 8
+        elif kind == "i16":
+            if i + 2 > n:
+                break
+            val = str(int(struct.unpack_from("<h", data, i)[0]))
+            i += 2
+        elif kind == "i32":
+            if i + 4 > n:
+                break
+            val = str(int(struct.unpack_from("<i", data, i)[0]))
+            i += 4
+        elif kind == "i64":
+            if i + 8 > n:
+                break
+            val = str(int(struct.unpack_from("<q", data, i)[0]))
+            i += 8
+        elif kind == "bool":
+            if i >= n:
+                break
+            val = "1" if data[i] else "0"
+            i += 1
+        else:
+            val, i = cstr(i)
+        yield code, val.strip() if isinstance(val, str) else val
+
+
+def write_binary_dxf(path: str | Path, pairs) -> Path:
+    import struct
+
+    path = Path(path)
+    buf = bytearray(BINARY_DXF_MAGIC + b"\r\n\x1a\x00")
+    for code, val in pairs:
+        c = int(code)
+        buf += struct.pack("<h", c)
+        kind = dxf_group_kind(c)
+        if kind == "str":
+            buf += str(val).encode("latin-1", errors="replace") + b"\x00"
+        elif kind == "f64":
+            buf += struct.pack("<d", float(val or 0))
+        elif kind == "i16":
+            buf += struct.pack("<h", int(float(val or 0)))
+        elif kind == "i32":
+            buf += struct.pack("<i", int(float(val or 0)))
+        elif kind == "i64":
+            buf += struct.pack("<q", int(float(val or 0)))
+        elif kind == "bool":
+            buf += b"\x01" if str(val) not in ("0", "", "false", "False") else b"\x00"
+        else:
+            buf += str(val).encode("latin-1", errors="replace") + b"\x00"
+    path.write_bytes(bytes(buf))
+    return path
+
+
 def _read_pairs(path: Path):
-    # ASCII DXF: group code then value, one per line.
-    text = path.read_text(encoding="latin-1", errors="replace")
+    raw = Path(path).read_bytes()
+    if raw.startswith(BINARY_DXF_MAGIC):
+        yield from _read_pairs_binary(raw)
+        return
+    text = raw.decode("latin-1", errors="replace")
     lines = text.splitlines()
     i = 0
     n = len(lines)

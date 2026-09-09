@@ -177,3 +177,46 @@ def test_parse_dxf_nested_insert_ellipse_dimension_hatch(tmp_path: Path):
     img, bounds, ppm, mask = rasterize_dxf(d, dpi=120)
     assert img.size[0] > 8 and img.size[1] > 8
     assert mask.max() > 0
+
+
+def test_parse_binary_dxf_line_and_text(tmp_path: Path):
+    from gerber_ocr.dxf_io import (
+        BINARY_DXF_MAGIC,
+        clear_dxf_cache,
+        is_binary_dxf,
+        parse_dxf,
+        placements_from_dxf,
+        write_binary_dxf,
+    )
+
+    path = tmp_path / "silk.bin.dxf"
+    write_binary_dxf(
+        path,
+        [
+            (0, "SECTION"),
+            (2, "ENTITIES"),
+            (0, "LINE"),
+            (8, "0"),
+            (10, "0"),
+            (20, "0"),
+            (11, "10"),
+            (21, "0"),
+            (0, "TEXT"),
+            (8, "0"),
+            (10, "1.5"),
+            (20, "2.5"),
+            (40, "1.2"),
+            (1, "R12"),
+            (0, "ENDSEC"),
+            (0, "EOF"),
+        ],
+    )
+    assert path.read_bytes().startswith(BINARY_DXF_MAGIC)
+    assert is_binary_dxf(path)
+    clear_dxf_cache()
+    d = parse_dxf(path)
+    assert any(e.kind == "LINE" for e in d.entities)
+    rows = placements_from_dxf(d)
+    hit = next(p for p in rows if p.refdes == "R12")
+    assert abs(hit.x - 1.5) < 1e-6
+    assert abs(hit.y - 2.5) < 1e-6

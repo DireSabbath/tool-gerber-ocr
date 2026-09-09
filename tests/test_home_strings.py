@@ -172,3 +172,12 @@ def test_home_and_new_modules_keep_product_title():
     assert "_flash_hud(dxf_note)" in desk_src[i:j]
     assert "\u5df2\u5bfc\u5165 DXF" in desk_src
     assert "callable(flash) and msg" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "def write_binary_dxf" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert "AutoCAD Binary DXF" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "a.visible = False" in tools
+    assert "b.visible = False" in tools
+    assert "\u5e93\u53f7\u7801[]\u7269\u6599\u7f16\u7801[]" in tools
+    i = tools.find("def reverse_sot")
+    j = tools.find("def open_bga_editor")
+    assert "showinfo" not in tools[i:j]

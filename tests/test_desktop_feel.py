@@ -1011,6 +1011,7 @@ def test_status_meta_uses_library_no_and_pad_suffix():
     assert "\u5e93\u53f7\u7801[1358]" in txt
     assert "\u7269\u6599\u7f16\u7801[302_000791]" in txt
     assert "\u89c4\u683c\u578b\u53f7[SOIC8]" in txt
+    assert "\u89c4\u683c\u578b\u53f7[SOIC8]\u89d2\u5ea6" in txt
     assert "\u89d2\u5ea6180\u00b0" in txt
     assert f"\u710a\u76d8{item.pad_count}" in txt
     app.root.destroy()
@@ -1352,6 +1353,11 @@ def test_merge_opens_xor_confirm_dialog():
     info.assert_not_called()
     assert len(app.view_layers) == n0 + 1
     assert any("\u5408\u5e76\u5dee" in (L.name or "") for L in app.view_layers)
+    xor_layer = next(L for L in app.view_layers if "\u5408\u5e76\u5dee" in (L.name or ""))
+    assert xor_layer.visible
+    hidden = [L for L in app.view_layers if L.kind == "gerber" and not L.visible and "\u5408\u5e76\u5dee" not in (L.name or "")]
+    assert len(hidden) >= 2
+    assert int(xor_layer.mask.sum()) > 0
     hud = getattr(app, "_load_hud", None)
     assert hud is not None
     assert "\u5df2 XOR \u5408\u5e76\u5dee" in hud.cget("text")
@@ -2332,6 +2338,7 @@ def test_reverse_sot_updates_three_pad_pose():
     app.reverse_sot()
     assert abs(row.x - 0.95) < 0.05
     assert row.part.startswith("SOT")
+    assert "\u5df2\u53cd\u8bc6\u522b" in app._load_hud.cget("text")
     app.root.destroy()
 
 
