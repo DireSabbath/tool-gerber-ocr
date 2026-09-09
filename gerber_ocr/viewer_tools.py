@@ -1580,7 +1580,7 @@ class ViewerToolsMixin:
             areas = [max(a[2] * a[3], 1e-6) for a in pads]
             if min(areas) < 0.04:
                 issues.append((i, p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率"))
-            if len(pads) >= 4:
+            if 3 <= len(pads) <= 8:
                 fp = pad_fingerprint(pads)
                 if fp is not None and fp[1]:
                     radii = sorted(fp[1], reverse=True)
