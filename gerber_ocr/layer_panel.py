@@ -22,7 +22,7 @@ class LayerPanel:
     def __init__(self, app: object) -> None:
         self.app = app
         self.frame = tk.Frame(app.root, bg=PANEL_BG, bd=1, highlightthickness=0)
-        self.frame.place(x=6, y=114)
+        self.frame.place(x=6, y=156)
         bar = tk.Frame(self.frame, bg=PANEL_BG)
         bar.pack(fill=tk.X, padx=4, pady=3)
         tools = (
