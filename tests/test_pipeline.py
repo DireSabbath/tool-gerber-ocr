@@ -33,6 +33,7 @@ def test_ds2_components_cover_board():
     result = run_pipeline(SAMPLES, do_ocr=False)
     assert result.components, "应聚类出元件"
     assert 50 < len(result.components) < 800
+    assert 400 <= len(result.components) <= 520
 
 
 def test_lv46260_roles_and_pairs():
@@ -188,3 +189,101 @@ def test_pipeline_existing_skips_when_no_ocr():
     assert any(getattr(p, "pads", None) for p in first.placements)
     second = run_pipeline(SAMPLES, do_ocr=False, existing=first)
     assert second is first
+
+
+LAMP = Path("/workspace/灯板.gbx")
+
+_MACRO_GBR = """G04 Filename: combined.gbx *
+G04 + (v) P2.1 "demo.gts" [a001] *
+%FSLAX44Y44*%
+%MOMM*%
+%AMBlob*
+4,1,5,-0.60000,-0.80000,
+0.60000,-0.80000,
+0.60000,0.80000,
+-0.60000,0.80000,
+-0.60000,-0.80000,0*
+%
+%ADD10C,1.00000*%
+%ADD12Blob*%
+%LN(01)demo.gts*%
+D10*
+X100000Y100000D03*
+D12*
+X200000Y180000D03*
+M02*
+"""
+
+
+def test_parses_custom_am_apertures(tmp_path):
+    path = tmp_path / "merged.gbx"
+    path.write_text(_MACRO_GBR, encoding="ascii")
+    g = parse_gerber(path)
+    assert 12 in g.apertures
+    ap = g.apertures[12]
+    assert ap.kind == "M"
+    assert 1.1 <= ap.width_mm <= 1.3
+    assert 1.5 <= ap.height_mm <= 1.7
+    flash12 = next(f for f in g.flashes if f.dcode == 12)
+    assert flash12.width == ap.width_mm
+    assert len(flash12.outline) >= 4
+    roles = guess_roles([str(path)])
+    assert roles["pads"] == [str(path)]
+    assert roles["silk"] == [str(path)]
+
+
+def test_job_collect_keeps_unrelated_single_file(tmp_path):
+    from gerber_ocr.pipeline import collect_job_gerbers, job_key, list_sample_jobs
+
+    a = tmp_path / "LV46260.gts.gbx"
+    b = tmp_path / "LV46260.gtl.gbx"
+    c = tmp_path / "灯板.gbx"
+    for p in (a, b, c):
+        p.write_text("%FSLAX25Y25*%\n%MOMM*%\nM02*\n", encoding="ascii")
+    related = {Path(f).name for f in collect_job_gerbers(a)}
+    assert related == {"LV46260.gts.gbx", "LV46260.gtl.gbx"}
+    assert collect_job_gerbers(c) == [str(c)]
+    assert job_key("DS2L02196A钢网-SY.GBR") == job_key("DS2L02196A钢网-TP.GBR")
+    names = {n for n, _ in list_sample_jobs(tmp_path)}
+    assert "灯板" in names
+
+
+def test_lamp_board_adapts_without_ocr():
+    if not LAMP.is_file():
+        pytest.skip("没有 灯板.gbx")
+    from gerber_ocr.gerber import has_stroke_silk
+    from gerber_ocr.pipeline import collect_gerbers, collect_job_gerbers, list_sample_jobs
+
+    g = parse_gerber(LAMP)
+    assert len(g.apertures) > 100, len(g.apertures)
+    assert any(a.kind == "M" for a in g.apertures.values())
+    sizes = [max(f.width, f.height) for f in g.flashes]
+    assert sum(1 for s in sizes if s >= 1.2) > 500
+    assert not has_stroke_silk(g)
+
+    roles = guess_roles([str(LAMP)])
+    assert roles["pads"], roles
+    result = run_pipeline([str(LAMP)], do_ocr=False)
+    two = sum(1 for c in result.components if c.pad_count == 2)
+    four = sum(1 for c in result.components if c.pad_count == 4)
+    assert 200 < len(result.components) < 1600, len(result.components)
+    assert two >= 400, two
+    assert four < 80, four
+    assert all(p.refdes for p in result.placements)
+    with_ocr = run_pipeline([str(LAMP)], do_ocr=True, roi_ocr=True)
+    assert with_ocr.components
+    assert with_ocr.placements
+    assert any("笔画丝印" in n for n in with_ocr.notes)
+    jobs = list_sample_jobs(Path("/workspace"))
+    assert any(n == "灯板" for n, _ in jobs)
+    assert collect_job_gerbers(LAMP) == [str(LAMP)]
+    assert str(LAMP) in collect_gerbers(Path("/workspace")) or Path(collect_gerbers(LAMP)[0]).name == "灯板.gbx"
+
+
+def test_ds2_and_111_still_separate_roles():
+    ds2 = guess_roles(collect_gerbers(SAMPLES))
+    assert ds2["silk"] and (ds2["pads"] or ds2["paste"])
+    lv = guess_roles(collect_gerbers(SAMPLES_111))
+    assert lv["silk"] and lv["pads"]
+    assert Path(lv["silk"][0]).name.lower().find("gts") >= 0
+    assert Path(lv["pads"][0]).name.lower().find("gtl") >= 0

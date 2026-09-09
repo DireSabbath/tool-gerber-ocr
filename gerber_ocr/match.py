@@ -457,6 +457,8 @@ def _prefix_kind(comp: Component) -> str:
             return "L"
         return "R"
     if n == 1:
+        if 4.6 <= span <= 6.5 and abs(comp.width - comp.height) < 0.6:
+            return "H"
         if span >= 1.6:
             return "D"
         return "TP"
@@ -502,9 +504,17 @@ def fill_unmatched(placements: list[Placement], components: list[Component]) -> 
         cy = sum(c.y for c in comps) / len(comps)
         unnamed.sort(key=lambda p: math.atan2(p.y - cy, p.x - cx))
         for p in unnamed:
-            if p.pad_count == 1 and max(p.width, p.height) < 1.2:
+            span = max(p.width, p.height)
+            if p.pad_count == 1 and span < 1.2:
                 name = _next_index(used, "FID")
                 p.match = "自动-基准"
+            elif (
+                p.pad_count == 1
+                and 4.6 <= span <= 6.5
+                and abs(p.width - p.height) < 0.6
+            ):
+                name = _next_index(used, "H")
+                p.match = "自动-孔"
             else:
                 name = _next_index(used, "LED")
                 p.match = "自动-阵列"

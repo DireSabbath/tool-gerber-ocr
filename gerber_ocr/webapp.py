@@ -10,7 +10,7 @@ from pathlib import Path
 from flask import Flask, jsonify, request, send_file, send_from_directory
 
 from .export import CSV_FIELDS, render_designator_map, write_csv, write_pdf_map, write_xlsx
-from .pipeline import PipelineResult, collect_gerbers, export_all, run_pipeline
+from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, export_all, list_sample_jobs, run_pipeline
 
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -29,15 +29,14 @@ def create_app(samples_root: Path) -> Flask:
         root = samples_root.resolve()
         items = []
         if root.is_dir():
-            for child in sorted(root.iterdir()):
-                if child.is_dir() and collect_gerbers(child):
-                    items.append(
-                        {
-                            "name": child.name,
-                            "path": str(child),
-                            "files": [Path(f).name for f in collect_gerbers(child)],
-                        }
-                    )
+            for name, files in list_sample_jobs(root):
+                items.append(
+                    {
+                        "name": name,
+                        "path": str(Path(files[0]).parent if len(files) > 1 else files[0]),
+                        "files": [Path(f).name for f in files],
+                    }
+                )
         return jsonify(items)
 
     @app.post("/api/process")
@@ -48,7 +47,15 @@ def create_app(samples_root: Path) -> Flask:
             folder = Path(sample)
             if not folder.is_absolute():
                 folder = samples_root / sample
-            files = collect_gerbers(folder)
+            if folder.is_dir():
+                files = collect_gerbers(folder)
+            elif folder.is_file():
+                files = collect_job_gerbers(folder)
+            else:
+                for name, job_files in list_sample_jobs(samples_root):
+                    if name == sample:
+                        files = job_files
+                        break
         if "files" in request.files:
             tmp = Path(tempfile.mkdtemp(prefix="gerber_up_"))
             for fs in request.files.getlist("files"):

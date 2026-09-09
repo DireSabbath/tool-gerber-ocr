@@ -66,3 +66,21 @@ def test_cadapp_starts_both_boards_and_exports(tmp_path):
         assert len(app.placements()) >= 40
 
         app.root.destroy()
+
+
+def test_cadapp_loads_standalone_lamp():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.pipeline import list_sample_jobs
+
+    jobs = list_sample_jobs(SAMPLES)
+    lamp = next((files for name, files in jobs if name == "灯板"), None)
+    assert lamp, jobs
+    app = CadApp(SAMPLES)
+    app.root.update_idletasks()
+    app._load_files(lamp, "灯板")
+    app.root.update()
+    assert app.layer_name == "灯板"
+    assert app.board_image is not None
+    assert len(app.placements()) >= 200
+    assert all(p.refdes for p in app.placements())
+    app.root.destroy()
