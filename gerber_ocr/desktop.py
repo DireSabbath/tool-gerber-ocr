@@ -975,6 +975,7 @@ class CadApp(ViewerToolsMixin):
             coord.visible = True
         n = len(self.placements())
         self.count_lbl.config(text=f" {n} ")
+        self._flash_hud(f"已提取元件 {n}")
         self._redraw_labels()
         if self.layer_panel is not None:
             self.layer_panel.rebuild()
@@ -1096,6 +1097,7 @@ class CadApp(ViewerToolsMixin):
         )
 
     def _paint_load_hud(self, msg: str) -> None:
+        self._cancel_hud_hide()
         self._ensure_load_hud()
         self._load_hud.config(text=msg)
         self._load_hud.place(relx=0.5, rely=0.45, anchor="center")
@@ -1120,7 +1122,17 @@ class CadApp(ViewerToolsMixin):
     def _set_load_prepare(self) -> None:
         self._paint_load_hud("数据准备中")
 
+    def _cancel_hud_hide(self) -> None:
+        job = getattr(self, "_hud_hide_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._hud_hide_job = None
+
     def _hide_load_progress(self) -> None:
+        self._cancel_hud_hide()
         hud = getattr(self, "_load_hud", None)
         if hud is not None:
             try:
@@ -1131,6 +1143,14 @@ class CadApp(ViewerToolsMixin):
             self.refresh_demo_status()
         except Exception:
             pass
+
+    def _flash_hud(self, msg: str, ms: int = 1600) -> None:
+        self._paint_load_hud(msg)
+        self._cancel_hud_hide()
+        try:
+            self._hud_hide_job = self.root.after(ms, self._hide_load_progress)
+        except tk.TclError:
+            self._hud_hide_job = None
 
     def _rebuild_view_layers(self, *, keep_settings: bool, pick_dxf: bool = False, show_progress: bool = True) -> None:
         old = {L.key: L for L in self.view_layers} if keep_settings else {}

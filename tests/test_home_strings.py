@@ -76,3 +76,6 @@ def test_home_and_new_modules_keep_product_title():
     assert "COMMON\u6570\u636e\u5e93" in Path(home.__file__).read_text(encoding="utf-8")
     assert "数据准备中" in Path(desktop.__file__).read_text(encoding="utf-8")
     assert "_paint_load_hud" in Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "已提取元件" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "已清空" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "90度R" in Path(viewer_tools.__file__).read_text(encoding="utf-8")

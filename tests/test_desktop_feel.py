@@ -1468,3 +1468,58 @@ def test_load_hud_parse_progress_and_prepare():
     app.root.update()
     assert not hud.winfo_ismapped()
     app.root.destroy()
+
+
+def test_extract_and_clear_flash_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    app._boxed = [0]
+    app.grab_from_selection()
+    app.root.update()
+    hud = app._load_hud
+    assert hud is not None
+    txt = hud.cget("text")
+    assert "\u5df2\u63d0\u53d6\u5143\u4ef6" in txt
+    assert (rows[0].refdes or "") in txt or "\u89d2\u5ea6" in txt
+    app.clear_layers()
+    app.root.update()
+    assert hud.cget("text") == "\u5df2\u6e05\u7a7a"
+    app.root.destroy()
+
+
+def test_dual_view_has_move_step_and_rotate90():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.packages import rotate_item
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    win = app._dual_win
+    assert win is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(win) if w.winfo_class() in ("Button", "Label")]
+    assert "\u79fb\u52a8\u91cf" in texts
+    assert "90\u5ea6R" in texts
+    assert any(t.startswith("0.010") for t in texts)
+    views = app._dual_views
+    back = views[1]["items"]
+    app._boxed = [0]
+    app._dual_active = views[1]
+    before = float(back[0].rotation)
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "90\u5ea6R")
+    btn.invoke()
+    app.root.update()
+    assert abs((float(back[0].rotation) - before - 90) % 360) < 1e-6
+    line = app._dual_list.get(0)
+    assert "1-yg200" in line
+    win.destroy()
+    app.root.destroy()

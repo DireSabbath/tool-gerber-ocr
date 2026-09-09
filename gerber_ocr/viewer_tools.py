@@ -27,6 +27,7 @@ from .packages import (
     invert_pick_angle,
     set_machine_fields,
     parse_pos_balls,
+    rotate_item,
     shift_item,
     similar_indices,
     sot23_from_pads,
@@ -1234,6 +1235,16 @@ class ViewerToolsMixin:
             sync = getattr(self, "_sync_coord_btn", None)
             if callable(sync):
                 sync()
+            rows = self.placements()
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                if len(boxed) == 1 and 0 <= boxed[0] < len(rows):
+                    p = rows[boxed[0]]
+                    flash(
+                        f"已提取元件 {p.refdes or ''} 角度 {float(p.rotation):.0f}"
+                    )
+                else:
+                    flash(f"已提取元件 {len(boxed)}")
             return
         self.grab_coords()
 
@@ -1476,6 +1487,9 @@ class ViewerToolsMixin:
             self.layer_panel.rebuild()
         self.refresh_status()
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("已清空")
 
     def _apply_xor_merge(self, a, b) -> None:
         diff = xor_masks(a.display_mask(), b.display_mask())
@@ -2139,6 +2153,20 @@ class ViewerToolsMixin:
                 _redraw(v)
             return hits
 
+        def _refresh_dual_list() -> None:
+            lb.delete(0, tk.END)
+            cur = getattr(self, "_sel_i", None)
+            for i, p in enumerate(views[1]["items"]):
+                extra = dict(getattr(p, "extra", None) or {})
+                if not extra.get("machine"):
+                    extra["machine"] = "1-yg200"
+                    p.extra = extra
+                lb.insert(tk.END, ysup_placement_line(i, p, current=(i == cur)))
+            if cur is not None and 0 <= cur < lb.size():
+                lb.selection_clear(0, tk.END)
+                lb.selection_set(cur)
+                lb.see(cur)
+
         def _dual_nudge(sx: int, sy: int):
             st = getattr(self, "_dual_active", None) or views[0]
             idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(st["items"])]
@@ -2149,7 +2177,19 @@ class ViewerToolsMixin:
                 shift_item(st["items"][i], sx * step, sy * step)
             for v in views:
                 _redraw(v)
+            _refresh_dual_list()
             return "break"
+
+        def _dual_rotate90() -> None:
+            st = getattr(self, "_dual_active", None) or views[0]
+            idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(st["items"])]
+            if not idxs:
+                return
+            for i in idxs:
+                rotate_item(st["items"][i], 90)
+            for v in views:
+                _redraw(v)
+            _refresh_dual_list()
 
         def _bind(st) -> None:
             cv = st["canvas"]
@@ -2225,6 +2265,20 @@ class ViewerToolsMixin:
         lb.bind("<Double-Button-1>", _pick_dual)
         lb.bind("<Return>", _pick_dual)
         self._dual_list = lb
+        tools = tk.Frame(win, bg="#111")
+        tools.pack(fill=tk.X, padx=8, pady=2)
+        tk.Label(tools, text="移动量", fg="#ffe14a", bg="#111", font=FONT_MONO).pack(side=tk.LEFT)
+        for step in MOVE_STEPS:
+            tk.Button(
+                tools,
+                text=f"{step:.3f}",
+                font=FONT_UI,
+                command=lambda s=step: self.set_move_step(s),
+                width=6,
+            ).pack(side=tk.LEFT, padx=1)
+        tk.Button(tools, text="90度R", font=FONT_UI, command=_dual_rotate90, width=6).pack(
+            side=tk.LEFT, padx=6
+        )
         bar = tk.Frame(win)
         bar.pack(fill=tk.X, pady=4)
         tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=lambda: self._mirror_layer("x")).pack(
