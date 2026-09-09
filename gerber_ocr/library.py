@@ -83,6 +83,40 @@ def upsert_part(part: LibPart, which: str = "user", root: str | Path | None = No
     return kept
 
 
+def copy_and_set(
+    placement,
+    seed: LibPart | None,
+    which: str = "user",
+    root: str | Path | None = None,
+    *,
+    kind: str = "",
+    feeder: str = "",
+    pads=None,
+) -> LibPart:
+    """复制当前元件到库槽位并写回元件（复制&设置）。"""
+    src = seed or LibPart(
+        name=getattr(placement, "part", "") or getattr(placement, "refdes", "") or "part"
+    )
+    extra = dict(src.extra or {})
+    extra["part"] = getattr(placement, "part", "") or extra.get("part") or src.name
+    balls = pads if pads is not None else getattr(placement, "pads", None)
+    if balls:
+        extra["pads"] = [tuple(x) for x in balls]
+    part = LibPart(
+        name=src.name or getattr(placement, "part", "") or getattr(placement, "refdes", "") or "part",
+        kind=kind or src.kind or "标准片式元件",
+        feeder=feeder or src.feeder or "8mm带式",
+        width=float(getattr(placement, "width", 0) or 0) or float(src.width or 0),
+        height=float(getattr(placement, "height", 0) or 0) or float(src.height or 0),
+        library=str(src.library or getattr(placement, "library", "") or ""),
+        material=str(src.material or getattr(placement, "material", "") or ""),
+        extra=extra,
+    )
+    upsert_part(part, which, root)
+    apply_part(placement, part)
+    return part
+
+
 def lib_row_text(part: LibPart) -> str:
     """COMMON/user db row: library name feeder kind W H."""
     lib = str(part.library or part.material or "0")
@@ -178,5 +212,16 @@ def apply_part(placement, part: LibPart) -> None:
         placement.library = part.library
     if part.material:
         placement.material = part.material
+    extra = dict(getattr(placement, "extra", None) or {})
+    if part.feeder:
+        extra["feeder"] = part.feeder
+    if part.kind:
+        extra["kind"] = part.kind
     if part.extra.get("part") and not getattr(placement, "part", ""):
         placement.part = str(part.extra["part"])
+    pads = part.extra.get("pads")
+    if pads:
+        extra["pads"] = [tuple(x) for x in pads]
+        placement.pads = [tuple(x) for x in pads]
+        placement.pad_count = len(placement.pads)
+    placement.extra = extra

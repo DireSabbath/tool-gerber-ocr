@@ -791,3 +791,29 @@ def test_write_yamaha_fdx_binary_container_roundtrip(tmp_path: Path):
     assert rows[0].refdes == "R2"
     assert abs(rows[0].x - 4.0) < 1e-9
     assert rows[0].extra.get("library") == "R0603"
+
+
+def test_copy_and_set_writes_library_then_applies(tmp_path: Path):
+    from gerber_ocr.library import LibPart, copy_and_set, load_db
+    from gerber_ocr.match import Placement
+
+    seed = LibPart(
+        name="BGA",
+        kind="\u5012\u88c5\u82af\u7247",
+        feeder="\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668",
+        width=3.5,
+        height=3.5,
+        library="255",
+        material="BGA",
+    )
+    p = Placement("U1", 0, 0, 0, 8, 4.25, 4.25, 1, "geom")
+    p.pads = [(0.0, 0.0, 0.4, 0.4), (1.0, 0.0, 0.4, 0.4)]
+    out = copy_and_set(p, seed, "common", tmp_path, kind="BGA", feeder="\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668", pads=p.pads)
+    rows = load_db("common", tmp_path)
+    hit = next(r for r in rows if r.name == "BGA")
+    assert abs(hit.width - 4.25) < 1e-6
+    assert abs(hit.height - 4.25) < 1e-6
+    assert hit.library == "255"
+    assert abs(p.width - 4.25) < 1e-6
+    assert p.library == "255"
+    assert out.extra.get("pads")

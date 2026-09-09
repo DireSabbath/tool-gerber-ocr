@@ -2741,3 +2741,110 @@ def test_dual_local_zoom_fits_selection():
     assert txt.startswith("x=")
     app._dual_win.destroy()
     app.root.destroy()
+
+
+def test_bga_set_applies_library_copy_and_set_writes_back(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.library import LibPart, load_db, upsert_part
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._lib_root = tmp_path
+    upsert_part(
+        LibPart(
+            name="BGA",
+            kind="\u5012\u88c5\u82af\u7247",
+            feeder="\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668",
+            width=3.5,
+            height=3.5,
+            library="255",
+            material="BGA",
+        ),
+        "common",
+        tmp_path,
+    )
+    rows = app.placements()
+    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
+    item = rows[idx]
+    item.width = 4.25
+    item.height = 4.25
+    app._sel_i = idx
+    app.open_bga_editor()
+    win = app._bga_win
+    assert win is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    common_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "COMMON\u6570\u636e\u5e93")
+    common_btn.invoke()
+    app.root.update()
+    dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
+    lb = next(w for w in walk(dlg) if w.winfo_class() == "Listbox")
+    assert lb.size() >= 1
+    lb.selection_set(0)
+    copy_btn = next(
+        w for w in walk(dlg) if w.winfo_class() == "Button" and w.cget("text") == "\u590d\u5236&\u8bbe\u7f6e"
+    )
+    copy_btn.invoke()
+    app.root.update()
+    hit = next(r for r in load_db("common", tmp_path) if r.name == "BGA")
+    assert abs(hit.width - 4.25) < 1e-6
+    assert "\u5df2\u590d\u5236\u5e76\u8bbe\u7f6e" in app._load_hud.cget("text")
+
+    upsert_part(
+        LibPart(
+            name="CHIP",
+            kind="\u6807\u51c6\u7247\u5f0f\u5143\u4ef6",
+            feeder="8mm\u5e26\u5f0f",
+            width=9.91,
+            height=1.60,
+            library="1002",
+            material="CHIP",
+        ),
+        "common",
+        tmp_path,
+    )
+    common_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "COMMON\u6570\u636e\u5e93")
+    common_btn.invoke()
+    app.root.update()
+    dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
+    lb = next(w for w in walk(dlg) if w.winfo_class() == "Listbox")
+    names = [lb.get(i) for i in range(lb.size())]
+    chip_i = next(i for i, n in enumerate(names) if "CHIP" in n or "1002" in n)
+    lb.selection_clear(0, "end")
+    lb.selection_set(chip_i)
+    set_btn = next(w for w in walk(dlg) if w.winfo_class() == "Button" and w.cget("text") == "\u8bbe\u7f6e")
+    set_btn.invoke()
+    app.root.update()
+    assert abs(float(item.width) - 9.91) < 1e-6
+    assert item.library == "1002"
+    assert "\u5df2\u8bbe\u7f6e" in app._load_hud.cget("text")
+    win.destroy()
+    app.root.destroy()
+
+
+def test_bga_footer_set_flashes_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
+    app._sel_i = idx
+    app.open_bga_editor()
+    win = app._bga_win
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    set_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u8bbe\u7f6e")
+    set_btn.invoke()
+    app.root.update()
+    assert "\u5df2\u8bbe\u7f6e" in app._load_hud.cget("text")
+    win.destroy()
+    app.root.destroy()

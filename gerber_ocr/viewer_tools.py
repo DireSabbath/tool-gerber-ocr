@@ -3408,15 +3408,46 @@ class ViewerToolsMixin:
             for part in parts:
                 lb.insert(tk.END, lib_row_text(part))
 
-            def _pick() -> None:
+            def _apply_selected():
                 sel = lb.curselection()
                 if not sel:
-                    return
-                apply_part(item, parts[sel[0]])
-                extra = parts[sel[0]].extra or {}
+                    return None
+                part = parts[sel[0]]
+                apply_part(item, part)
+                extra = part.extra or {}
                 if extra.get("pads"):
                     state["pads"] = [tuple(x) for x in extra["pads"]]
                     _redraw_balls()
+                if part.kind:
+                    kind_var.set(part.kind)
+                if part.feeder:
+                    feeder_var.set(part.feeder)
+                return part
+
+            def _pick() -> None:
+                if _apply_selected() is None:
+                    return
+                self._flash_sel("已设置")
+                dlg.destroy()
+
+            def _copy_set() -> None:
+                from .library import copy_and_set
+                sel = lb.curselection()
+                seed = parts[sel[0]] if sel else None
+                part = copy_and_set(
+                    item,
+                    seed,
+                    which,
+                    getattr(self, "_lib_root", None),
+                    kind=kind_var.get(),
+                    feeder=feeder_var.get(),
+                    pads=state["pads"],
+                )
+                extra = part.extra or {}
+                if extra.get("pads"):
+                    state["pads"] = [tuple(x) for x in extra["pads"]]
+                    _redraw_balls()
+                self._flash_sel("已复制并设置")
                 dlg.destroy()
 
             row = tk.Frame(dlg)
@@ -3430,7 +3461,7 @@ class ViewerToolsMixin:
 
             tk.Button(row, text="逆设置", font=FONT_UI, command=_reverse_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
-            tk.Button(row, text="复制&设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
+            tk.Button(row, text="复制&设置", font=FONT_UI, command=_copy_set).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="关闭", font=FONT_UI, command=dlg.destroy).pack(side=tk.LEFT, padx=2)
 
         def _reverse_set() -> None:
@@ -3514,12 +3545,54 @@ class ViewerToolsMixin:
             wraplength=520,
             justify="left",
         ).pack(anchor="w", padx=8, pady=8)
+        def _footer_set() -> None:
+            item.pads = list(state["pads"])
+            item.pad_count = len(item.pads)
+            set_machine_fields(
+                item,
+                feeder=feeder_var.get(),
+                nozzle=nozzle_var.get(),
+                pick_angle=pick_var.get(),
+                speed=speed_var.get(),
+                kind=kind_var.get(),
+                line=line_var.get(),
+            )
+            self._redraw_labels()
+            self._redraw_boxes()
+            self._flash_sel("已设置")
+
+        def _footer_copy_set() -> None:
+            item.pads = list(state["pads"])
+            item.pad_count = len(item.pads)
+            set_machine_fields(
+                item,
+                feeder=feeder_var.get(),
+                nozzle=nozzle_var.get(),
+                pick_angle=pick_var.get(),
+                speed=speed_var.get(),
+                kind=kind_var.get(),
+                line=line_var.get(),
+            )
+            from .library import copy_and_set
+            copy_and_set(
+                item,
+                None,
+                "user",
+                getattr(self, "_lib_root", None),
+                kind=kind_var.get(),
+                feeder=feeder_var.get(),
+                pads=state["pads"],
+            )
+            self._redraw_labels()
+            self._redraw_boxes()
+            self._flash_sel("已复制并设置")
+
         for lab, cmd in (
             ("用户数据库", lambda: _open_db("user")),
             ("COMMON数据库", lambda: _open_db("common")),
             ("逆设置", _reverse_set),
-            ("设置", lambda: _save_to_db("user")),
-            ("复制&设置", lambda: _save_to_db("common")),
+            ("设置", _footer_set),
+            ("复制&设置", _footer_copy_set),
             ("关闭", win.destroy),
         ):
             tk.Button(dbbar, text=lab, font=FONT_UI, command=cmd).pack(side=tk.LEFT, padx=2)
