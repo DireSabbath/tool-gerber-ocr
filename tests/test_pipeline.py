@@ -149,3 +149,11 @@ def test_lv46260_full_cover():
         p.refdes.startswith("F") and p.match in ("silk-ocr", "roi-ocr", "panel-ocr")
         for p in result.placements
     ), "阻焊上目视是 R 不是 F"
+
+
+def test_pipeline_existing_skips_when_no_ocr():
+    first = run_pipeline(SAMPLES, do_ocr=False)
+    assert first.components
+    assert any(getattr(p, "pads", None) for p in first.placements)
+    second = run_pipeline(SAMPLES, do_ocr=False, existing=first)
+    assert second is first

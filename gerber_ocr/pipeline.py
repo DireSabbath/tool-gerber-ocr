@@ -83,6 +83,7 @@ def run_pipeline(
     *,
     do_ocr: bool = True,
     roi_ocr: bool = True,
+    existing: PipelineResult | None = None,
 ) -> PipelineResult:
     if isinstance(files, (str, Path)) and Path(files).is_dir():
         files = collect_gerbers(files)
@@ -91,39 +92,51 @@ def run_pipeline(
     if not files:
         raise FileNotFoundError("未找到 Gerber 文件")
 
-    roles = guess_roles(list(files))
-    silk = [parse_gerber(p) for p in roles.get("silk", [])]
-    paste = [parse_gerber(p) for p in roles.get("paste", [])]
-    pads = [parse_gerber(p) for p in roles.get("pads", [])]
-    notes = []
-    coord_layers = paste or pads
-    if not coord_layers and silk:
-        coord_layers = silk
-        notes.append("未单独找到钢网/焊盘层，使用丝印几何抓取坐标")
-    if not silk:
-        silk = paste or pads
-        notes.append("未单独找到丝印层，OCR 将使用坐标层图形")
+    if existing is not None and not do_ocr:
+        return existing
 
-    components = components_from_layers(coord_layers, source="paste" if paste else "pads")
-    if pads and paste:
-        # 补充仅出现在 TP 层、且远离已有簇的焊盘
-        extra = components_from_layers(pads, source="pads")
-        existing = {(round(c.x, 2), round(c.y, 2)) for c in components}
-        for c in extra:
-            key = (round(c.x, 2), round(c.y, 2))
-            if any(abs(c.x - x) < 0.8 and abs(c.y - y) < 0.8 for x, y in existing):
-                continue
-            components.append(c)
-            existing.add(key)
-        components.sort(key=lambda c: (-c.y, c.x))
-    components = merge_single_pad_pairs(components)
-    components = drop_nested_components(components)
-    components = peel_stray_from_soic_rows(components)
-    components = merge_soic_rows(components)
-    components = split_round_quads(components)
-    if silk and not _is_radial_array(components):
-        components.extend(electrolytic_bodies_from_silk(silk[0], components))
-        components.sort(key=lambda c: (-c.y, c.x))
+    if existing is not None:
+        roles = existing.roles
+        silk = existing.silk
+        paste = existing.paste
+        pads = existing.pads
+        components = existing.components
+        notes: list[str] = []
+        coord_layers = paste or pads or silk
+    else:
+        roles = guess_roles(list(files))
+        silk = [parse_gerber(p) for p in roles.get("silk", [])]
+        paste = [parse_gerber(p) for p in roles.get("paste", [])]
+        pads = [parse_gerber(p) for p in roles.get("pads", [])]
+        notes = []
+        coord_layers = paste or pads
+        if not coord_layers and silk:
+            coord_layers = silk
+            notes.append("未单独找到钢网/焊盘层，使用丝印几何抓取坐标")
+        if not silk:
+            silk = paste or pads
+            notes.append("未单独找到丝印层，OCR 将使用坐标层图形")
+
+        components = components_from_layers(coord_layers, source="paste" if paste else "pads")
+        if pads and paste:
+            # 补充仅出现在 TP 层、且远离已有簇的焊盘
+            extra = components_from_layers(pads, source="pads")
+            seen = {(round(c.x, 2), round(c.y, 2)) for c in components}
+            for c in extra:
+                key = (round(c.x, 2), round(c.y, 2))
+                if any(abs(c.x - x) < 0.8 and abs(c.y - y) < 0.8 for x, y in seen):
+                    continue
+                components.append(c)
+                seen.add(key)
+            components.sort(key=lambda c: (-c.y, c.x))
+        components = merge_single_pad_pairs(components)
+        components = drop_nested_components(components)
+        components = peel_stray_from_soic_rows(components)
+        components = merge_soic_rows(components)
+        components = split_round_quads(components)
+        if silk and not _is_radial_array(components):
+            components.extend(electrolytic_bodies_from_silk(silk[0], components))
+            components.sort(key=lambda c: (-c.y, c.x))
 
     hits = []
     if do_ocr and silk:
