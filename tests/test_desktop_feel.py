@@ -795,3 +795,55 @@ def test_copy_coords_clip_writes_tsv():
     assert "X(mm)" in clip
     assert app.placements()[0].refdes in clip
     app.root.destroy()
+
+
+def test_dual_back_view_uses_own_items():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    win = app._dual_win
+    views = app._dual_views
+    front, back = views[0]["items"], views[1]["items"]
+    assert front is not back
+    assert abs(float(front[0].x) - float(back[0].x)) > 1.0
+    hits = app._dual_select_rect(views[1], 0, 0, 20000, 20000)
+    n = len(hits)
+    assert n >= 2
+    assert 0 in hits
+    back[0].x += 1_000_000.0
+    hits2 = app._dual_select_rect(views[1], 0, 0, 20000, 20000)
+    assert 0 not in hits2
+    assert len(hits2) == n - 1
+    win.destroy()
+    app.root.destroy()
+
+
+def test_hires_viewport_keeps_overlay_offset():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.view_layers import ViewLayer
+    import numpy as np
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber = next(L for L in app.view_layers if L.kind == "gerber" and L.mask is not None)
+    h, w = gerber.mask.shape
+    blob = np.zeros((h, w), dtype=bool)
+    blob[4:10, 4:12] = True
+    overlay = ViewLayer(
+        "ov", "ov.png", "gerber", (20, 255, 20), mask=blob, offset_x=16, selectable=False
+    )
+    app.view_layers.insert(1, overlay)
+    app._apply_composed_board()
+    app.view_zoom = 4.0
+    app.pan = [0.0, 0.0]
+    shown, _x, _y = app._make_viewport(hires=True)
+    arr = np.array(shown)
+    ov = np.array((20, 255, 20))
+    assert bool(np.any(np.all(np.abs(arr.astype(int) - ov) < 8, axis=2)))
+    app.root.destroy()
+

@@ -1731,6 +1731,7 @@ class ViewerToolsMixin:
                 "photo": None,
                 "drag": None,
                 "mq": None,
+                "pitch_x": pitch,
             },
             {
                 "canvas": right_c,
@@ -1742,6 +1743,7 @@ class ViewerToolsMixin:
                 "photo": None,
                 "drag": None,
                 "mq": None,
+                "pitch_x": pitch,
             },
         ]
         photos: list = []
@@ -1766,14 +1768,9 @@ class ViewerToolsMixin:
             st["photo"] = photo
             photos.append(photo)
             cv.create_image(st["pan"][0], st["pan"][1], anchor="nw", image=photo, tags="board")
-            src_w = src.width
             boxed = set(getattr(self, "_boxed", None) or [])
-            for i, p in enumerate(front):
-                px, py = mm_to_px(p.x, p.y, origin, ppm, bh)
-                if st["mirror"]:
-                    px = src_w - 1 - px
-                cx = st["pan"][0] + px * z
-                cy = st["pan"][1] + py * z
+            for i, p in enumerate(st["items"]):
+                cx, cy = _item_xy(st, p)
                 fill = "#ffffff" if i in boxed else "#ffe14a"
                 cv.create_oval(cx - 3, cy - 3, cx + 3, cy + 3, fill=fill, outline="#ffe14a", tags="dot")
                 if p.refdes:
@@ -1816,7 +1813,10 @@ class ViewerToolsMixin:
 
         def _item_xy(st, p):
             z = max(float(st["zoom"]), 0.05)
-            px, py = mm_to_px(p.x, p.y, origin, ppm, bh)
+            x, y = float(p.x), float(p.y)
+            if st["mirror"]:
+                x = float(st.get("pitch_x") or 0.0) - x
+            px, py = mm_to_px(x, y, origin, ppm, bh)
             if st["mirror"]:
                 px = src.width - 1 - px
             return st["pan"][0] + px * z, st["pan"][1] + py * z
@@ -1825,7 +1825,7 @@ class ViewerToolsMixin:
             xa, xb = sorted((float(x0), float(x1)))
             ya, yb = sorted((float(y0), float(y1)))
             hits = []
-            for i, p in enumerate(front):
+            for i, p in enumerate(st["items"]):
                 cx, cy = _item_xy(st, p)
                 if xa <= cx <= xb and ya <= cy <= yb:
                     hits.append(i)
@@ -1833,7 +1833,7 @@ class ViewerToolsMixin:
 
         def _click(evt, st) -> None:
             best, bd = None, 12.0
-            for i, p in enumerate(front):
+            for i, p in enumerate(st["items"]):
                 cx, cy = _item_xy(st, p)
                 d = ((evt.x - cx) ** 2 + (evt.y - cy) ** 2) ** 0.5
                 if d < bd:

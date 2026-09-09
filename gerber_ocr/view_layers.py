@@ -389,16 +389,59 @@ def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Im
     return Image.fromarray(rgb, "RGB")
 
 
+def layer_vector_window(layer: ViewLayer) -> bool:
+    """True when this gerber can be re-rasterized in a zoom window (no F9/overlay transform)."""
+    if layer.kind != "gerber" or not layer.visible:
+        return False
+    if layer.parsed is None:
+        return False
+    if layer.flip_x or getattr(layer, "flip_y", False) or layer.rot180:
+        return False
+    if not getattr(layer, "positive", True):
+        return False
+    ox = float(getattr(layer, "offset_x", 0.0) or 0.0)
+    oy = float(getattr(layer, "offset_y", 0.0) or 0.0)
+    ang = float(getattr(layer, "angle", 0.0) or 0.0)
+    return abs(ox) < 0.5 and abs(oy) < 0.5 and abs(ang) < 1e-6
+
+
+def _mask_window(
+    mask: np.ndarray,
+    src_px: tuple[int, int, int, int],
+    w: int,
+    h: int,
+) -> np.ndarray:
+    ix0, iy0, ix1, iy1 = (int(v) for v in src_px)
+    mh, mw = mask.shape[:2]
+    src_w = max(1, ix1 - ix0)
+    src_h = max(1, iy1 - iy0)
+    tile = np.zeros((src_h, src_w), dtype=bool)
+    x0 = max(ix0, 0)
+    y0 = max(iy0, 0)
+    x1 = min(ix1, mw)
+    y1 = min(iy1, mh)
+    if x1 > x0 and y1 > y0:
+        tile[y0 - iy0 : y1 - iy0, x0 - ix0 : x1 - ix0] = mask[y0:y1, x0:x1]
+    if tile.shape == (h, w):
+        return tile
+    img = Image.fromarray(tile.astype(np.uint8) * 255)
+    img = img.resize((w, h), Image.NEAREST)
+    return np.asarray(img) > 127
+
+
 def compose_window(
     layers: list[ViewLayer],
     bounds_mm: tuple[float, float, float, float],
     dpi: float,
     *,
     negative: bool = False,
+    src_px: tuple[int, int, int, int] | None = None,
 ) -> Image.Image:
-    """按坯视毫米窗坣从矢針針绘，放大时靿兝整板佝图被拉戝马赛克。"""
-    gerbers = [L for L in layers if L.kind == "gerber" and L.visible and L.parsed is not None]
-    if not gerbers:
+    """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。F9/叠加层从 display_mask 采样以保留对齐。"""
+    visible = [L for L in layers if L.kind == "gerber" and L.visible]
+    if not visible:
+        return Image.new("RGB", (8, 8), BG)
+    if not any(L.parsed is not None or L.mask is not None for L in visible):
         return Image.new("RGB", (8, 8), BG)
     ppm = dpi / 25.4
     xmin, ymin, xmax, ymax = bounds_mm
@@ -406,30 +449,33 @@ def compose_window(
     h = max(8, int(round((ymax - ymin) * ppm)))
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
     for layer in reversed(layers):
-        if layer.kind != "gerber" or not layer.visible or layer.parsed is None:
+        if layer.kind != "gerber" or not layer.visible:
             continue
-        img, _, _ = rasterize_layers(
-            [layer.parsed],
-            dpi=int(round(dpi)),
-            pad_mm=0.0,
-            bounds=bounds_mm,
-            bg=0,
-            fg=255,
-            **raster_kwargs_for(layer.view_kind),
-        )
-        gray = np.array(img)
-        if gray.shape != (h, w):
-            img = img.resize((w, h), Image.NEAREST)
+        if layer_vector_window(layer):
+            img, _, _ = rasterize_layers(
+                [layer.parsed],
+                dpi=int(round(dpi)),
+                pad_mm=0.0,
+                bounds=bounds_mm,
+                bg=0,
+                fg=255,
+                **raster_kwargs_for(layer.view_kind),
+            )
             gray = np.array(img)
-        m = gray > 20
-        if layer.flip_x:
-            m = np.fliplr(m)
-        if getattr(layer, "flip_y", False):
-            m = np.flipud(m)
-        if layer.rot180:
-            m = np.rot90(m, 2)
-        if not getattr(layer, "positive", True):
-            m = np.logical_not(m)
+            if gray.shape != (h, w):
+                img = img.resize((w, h), Image.NEAREST)
+                gray = np.array(img)
+            m = gray > 20
+        else:
+            mask = layer.display_mask()
+            if mask is None:
+                continue
+            crop_px = src_px
+            if crop_px is None:
+                crop_px = (0, 0, int(mask.shape[1]), int(mask.shape[0]))
+            m = _mask_window(mask, crop_px, w, h)
+        if m.shape != (h, w):
+            continue
         rgb[m] = layer.color
     if negative:
         rgb = 255 - rgb

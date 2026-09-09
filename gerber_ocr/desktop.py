@@ -30,6 +30,7 @@ from .view_layers import (
     compose_view,
     compose_window,
     gerber_union_mask,
+    layer_vector_window,
 )
 
 APP_TITLE = "Gerber 位号识别"
@@ -1273,7 +1274,13 @@ class CadApp(ViewerToolsMixin):
             ymin + (h - 1 - iy0) / ppm,
         )
         dpi = max(40.0, min(720.0, ppm * 25.4 * float(self.view_zoom)))
-        img = compose_window(self.view_layers, bounds, dpi, negative=False)
+        img = compose_window(
+            self.view_layers,
+            bounds,
+            dpi,
+            negative=False,
+            src_px=(ix0, iy0, ix1, iy1),
+        )
         if img.size != (dw, dh):
             img = img.resize((dw, dh), Image.BILINEAR)
         return img
@@ -1291,7 +1298,7 @@ class CadApp(ViewerToolsMixin):
         dh = max(1, min(ch + 16, int(round((iy1 - iy0) * z))))
         cx = self.pan[0] + ix0 * z
         cy = self.pan[1] + iy0 * z
-        if hires:
+        if hires and any(layer_vector_window(L) for L in self.view_layers):
             hi = self._raster_viewport(ix0, iy0, ix1, iy1, dw, dh)
             if hi is not None:
                 if self.negative:
@@ -1312,6 +1319,8 @@ class CadApp(ViewerToolsMixin):
                 pass
             self._hires_job = None
         if self.view_zoom <= 1.2 or self.board_image is None:
+            return
+        if not any(layer_vector_window(L) for L in self.view_layers):
             return
         try:
             self._hires_job = self.root.after(70, self._apply_hires)
