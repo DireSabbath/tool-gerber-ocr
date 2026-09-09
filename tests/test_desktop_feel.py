@@ -897,3 +897,23 @@ def test_apply_front_back_writes_both_sides():
     app._dual_win.destroy()
     app.root.destroy()
 
+
+def test_geom_hud_shows_sample_and_select_all_pads():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._sel_i = 1
+    app.refresh_demo_status()
+    cap = app.layer_lbl.cget("text")
+    assert "\u51e0\u4f55\u5339\u914d" in cap
+    assert "\u542b\u6837\u54c1" in cap
+    assert "\u6837\u54c12\u56fe\u5143" in cap
+    assert "\u5bb9\u5dee1" in cap
+    app._select_all_graphics()
+    txt = app._sel_pad_lbl.cget("text")
+    assert "\u5df2\u9009\u710a\u76d8" in txt
+    assert "\u5df2\u5168\u9009" in txt
+    assert int(txt.split(":")[-1]) == len(app._pad_sel)
+    app.root.destroy()
+

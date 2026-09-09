@@ -49,6 +49,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "Ball元件" in Path(packages.__file__).read_text(encoding="utf-8")
     assert "简易BGA" in Path(packages.__file__).read_text(encoding="utf-8")
     assert "含样品" in desk
+    assert "图元，容差" in desk
+    assert "已全选" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "删除选中元件" in desk
     ysrc = Path(yamaha.__file__).read_text(encoding="utf-8")
     assert "检测到问题" in ysrc

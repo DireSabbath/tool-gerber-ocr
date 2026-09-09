@@ -740,6 +740,13 @@ class CadApp(ViewerToolsMixin):
         busy = "  识别中" if self._busy else ""
         n = len(self.placements())
         geom = f"  几何匹配：{n}组（含样品）" if n else ""
+        seed = getattr(self, "_sel_i", None)
+        if seed is None:
+            boxed = getattr(self, "_boxed", None) or []
+            if boxed:
+                seed = boxed[0]
+        if n and seed is not None and 0 <= int(seed) < n:
+            geom += f"[样品{int(seed)+1}图元，容差1]"
         bom = getattr(self, "_bom_report", None)
         bom_s = f"  已导入BOM：{bom['bom']}行" if bom else ""
         return f"{self.layer_name}{extra}{busy}{geom}{bom_s}"
@@ -1788,6 +1795,21 @@ class CadApp(ViewerToolsMixin):
         self.canvas.delete("invert")
         self._invert_photos = []
         rows = self.placements()
+        n_all_pads = sum(len(getattr(p, "pads", None) or ()) for p in rows)
+        all_comp = bool(rows) and bool(self._boxed) and len(self._boxed) >= len(rows)
+        all_pads = bool(self._pad_sel) and n_all_pads and len(self._pad_sel) >= n_all_pads
+        if (all_comp or all_pads) and n_all_pads >= 40:
+            cw = max(self.canvas.winfo_width(), 2)
+            ch = max(self.canvas.winfo_height(), 2)
+            packed = self._invert_region_array(0, 0, cw, ch)
+            if packed is not None:
+                crop, ix0, iy0, z = packed
+                photo, pos = self._photo_from_crop(crop, ix0, iy0, z)
+                if photo is not None:
+                    self._invert_photos.append(photo)
+                    self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
+                    self.canvas.tag_raise("invert")
+                    return
         polys = []
         pad_items: list[tuple[float, float, float, float]] = []
         if self._boxed:

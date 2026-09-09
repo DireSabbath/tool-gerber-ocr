@@ -265,9 +265,20 @@ class ViewerToolsMixin:
         n_comp = len(getattr(self, "_boxed", []) or [])
         n_pad = len(getattr(self, "_pad_sel", []) or [])
         if self._sel_pad_lbl is not None:
-            self._sel_pad_lbl.config(text=f"已选焊盘:{n_pad}")
+            pad_txt = f"已选焊盘:{n_pad}"
+            if n_pad:
+                all_keys = self._all_pad_keys()
+                if all_keys and n_pad >= len(all_keys):
+                    pad_txt = f"已全选 已选焊盘:{n_pad}"
+            self._sel_pad_lbl.config(text=pad_txt)
         if self._sel_comp_lbl is not None:
             self._sel_comp_lbl.config(text=f"已选元件:{n_comp}")
+        layer_lbl = getattr(self, "layer_lbl", None)
+        if layer_lbl is not None and hasattr(self, "_layer_caption"):
+            try:
+                layer_lbl.config(text=self._layer_caption())
+            except tk.TclError:
+                pass
         item = None
         rows = self.placements()
         if self._sel_i is not None and 0 <= self._sel_i < len(rows):
