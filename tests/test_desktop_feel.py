@@ -1258,3 +1258,67 @@ def test_goto_index_opens_ysup_list():
     assert app._sel_i == 1
     win.destroy()
     app.root.destroy()
+
+
+def test_merge_opens_xor_confirm_dialog():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    n0 = len(app.view_layers)
+    app.merge_visible_layers()
+    app.root.update()
+    win = getattr(app, "_merge_win", None)
+    assert win is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
+    buttons = [w.cget("text") for w in walk(win) if w.winfo_class() == "Button"]
+    assert "\u56fe\u5c42\u5408\u5e76" in labels
+    assert "XOR \u5408\u5e76\u5dee" in labels
+    assert "\u786e\u5b9a" in buttons and "\u53d6\u6d88" in buttons
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
+    btn.invoke()
+    app.root.update()
+    assert len(app.view_layers) == n0 + 1
+    assert any("\u5408\u5e76\u5dee" in (L.name or "") for L in app.view_layers)
+    app.root.destroy()
+
+
+def test_edit_component_has_ysup_machine_fields():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._sel_i = 0
+    extra = dict(getattr(app.placements()[0], "extra", None) or {})
+    extra["feeder"] = "8mm"
+    extra["nozzle"] = "CN065"
+    extra["line"] = "\u751f\u4ea7\u7ebf3"
+    extra["machine"] = "1-yg200"
+    app.placements()[0].extra = extra
+    app.edit_component()
+    app.root.update()
+    win = getattr(app, "_edit_win", None)
+    assert win is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
+    for s in ("\u5e93\u53f7\u7801", "\u4f9b\u6599\u5668", "\u5438\u5634", "\u751f\u4ea7\u7ebf", "\u673a\u5668"):
+        assert s in labels
+    entries = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
+    assert "1-yg200" in entries
+    assert "CN065" in entries
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
+    btn.invoke()
+    app.root.update()
+    assert app.placements()[0].extra.get("machine") == "1-yg200"
+    app.root.destroy()

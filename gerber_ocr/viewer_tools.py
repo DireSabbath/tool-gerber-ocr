@@ -1282,14 +1282,19 @@ class ViewerToolsMixin:
         item = rows[i]
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
+        extra = dict(getattr(item, "extra", None) or {})
         fields = (
             ("位号", item.refdes or ""),
             ("X", f"{item.x:.4f}"),
             ("Y", f"{item.y:.4f}"),
             ("旋转", f"{item.rotation:.3f}"),
             ("规格型号", getattr(item, "part", "") or ""),
-            ("库号", getattr(item, "library", "") or ""),
+            ("库号码", getattr(item, "library", "") or ""),
             ("物料编码", getattr(item, "material", "") or ""),
+            ("供料器", str(extra.get("feeder") or "")),
+            ("吸嘴", str(extra.get("nozzle") or "")),
+            ("生产线", str(extra.get("line") or "")),
+            ("机器", str(extra.get("machine") or "1-yg200")),
         )
         vars_ = []
         for r, (lab, val) in enumerate(fields):
@@ -1309,6 +1314,12 @@ class ViewerToolsMixin:
             item.part = vars_[4].get().strip()
             item.library = vars_[5].get().strip()
             item.material = vars_[6].get().strip()
+            extra = dict(getattr(item, "extra", None) or {})
+            extra["feeder"] = vars_[7].get().strip()
+            extra["nozzle"] = vars_[8].get().strip()
+            extra["line"] = vars_[9].get().strip()
+            extra["machine"] = vars_[10].get().strip() or "1-yg200"
+            item.extra = extra
             self._sel_i = i
             if i not in self._boxed:
                 self._boxed = [i]
@@ -1317,7 +1328,11 @@ class ViewerToolsMixin:
             self.refresh_demo_status()
             win.destroy()
 
-        tk.Button(win, text="确定", command=save, font=FONT_UI).grid(row=len(fields), column=1, pady=8)
+        bar = tk.Frame(win)
+        bar.grid(row=len(fields), column=0, columnspan=2, pady=8)
+        tk.Button(bar, text="确定", command=save, font=FONT_UI).pack(side=tk.LEFT, padx=6)
+        tk.Button(bar, text="取消", command=win.destroy, font=FONT_UI).pack(side=tk.LEFT, padx=6)
+        self._edit_win = win
 
     def teach_any_angle(self) -> None:
         rows = self.placements()
@@ -1452,12 +1467,7 @@ class ViewerToolsMixin:
         self.refresh_status()
         self.refresh_demo_status()
 
-    def merge_visible_layers(self) -> None:
-        vis = [L for L in self.view_layers if L.kind == "gerber" and L.visible and L.mask is not None]
-        if len(vis) < 2:
-            messagebox.showinfo(APP_TITLE, "至少需要两层可见 Gerber 才能合并差异")
-            return
-        a, b = vis[0], vis[1]
+    def _apply_xor_merge(self, a, b) -> None:
         diff = xor_masks(a.display_mask(), b.display_mask())
         layer = ViewLayer(
             key=f"merge-{a.name}-{b.name}",
@@ -1473,6 +1483,40 @@ class ViewerToolsMixin:
         self._on_view_layers_changed()
         if self.layer_panel is not None:
             self.layer_panel.rebuild()
+
+    def merge_visible_layers(self) -> None:
+        vis = [L for L in self.view_layers if L.kind == "gerber" and L.visible and L.mask is not None]
+        if len(vis) < 2:
+            messagebox.showinfo(APP_TITLE, "至少需要两层可见 Gerber 才能合并差异")
+            return
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("460x240")
+        tk.Label(win, text="图层合并", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        tk.Label(win, text="XOR 合并差", font=FONT_UI, fg="#3a8a4a").pack(anchor="w", padx=8)
+        labels = [f"{i + 1} {L.name}" for i, L in enumerate(vis)]
+        va = tk.StringVar(value=labels[0])
+        vb = tk.StringVar(value=labels[1])
+        row = tk.Frame(win)
+        row.pack(fill=tk.X, padx=8, pady=6)
+        tk.Label(row, text="层A", font=FONT_UI).grid(row=0, column=0, sticky="e")
+        tk.OptionMenu(row, va, *labels).grid(row=0, column=1, sticky="w", padx=6, pady=2)
+        tk.Label(row, text="层B", font=FONT_UI).grid(row=1, column=0, sticky="e")
+        tk.OptionMenu(row, vb, *labels).grid(row=1, column=1, sticky="w", padx=6, pady=2)
+
+        def _ok() -> None:
+            ia = labels.index(va.get()) if va.get() in labels else 0
+            ib = labels.index(vb.get()) if vb.get() in labels else min(1, len(vis) - 1)
+            if ia == ib:
+                ib = 0 if ia else 1
+            self._apply_xor_merge(vis[ia], vis[ib])
+            win.destroy()
+
+        bar = tk.Frame(win)
+        bar.pack(pady=10)
+        tk.Button(bar, text="确定", font=FONT_UI, command=_ok).pack(side=tk.LEFT, padx=8)
+        tk.Button(bar, text="取消", font=FONT_UI, command=win.destroy).pack(side=tk.LEFT, padx=8)
+        self._merge_win = win
 
     def save_archive(self) -> None:
         path = filedialog.asksaveasfilename(
