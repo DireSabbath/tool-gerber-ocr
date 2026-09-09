@@ -2274,3 +2274,22 @@ def test_reverse_sot_updates_three_pad_pose():
     assert abs(row.x - 0.95) < 0.05
     assert row.part.startswith("SOT")
     app.root.destroy()
+
+
+def test_flash_hud_keeps_relative_coord_status():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.origin_mm = (1.5, 2.5)
+    app.cross = (20, 20)
+    app.refresh_demo_status()
+    before = app._rel_lbl.cget("text")
+    assert "\u57fa\u51c6" in before
+    app._flash_hud("\u5df2\u8bbe\u96f6\u70b9", ms=8000)
+    app.root.update()
+    assert "\u57fa\u51c6" in app._rel_lbl.cget("text")
+    assert "\u76f8\u5bf9\u5750\u6807" in app._rel_lbl.cget("text")
+    app._cancel_hud_hide()
+    app._hide_load_progress()
+    app.root.destroy()

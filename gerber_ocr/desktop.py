@@ -1116,12 +1116,13 @@ class CadApp(ViewerToolsMixin):
         self._load_hud.lift()
         if touch_layer and hasattr(self, "layer_lbl") and self.layer_lbl is not None:
             self.layer_lbl.config(text=msg)
-        rel = getattr(self, "_rel_lbl", None)
-        if rel is not None:
-            try:
-                rel.config(text=msg)
-            except tk.TclError:
-                pass
+        if touch_layer:
+            rel = getattr(self, "_rel_lbl", None)
+            if rel is not None:
+                try:
+                    rel.config(text=msg)
+                except tk.TclError:
+                    pass
         try:
             self.root.update_idletasks()
             self.root.update()
