@@ -950,8 +950,8 @@ class CadApp:
             d = (p.x - x) ** 2 + (p.y - y) ** 2
             if d < best_d:
                 best_i, best_d = i, d
-        span = max(rows[best_i].width, rows[best_i].height, 1.2)
-        if best_d > (span * 1.8) ** 2:
+        span = max(rows[best_i].width, rows[best_i].height, 2.4)
+        if best_d > max(6.0, span * 1.6) ** 2:
             return None
         return best_i
 
@@ -965,6 +965,19 @@ class CadApp:
         box = self._mm_rect_to_canvas(_pad_union_mm(item))
         self.canvas.create_rectangle(*box, outline=outline, width=width, tags=tag)
 
+    def _paint_hover(self, item) -> None:
+        pads = list(getattr(item, "pads", None) or ())
+        if len(pads) >= 2:
+            for px, y, w, h in pads:
+                box = self._mm_rect_to_canvas((px - w / 2, y - h / 2, px + w / 2, y + h / 2))
+                self.canvas.create_rectangle(
+                    box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1,
+                    outline="#ffffff",
+                    width=2,
+                    tags="hover",
+                )
+        self._draw_box("hover", item, "#ffffff", 2)
+
     def _update_hover(self, x: float, y: float) -> None:
         idx = self._nearest_index(x, y)
         if idx == self._hover_i:
@@ -973,7 +986,8 @@ class CadApp:
         self.canvas.delete("hover")
         if idx is None:
             return
-        self._draw_box("hover", self.placements()[idx], "#ffffff", 1)
+        self._paint_hover(self.placements()[idx])
+        self.canvas.tag_raise("hover")
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("cross")
 
@@ -982,7 +996,7 @@ class CadApp:
         self.canvas.delete("hl")
         rows = self.placements()
         if self._hover_i is not None and 0 <= self._hover_i < len(rows):
-            self._draw_box("hover", rows[self._hover_i], "#ffffff", 1)
+            self._paint_hover(rows[self._hover_i])
         if self._sel_i is not None and 0 <= self._sel_i < len(rows):
             item = rows[self._sel_i]
             self._draw_box("hl", item, "#ffffff", 1)
