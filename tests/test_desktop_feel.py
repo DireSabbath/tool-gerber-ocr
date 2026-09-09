@@ -415,14 +415,23 @@ def test_invert_same_kind_and_empty_refdes():
     app._select_same_kind()
     assert two[0] in app._boxed
     assert len(app._boxed) >= 2
+    assert "已选同类" in app._load_hud.cget("text")
     name = rows[0].refdes
     rows[1].refdes = name
     app._mark_duplicate_refdes()
     assert 0 in app._boxed and 1 in app._boxed
+    assert "重复位号" in app._load_hud.cget("text")
     rows[3].refdes = ""
     before = len(app.placements())
     app._delete_empty_refdes()
     assert len(app.placements()) == before - 1
+    assert "已删除空位号" in app._load_hud.cget("text")
+    app._sel_i = 0
+    app._boxed = [0, 1] if len(app.placements()) > 1 else [0]
+    w0 = app.placements()[0].width
+    app._copy_size_from_seed()
+    assert "已同宽高" in app._load_hud.cget("text")
+    assert app.placements()[0].width == w0
     app.root.destroy()
 
 def test_locator_status_and_block_copy():
@@ -2350,3 +2359,44 @@ def test_home_view_pdf_keeps_launcher():
         png.unlink()
     except OSError:
         pass
+
+
+def test_copy_view_flashes_hud_not_dialog():
+    from gerber_ocr.desktop import CadApp
+    from unittest.mock import patch
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert app.board_image is not None
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        with patch.object(app.board_image, "save", lambda *a, **k: None):
+            app.copy_view()
+    info.assert_not_called()
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "已复制画面" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_mode_component_actions_match_video():
+    from pathlib import Path
+    from gerber_ocr import desktop
+
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    i = src.find("comp = tk.Menu(menu, tearoff=0, font=FONT_UI)")
+    j = src.find('menu.add_cascade(label="元件动作"', i)
+    block = src[i:j]
+    for s in (
+        "同类元件",
+        "一键同宽高",
+        "元件全选中",
+        "选中同位号",
+        "选中同站位",
+        "选中同编码",
+        "选中同规格",
+        "选中同部基准",
+        "选中同坏板标记",
+        "一键反选元件",
+        "元件全取消",
+    ):
+        assert s in block

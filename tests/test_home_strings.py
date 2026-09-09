@@ -110,3 +110,13 @@ def test_home_and_new_modules_keep_product_title():
     assert "struct.pack" in Path(yamaha.__file__).read_text(encoding="utf-8")
 
     assert "中心 (" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+
+    desk = Path(desktop.__file__).read_text(encoding="utf-8")
+    i = desk.find("comp = tk.Menu(menu, tearoff=0, font=FONT_UI)")
+    j = desk.find('menu.add_cascade(label="元件动作"', i)
+    block = desk[i:j]
+    for s in ("同类元件", "一键同宽高", "选中同位号", "选中同编码", "选中同规格"):
+        assert s in block
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    for s in ("已复制画面", "已选同类", "已同宽高", "已删除空位号", "重复位号"):
+        assert s in tools

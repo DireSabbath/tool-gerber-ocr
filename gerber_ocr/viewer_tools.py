@@ -1247,6 +1247,11 @@ class ViewerToolsMixin:
             return boxed[0]
         return None
 
+    def _flash_sel(self, msg: str) -> None:
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(msg)
+
     def _apply_boxed(self, hits: list[int]) -> None:
         self._boxed = list(hits)
         if hits:
@@ -1257,14 +1262,18 @@ class ViewerToolsMixin:
     def _invert_boxed(self) -> None:
         n = len(self.placements())
         cur = set(self._boxed)
-        self._apply_boxed([i for i in range(n) if i not in cur])
+        hits = [i for i in range(n) if i not in cur]
+        self._apply_boxed(hits)
+        self._flash_sel(f"已反选元件 {len(hits)}")
 
     def _select_same_kind(self) -> None:
         rows = self.placements()
         seed = self._seed_index()
         if seed is None:
             return
-        self._apply_boxed(similar_indices(rows, seed))
+        hits = similar_indices(rows, seed)
+        self._apply_boxed(hits)
+        self._flash_sel(f"已选同类 {len(hits)}")
 
     def _select_same_station(self) -> None:
         rows = self.placements()
@@ -1273,20 +1282,22 @@ class ViewerToolsMixin:
             return
         lib = (getattr(rows[seed], "library", "") or "").strip().upper()
         if lib:
-            self._apply_boxed(
-                [i for i, p in enumerate(rows) if (getattr(p, "library", "") or "").strip().upper() == lib]
-            )
+            hits = [
+                i for i, p in enumerate(rows) if (getattr(p, "library", "") or "").strip().upper() == lib
+            ]
+            self._apply_boxed(hits)
+            self._flash_sel(f"已选同站位 {len(hits)}")
             return
         w = round(rows[seed].width, 1)
         h = round(rows[seed].height, 1)
         n = rows[seed].pad_count
-        self._apply_boxed(
-            [
-                i
-                for i, p in enumerate(rows)
-                if p.pad_count == n and round(p.width, 1) == w and round(p.height, 1) == h
-            ]
-        )
+        hits = [
+            i
+            for i, p in enumerate(rows)
+            if p.pad_count == n and round(p.width, 1) == w and round(p.height, 1) == h
+        ]
+        self._apply_boxed(hits)
+        self._flash_sel(f"已选同站位 {len(hits)}")
 
     def _select_fiducials(self) -> None:
         import re
@@ -1300,6 +1311,7 @@ class ViewerToolsMixin:
         if not hits:
             hits = [i for i, p in enumerate(rows) if p.pad_count == 1]
         self._apply_boxed(hits)
+        self._flash_sel(f"已选同部基准 {len(hits)}")
 
     def _select_badmarks(self) -> None:
         import re
@@ -1311,6 +1323,7 @@ class ViewerToolsMixin:
             or "坏板" in (getattr(p, "part", "") or "")
         ]
         self._apply_boxed(hits)
+        self._flash_sel(f"已选同坏板标记 {len(hits)}")
 
     def _select_same_field(self, field: str) -> None:
         import re
@@ -1332,6 +1345,8 @@ class ViewerToolsMixin:
                 if (getattr(p, field, "") or "").strip().upper() == raw
             ]
         self._apply_boxed(hits)
+        names = {"part": "已选同规格", "material": "已选同编码", "refdes": "已选同位号"}
+        self._flash_sel(f"{names.get(field, '已选')} {len(hits)}")
 
     def _copy_size_from_seed(self) -> None:
         rows = self.placements()
@@ -1340,25 +1355,30 @@ class ViewerToolsMixin:
             return
         w, h = rows[seed].width, rows[seed].height
         targets = list(self._boxed) or [seed]
+        n = 0
         for i in targets:
             if 0 <= i < len(rows):
                 rows[i].width = w
                 rows[i].height = h
+                n += 1
         self.refresh_demo_status()
+        self._flash_sel(f"已同宽高 {n}")
 
     def _mark_duplicate_refdes(self) -> None:
         from collections import Counter
         rows = self.placements()
         counts = Counter((p.refdes or "").strip().upper() for p in rows if (p.refdes or "").strip())
         dups = {k for k, n in counts.items() if n > 1}
-        self._apply_boxed(
-            [i for i, p in enumerate(rows) if (p.refdes or "").strip().upper() in dups]
-        )
+        hits = [i for i, p in enumerate(rows) if (p.refdes or "").strip().upper() in dups]
+        self._apply_boxed(hits)
+        self._flash_sel(f"重复位号 {len(hits)}")
 
     def _delete_empty_refdes(self) -> None:
         if self.result is None:
             return
+        before = len(self.result.placements)
         self.result.placements = [p for p in self.result.placements if (p.refdes or "").strip()]
+        n = before - len(self.result.placements)
         self._boxed = []
         self._pad_sel = []
         self._sel_i = None
@@ -1366,6 +1386,7 @@ class ViewerToolsMixin:
         self._redraw_labels()
         self.refresh_status()
         self.refresh_demo_status()
+        self._flash_sel(f"已删除空位号 {n}")
 
     def grab_from_selection(self, evt=None) -> None:
         boxed = list(getattr(self, "_boxed", []) or [])
@@ -1413,7 +1434,9 @@ class ViewerToolsMixin:
             self.root.clipboard_append(str(dest))
         except tk.TclError:
             pass
-        messagebox.showinfo(APP_TITLE, "已复制画面\n" + str(dest))
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("已复制画面")
 
     def copy_coords_clip(self) -> None:
         rows = self.placements()
