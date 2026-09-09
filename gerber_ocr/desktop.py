@@ -1552,6 +1552,12 @@ class CadApp(ViewerToolsMixin):
         self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
         self._sync_cross()
         self._paint_rect_invert(x0, y0, evt.x, evt.y, tag="marquee_invert", store="_marquee_invert_photo")
+        n_comp = sum(1 for p in self.placements() if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y))
+        n_pad = len(self._pads_in_rect(x0, y0, evt.x, evt.y))
+        shown = n_comp if getattr(self, "_sel_kind", "both") != "graphic" else n_pad
+        self.coord_lbl.config(
+            text=f"({mx:.2f}, {my:.2f})  已选：{shown}（松开完成）"
+        )
         self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("cross")
 

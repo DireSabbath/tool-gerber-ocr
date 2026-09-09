@@ -209,6 +209,29 @@ class ViewerToolsMixin:
             row=5, column=0, columnspan=4, pady=2
         )
 
+    def _measure_text(self) -> str:
+        rows = self.placements()
+        pts = []
+        for i, j in getattr(self, "_pad_sel", []) or []:
+            if not (0 <= i < len(rows)):
+                continue
+            pads = list(getattr(rows[i], "pads", None) or ())
+            if 0 <= j < len(pads):
+                pts.append((float(pads[j][0]), float(pads[j][1])))
+        if len(pts) < 2 and getattr(self, "_boxed", None):
+            for i in self._boxed:
+                if 0 <= i < len(rows):
+                    pts.append((float(rows[i].x), float(rows[i].y)))
+        if len(pts) == 2:
+            dx = pts[1][0] - pts[0][0]
+            dy = pts[1][1] - pts[0][1]
+            return f"  测距 {math.hypot(dx, dy):.3f} mm"
+        if pts:
+            cx = sum(p[0] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+            return f"  中心 ({cx:.3f},{cy:.3f})"
+        return ""
+
     def refresh_demo_status(self) -> None:
         n_comp = len(getattr(self, "_boxed", []) or [])
         n_pad = len(getattr(self, "_pad_sel", []) or [])
@@ -224,7 +247,9 @@ class ViewerToolsMixin:
             item = rows[self._boxed[0]]
         if self._status_meta is not None:
             if item is None:
-                self._status_meta.config(text="元件定位0/0: 库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]")
+                self._status_meta.config(
+                    text="元件定位0/0: 库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]" + self._measure_text()
+                )
             else:
                 loc_i = (self._sel_i if self._sel_i is not None else (self._boxed[0] if self._boxed else 0)) + 1
                 self._status_meta.config(
@@ -234,6 +259,7 @@ class ViewerToolsMixin:
                         f"物料编码[{getattr(item, 'material', '') or ''}] "
                         f"规格型号[{getattr(item, 'part', '') or ''}] "
                         f"角度[{item.rotation:.1f}] 焊盘数[{item.pad_count}]"
+                        f"{self._measure_text()}"
                     )
                 )
         self._sync_rel_label(*getattr(self, "cross", (0, 0)))

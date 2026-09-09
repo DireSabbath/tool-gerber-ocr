@@ -29,6 +29,9 @@ def test_home_and_new_modules_keep_product_title():
     assert "90度R" in desk
     assert "隐藏阵列" in desk
     assert "跟随鼠标旋转" in desk
+    assert "已选" in desk
+    assert "松开完成" in desk
+    assert "测距" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "正片（暗层）" in Path(layer_panel.__file__).read_text(encoding="utf-8")
     assert "用户数据库" in Path(library.__file__).read_text(encoding="utf-8")
     assert "COMMON数据库" in Path(library.__file__).read_text(encoding="utf-8")

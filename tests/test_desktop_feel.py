@@ -529,3 +529,18 @@ def test_front_back_window_has_dual_views():
     assert "主视图" in joined or "正反拼板" in joined
     win.destroy()
     app.root.destroy()
+
+
+def test_boxed_pair_shows_measure():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    assert len(app.placements()) >= 2
+    app._boxed = [0, 1]
+    app.refresh_demo_status()
+    txt = app._status_meta.cget("text")
+    assert "测距" in txt or "中心" in txt
+    app.root.destroy()
