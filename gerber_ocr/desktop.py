@@ -1476,14 +1476,17 @@ class CadApp:
                 if pts and len(pts) >= 3:
                     polys.append(pts)
         for pts in polys:
-            packed = self._invert_polygon_array(pts)
-            if packed is None:
+            coords = []
+            for x, y in pts:
+                cx, cy = self._mm_to_canvas(x, y)
+                coords.extend((cx, cy))
+            if len(coords) < 6:
                 continue
-            crop, ix0, iy0, z = packed
-            photo, pos = self._photo_from_crop(crop, ix0, iy0, z)
-            self._invert_photos.append(photo)
-            self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
-        if not self._invert_photos:
+            self.canvas.create_polygon(
+                coords, fill="#ffffff", outline="", tags="invert"
+            )
+            self._invert_photos.append(True)
+        if not self.canvas.find_withtag("invert"):
             rects_mm = []
             if self._select_mm is not None:
                 rects_mm.append(self._select_mm)
