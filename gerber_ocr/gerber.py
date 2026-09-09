@@ -487,7 +487,7 @@ def parse_gerber(path: str | Path) -> GerberLayer:
         source_names=source_names,
     )
     _PARSE_CACHE[key] = layer
-    if len(_PARSE_CACHE) > 80:
+    if len(_PARSE_CACHE) > 128:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
     return layer
 

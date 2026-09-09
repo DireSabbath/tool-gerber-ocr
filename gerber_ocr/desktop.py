@@ -1155,7 +1155,9 @@ class CadApp(ViewerToolsMixin):
                     from tkinter import messagebox as _mb
                     _mb.showinfo(APP_TITLE, str(exc))
                     continue
-                except Exception:
+                except Exception as exc:
+                    from tkinter import messagebox as _mb
+                    _mb.showinfo(APP_TITLE, str(exc) or "DWG 需先另存为 DXF 再导入")
                     continue
                 continue
             try:
@@ -1495,6 +1497,7 @@ class CadApp(ViewerToolsMixin):
 
     def _clear_boxed(self) -> None:
         self._overlay_align_src = None
+        self._overlay_align_origin = None
         self._overlay_align_msg = ""
         self._boxed = []
         self._pad_sel = []
@@ -2156,10 +2159,10 @@ class CadApp(ViewerToolsMixin):
         for i, (lab, var) in enumerate(rows, start=1):
             tk.Label(box, text=lab, fg="#ddd", bg="#1a1a1a", font=FONT_UI).grid(row=i, column=0, sticky="e")
             tk.Entry(box, textvariable=var, width=8, font=FONT_MONO).grid(row=i, column=1, padx=4, pady=1)
-        tk.Button(box, text="确认扩展", font=FONT_UI, command=self._confirm_extend).grid(
+        tk.Button(box, text="方法1 确认扩展", font=FONT_UI, command=self._confirm_extend).grid(
             row=len(rows) + 1, column=0, pady=4
         )
-        tk.Button(box, text="块复制", font=FONT_UI, command=self._confirm_block_copy).grid(
+        tk.Button(box, text="方法2 块复制", font=FONT_UI, command=self._confirm_block_copy).grid(
             row=len(rows) + 1, column=1, pady=4
         )
         tk.Button(box, text='隐藏阵列', font=FONT_UI, command=self.toggle_array_panel).grid(

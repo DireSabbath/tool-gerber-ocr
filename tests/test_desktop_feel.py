@@ -741,3 +741,40 @@ def test_rebuild_keeps_overlay_offset():
     assert abs(got.angle - 12.0) < 1e-9
     assert got.selectable is False
     app.root.destroy()
+
+
+def test_overlay_f9_rotation_pair():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    layer = app.view_layers[gerber_i]
+    app._layer_sel = gerber_i
+    layer.selectable = False
+    layer.angle = 0.0
+    app.cross = (10, 20)
+
+    def _mm(cx, cy):
+        return {
+            (10, 20): (1.0, 2.0),
+            (30, 40): (4.0, 6.0),
+            (1, 1): (5.0, 6.0),
+            (2, 2): (4.0, 7.0),
+        }.get((cx, cy), (0.0, 0.0))
+
+    app._canvas_to_mm = _mm
+    app._teach_at_cross()
+    app.cross = (30, 40)
+    app._teach_at_cross()
+    assert app._overlay_align_msg == "\u56fe\u7eb8\u5df2\u5bf9\u9f50"
+    assert app._overlay_align_origin == (4.0, 6.0)
+    app.cross = (1, 1)
+    app._teach_at_cross()
+    assert "\u65cb\u8f6c\u70b91" in (app._overlay_align_msg or "")
+    app.cross = (2, 2)
+    app._teach_at_cross()
+    assert app._overlay_align_msg == "\u56fe\u7eb8\u5df2\u65cb\u8f6c\u5bf9\u9f50"
+    ang = float(layer.angle) % 360.0
+    assert min(abs(ang - 90.0), abs(ang - 270.0)) < 1e-4
+    app.root.destroy()

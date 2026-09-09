@@ -92,6 +92,7 @@ class ViewerToolsMixin:
         self._ocr_zoom = 1.0
         self._drag_kind = None
         self._overlay_align_src = None
+        self._overlay_align_origin = None
         self._overlay_align_msg = ""
 
     def _bind_demo_keys(self) -> None:
@@ -295,6 +296,10 @@ class ViewerToolsMixin:
         move_s = f"移动量 {step:.3f} mm"
         if getattr(self, "_follow_rotate", False):
             move_s += "  跟随鼠标旋转"
+        if self._overlay_layer() is not None:
+            step_deg = F5_STEPS[getattr(self, "_f5_i", 0) % len(F5_STEPS)]
+            move_s += f"  F5步进 {step_deg:g}"
+            move_s += chr(176)
         lbl = getattr(self, "_move_lbl", None)
         if lbl is not None:
             try:
@@ -645,17 +650,41 @@ class ViewerToolsMixin:
         self._teach = pt
         if self._overlay_layer() is not None:
             src = getattr(self, "_overlay_align_src", None)
-            if src is None:
+            origin = getattr(self, "_overlay_align_origin", None)
+            if src is None and origin is None:
                 self._overlay_align_src = pt
                 self._overlay_align_msg = '已记下对齐点1，再按F9记下点2'
                 self.refresh_demo_status()
                 return
-            self.shift_overlay(pt[0] - src[0], pt[1] - src[1])
+            if src is not None and origin is None:
+                self.shift_overlay(pt[0] - src[0], pt[1] - src[1])
+                self._overlay_align_src = None
+                self._overlay_align_origin = pt
+                self._overlay_align_msg = '图纸已对齐'
+                self.refresh_demo_status()
+                return
+            if src is None and origin is not None:
+                self._overlay_align_src = pt
+                self._overlay_align_msg = '已记下旋转点1，再按F9记下点2'
+                self.refresh_demo_status()
+                return
+            import math
+            ox, oy = origin
+            a0 = math.atan2(src[1] - oy, src[0] - ox)
+            a1 = math.atan2(pt[1] - oy, pt[0] - ox)
+            delta = (math.degrees(a1 - a0) + 360.0) % 360.0
+            layer = self._overlay_layer()
+            layer.angle = (float(getattr(layer, "angle", 0.0) or 0.0) + delta) % 360.0
             self._overlay_align_src = None
-            self._overlay_align_msg = '图纸已对齐'
+            self._overlay_align_origin = None
+            self._overlay_align_msg = '图纸已旋转对齐'
+            changed = getattr(self, "_on_view_layers_changed", None)
+            if callable(changed):
+                changed()
             self.refresh_demo_status()
             return
         self._overlay_align_src = None
+        self._overlay_align_origin = None
         x, y = pt
         i = self._nearest_index(x, y)
         if i is not None and self.result is not None:
@@ -1264,16 +1293,24 @@ class ViewerToolsMixin:
                 except (TypeError, ValueError):
                     page = 1
         try:
-            add_image_layer(self.view_layers, path, page=page)
+            overlay = add_image_layer(self.view_layers, path, page=page)
         except Exception as exc:
             messagebox.showinfo(APP_TITLE, "无法导入：" + str(exc))
             return
+        try:
+            self._layer_sel = self.view_layers.index(overlay)
+        except ValueError:
+            self._layer_sel = max(0, len(self.view_layers) - 1)
+        self._overlay_align_src = None
+        self._overlay_align_origin = None
+        self._overlay_align_msg = "已导入图纸，F9两点对齐"
         changed = getattr(self, "_on_view_layers_changed", None)
         if callable(changed):
             changed()
         panel = getattr(self, "layer_panel", None)
         if panel is not None:
             panel.rebuild()
+        self.refresh_demo_status()
 
     def clear_layers(self) -> None:
         self.files = []

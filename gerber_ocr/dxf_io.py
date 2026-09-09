@@ -114,7 +114,7 @@ def convert_dwg(path: str | Path) -> Path:
         found = dest if dest.is_file() else next(out_dir.glob("*.dxf"), None)
         if found and found.is_file() and found.stat().st_size > 32:
             return found
-    raise ValueError("DWG 需先另存为 DXF 再导入")
+    raise ValueError("DWG 需先另存为 DXF 再导入（可把同名 .dxf 放在旁边）")
 
 
 def _read_pairs(path: Path):
