@@ -83,6 +83,7 @@ class ViewerToolsMixin:
         root.bind("<F5>", lambda e: self._overlay_angle(+1))
         root.bind("<F6>", lambda e: self._overlay_angle(-1))
         root.bind("<F8>", lambda e: self._set_origin_at_cross())
+        root.bind("<F7>", lambda e: self.teach_inspect())
         root.bind("<F9>", lambda e: self._teach_at_cross())
         root.bind("<F10>", lambda e: self._show_panel_info())
         self.canvas.bind("<ButtonPress-3>", self._right_press)
@@ -91,7 +92,7 @@ class ViewerToolsMixin:
 
     def _build_demo_toolbar(self) -> None:
         bar = tk.Frame(self.root, bg="#1c1c1c")
-        bar.place(x=220, y=4)
+        bar.place(relx=1.0, x=-8, y=4, anchor="ne")
         items = (
             ("打开文件", self.open_import, "#3a6ea5"),
             ("清空图层", self.clear_layers, "#c46a2b"),
@@ -141,7 +142,7 @@ class ViewerToolsMixin:
 
     def _build_mark_table(self, parent) -> None:
         box = tk.Frame(parent, bg="#1a1a1a")
-        box.grid(row=0, column=2, rowspan=10, padx=6, sticky="nw")
+        box.grid(row=20, column=0, columnspan=2, sticky="w", pady=(6, 2))
         hdr = ("信息", "坐标X", "坐标Y", "角度R")
         for c, h in enumerate(hdr):
             tk.Label(box, text=h, fg="#ffe14a", bg="#1a1a1a", font=FONT_UI).grid(row=0, column=c)
@@ -636,6 +637,60 @@ class ViewerToolsMixin:
         self._redraw_labels()
         self.refresh_demo_status()
 
+
+    def import_coords(self) -> None:
+        from .yamaha import parse_table, reconcile_placements
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="导入坐标核对",
+            filetypes=[("CSV / Excel", "*.csv *.xlsx *.xls"), ("全部", "*.*")],
+        )
+        if not path:
+            return
+        rows = parse_table(path)
+        if not rows:
+            messagebox.showinfo(APP_TITLE, "坐标表为空")
+            return
+        report = reconcile_placements(self.placements(), rows)
+        self.show_markers = True
+        self._redraw_labels()
+        self.refresh_status()
+        msg = (
+            f"已核对 {report['matched']} 条\n"
+            f"缺位号 {report['missing']}\n"
+            f"XY 偏差 {len(report['delta'])} 条"
+        )
+        if report["delta"]:
+            sample = "\n".join(
+                f"{d['refdes']}: dx={d['dx']:.3f} dy={d['dy']:.3f}" for d in report["delta"][:8]
+            )
+            msg += "\n" + sample
+        messagebox.showinfo(APP_TITLE, msg)
+
+    def teach_inspect(self) -> None:
+        rows = self.placements()
+        issues = []
+        for i, p in enumerate(rows):
+            pads = list(getattr(p, "pads", None) or ())
+            if not pads:
+                issues.append((p.refdes or f"#{i+1}", "XY：无焊盘"))
+                continue
+            areas = [max(a[2] * a[3], 1e-6) for a in pads]
+            if min(areas) < 0.04:
+                issues.append((p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率"))
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("520x320")
+        tk.Label(win, text="自动示教 检查结果", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        lb = tk.Listbox(win, font=FONT_MONO)
+        lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        if not issues:
+            lb.insert(tk.END, "无错误")
+        else:
+            lb.insert(tk.END, "种类    元件          错误内容")
+            for name, err in issues[:200]:
+                lb.insert(tk.END, f"元件  {name:12s}  {err}")
+
     def open_front_back(self) -> None:
         rows = self.placements()
         if not rows:
@@ -646,20 +701,28 @@ class ViewerToolsMixin:
         front, back = front_back_pair(rows, pitch_x=pitch)
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("720x420")
+        win.geometry("960x520")
         tk.Label(win, text="正反拼板", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
-        body = tk.Frame(win)
+        body = tk.Frame(win, bg="#000")
         body.pack(fill=tk.BOTH, expand=True)
-        left = tk.Listbox(body, font=FONT_MONO, width=40)
-        right = tk.Listbox(body, font=FONT_MONO, width=40)
-        left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4)
-        right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4)
-        left.insert(tk.END, f"正面 {len(front)}")
-        right.insert(tk.END, f"反面 {len(back)}")
-        for p in front[:80]:
-            left.insert(tk.END, f"{(p.refdes or '-'):8s} {p.x:8.3f} {p.y:8.3f}")
-        for p in back[:80]:
-            right.insert(tk.END, f"{(p.refdes or '-'):8s} {p.x:8.3f} {p.y:8.3f}")
+        left_c = tk.Canvas(body, bg="#000", width=460, height=360, highlightthickness=0)
+        right_c = tk.Canvas(body, bg="#000", width=460, height=360, highlightthickness=0)
+        left_c.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
+        right_c.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
+        photos = []
+        if self.board_image is not None:
+            from PIL import Image as _Image
+            from PIL import ImageTk as _ImageTk
+            src = self.board_image.copy()
+            src.thumbnail((450, 340))
+            pf = _ImageTk.PhotoImage(src, master=win)
+            pb = _ImageTk.PhotoImage(src.transpose(_Image.FLIP_LEFT_RIGHT), master=win)
+            photos.extend((pf, pb))
+            left_c.create_image(8, 8, anchor="nw", image=pf)
+            right_c.create_image(8, 8, anchor="nw", image=pb)
+        left_c.create_text(8, 350, text=f"正面 {len(front)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
+        right_c.create_text(8, 350, text=f"反面 {len(back)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
+        self._dual_photos = photos
         self._dual_win = win
 
     def reverse_sot(self) -> None:

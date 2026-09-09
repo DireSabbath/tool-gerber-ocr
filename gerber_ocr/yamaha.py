@@ -302,6 +302,32 @@ def write_merged_csv(rows: list[TableRow], path: str | Path) -> Path:
     return path
 
 
+
+def reconcile_placements(placements, rows, *, tol: float = 0.05) -> dict:
+    """把导出的 CAD/坐标表导回来核对：按位号对齐，记录 XY 偏差。"""
+    by = {r.refdes.upper(): r for r in rows if r.refdes}
+    matched = 0
+    missing = 0
+    delta = []
+    for p in placements:
+        key = (p.refdes or "").upper()
+        hit = by.get(key)
+        if hit is None:
+            missing += 1
+            continue
+        matched += 1
+        dx = abs(float(p.x) - float(hit.x))
+        dy = abs(float(p.y) - float(hit.y))
+        if dx > tol or dy > tol:
+            delta.append({"refdes": p.refdes, "dx": dx, "dy": dy, "from": (p.x, p.y), "to": (hit.x, hit.y)})
+        p.x = float(hit.x)
+        p.y = float(hit.y)
+        p.rotation = float(hit.rotation)
+        if hit.part and hasattr(p, "part"):
+            p.part = hit.part
+    return {"matched": matched, "missing": missing, "delta": delta, "ok": not delta and missing == 0}
+
+
 def backup_directory(src: str | Path, dest_root: str | Path | None = None) -> Path:
     src = Path(src)
     if not src.is_dir():

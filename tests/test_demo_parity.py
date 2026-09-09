@@ -96,3 +96,15 @@ def test_yamaha_precheck_and_fdx(tmp_path: Path):
     text = fdx.read_text(encoding="utf-8")
     assert "$$YAMAHA_FDX" in text
     assert "P,R1" in text or "P,C1" in text
+
+
+def test_reconcile_exported_coords():
+    from gerber_ocr.yamaha import TableRow, reconcile_placements
+    from gerber_ocr.match import Placement
+    p = Placement("R1", 1.0, 2.0, 0, 2, 1, 1, 1, "geom", pads=[(1, 2, 0.4, 0.4)])
+    rows = [TableRow(refdes="R1", x=1.4, y=2.1, rotation=90, part="10k")]
+    report = reconcile_placements([p], rows, tol=0.05)
+    assert report["matched"] == 1
+    assert report["delta"]
+    assert abs(p.x - 1.4) < 1e-9
+    assert p.part == "10k"

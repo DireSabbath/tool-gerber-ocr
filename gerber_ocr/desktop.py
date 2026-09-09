@@ -728,6 +728,7 @@ class CadApp(ViewerToolsMixin):
             menu.add_cascade(label="示例工程", menu=sm)
         menu.add_command(label="存档", command=self.save_archive)
         menu.add_command(label="读档", command=self.load_archive)
+        menu.add_command(label="导入坐标核对", command=self.import_coords)
         menu.add_command(label="清空图层", command=self.clear_layers)
         menu.add_separator()
         menu.add_command(label="退出", command=self.root.destroy)
@@ -740,6 +741,8 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="正反拼板", command=self.open_front_back)
         menu.add_command(label="焊盘反识别", command=self.reverse_sot)
         menu.add_command(label="随机球栅编辑", command=self.open_bga_editor)
+        menu.add_command(label="导入坐标核对", command=self.import_coords)
+        menu.add_command(label="自动示教检查", command=self.teach_inspect)
         menu.add_command(label="设基准", command=self._set_origin_at_cross)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
