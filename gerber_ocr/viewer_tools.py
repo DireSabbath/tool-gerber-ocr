@@ -739,6 +739,9 @@ class ViewerToolsMixin:
                     p.y = float(p.y) + dy
             self._sel_i = seed
             self._overlay_align_msg = "已示教位置"
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("已示教位置")
         self._redraw_labels()
         self._redraw_boxes()
         self.refresh_demo_status()
