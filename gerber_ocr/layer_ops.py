@@ -1,4 +1,4 @@
-"""????????????XOR ?????????????"""
+"""图层运算：XOR 合并差、镜像与旋转坐标。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .match import Placement
 
 
 def xor_masks(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """?????????????????"""
+    """XOR two boolean masks; crop to the overlapping window."""
     if a.shape != b.shape:
         h = min(a.shape[0], b.shape[0])
         w = min(a.shape[1], b.shape[1])

@@ -342,3 +342,48 @@ def test_toolbar_and_marks_are_mapped():
     names = [L.name for L in app.view_layers]
     assert names
     app.root.destroy()
+
+def test_grab_from_selection_counts_boxed_only():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    assert len(rows) >= 8
+    app._boxed = [0, 1, 2]
+    app.grab_from_selection()
+    assert app._extracted == {0, 1, 2}
+    assert "3" in app.count_lbl.cget("text")
+    app.grab_coords()
+    assert app._extracted is None
+    app.root.destroy()
+
+
+def test_teach_any_angle_boxes_similar_footprints():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    two = [i for i, p in enumerate(rows) if getattr(p, "pads", None) and p.pad_count == 2]
+    assert len(two) >= 3
+    app._boxed = [two[0]]
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo"):
+        app.teach_any_angle()
+    assert two[0] in app._boxed
+    assert len(app._boxed) >= 2
+    app.root.destroy()
+
+
+def test_locked_layer_skips_marquee():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = next(p for p in app.placements() if getattr(p, "pads", None) and p.pad_count == 2)
+    app.view_layers[app._layer_sel].selectable = False
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    _left_drag(app, cx - 20, cy - 20, cx + 20, cy + 20)
+    assert app._boxed == []
+    app.view_layers[app._layer_sel].selectable = True
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    _left_drag(app, cx - 20, cy - 20, cx + 20, cy + 20)
+    assert app._boxed
+    app.root.destroy()

@@ -71,6 +71,23 @@ def default_marks() -> list[Fiducial]:
     return [Fiducial("Mark1"), Fiducial("Mark2"), Fiducial("拼板1")]
 
 
+def marks_from_tiles(tiles, names=("Mark1", "Mark2", "拼板1")) -> list[dict]:
+    """把识别到的拼块原点填进 Mark / 拼板表。"""
+    out = [{"name": n, "x": 0.0, "y": 0.0, "r": 0.0} for n in names]
+    for i, tile in enumerate(tiles[: len(out)]):
+        out[i] = {
+            "name": names[i] if i < 2 else (names[i] if i < len(names) else f"拼板{i-1}"),
+            "x": float(tile.x),
+            "y": float(tile.y),
+            "r": 0.0,
+        }
+    if len(tiles) >= 1 and len(out) >= 3:
+        out[2]["name"] = "拼板1"
+        out[2]["x"] = float(tiles[0].x)
+        out[2]["y"] = float(tiles[0].y)
+    return out
+
+
 def front_back_pair(placements: list[Placement], pitch_x: float) -> tuple[list[Placement], list[Placement]]:
     """正反拼板：正面原样，反面绕 X 镜像并平移一块板宽。"""
     front = extend_array(placements, PanelSpec())

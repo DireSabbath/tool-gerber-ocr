@@ -12,6 +12,8 @@ from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, union_bo
 from .render import _is_large_outline, rasterize_layers
 from .dxf_io import parse_dxf, rasterize_dxf
 
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".pdf"}
+
 COORD_KEY = "coord"
 COORD_NAME = "坐标层"
 COORD_COLOR = (122, 72, 42)
@@ -88,6 +90,7 @@ class ViewLayer:
     view_kind: str = "unknown"
     flip_y: bool = False
     count: int = 0
+    selectable: bool = True
 
     @property
     def hex_color(self) -> str:
@@ -106,6 +109,65 @@ class ViewLayer:
         return m
 
 
+
+def _pdf_first_page(path: Path) -> Image.Image:
+    try:
+        return Image.open(path)
+    except Exception:
+        pass
+    import shutil
+    import subprocess
+    import tempfile
+    bin_name = shutil.which("pdftoppm")
+    if not bin_name:
+        raise ValueError("PDF 请先导出为 PNG / JPG")
+    tmp = Path(tempfile.mkdtemp())
+    stem = tmp / "page"
+    subprocess.run([bin_name, "-png", "-f", "1", "-l", "1", str(path), str(stem)], check=True, capture_output=True)
+    found = list(tmp.glob("*.png"))
+    if not found:
+        raise ValueError("PDF raster failed")
+    return Image.open(found[0])
+
+
+def mask_from_image(path: str | Path, shape: tuple[int, int] | None = None) -> np.ndarray:
+    path = Path(path)
+    if path.suffix.lower() == ".pdf":
+        img = _pdf_first_page(path)
+    else:
+        img = Image.open(path)
+    img = img.convert("L")
+    if shape is not None:
+        img = img.resize((int(shape[1]), int(shape[0])), Image.NEAREST)
+    arr = np.array(img)
+    if arr.mean() > 127:
+        return arr < 200
+    return arr > 40
+
+
+def add_image_layer(layers: list[ViewLayer], path: str | Path, color=(248, 248, 255)) -> ViewLayer:
+    path = Path(path)
+    shape = None
+    for layer in layers:
+        if layer.mask is not None:
+            shape = layer.mask.shape
+            break
+    mask = mask_from_image(path, shape)
+    layer = ViewLayer(
+        key=str(path),
+        name=path.name,
+        kind="gerber",
+        color=color,
+        visible=True,
+        path=str(path),
+        mask=mask,
+        view_kind="silk",
+        count=int(mask.sum()),
+        selectable=False,
+    )
+    layers.append(layer)
+    return layer
+
 def build_view_layers(
     files: list[str],
     *,
@@ -117,8 +179,11 @@ def build_view_layers(
     gerbers: list[tuple[str, GerberLayer]] = []
     dxfs: list[str] = []
     for path in files:
-        if Path(path).suffix.lower() in {".dxf", ".dwg"}:
+        suf = Path(path).suffix.lower()
+        if suf in {".dxf", ".dwg"}:
             dxfs.append(path)
+            continue
+        if suf in IMAGE_SUFFIXES:
             continue
         g = parsed.get(path)
         if g is None:

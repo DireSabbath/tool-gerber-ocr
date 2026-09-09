@@ -103,6 +103,8 @@ class LayerPanel:
             fg = "#111111" if i == sel else TEXT_FG
             lab = tk.Label(row, text=layer.name, bg=bg, fg=fg, font=FONT, anchor="w")
             lab.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+            if not bool(getattr(layer, "selectable", True)):
+                tk.Label(row, text="锁", bg=bg, fg="#ff9a3a", font=FONT).pack(side=tk.RIGHT, padx=2)
             n = int(getattr(layer, "count", 0) or 0)
             cnt = tk.Label(row, text=str(n) if n else "", bg=bg, fg=fg, font=FONT, width=6, anchor="e")
             cnt.pack(side=tk.RIGHT, padx=4)
@@ -202,6 +204,7 @@ class LayerPanel:
             count=getattr(layer, "count", 0),
             parsed=layer.parsed,
             view_kind=getattr(layer, "view_kind", "unknown"),
+            selectable=bool(getattr(layer, "selectable", True)),
         )
         self.app.view_layers.append(copy)
         self.app._layer_sel = len(self.app.view_layers) - 1

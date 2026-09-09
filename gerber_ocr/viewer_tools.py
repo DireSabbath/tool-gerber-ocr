@@ -14,8 +14,9 @@ from .archive import dump_archive, load_archive
 from .fonts import mono_font, ui_font
 from .layer_ops import transform_many, xor_masks
 from .match import Placement
-from .packages import bga_from_pads, detect_tiles, sot23_from_pads
-from .panel import front_back_pair
+from .packages import bga_from_pads, detect_tiles, estimate_rotation, similar_indices, sot23_from_pads
+from .view_layers import COORD_KEY, add_image_layer
+from .panel import front_back_pair, marks_from_tiles
 from .view_layers import ViewLayer
 
 SHIFT = 0x0001
@@ -56,6 +57,7 @@ class ViewerToolsMixin:
             {"name": "拼板1", "x": 0.0, "y": 0.0, "r": 0.0},
         ]
         self._dual_win = None
+        self._extracted = None
         self._status_meta = None
         self._sel_pad_lbl = None
         self._sel_comp_lbl = None
@@ -70,7 +72,14 @@ class ViewerToolsMixin:
         root.bind("<Control-Z>", self._undo_pads)
         root.bind("<asterisk>", lambda e: self._select_all())
         root.bind("<KP_Multiply>", lambda e: self._select_all())
-        root.bind("<Alt-F1>", lambda e: self.grab_coords())
+        root.bind("<Alt-F1>", lambda e: self.grab_from_selection())
+        root.bind("<Shift-F9>", lambda e: self.teach_any_angle())
+        root.bind("<Alt-t>", lambda e: self.teach_any_angle())
+        root.bind("<Alt-T>", lambda e: self.teach_any_angle())
+        root.bind("e", self._on_e_key)
+        root.bind("v", self._on_v_key)
+        root.bind("E", self._on_e_key)
+        root.bind("V", self._on_v_key)
         root.bind("<Alt-x>", lambda e: self._mirror_layer(axis="x"))
         root.bind("<Alt-X>", lambda e: self._mirror_layer(axis="x"))
         root.bind("<Alt-y>", lambda e: self._mirror_layer(axis="y"))
@@ -373,6 +382,9 @@ class ViewerToolsMixin:
         menu.add_command(label="光绘全选中", command=self._select_all)
         menu.add_command(label="光绘全取消", command=self._clear_boxed)
         menu.add_command(label="拼块识别", command=self._show_panel_info)
+        menu.add_command(label="复制画面", command=self.copy_view)
+        menu.add_command(label="编辑元件", command=lambda: self.edit_component())
+        menu.add_command(label="任意角度示教", command=self.teach_any_angle)
         x_root = getattr(evt, "x_root", 0) or (self.root.winfo_rootx() + getattr(evt, "x", 0))
         y_root = getattr(evt, "y_root", 0) or (self.root.winfo_rooty() + getattr(evt, "y", 0))
         try:
@@ -544,11 +556,187 @@ class ViewerToolsMixin:
             messagebox.showinfo(APP_TITLE, "未识别到拼块（需要重复间距的阵列）")
             return
         lines = [f"拼块 {t.index + 1}: 原点 ({t.x:.3f},{t.y:.3f}) 元件 {t.count}" for t in tiles]
+        filled = marks_from_tiles(tiles)
+        self._marks = filled
+        if hasattr(self, "_mark_vars"):
+            for i, mark in enumerate(filled):
+                if i < len(self._mark_vars):
+                    vx, vy, vr = self._mark_vars[i]
+                    vx.set(f"{mark['x']:.2f}")
+                    vy.set(f"{mark['y']:.2f}")
+                    vr.set(f"{mark['r']:.2f}")
         messagebox.showinfo(APP_TITLE, f"共 {len(tiles)} 个拼块\n" + "\n".join(lines))
         first = tiles[0]
         self.origin_mm = (first.x, first.y)
         self.highlight(first.x, first.y, index=None)
         self.refresh_demo_status()
+
+
+    def _on_e_key(self, evt=None):
+        w = getattr(evt, "widget", None) if evt is not None else None
+        if isinstance(w, (tk.Entry, tk.Text)):
+            return
+        self._set_layer_selectable(True)
+
+    def _on_v_key(self, evt=None):
+        w = getattr(evt, "widget", None) if evt is not None else None
+        if isinstance(w, (tk.Entry, tk.Text)):
+            return
+        self._set_layer_selectable(False)
+
+    def _set_layer_selectable(self, on: bool) -> None:
+        layers = getattr(self, "view_layers", [])
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if 0 <= i < len(layers):
+            layers[i].selectable = bool(on)
+            panel = getattr(self, "layer_panel", None)
+            if panel is not None:
+                panel.rebuild()
+
+    def selection_allowed(self) -> bool:
+        layers = getattr(self, "view_layers", [])
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if 0 <= i < len(layers):
+            return bool(getattr(layers[i], "selectable", True))
+        return True
+
+    def labeled_rows(self):
+        rows = self.placements()
+        extracted = getattr(self, "_extracted", None)
+        if extracted is None:
+            return list(enumerate(rows))
+        return [(i, p) for i, p in enumerate(rows) if i in extracted]
+
+    def grab_from_selection(self, evt=None) -> None:
+        boxed = list(getattr(self, "_boxed", []) or [])
+        if boxed:
+            if getattr(self, "_extracted", None) is None:
+                self._extracted = set()
+            self._extracted |= set(boxed)
+            self.show_markers = True
+            coord = next((L for L in getattr(self, "view_layers", []) if getattr(L, "key", "") == COORD_KEY), None)
+            if coord is not None:
+                coord.visible = True
+            if hasattr(self, "count_lbl"):
+                self.count_lbl.config(text=f" {len(self._extracted)} ")
+            self._redraw_labels()
+            self.refresh_status() if hasattr(self, "refresh_status") else None
+            self.refresh_demo_status()
+            panel = getattr(self, "layer_panel", None)
+            if panel is not None:
+                panel.rebuild()
+            sync = getattr(self, "_sync_coord_btn", None)
+            if callable(sync):
+                sync()
+            return
+        self.grab_coords()
+
+    def copy_view(self) -> None:
+        import tempfile
+        img = getattr(self, "board_image", None)
+        if img is None:
+            return
+        dest = Path(tempfile.gettempdir()) / "gerber_ocr_view.png"
+        img.save(dest)
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(str(dest))
+        except tk.TclError:
+            pass
+        messagebox.showinfo(APP_TITLE, "已复制画面\n" + str(dest))
+
+    def edit_component(self, evt=None) -> None:
+        rows = self.placements()
+        i = getattr(self, "_sel_i", None)
+        if evt is not None and hasattr(evt, "x"):
+            x, y = self._canvas_to_mm(evt.x, evt.y)
+            i = self._nearest_index(x, y)
+        if i is None and getattr(self, "_boxed", None):
+            i = self._boxed[0]
+        if i is None or not (0 <= i < len(rows)):
+            return
+        item = rows[i]
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        fields = (
+            ("位号", item.refdes or ""),
+            ("X", f"{item.x:.4f}"),
+            ("Y", f"{item.y:.4f}"),
+            ("旋转", f"{item.rotation:.3f}"),
+            ("规格型号", getattr(item, "part", "") or ""),
+            ("库号", getattr(item, "library", "") or ""),
+            ("物料编码", getattr(item, "material", "") or ""),
+        )
+        vars_ = []
+        for r, (lab, val) in enumerate(fields):
+            tk.Label(win, text=lab, font=FONT_UI).grid(row=r, column=0, sticky="e", padx=6, pady=2)
+            var = tk.StringVar(value=val)
+            tk.Entry(win, textvariable=var, width=22, font=FONT_MONO).grid(row=r, column=1, padx=6)
+            vars_.append(var)
+
+        def save() -> None:
+            item.refdes = vars_[0].get().strip()
+            try:
+                item.x = float(vars_[1].get())
+                item.y = float(vars_[2].get())
+                item.rotation = float(vars_[3].get())
+            except ValueError:
+                pass
+            item.part = vars_[4].get().strip()
+            item.library = vars_[5].get().strip()
+            item.material = vars_[6].get().strip()
+            self._sel_i = i
+            if i not in self._boxed:
+                self._boxed = [i]
+            self._redraw_labels()
+            self._redraw_boxes()
+            self.refresh_demo_status()
+            win.destroy()
+
+        tk.Button(win, text="确定", command=save, font=FONT_UI).grid(row=len(fields), column=1, pady=8)
+
+    def teach_any_angle(self) -> None:
+        rows = self.placements()
+        seeds = [i for i in getattr(self, "_boxed", []) if 0 <= i < len(rows)]
+        if not seeds and getattr(self, "_sel_i", None) is not None:
+            seeds = [self._sel_i]
+        if not seeds:
+            messagebox.showinfo(APP_TITLE, "请先框选一颗示教元件")
+            return
+        seed = seeds[0]
+        hits = similar_indices(rows, seed)
+        self._boxed = hits
+        src = rows[seed]
+        for i in hits:
+            item = rows[i]
+            if not getattr(item, "part", ""):
+                item.part = getattr(src, "part", "") or ""
+            if not getattr(item, "library", ""):
+                item.library = getattr(src, "library", "") or ""
+            item.rotation = estimate_rotation(src.pads or (), item.pads or ())
+        self._redraw_boxes()
+        self.refresh_demo_status()
+        messagebox.showinfo(APP_TITLE, f"任意角度示教命中 {len(hits)} 颗")
+
+    def import_overlay(self) -> None:
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="导入图纸",
+            filetypes=[("PNG / JPG / PDF", "*.png *.jpg *.jpeg *.bmp *.tif *.pdf"), ("*.*", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            add_image_layer(self.view_layers, path)
+        except Exception as exc:
+            messagebox.showinfo(APP_TITLE, "无法导入：" + str(exc))
+            return
+        changed = getattr(self, "_on_view_layers_changed", None)
+        if callable(changed):
+            changed()
+        panel = getattr(self, "layer_panel", None)
+        if panel is not None:
+            panel.rebuild()
 
     def clear_layers(self) -> None:
         self.files = []
@@ -559,6 +747,7 @@ class ViewerToolsMixin:
         self._boxed = []
         self._pad_sel = []
         self._sel_i = None
+        self._extracted = None
         self.canvas.delete("board")
         self.canvas.delete("labels")
         self.canvas.delete("boxed")
@@ -653,6 +842,13 @@ class ViewerToolsMixin:
             return
         report = reconcile_placements(self.placements(), rows)
         self.show_markers = True
+        delta_names = {(d.get("refdes") or "").upper() for d in report["delta"]}
+        if delta_names:
+            self._boxed = [
+                i for i, p in enumerate(self.placements())
+                if (p.refdes or "").upper() in delta_names
+            ]
+            self._redraw_boxes()
         self._redraw_labels()
         self.refresh_status()
         msg = (
@@ -720,6 +916,24 @@ class ViewerToolsMixin:
             photos.extend((pf, pb))
             left_c.create_image(8, 8, anchor="nw", image=pf)
             right_c.create_image(8, 8, anchor="nw", image=pb)
+
+        def _dots(canvas, items, *, mirror: bool) -> None:
+            if not items:
+                return
+            xs = [p.x for p in items]
+            ys = [p.y for p in items]
+            minx, maxx = min(xs), max(xs)
+            miny, maxy = min(ys), max(ys)
+            span = max(maxx - minx, maxy - miny, 1.0)
+            s = 320.0 / span
+            for p in items:
+                x = (maxx + minx - p.x) if mirror else p.x
+                px = 24 + (x - minx) * s
+                py = 320 - (p.y - miny) * s
+                canvas.create_oval(px - 2, py - 2, px + 2, py + 2, fill="#ffe14a", outline="", tags="dot")
+
+        _dots(left_c, front, mirror=False)
+        _dots(right_c, back, mirror=False)
         left_c.create_text(8, 350, text=f"正面 {len(front)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
         right_c.create_text(8, 350, text=f"反面 {len(back)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
         self._dual_photos = photos
@@ -776,16 +990,58 @@ class ViewerToolsMixin:
         tk.Label(win, text=info, font=FONT_MONO).pack(anchor="w", padx=8)
         cv = tk.Canvas(win, bg="#111", width=480, height=320, highlightthickness=0)
         cv.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-        if item.pads:
-            xs = [p[0] for p in item.pads]
-            ys = [p[1] for p in item.pads]
+        state = {"pads": list(item.pads)}
+
+        def _redraw_balls() -> None:
+            cv.delete("ball")
+            pads = state["pads"]
+            if not pads:
+                return
+            xs = [p[0] for p in pads]
+            ys = [p[1] for p in pads]
             minx, maxx = min(xs), max(xs)
             miny, maxy = min(ys), max(ys)
             span = max(maxx - minx, maxy - miny, 1.0)
             s = 280 / span
-            for x, y, w, h in item.pads:
+            for x, y, w, h in pads:
                 px = 40 + (x - minx) * s
                 py = 300 - (y - miny) * s
                 r = max(2, min(w, h) * s * 0.35)
-                cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffe14a", fill="#444")
+                cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffe14a", fill="#444", tags="ball")
+
+        def _click_ball(evt) -> None:
+            pads = state["pads"]
+            if not pads:
+                return
+            xs = [p[0] for p in pads]
+            ys = [p[1] for p in pads]
+            minx, maxx = min(xs), max(xs)
+            miny, maxy = min(ys), max(ys)
+            span = max(maxx - minx, maxy - miny, 1.0)
+            s = 280 / span
+            best, bd = None, 18.0
+            for i, (x, y, w, h) in enumerate(pads):
+                px = 40 + (x - minx) * s
+                py = 300 - (y - miny) * s
+                d = ((evt.x - px) ** 2 + (evt.y - py) ** 2) ** 0.5
+                if d < bd:
+                    best, bd = i, d
+            if best is None:
+                return
+            state["pads"].pop(best)
+            _redraw_balls()
+
+        def _apply_bga() -> None:
+            item.pads = list(state["pads"])
+            item.pad_count = len(item.pads)
+            if grid:
+                item.x, item.y = grid.x, grid.y
+                item.part = item.part or f"BGA_{grid.rows}x{grid.cols}"
+            self._redraw_labels()
+            self._redraw_boxes()
+            win.destroy()
+
+        cv.bind("<Button-1>", _click_ball)
+        tk.Button(win, text="应用缺球", font=FONT_UI, command=_apply_bga).pack(pady=4)
+        _redraw_balls()
         self._redraw_labels()

@@ -108,3 +108,53 @@ def test_reconcile_exported_coords():
     assert report["delta"]
     assert abs(p.x - 1.4) < 1e-9
     assert p.part == "10k"
+
+def test_marks_from_tiles_fill_mark_table():
+    from gerber_ocr.packages import TileInfo
+    from gerber_ocr.panel import marks_from_tiles
+    tiles = [
+        TileInfo(0, 1.5, 2.5, 10, 40.0, 0.0),
+        TileInfo(1, 41.5, 2.5, 10, 40.0, 0.0),
+    ]
+    marks = marks_from_tiles(tiles)
+    assert marks[0]["x"] == 1.5
+    assert marks[1]["x"] == 41.5
+    assert marks[2]["name"] == "拼板1"
+    assert marks[2]["x"] == 1.5
+
+
+def test_similar_indices_match_rotated_footprint():
+    from gerber_ocr.packages import estimate_rotation, similar_indices
+    src = [(0.0, 0.0, 0.8, 0.6), (1.9, 0.0, 0.8, 0.6), (0.95, 1.6, 0.8, 0.6)]
+    cx = sum(p[0] for p in src) / 3.0
+    cy = sum(p[1] for p in src) / 3.0
+    rot = []
+    for x, y, w, h in src:
+        dx, dy = x - cx, y - cy
+        rot.append((cx - dy, cy + dx, h, w))
+    other = [(10.0, 10.0, 0.8, 0.6), (12.0, 10.0, 0.8, 0.6)]
+    a = _p("U1", 0.9, 0.5, src)
+    b = _p("U2", 20.0, 0.5, rot)
+    c = _p("R1", 10.0, 10.0, other)
+    hits = similar_indices([a, b, c], 0)
+    assert 0 in hits and 1 in hits
+    assert 2 not in hits
+    ang = estimate_rotation(src, rot)
+    assert 0 <= ang < 360
+
+
+def test_image_overlay_mask(tmp_path: Path):
+    from PIL import Image
+    from gerber_ocr.view_layers import ViewLayer, add_image_layer, compose_view
+    import numpy as np
+    img = Image.new("L", (32, 24), 255)
+    for x in range(8, 20):
+        img.putpixel((x, 10), 0)
+    path = tmp_path / "silk.png"
+    img.save(path)
+    layers = [ViewLayer("coord", "coord", "coord", (1, 1, 1), mask=np.zeros((24, 32), dtype=bool))]
+    overlay = add_image_layer(layers, path)
+    assert overlay.mask.any()
+    assert overlay.selectable is False
+    rgb = compose_view(layers)
+    assert rgb.size == (32, 24)

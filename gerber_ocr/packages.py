@@ -176,3 +176,66 @@ def detect_tiles(points: list[tuple[float, float]], *, min_count: int = 4) -> li
             )
         )
     return tiles if len(tiles) >= 2 else []
+
+def pad_fingerprint(pads):
+    """Rotation-invariant pad pattern: count, radii, pairwise distances, sizes."""
+    pts = [(float(p[0]), float(p[1]), float(p[2]), float(p[3])) for p in pads or ()]
+    n = len(pts)
+    if n < 2:
+        return None
+    cx = sum(p[0] for p in pts) / n
+    cy = sum(p[1] for p in pts) / n
+    radii = sorted(math.hypot(p[0] - cx, p[1] - cy) for p in pts)
+    sizes = sorted(max(p[2], p[3]) for p in pts)
+    dists = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            dists.append(math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]))
+    dists.sort()
+    return (
+        n,
+        tuple(round(v, 3) for v in radii),
+        tuple(round(v, 3) for v in dists),
+        tuple(round(v, 3) for v in sizes),
+    )
+
+
+def _vec_close(a, b, rel: float = 0.12, abs_eps: float = 0.18) -> bool:
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b):
+        tol = max(abs_eps, rel * max(abs(x), abs(y), 0.25))
+        if abs(x - y) > tol:
+            return False
+    return True
+
+
+def similar_indices(placements, seed_i: int, *, rel: float = 0.12) -> list[int]:
+    """Find footprints matching seed pads at any rotation."""
+    rows = list(placements)
+    if not (0 <= seed_i < len(rows)):
+        return []
+    fp = pad_fingerprint(getattr(rows[seed_i], "pads", None) or ())
+    if fp is None:
+        return [seed_i]
+    hits = []
+    for i, item in enumerate(rows):
+        other = pad_fingerprint(getattr(item, "pads", None) or ())
+        if other is None or other[0] != fp[0]:
+            continue
+        if _vec_close(other[1], fp[1], rel) and _vec_close(other[2], fp[2], rel):
+            hits.append(i)
+    return hits or [seed_i]
+
+
+def estimate_rotation(src_pads, dst_pads) -> float:
+    """Angle from seed to target using farthest-pad principal direction."""
+    def axis(pads):
+        pts = [(float(p[0]), float(p[1])) for p in pads or ()]
+        if not pts:
+            return 0.0
+        cx = sum(p[0] for p in pts) / len(pts)
+        cy = sum(p[1] for p in pts) / len(pts)
+        fx, fy = max(pts, key=lambda p: (p[0] - cx) ** 2 + (p[1] - cy) ** 2)
+        return math.degrees(math.atan2(fy - cy, fx - cx))
+    return (axis(dst_pads) - axis(src_pads)) % 360

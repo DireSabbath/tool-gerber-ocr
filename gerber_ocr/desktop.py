@@ -585,6 +585,7 @@ class CadApp(ViewerToolsMixin):
         self.canvas.bind("<ButtonPress-1>", self._pointer_press)
         self.canvas.bind("<B1-Motion>", self._pointer_move)
         self.canvas.bind("<ButtonRelease-1>", self._pointer_release)
+        self.canvas.bind("<Double-Button-1>", self._on_double)
         self.canvas.bind("<ButtonPress-2>", self._pan_start)
         self.canvas.bind("<B2-Motion>", self._pan_move)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
@@ -730,6 +731,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="读档", command=self.load_archive)
         menu.add_command(label="导入坐标核对", command=self.import_coords)
         menu.add_command(label="清空图层", command=self.clear_layers)
+        menu.add_command(label="导入图纸", command=self.import_overlay)
         menu.add_separator()
         menu.add_command(label="退出", command=self.root.destroy)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
@@ -744,6 +746,8 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="导入坐标核对", command=self.import_coords)
         menu.add_command(label="自动示教检查", command=self.teach_inspect)
         menu.add_command(label="设基准", command=self._set_origin_at_cross)
+        menu.add_command(label="任意角度示教", command=self.teach_any_angle)
+        menu.add_command(label="编辑元件", command=self.edit_component)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def open_import(self) -> None:
@@ -874,6 +878,7 @@ class CadApp(ViewerToolsMixin):
         self._redraw_labels()
 
     def grab_coords(self) -> None:
+        self._extracted = None
         if not self.files:
             self.open_import()
             if not self.files:
@@ -1005,22 +1010,37 @@ class CadApp(ViewerToolsMixin):
                 layer.flip_x = prev.flip_x
                 layer.rot180 = prev.rot180
                 layer.flip_y = getattr(prev, "flip_y", False)
+                layer.selectable = bool(getattr(prev, "selectable", True))
         self.view_layers = layers
         self.origin, self.ppm = origin, ppm
         self._index_pad_shapes()
         self._apply_composed_board()
 
     def _add_view_files(self, paths: list[str]) -> None:
+        from .view_layers import IMAGE_SUFFIXES, add_image_layer
+        images = []
+        gerbers = False
         for path in paths:
+            if Path(path).suffix.lower() in IMAGE_SUFFIXES:
+                images.append(path)
+                continue
+            gerbers = True
             if path not in self.files:
                 self.files.append(path)
-        self._rebuild_view_layers(keep_settings=True)
+        if gerbers:
+            self._rebuild_view_layers(keep_settings=True)
+        for path in images:
+            add_image_layer(self.view_layers, path)
+        if images or gerbers:
+            self._on_view_layers_changed()
         if self.layer_panel is not None:
             self.layer_panel.rebuild()
 
     def _render_layers(self, *, do_ocr: bool) -> None:
 
-        gerber_files = [f for f in self.files if Path(f).suffix.lower() not in {".dxf", ".dwg"}]
+        from .view_layers import IMAGE_SUFFIXES
+        skip = {".dxf", ".dwg"} | IMAGE_SUFFIXES
+        gerber_files = [f for f in self.files if Path(f).suffix.lower() not in skip]
         dxf_files = [f for f in self.files if Path(f).suffix.lower() == ".dxf"]
         if gerber_files:
             self.result = run_pipeline(gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr)
@@ -1412,6 +1432,15 @@ class CadApp(ViewerToolsMixin):
             return
         self._marquee_end(evt)
 
+    def _on_double(self, evt) -> None:
+        if getattr(self, "_skip_double", False):
+            self._skip_double = False
+            self._pointer_press(evt)
+            return "break"
+        self._cancel_long_pan()
+        self.edit_component(evt)
+        return "break"
+
     def _marquee_start(self, evt) -> None:
         self._marquee = (evt.x, evt.y)
         self._marquee_drag = True
@@ -1603,6 +1632,11 @@ class CadApp(ViewerToolsMixin):
         self._marquee_invert_photo = None
         self.canvas.delete("marquee")
         self.canvas.delete("marquee_invert")
+        self._skip_double = True
+        if not self.selection_allowed():
+            self._select_mm = None
+            self._redraw_boxes()
+            return
         if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
             self._boxed = []
             self._select_mm = None
@@ -1685,7 +1719,10 @@ class CadApp(ViewerToolsMixin):
         if not self.show_markers:
             return
         font = ui_font(8)
-        for p in self.placements():
+        extracted = getattr(self, "_extracted", None)
+        for i, p in enumerate(self.placements()):
+            if extracted is not None and i not in extracted:
+                continue
             mx, my = self._mm_to_canvas(p.x, p.y)
             self.canvas.create_rectangle(
                 mx - 2, my - 2, mx + 2, my + 2, fill=self.marker_color, outline="", tags="labels"
@@ -1735,6 +1772,8 @@ class CadApp(ViewerToolsMixin):
         self._sync_cross()
 
     def _on_click(self, evt) -> None:
+        if not self.selection_allowed():
+            return
         if not self.placements():
             return
         x, y = self._canvas_to_mm(evt.x, evt.y)
@@ -1829,8 +1868,14 @@ class CadApp(ViewerToolsMixin):
         self._sync_cross()
 
     def refresh_status(self) -> None:
-        named = sum(1 for p in self.placements() if p.refdes)
-        self.count_lbl.config(text=f" {named} ")
+        rows = self.placements()
+        extracted = getattr(self, "_extracted", None)
+        if extracted is not None:
+            rows = [p for i, p in enumerate(rows) if i in extracted]
+            self.count_lbl.config(text=f" {len(rows)} ")
+        else:
+            named = sum(1 for p in rows if p.refdes)
+            self.count_lbl.config(text=f" {named} ")
         self.root.title(f"{APP_TITLE}")
         if hasattr(self, "layer_lbl"):
             self.layer_lbl.config(text=self._layer_caption())
