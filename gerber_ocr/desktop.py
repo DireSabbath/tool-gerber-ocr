@@ -505,6 +505,7 @@ class CadApp:
         self._sel_i = None
         self._boxed: list[int] = []
         self._marquee = None
+        self._marquee_drag = False
         self.negative = False
         self.show_markers = False
         self.ocr_dlg: OcrCorrectionWindow | None = None
@@ -530,12 +531,11 @@ class CadApp:
         self.canvas = tk.Canvas(self.root, bg="#000000", highlightthickness=0, cursor="none")
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.canvas.bind("<Motion>", self._on_move)
-        self.canvas.bind("<ButtonPress-1>", self._on_click)
+        self.canvas.bind("<ButtonPress-1>", self._pointer_press)
+        self.canvas.bind("<B1-Motion>", self._pointer_move)
+        self.canvas.bind("<ButtonRelease-1>", self._pointer_release)
         self.canvas.bind("<ButtonPress-2>", self._pan_start)
         self.canvas.bind("<B2-Motion>", self._pan_move)
-        self.canvas.bind("<ButtonPress-3>", self._marquee_start)
-        self.canvas.bind("<B3-Motion>", self._marquee_move)
-        self.canvas.bind("<ButtonRelease-3>", self._marquee_end)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", lambda e: self._zoom(1.12, e))
         self.canvas.bind("<Button-5>", lambda e: self._zoom(1 / 1.12, e))
@@ -864,6 +864,7 @@ class CadApp:
         self._sel_i = None
         self._boxed = []
         self._marquee = None
+        self._marquee_drag = False
         self.hl = None
         self.canvas.delete("board")
         self.canvas.delete("frame")
@@ -1036,11 +1037,42 @@ class CadApp:
     def _clear_boxed(self) -> None:
         self._boxed = []
         self._marquee = None
+        self._marquee_drag = False
         self.canvas.delete("marquee")
         self._redraw_boxes()
 
+    def _pointer_press(self, evt) -> None:
+        self._marquee = (evt.x, evt.y)
+        self._marquee_drag = False
+
+    def _pointer_move(self, evt) -> None:
+        if not self._marquee:
+            return
+        x0, y0 = self._marquee
+        if not self._marquee_drag:
+            if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
+                return
+            self._marquee_drag = True
+            self._boxed = []
+            self.canvas.delete("boxed")
+            self.canvas.delete("marquee")
+            self.canvas.create_rectangle(
+                x0, y0, evt.x, evt.y, outline="#ffffff", dash=(4, 3), width=1, tags="marquee"
+            )
+        self._marquee_move(evt)
+
+    def _pointer_release(self, evt) -> None:
+        if not self._marquee:
+            return
+        if not self._marquee_drag:
+            self._marquee = None
+            self._on_click(evt)
+            return
+        self._marquee_end(evt)
+
     def _marquee_start(self, evt) -> None:
         self._marquee = (evt.x, evt.y)
+        self._marquee_drag = True
         self._boxed = []
         self.canvas.delete("boxed")
         self.canvas.delete("marquee")
@@ -1073,6 +1105,7 @@ class CadApp:
             return
         x0, y0 = self._marquee
         self._marquee = None
+        self._marquee_drag = False
         self.canvas.delete("marquee")
         if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
             self._boxed = []

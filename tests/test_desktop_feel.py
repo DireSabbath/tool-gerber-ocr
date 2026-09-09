@@ -63,7 +63,14 @@ def test_mousemove_does_not_paint_boxes():
     app.root.destroy()
 
 
-def test_right_drag_boxes_only_parts_in_rect():
+def _left_drag(app, x0, y0, x1, y1):
+    app.canvas.event_generate("<ButtonPress-1>", x=int(x0), y=int(y0))
+    app.canvas.event_generate("<B1-Motion>", x=int(x1), y=int(y1))
+    app.canvas.event_generate("<ButtonRelease-1>", x=int(x1), y=int(y1))
+    app.root.update()
+
+
+def test_left_drag_boxes_only_parts_in_rect():
     from gerber_ocr.desktop import CadApp, _group_key
 
     app = CadApp(SAMPLES)
@@ -78,10 +85,7 @@ def test_right_drag_boxes_only_parts_in_rect():
     bx, by = app._mm_to_canvas(b.x, b.y)
     x0, x1 = min(ax, bx) - 12, max(ax, bx) + 12
     y0, y1 = min(ay, by) - 12, max(ay, by) + 12
-    app._marquee_start(_Evt(x0, y0))
-    app._marquee_move(_Evt(x1, y1))
-    app._marquee_end(_Evt(x1, y1))
-    app.root.update()
+    _left_drag(app, x0, y0, x1, y1)
     boxed_idx = set(app._boxed)
     assert rows.index(a) in boxed_idx
     assert boxed_idx
@@ -93,27 +97,43 @@ def test_right_drag_boxes_only_parts_in_rect():
     app.root.destroy()
 
 
-def test_empty_click_and_tiny_right_click_clear_stuck_boxes():
+def test_right_button_does_not_box_parts():
     from gerber_ocr.desktop import CadApp
 
     app = CadApp(SAMPLES)
     app.root.update()
     item = next(p for p in app.placements() if getattr(p, "pads", None))
     cx, cy = app._mm_to_canvas(item.x, item.y)
-    app._marquee_start(_Evt(cx - 30, cy - 30))
-    app._marquee_end(_Evt(cx + 30, cy + 30))
-    assert app._boxed
-    assert app.canvas.find_withtag("boxed")
-    app._marquee_start(_Evt(10, 10))
-    app._marquee_end(_Evt(12, 11))
+    app.canvas.event_generate("<ButtonPress-3>", x=int(cx) - 40, y=int(cy) - 40)
+    app.canvas.event_generate("<B3-Motion>", x=int(cx) + 40, y=int(cy) + 40)
+    app.canvas.event_generate("<ButtonRelease-3>", x=int(cx) + 40, y=int(cy) + 40)
+    app.root.update()
     assert app._boxed == []
     assert not app.canvas.find_withtag("boxed")
-    app._marquee_start(_Evt(cx - 30, cy - 30))
-    app._marquee_end(_Evt(cx + 30, cy + 30))
+    app.root.destroy()
+
+
+def test_tiny_left_click_selects_and_empty_click_clears_boxes():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = next(p for p in app.placements() if getattr(p, "pads", None))
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    _left_drag(app, cx - 30, cy - 30, cx + 30, cy + 30)
     assert app._boxed
     assert app.canvas.find_withtag("boxed")
+    app.canvas.event_generate("<ButtonPress-1>", x=int(cx), y=int(cy))
+    app.canvas.event_generate("<ButtonRelease-1>", x=int(cx) + 1, y=int(cy) + 1)
+    app.root.update()
+    assert app._boxed
+    assert app.ocr_dlg is not None
+    assert app.ocr_dlg.win.winfo_exists()
+    app.ocr_dlg.win.destroy()
     app._nearest_index = lambda *a, **k: None
-    app._on_click(_Evt(8, 8))
+    app.canvas.event_generate("<ButtonPress-1>", x=8, y=8)
+    app.canvas.event_generate("<ButtonRelease-1>", x=9, y=9)
+    app.root.update()
     assert app._boxed == []
     assert app._sel_i is None
     assert not app.canvas.find_withtag("boxed")
