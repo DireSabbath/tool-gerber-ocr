@@ -315,7 +315,7 @@ def test_shift_toggle_select_all_and_pad_undo(tmp_path):
     app.origin_mm = (1.5, 2.5)
     app.cross = (10, 10)
     app.refresh_demo_status()
-    assert "相对坝标" in app._rel_lbl.cget("text")
+    assert "相对坐标" in app._rel_lbl.cget("text")
     assert "基准 (1.500, 2.500)" in app._rel_lbl.cget("text")
     path = dump_archive(
         tmp_path / "a.kcjson",
@@ -326,7 +326,7 @@ def test_shift_toggle_select_all_and_pad_undo(tmp_path):
     )
     data = load_archive(path)
     assert len(data["placements"]) == 3
-    assert app.root.title() == "Gerber 佝坷识别"
+    assert app.root.title() == "Gerber 位号识别"
     app.root.destroy()
 
 
@@ -431,7 +431,7 @@ def test_locator_status_and_block_copy():
     app.root.update()
     app._sel_i = 0
     app.refresh_demo_status()
-    assert "元件定佝" in app._status_meta.cget("text")
+    assert "元件定位" in app._status_meta.cget("text")
     before = len(app.placements())
     app._boxed = [0]
     app._arr_px.set("5")
@@ -461,10 +461,10 @@ def test_graphics_and_components_select_independently():
     app.set_coord_mode("abs")
     app.origin_mm = (1.0, 2.0)
     app.refresh_demo_status()
-    assert "绝对坝标" in app._rel_lbl.cget("text")
+    assert "绝对坐标" in app._rel_lbl.cget("text")
     app.set_coord_mode("rel")
     app.refresh_demo_status()
-    assert "相对坝标" in app._rel_lbl.cget("text")
+    assert "相对坐标" in app._rel_lbl.cget("text")
     app._select_same_station()
     gerber = next(L for L in app.view_layers if L.kind == "gerber")
     before = bool(gerber.positive)
@@ -535,7 +535,7 @@ def test_front_back_window_has_dual_views():
             texts(c)
     texts(win)
     joined = " ".join(blob)
-    assert "主视图" in joined or "正坝拼板" in joined
+    assert "主视图" in joined or "正反拼板" in joined
     win.destroy()
     app.root.destroy()
 
@@ -2077,7 +2077,6 @@ def test_dual_keys_set_move_step_mm():
 
 
 def test_f9_teaches_component_after_overlay_rotation_done():
-    """教程 11：图纸旋转对齝完戝坎，F9 示教选中元件到坝字，冝次 F9 仝示教。"""
     from gerber_ocr.desktop import CadApp
 
     app = CadApp(SAMPLES)
@@ -2133,4 +2132,5 @@ def test_f9_teaches_all_boxed_by_seed_delta():
     assert abs(float(rows[0].x) - (x0 + 2.0)) < 1e-6
     assert abs(float(rows[1].x) - (x1 + 2.0)) < 1e-6
     assert abs(float(rows[1].y) - (y1 + 3.0)) < 1e-6
+    assert app._overlay_align_msg == "\u5df2\u793a\u6559\u4f4d\u7f6e"
     app.root.destroy()
