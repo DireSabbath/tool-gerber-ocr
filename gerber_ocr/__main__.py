@@ -46,6 +46,23 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_bench(args: argparse.Namespace) -> int:
+    from .bench import expand_to_n, iter_gerbers, time_parse
+    import tempfile
+
+    root = Path(args.samples) if args.samples else Path.cwd()
+    files = iter_gerbers(root)
+    n = int(args.n or 60)
+    work = Path(args.work) if args.work else Path(tempfile.mkdtemp(prefix="gerber-bench-"))
+    files = expand_to_n(files, n, work)
+    if not files:
+        print("未找到 Gerber 文件")
+        return 1
+    report = time_parse(files, progress=lambda i, total, name: print(f"解析 {i}/{total}：{name}"))
+    print(f"解析 {report['n']} 个文件  合计 {report['elapsed']:.3f}s  平均 {report['mean']*1000:.1f}ms  最慢 {report['max']*1000:.1f}ms")
+    return 0
+
+
 def cmd_web(args: argparse.Namespace) -> int:
     from .webapp import create_app
 
@@ -81,6 +98,12 @@ def main(argv: list[str] | None = None) -> int:
     w.add_argument("--port", type=int, default=8765)
     w.add_argument("--samples", default=".")
     w.set_defaults(func=cmd_web)
+
+    b = sub.add_parser("bench", help="计时解析多份 Gerber（对照演示约 60 层）")
+    b.add_argument("-n", type=int, default=60, help="文件数，默认 60")
+    b.add_argument("--samples", default=".", help="样例根目录")
+    b.add_argument("--work", default="", help="复制凑数用的工作目录")
+    b.set_defaults(func=cmd_bench)
 
     args = p.parse_args(argv)
     if args.cmd is None:

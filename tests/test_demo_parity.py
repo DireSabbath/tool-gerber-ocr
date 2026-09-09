@@ -901,3 +901,20 @@ def test_yamaha_cad_lines_have_p_records():
     assert lines[0].startswith("1 P,R1,97.7500,125.1700,180.000,10k")
     bom = yamaha_bom_lines(rows)
     assert "R1" in bom[0] and "10k" in bom[0]
+
+
+def test_bench_expand_and_time_sixty(tmp_path: Path):
+    from gerber_ocr.bench import expand_to_n, iter_gerbers, time_parse
+
+    seed = tmp_path / "seed.gbx"
+    seed.write_text("%FSLAX25Y25*%\n%MOMM*%\nM02*%\n", encoding="ascii")
+    files = expand_to_n([seed], 60, tmp_path / "work")
+    assert len(files) == 60
+    assert len({p.resolve() for p in files}) == 60
+    report = time_parse(files)
+    assert report["n"] == 60
+    assert report["elapsed"] >= 0
+    assert len(report["per_file"]) == 60
+    boards = iter_gerbers(Path("/workspace/DS2L02196A")) + iter_gerbers(Path("/workspace/111"))
+    names = {p.name for p in boards}
+    assert any("GBR" in n or "gbx" in n.lower() for n in names)

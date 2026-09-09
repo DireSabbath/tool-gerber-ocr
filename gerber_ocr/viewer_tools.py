@@ -1154,6 +1154,11 @@ class ViewerToolsMixin:
             self._focus_index(int(sel[0]))
 
         lb.bind("<Double-Button-1>", _pick)
+        self._list_box = lb
+        extracted = getattr(self, "_extracted", None)
+        placed = len(rows) if extracted is None else sum(1 for i in extracted if 0 <= i < len(rows))
+        self._list_count_lbl = tk.Label(win, text=ysup_count_line(rows, placed=placed), font=FONT_MONO)
+        self._list_count_lbl.pack(anchor="w", padx=8, pady=4)
         self._list_win = win
 
     def cycle_nav_sort(self, evt=None):
@@ -3286,6 +3291,7 @@ class ViewerToolsMixin:
         self._redraw_boxes()
         self.refresh_demo_status()
         self._flash_sel("已应用正反坐标")
+        self.open_placement_list()
 
     def reverse_sot(self) -> None:
         rows = self.placements()

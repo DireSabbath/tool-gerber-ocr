@@ -1,11 +1,11 @@
 from pathlib import Path
 
 def test_home_and_new_modules_keep_product_title():
-    from gerber_ocr import archive, desktop, dxf_io, home, layer_ops, layer_panel, library, packages, panel, viewer_tools, yamaha
+    from gerber_ocr import archive, bench, desktop, dxf_io, home, layer_ops, layer_panel, library, packages, panel, viewer_tools, yamaha
     assert home.APP_TITLE == "Gerber 位号识别"
     assert desktop.APP_TITLE == "Gerber 位号识别"
     assert viewer_tools.APP_TITLE == "Gerber 位号识别"
-    for mod in (home, yamaha, dxf_io, panel, desktop, archive, packages, layer_ops, viewer_tools, library, layer_panel):
+    for mod in (home, yamaha, dxf_io, panel, desktop, archive, packages, layer_ops, viewer_tools, library, layer_panel, bench):
         src = Path(mod.__file__).read_text(encoding="utf-8")
         assert "cad与bom" not in src
         assert "by_QQ" not in src
@@ -155,3 +155,6 @@ def test_home_and_new_modules_keep_product_title():
     assert "def show_export_list" in Path(yamaha.__file__).read_text(encoding="utf-8")
     assert "YSFD" in Path(yamaha.__file__).read_text(encoding="utf-8")
     assert "show_export_list" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "def time_parse" in Path(bench.__file__).read_text(encoding="utf-8")
+    assert "cmd_bench" in Path(__import__("gerber_ocr.__main__", fromlist=["main"]).__file__).read_text(encoding="utf-8")
+    assert "open_placement_list()" in Path(viewer_tools.__file__).read_text(encoding="utf-8").split("def apply_front_back", 1)[1]

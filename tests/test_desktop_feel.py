@@ -921,6 +921,14 @@ def test_apply_front_back_writes_both_sides():
     rows = app.placements()
     assert len(rows) == n * 2
     assert abs(rows[n].x - x_before) < 1e-9
+    lw = getattr(app, "_list_win", None)
+    assert lw is not None
+    lb = getattr(app, "_list_box", None)
+    assert lb is not None
+    assert lb.size() == n * 2
+    assert "1-yg200" in lb.get(0)
+    assert "\u8d34\u88c5\u70b9\u6570" in app._list_count_lbl.cget("text")
+    lw.destroy()
     app._dual_win.destroy()
     app.root.destroy()
 
