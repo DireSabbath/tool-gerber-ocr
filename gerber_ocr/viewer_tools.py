@@ -190,7 +190,7 @@ class ViewerToolsMixin:
         self._rel_lbl.pack(side=tk.LEFT, padx=8)
         self._status_meta = tk.Label(
             foot,
-            text="库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]",
+            text="库号码[] 物料编码[] 规格型号[] 角度[] [焊盘]",
             fg="#c8c8c8",
             bg="#111111",
             font=FONT_MONO,
@@ -288,17 +288,17 @@ class ViewerToolsMixin:
         if self._status_meta is not None:
             if item is None:
                 self._status_meta.config(
-                    text="元件定位0/0: 库号[] 物料编码[] 规格型号[] 角度[] 焊盘数[]" + self._measure_text()
+                    text="元件定位0/0: 库号码[] 物料编码[] 规格型号[] 角度[] [焊盘]" + self._measure_text()
                 )
             else:
                 loc_i = (self._sel_i if self._sel_i is not None else (self._boxed[0] if self._boxed else 0)) + 1
                 self._status_meta.config(
                     text=(
                         f"元件定位{loc_i}/{len(rows)}:{item.refdes or ''} "
-                        f"库号[{getattr(item, 'library', '') or ''}] "
+                        f"库号码[{getattr(item, 'library', '') or ''}] "
                         f"物料编码[{getattr(item, 'material', '') or ''}] "
                         f"规格型号[{getattr(item, 'part', '') or ''}] "
-                        f"角度[{item.rotation:.1f}] 焊盘数[{item.pad_count}]"
+                        f"角度{item.rotation:.0f}°[焊盘{item.pad_count}]"
                         f"{self._measure_text()}"
                     )
                 )

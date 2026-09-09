@@ -956,3 +956,24 @@ def test_teach_inspect_empty_pad_uses_demo_phrase():
     win.destroy()
     app.root.destroy()
 
+
+def test_status_meta_uses_library_no_and_pad_suffix():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = app.placements()[0]
+    item.library = "1358"
+    item.material = "302_000791"
+    item.part = "SOIC8"
+    item.rotation = 180
+    app._sel_i = 0
+    app.refresh_demo_status()
+    txt = app._status_meta.cget("text")
+    assert "\u5e93\u53f7\u7801[1358]" in txt
+    assert "\u7269\u6599\u7f16\u7801[302_000791]" in txt
+    assert "\u89c4\u683c\u578b\u53f7[SOIC8]" in txt
+    assert "\u89d2\u5ea6180\u00b0" in txt
+    assert f"\u710a\u76d8{item.pad_count}" in txt
+    app.root.destroy()
+
