@@ -316,7 +316,7 @@ def test_shift_toggle_select_all_and_pad_undo(tmp_path):
     app.cross = (10, 10)
     app.refresh_demo_status()
     assert "相对坐标" in app._rel_lbl.cget("text")
-    assert "基准 (1.500, 2.500)" in app._rel_lbl.cget("text")
+    assert "基准（1.500,2.500）" in app._rel_lbl.cget("text")
     path = dump_archive(
         tmp_path / "a.kcjson",
         files=app.files,
@@ -1101,6 +1101,9 @@ def test_dwg_without_sidecar_picks_dxf(tmp_path):
     assert any(p.refdes == "R12" for p in app.placements())
     names = [L.name for L in app.view_layers]
     assert any("saved.dxf" in n or "board.dwg" in n for n in names)
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5df2\u5bfc\u5165 DXF" in hud.cget("text")
     app.root.destroy()
 
 
@@ -3066,4 +3069,50 @@ def test_home_yamaha_cad_shows_export_list(tmp_path):
     assert fdx.is_file()
     assert fdx.read_bytes().startswith(YSFD_MAGIC)
     ew.destroy()
+    win.root.destroy()
+
+
+def test_dwg_cancel_pick_flashes_hud(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+
+    dwg = tmp_path / "alone.dwg"
+    dwg.write_bytes(b"AC1021" + b"\x00" * 80)
+    app = CadApp(SAMPLES)
+    app.root.update()
+    with patch.object(viewer_tools.messagebox, "showinfo") as info, patch.object(
+        viewer_tools.filedialog, "askopenfilename", return_value=""
+    ), patch.object(viewer_tools.messagebox, "showerror"):
+        app._load_files([str(dwg)], "board")
+    info.assert_not_called()
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "DXF" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_home_load_and_backup_flash_status(tmp_path):
+    from gerber_ocr import home
+    from gerber_ocr.home import HomeWindow
+
+    csv = tmp_path / "cad.csv"
+    csv.write_text("\u4f4d\u53f7,X(mm),Y(mm),\u65cb\u8f6c\nR1,1,2,0\n", encoding="utf-8")
+    win = HomeWindow(tmp_path)
+    shown = []
+    with patch.object(home.messagebox, "showinfo", lambda *a, **k: shown.append(1)), patch.object(
+        home.filedialog, "askopenfilename", return_value=str(csv)
+    ):
+        win._pick_csv()
+    assert not shown
+    assert "\u5df2\u8f7d\u5165" in win._status.cget("text")
+    assert "1" in win._status.cget("text")
+    src = tmp_path / "keep"
+    src.mkdir()
+    (src / "a.txt").write_text("x", encoding="utf-8")
+    with patch.object(home.messagebox, "showinfo", lambda *a, **k: shown.append(1)), patch.object(
+        home.filedialog, "askdirectory", return_value=str(src)
+    ):
+        win._backup()
+    assert not shown
+    assert "\u5df2\u5907\u4efd\u5230" in win._status.cget("text")
     win.root.destroy()

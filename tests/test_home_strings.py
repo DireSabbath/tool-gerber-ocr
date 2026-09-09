@@ -158,3 +158,17 @@ def test_home_and_new_modules_keep_product_title():
     assert "def time_parse" in Path(bench.__file__).read_text(encoding="utf-8")
     assert "cmd_bench" in Path(__import__("gerber_ocr.__main__", fromlist=["main"]).__file__).read_text(encoding="utf-8")
     assert "open_placement_list()" in Path(viewer_tools.__file__).read_text(encoding="utf-8").split("def apply_front_back", 1)[1]
+    assert "\u57fa\u51c6\uff08" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "{ox:.3f},{oy:.3f}" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "def _flash_status" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "\u5df2\u8f7d\u5165" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "\u5df2\u5907\u4efd\u5230" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "def ellipse_points" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert "expand_insert" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    desk_src = Path(desktop.__file__).read_text(encoding="utf-8")
+    i = desk_src.find("def _render_layers")
+    j = desk_src.find("def _index_pad_shapes")
+    assert "showinfo" not in desk_src[i:j]
+    assert "_flash_hud(dxf_note)" in desk_src[i:j]
+    assert "\u5df2\u5bfc\u5165 DXF" in desk_src
+    assert "callable(flash) and msg" in Path(viewer_tools.__file__).read_text(encoding="utf-8")

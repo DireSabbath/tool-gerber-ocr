@@ -21,6 +21,35 @@ class DxfEntity:
     layer: str = ""
 
 
+
+def ellipse_points(e: DxfEntity, n: int = 48) -> list[tuple[float, float]]:
+    """Sample an ELLIPSE entity (center, major vector, ratio, start/end params)."""
+    if not e.pts:
+        return []
+    cx, cy = e.pts[0]
+    if len(e.pts) >= 2:
+        mx, my = e.pts[1]
+    else:
+        mx, my = (abs(e.r) or 0.2), 0.0
+    a = math.hypot(mx, my) or 0.2
+    ratio = abs(e.r) if e.r else 1.0
+    b = a * ratio
+    ang = math.atan2(my, mx)
+    ca, sa = math.cos(ang), math.sin(ang)
+    t0 = float(e.rot or 0.0)
+    t1 = float(e.h if e.h else (t0 + 2 * math.pi))
+    if abs(t1 - t0) < 1e-9:
+        t1 = t0 + 2 * math.pi
+    if t1 < t0:
+        t1 += 2 * math.pi
+    pts: list[tuple[float, float]] = []
+    steps = max(8, n)
+    for i in range(steps + 1):
+        t = t0 + (t1 - t0) * i / steps
+        x, y = a * math.cos(t), b * math.sin(t)
+        pts.append((cx + x * ca - y * sa, cy + x * sa + y * ca))
+    return pts
+
 @dataclass
 class DxfDrawing:
     path: str
@@ -37,6 +66,10 @@ class DxfDrawing:
             if e.kind == "CIRCLE" and e.pts:
                 xs += [e.pts[0][0] - e.r, e.pts[0][0] + e.r]
                 ys += [e.pts[0][1] - e.r, e.pts[0][1] + e.r]
+            if e.kind == "ELLIPSE":
+                for x, y in ellipse_points(e):
+                    xs.append(x)
+                    ys.append(y)
         if not xs:
             return (0.0, 0.0, 1.0, 1.0)
         pad = 1.0
@@ -204,77 +237,105 @@ def parse_dxf(path: str | Path, *, pick_dxf=None) -> DxfDrawing:
     ents: list[DxfEntity] = []
     texts: list[DxfEntity] = []
     blocks: dict[str, list[DxfEntity]] = {}
-    inserts: list[dict] = []
     section = ""
     block_name = ""
-    in_entities = False
     cur: dict | None = None
     kind = ""
     dest: list[DxfEntity] = ents
+    lw_pts: list[tuple[float, float]] = []
+    pending_x = None
+    poly_pts: list[tuple[float, float]] = []
+    open_poly: dict | None = None
 
-    def flush():
-        nonlocal cur, kind, dest, block_name
-        if not cur or not kind:
-            cur = None
-            kind = ""
+    def emit(kind_s: str, rec: dict, target: list[DxfEntity]) -> None:
+        if not rec or not kind_s:
             return
-        layer = str(cur.get(8, ""))
+        layer = str(rec.get(8, ""))
 
         def f(code, default=0.0):
             try:
-                return float(cur.get(code, default))
+                return float(rec.get(code, default))
             except (TypeError, ValueError):
                 return default
 
-        target = dest
-        if kind == "LINE":
+        if kind_s == "LINE":
             target.append(DxfEntity("LINE", [(f(10), f(20)), (f(11), f(21))], layer=layer))
-        elif kind == "CIRCLE":
+        elif kind_s == "CIRCLE":
             target.append(DxfEntity("CIRCLE", [(f(10), f(20))], r=f(40), layer=layer))
-        elif kind == "POINT":
+        elif kind_s == "POINT":
             target.append(DxfEntity("CIRCLE", [(f(10), f(20))], r=max(f(40), 0.15), layer=layer))
-        elif kind == "ARC":
+        elif kind_s == "ARC":
             target.append(DxfEntity("ARC", [(f(10), f(20))], r=f(40), rot=f(50), h=f(51), layer=layer))
-        elif kind == "ELLIPSE":
-            target.append(DxfEntity("CIRCLE", [(f(10), f(20))], r=max(abs(f(11)), abs(f(21)), f(40), 0.2), layer=layer))
-        elif kind in ("LWPOLYLINE", "POLYLINE"):
-            pts = cur.get("_pts") or []
+        elif kind_s == "ELLIPSE":
+            ratio = abs(f(40, 1.0)) or 1.0
+            target.append(
+                DxfEntity(
+                    "ELLIPSE",
+                    [(f(10), f(20)), (f(11), f(21))],
+                    r=ratio,
+                    rot=f(41),
+                    h=f(42, 6.283185307179586),
+                    layer=layer,
+                )
+            )
+        elif kind_s in ("LWPOLYLINE", "POLYLINE", "SPLINE", "HATCH"):
+            pts = list(rec.get("_pts") or [])
             if pts:
-                target.append(DxfEntity("POLY", list(pts), layer=layer))
-        elif kind in ("TEXT", "MTEXT", "ATTRIB"):
-            raw = str(cur.get(1, "") or cur.get(3, ""))
-            txt = raw.replace(r"\P", " ").split(";")[-1]
+                if kind_s == "HATCH" and len(pts) >= 3 and pts[0] != pts[-1]:
+                    pts.append(pts[0])
+                target.append(DxfEntity("POLY", pts, layer=layer))
+        elif kind_s in ("SOLID", "TRACE", "3DFACE"):
+            a, b, c, d = (f(10), f(20)), (f(11), f(21)), (f(12), f(22)), (f(13), f(23))
+            target.append(DxfEntity("POLY", [a, b, d, c, a], layer=layer))
+        elif kind_s in ("TEXT", "MTEXT", "ATTRIB", "ATTDEF"):
+            raw = str(rec.get("_text") or rec.get(1, "") or rec.get(3, "") or "")
+            txt = raw.replace(r"\P", " ").replace(r"\~", " ")
+            if ";" in txt and "{" in txt:
+                txt = txt.split(";")[-1]
             txt = txt.strip("{}")
             if txt:
-                t = DxfEntity("TEXT", [(f(10), f(20))], text=txt, rot=f(50), h=f(40, 1.0), layer=layer)
+                tx, ty = f(10), f(20)
+                t = DxfEntity("TEXT", [(tx, ty)], text=txt, rot=f(50), h=f(40, 1.0), layer=layer)
                 target.append(t)
                 if target is ents:
                     texts.append(t)
-        elif kind == "INSERT":
-            inserts.append(
-                {
-                    "name": str(cur.get(2, "")),
-                    "x": f(10),
-                    "y": f(20),
-                    "rot": f(50),
-                    "sx": f(41, 1.0) or 1.0,
-                    "sy": f(42, 1.0) or 1.0,
-                    "block": section == "BLOCKS",
-                    "dest": dest,
-                }
+        elif kind_s == "DIMENSION":
+            txt = str(rec.get("_text") or rec.get(1, "") or "").strip()
+            x1, y1, x2, y2 = f(13), f(23), f(14), f(24)
+            if txt in ("", "<>"):
+                dist = math.hypot(x2 - x1, y2 - y1)
+                txt = f"{dist:.3f}" if dist else ""
+            if x1 or y1 or x2 or y2:
+                target.append(DxfEntity("LINE", [(x1, y1), (x2, y2)], layer=layer))
+            tx, ty = f(11), f(21)
+            if tx == 0.0 and ty == 0.0:
+                tx, ty = f(10), f(20)
+            if txt:
+                t = DxfEntity("TEXT", [(tx, ty)], text=txt, h=f(40, 1.0) or 1.0, rot=f(50), layer=layer)
+                target.append(t)
+                if target is ents:
+                    texts.append(t)
+        elif kind_s == "INSERT":
+            target.append(
+                DxfEntity(
+                    "INSERT",
+                    [(f(10), f(20))],
+                    text=str(rec.get(2, "")),
+                    rot=f(50),
+                    r=f(41, 1.0) or 1.0,
+                    h=f(42, 1.0) or 1.0,
+                    layer=layer,
+                )
             )
-        elif kind == "BLOCK":
-            block_name = str(cur.get(2, "") or block_name)
-        cur = None
-        kind = ""
 
-    lw_pts: list[tuple[float, float]] = []
-    pending_x = None
     for code, val in _read_pairs(path):
         if code == 0:
+            nxt = val.upper()
             if cur is not None:
                 if kind == "LWPOLYLINE":
-                    cur["_pts"] = lw_pts
+                    cur["_pts"] = list(lw_pts)
+                elif kind in ("HATCH", "SPLINE"):
+                    cur["_pts"] = list(lw_pts)
                 if kind == "BLOCK":
                     block_name = str(cur.get(2, "") or block_name)
                     dest = []
@@ -284,8 +345,36 @@ def parse_dxf(path: str | Path, *, pick_dxf=None) -> DxfDrawing:
                         blocks[block_name] = dest
                     dest = ents
                     block_name = ""
-                flush()
-            kind = val.upper()
+                if kind == "VERTEX":
+                    kind = nxt
+                    cur = {}
+                    lw_pts = []
+                    pending_x = None
+                    continue
+                if kind == "POLYLINE":
+                    open_poly = cur
+                    poly_pts = []
+                    kind = nxt
+                    cur = {}
+                    lw_pts = []
+                    pending_x = None
+                    continue
+                if kind == "SEQEND":
+                    if open_poly is not None:
+                        open_poly["_pts"] = list(poly_pts)
+                        emit("POLYLINE", open_poly, dest)
+                        open_poly = None
+                        poly_pts = []
+                    kind = nxt
+                    cur = {}
+                    lw_pts = []
+                    pending_x = None
+                    if kind == "SECTION":
+                        kind = ""
+                        cur = {"_sec": True}
+                    continue
+                emit(kind, cur, dest)
+            kind = nxt
             cur = {}
             lw_pts = []
             pending_x = None
@@ -295,42 +384,61 @@ def parse_dxf(path: str | Path, *, pick_dxf=None) -> DxfDrawing:
             continue
         if cur is None:
             if code == 2 and val.upper() == "ENTITIES":
-                in_entities = True
                 section = "ENTITIES"
                 dest = ents
             if code == 2 and val.upper() == "BLOCKS":
                 section = "BLOCKS"
             if code == 2 and val.upper() == "ENDSEC":
-                in_entities = False
+                section = ""
             continue
         if cur.get("_sec"):
             if code == 2:
                 section = val.upper()
-                in_entities = section == "ENTITIES"
-                dest = ents if in_entities else dest
+                dest = ents if section == "ENTITIES" else dest
             continue
+        if kind in ("MTEXT", "TEXT", "ATTRIB", "ATTDEF", "DIMENSION") and code in (1, 3):
+            cur["_text"] = str(cur.get("_text") or "") + val
         cur[code] = val
         if kind == "BLOCK" and code == 2:
             block_name = val
             dest = blocks.setdefault(block_name, [])
-        if kind == "LWPOLYLINE":
+        if kind == "VERTEX":
             if code == 10:
-                pending_x = float(val)
+                try:
+                    pending_x = float(val)
+                except ValueError:
+                    pending_x = None
             elif code == 20 and pending_x is not None:
-                lw_pts.append((pending_x, float(val)))
+                try:
+                    poly_pts.append((pending_x, float(val)))
+                except ValueError:
+                    pass
                 pending_x = None
-        if kind == "POLYLINE" or kind == "VERTEX":
+        if kind in ("LWPOLYLINE", "HATCH", "SPLINE"):
             if code == 10:
-                pending_x = float(val)
+                try:
+                    pending_x = float(val)
+                except ValueError:
+                    pending_x = None
             elif code == 20 and pending_x is not None:
-                lw_pts.append((pending_x, float(val)))
+                try:
+                    lw_pts.append((pending_x, float(val)))
+                except ValueError:
+                    pass
                 pending_x = None
-                if kind == "VERTEX":
-                    cur.setdefault("_pts", []).append(lw_pts[-1])
     if cur is not None:
         if kind == "LWPOLYLINE":
-            cur["_pts"] = lw_pts
-        flush()
+            cur["_pts"] = list(lw_pts)
+        elif kind in ("HATCH", "SPLINE"):
+            cur["_pts"] = list(lw_pts)
+        if kind == "SEQEND" and open_poly is not None:
+            open_poly["_pts"] = list(poly_pts)
+            emit("POLYLINE", open_poly, dest)
+        elif kind not in ("VERTEX", "POLYLINE", "SEQEND"):
+            emit(kind, cur, dest)
+        elif kind == "POLYLINE" and open_poly is None:
+            cur["_pts"] = list(poly_pts or lw_pts)
+            emit("POLYLINE", cur, dest)
 
     def xform(x: float, y: float, ins: dict) -> tuple[float, float]:
         sx = float(ins["sx"] or 1.0)
@@ -340,25 +448,54 @@ def parse_dxf(path: str | Path, *, pick_dxf=None) -> DxfDrawing:
         x, y = x * sx, y * sy
         return float(ins["x"]) + x * c - y * s, float(ins["y"]) + x * s + y * c
 
-    for ins in inserts:
-        if ins.get("block"):
-            continue
+    def expand_insert(ins: dict, target: list[DxfEntity], depth: int = 0) -> None:
+        if depth > 16:
+            return
         body = list(blocks.get(ins["name"]) or [])
-        target = ents
         for e in body:
+            if e.kind == "INSERT":
+                px, py = e.pts[0] if e.pts else (0.0, 0.0)
+                nx, ny = xform(px, py, ins)
+                child = {
+                    "name": e.text,
+                    "x": nx,
+                    "y": ny,
+                    "rot": (e.rot + float(ins["rot"] or 0.0)) % 360.0,
+                    "sx": (e.r or 1.0) * float(ins["sx"] or 1.0),
+                    "sy": (e.h or 1.0) * float(ins["sy"] or 1.0),
+                }
+                expand_insert(child, target, depth + 1)
+                continue
             pts = [xform(px, py, ins) for px, py in e.pts]
             ne = DxfEntity(
                 e.kind,
                 pts,
                 r=e.r * abs(float(ins["sx"] or 1.0)),
                 text=e.text,
-                rot=(e.rot + float(ins["rot"] or 0.0)) % 360,
+                rot=(e.rot + float(ins["rot"] or 0.0)) % 360.0,
                 h=e.h * abs(float(ins["sx"] or 1.0)),
                 layer=e.layer,
             )
             target.append(ne)
             if ne.kind == "TEXT" and ne.text:
                 texts.append(ne)
+
+    pending = [e for e in ents if e.kind == "INSERT"]
+    if pending:
+        ents[:] = [e for e in ents if e.kind != "INSERT"]
+        for e in pending:
+            px, py = e.pts[0] if e.pts else (0.0, 0.0)
+            expand_insert(
+                {
+                    "name": e.text,
+                    "x": px,
+                    "y": py,
+                    "rot": e.rot,
+                    "sx": e.r or 1.0,
+                    "sy": e.h or 1.0,
+                },
+                ents,
+            )
 
     drawing = DxfDrawing(str(path), ents, texts)
     _DXF_CACHE[key] = drawing
@@ -402,6 +539,10 @@ def rasterize_dxf(
             rr = e.r * ppm
             # PIL start/end are CCW from +x; DXF same.
             dr.arc([cx - rr, cy - rr, cx + rr, cy + rr], start=e.rot, end=e.h or (e.rot + 90), fill=color)
+        elif e.kind == "ELLIPSE" and e.pts:
+            epts = [xy(*p) for p in ellipse_points(e)]
+            if len(epts) >= 2:
+                dr.line(epts, fill=color, width=1)
         elif e.kind == "TEXT" and e.pts and e.text:
             px, py = xy(*e.pts[0])
             size = max(8, int(e.h * ppm) if e.h else 12)

@@ -54,6 +54,7 @@ class HomeWindow:
         self._cad_rows = []
         self._bom_rows = []
         self._dropped = []
+        self._status = None
         self._build()
 
     def _build(self) -> None:
@@ -105,6 +106,17 @@ class HomeWindow:
         _btn(row, "查看PDF与坐标", self._view_pdf).pack(side=tk.LEFT, padx=2)
         _btn(row, "导入设备库", self._import_fdx).pack(side=tk.LEFT, padx=2)
 
+        self._status = tk.Label(
+            self.root,
+            text="",
+            fg="#333333",
+            bg="#f0f0f0",
+            font=FONT,
+            anchor="w",
+            justify="left",
+        )
+        self._status.pack(fill=tk.X, padx=8, pady=(4, 6))
+
     def _labeled(self, grid, text, var, r, c):
         tk.Label(grid, text=text, font=FONT).grid(row=r, column=c, sticky="e")
         tk.Entry(grid, textvariable=var, width=8, font=FONT).grid(row=r, column=c + 1, padx=4)
@@ -117,6 +129,16 @@ class HomeWindow:
 
     def _stem(self) -> str:
         return self.save_name.get().strip() or "out"
+
+    def _flash_status(self, msg: str) -> None:
+        lbl = getattr(self, "_status", None)
+        if lbl is None:
+            return
+        try:
+            lbl.config(text=msg)
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
 
     def _pick_bom(self) -> None:
         p = filedialog.askopenfilename(
@@ -142,7 +164,7 @@ class HomeWindow:
         else:
             self._bom_rows = rows
             self.bom_path.set(p)
-        messagebox.showinfo(APP_TITLE, f"已载入 {len(rows)} 行")
+        self._flash_status(f"已载入 {len(rows)} 行")
 
     def _process_bom(self) -> None:
         if not self._bom_rows:
@@ -226,7 +248,7 @@ class HomeWindow:
         if not d:
             return
         dest = backup_directory(d)
-        messagebox.showinfo(APP_TITLE, f"已备份到\n{dest}")
+        self._flash_status(f"已备份到 {dest}")
 
     def _pick_color(self) -> None:
         rgb, hx = colorchooser.askcolor(title="选取字体颜色", parent=self.root)

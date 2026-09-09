@@ -118,3 +118,62 @@ def test_parse_dxf_cache_same_object(tmp_path: Path):
     a = parse_dxf(dxf)
     b = parse_dxf(dxf)
     assert a is b
+
+
+def test_parse_dxf_nested_insert_ellipse_dimension_hatch(tmp_path: Path):
+    from gerber_ocr.dxf_io import clear_dxf_cache, parse_dxf, placements_from_dxf, rasterize_dxf
+
+    nested = tmp_path / "nested.dxf"
+    nested.write_text(
+        "\n".join(
+            [
+                "0", "SECTION", "2", "BLOCKS",
+                "0", "BLOCK", "2", "INNER", "10", "0", "20", "0",
+                "0", "TEXT", "8", "0", "10", "0", "20", "0", "40", "1", "1", "U7",
+                "0", "ENDBLK",
+                "0", "BLOCK", "2", "OUTER", "10", "0", "20", "0",
+                "0", "INSERT", "2", "INNER", "10", "5", "20", "6",
+                "0", "ENDBLK",
+                "0", "ENDSEC",
+                "0", "SECTION", "2", "ENTITIES",
+                "0", "INSERT", "2", "OUTER", "10", "10", "20", "20",
+                "0", "ENDSEC", "0", "EOF", "",
+            ]
+        ),
+        encoding="ascii",
+    )
+    clear_dxf_cache()
+    d = parse_dxf(nested)
+    rows = placements_from_dxf(d)
+    hit = next(p for p in rows if p.refdes == "U7")
+    assert abs(hit.x - 15.0) < 1e-6
+    assert abs(hit.y - 26.0) < 1e-6
+
+    rich = tmp_path / "rich.dxf"
+    rich.write_text(
+        "\n".join(
+            [
+                "0", "SECTION", "2", "ENTITIES",
+                "0", "ELLIPSE", "10", "0", "20", "0", "11", "8", "21", "0", "40", "0.5", "41", "0", "42", "6.283185307179586",
+                "0", "DIMENSION", "13", "0", "23", "0", "14", "10", "24", "0", "11", "5", "21", "2", "1", "<>",
+                "0", "HATCH", "10", "0", "20", "0", "10", "4", "20", "0", "10", "4", "20", "3", "10", "0", "20", "3",
+                "0", "POLYLINE",
+                "0", "VERTEX", "10", "0", "20", "0",
+                "0", "VERTEX", "10", "8", "20", "0",
+                "0", "SEQEND",
+                "0", "MTEXT", "8", "0", "10", "1", "20", "2", "3", "R", "1", "88",
+                "0", "ENDSEC", "0", "EOF", "",
+            ]
+        ),
+        encoding="ascii",
+    )
+    clear_dxf_cache()
+    d = parse_dxf(rich)
+    kinds = {e.kind for e in d.entities}
+    assert "ELLIPSE" in kinds
+    assert any(e.kind == "POLY" for e in d.entities)
+    assert any(t.text == "10.000" for t in d.texts)
+    assert any(t.text == "R88" for t in d.texts)
+    img, bounds, ppm, mask = rasterize_dxf(d, dpi=120)
+    assert img.size[0] > 8 and img.size[1] > 8
+    assert mask.max() > 0

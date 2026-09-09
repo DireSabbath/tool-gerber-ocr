@@ -1280,6 +1280,7 @@ class CadApp(ViewerToolsMixin):
         parsed = {}
         dxf_parsed = {}
         from .dxf_io import parse_dxf
+        dxf_note = ""
         try:
             self._paint_load_hud("文件加载中")
             for i, path in enumerate(self.files, start=1):
@@ -1290,11 +1291,13 @@ class CadApp(ViewerToolsMixin):
                 if suf in {".dxf", ".dwg"}:
                     try:
                         dxf_parsed[path] = parse_dxf(path, pick_dxf=self._ask_saved_dxf)
-                    except ValueError:
+                        if Path(path).suffix.lower() == ".dwg":
+                            dxf_note = "已导入 DXF"
+                    except ValueError as exc:
+                        dxf_note = str(exc) or "DWG 需先另存为 DXF 再导入"
                         continue
                     except Exception as exc:
-                        from tkinter import messagebox as _mb
-                        _mb.showinfo(APP_TITLE, str(exc) or "DWG 需先另存为 DXF 再导入")
+                        dxf_note = str(exc) or "DWG 需先另存为 DXF 再导入"
                         continue
                     continue
                 try:
@@ -1323,10 +1326,7 @@ class CadApp(ViewerToolsMixin):
             for path in dxf_files:
                 drawing = dxf_parsed.get(path)
                 if drawing is None:
-                    try:
-                        drawing = parse_dxf(path)
-                    except Exception:
-                        continue
+                    continue
                 extra = placements_from_dxf(drawing)
                 self.result.placements.extend(extra)
                 self.result.notes.append(f"DXF {Path(path).name} 文字 {len(extra)}")
@@ -1361,6 +1361,8 @@ class CadApp(ViewerToolsMixin):
             self.layer_lbl.config(text=self._layer_caption())
         finally:
             self._hide_load_progress()
+            if dxf_note:
+                self._flash_hud(dxf_note)
 
     def _index_pad_shapes(self) -> None:
         self._pad_shapes = collect_pad_shapes(self.view_layers)

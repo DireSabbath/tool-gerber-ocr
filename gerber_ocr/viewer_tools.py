@@ -196,7 +196,7 @@ class ViewerToolsMixin:
         foot.place(relx=0.0, rely=1.0, y=-22, relwidth=1.0, height=22)
         self._rel_lbl = tk.Label(
             foot,
-            text="相对坐标: (0.000, 0.000) [基准 (0.000, 0.000)]",
+            text="相对坐标: (0.000, 0.000) [基准（0.000,0.000）]",
             fg="#dddddd",
             bg="#111111",
             font=FONT_MONO,
@@ -342,11 +342,11 @@ class ViewerToolsMixin:
         ox, oy = self.origin_mm
         if getattr(self, "_coord_mode", "rel") == "abs":
             self._rel_lbl.config(
-                text=f"绝对坐标: ({x:.3f}, {y:.3f}) [基准 ({ox:.3f}, {oy:.3f})]"
+                text=f"绝对坐标: ({x:.3f}, {y:.3f}) [基准（{ox:.3f},{oy:.3f}）]"
             )
         else:
             self._rel_lbl.config(
-                text=f"相对坐标: ({x - ox:.3f}, {y - oy:.3f}) [基准 ({ox:.3f}, {oy:.3f})]"
+                text=f"相对坐标: ({x - ox:.3f}, {y - oy:.3f}) [基准（{ox:.3f},{oy:.3f}）]"
             )
 
     def _cancel_long_pan(self) -> None:
@@ -1594,6 +1594,9 @@ class ViewerToolsMixin:
         self.teach_inspect()
 
     def _ask_saved_dxf(self, dwg_path, msg: str = "") -> str | None:
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash) and msg:
+            flash(msg)
         chosen = filedialog.askopenfilename(
             parent=self.root,
             title="选择已另存的 DXF",
