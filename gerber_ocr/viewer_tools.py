@@ -23,6 +23,7 @@ from .packages import (
     estimate_rotation,
     next_bga_ball,
     pad_fingerprint,
+    set_machine_fields,
     parse_pos_balls,
     shift_item,
     similar_indices,
@@ -90,6 +91,8 @@ class ViewerToolsMixin:
         self._nav_sort = "refdes"
         self._ocr_zoom = 1.0
         self._drag_kind = None
+        self._overlay_align_src = None
+        self._overlay_align_msg = ""
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -241,6 +244,9 @@ class ViewerToolsMixin:
         extra = ""
         if getattr(self, "_cross_frozen", False):
             extra += "  锁定十字"
+        msg = getattr(self, "_overlay_align_msg", "") or ""
+        if msg:
+            extra += "  " + msg
         mode = getattr(self, "_nav_sort", "refdes")
         if mode and mode != "refdes":
             extra += "  " + mode
@@ -626,10 +632,31 @@ class ViewerToolsMixin:
         self.origin_mm = self._canvas_to_mm(cx, cy)
         self.refresh_demo_status()
 
+    def _overlay_layer(self):
+        layers = getattr(self, "view_layers", []) or []
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if 0 <= i < len(layers) and not bool(getattr(layers[i], "selectable", True)):
+            return layers[i]
+        return None
+
     def _teach_at_cross(self) -> None:
         cx, cy = getattr(self, "cross", (0, 0))
-        self._teach = self._canvas_to_mm(cx, cy)
-        x, y = self._teach
+        pt = self._canvas_to_mm(cx, cy)
+        self._teach = pt
+        if self._overlay_layer() is not None:
+            src = getattr(self, "_overlay_align_src", None)
+            if src is None:
+                self._overlay_align_src = pt
+                self._overlay_align_msg = '已记下对齐点1，再按F9记下点2'
+                self.refresh_demo_status()
+                return
+            self.shift_overlay(pt[0] - src[0], pt[1] - src[1])
+            self._overlay_align_src = None
+            self._overlay_align_msg = '图纸已对齐'
+            self.refresh_demo_status()
+            return
+        self._overlay_align_src = None
+        x, y = pt
         i = self._nearest_index(x, y)
         if i is not None and self.result is not None:
             item = self.result.placements[i]
@@ -923,8 +950,11 @@ class ViewerToolsMixin:
         layer = layers[i]
         if bool(getattr(layer, "selectable", True)):
             return
-        layer.offset_x = float(getattr(layer, "offset_x", 0.0) or 0.0) + dx
-        layer.offset_y = float(getattr(layer, "offset_y", 0.0) or 0.0) + dy
+        ppm = float(getattr(self, "ppm", 0.0) or 0.0)
+        if ppm <= 1e-9:
+            ppm = 1.0
+        layer.offset_x = float(getattr(layer, "offset_x", 0.0) or 0.0) + dx * ppm
+        layer.offset_y = float(getattr(layer, "offset_y", 0.0) or 0.0) - dy * ppm
         changed = getattr(self, "_on_view_layers_changed", None)
         if callable(changed):
             changed()
@@ -1614,6 +1644,7 @@ class ViewerToolsMixin:
                 "zoom": 1.0,
                 "photo": None,
                 "drag": None,
+                "mq": None,
             },
             {
                 "canvas": right_c,
@@ -1624,6 +1655,7 @@ class ViewerToolsMixin:
                 "zoom": 1.0,
                 "photo": None,
                 "drag": None,
+                "mq": None,
             },
         ]
         photos: list = []
@@ -1649,17 +1681,22 @@ class ViewerToolsMixin:
             photos.append(photo)
             cv.create_image(st["pan"][0], st["pan"][1], anchor="nw", image=photo, tags="board")
             src_w = src.width
-            for p in front:
+            boxed = set(getattr(self, "_boxed", None) or [])
+            for i, p in enumerate(front):
                 px, py = mm_to_px(p.x, p.y, origin, ppm, bh)
                 if st["mirror"]:
                     px = src_w - 1 - px
                 cx = st["pan"][0] + px * z
                 cy = st["pan"][1] + py * z
-                cv.create_oval(cx - 3, cy - 3, cx + 3, cy + 3, fill="#ffe14a", outline="", tags="dot")
+                fill = "#ffffff" if i in boxed else "#ffe14a"
+                cv.create_oval(cx - 3, cy - 3, cx + 3, cy + 3, fill=fill, outline="#ffe14a", tags="dot")
                 if p.refdes:
                     cv.create_text(
                         cx + 4, cy - 6, text=p.refdes, fill="#7dff7d", anchor="sw", font=FONT_MONO, tags="dot"
                     )
+            mq = st.get("mq")
+            if mq:
+                cv.create_rectangle(mq[0], mq[1], mq[2], mq[3], outline="#ffe14a", tags="mq")
             title = "主视图 正面" if not st["mirror"] else "子视图 反面"
             n = len(st["items"])
             cv.create_text(
@@ -1691,16 +1728,27 @@ class ViewerToolsMixin:
             st["pan"][1] = evt.y - (evt.y - st["pan"][1]) * (st["zoom"] / old)
             _redraw(st)
 
-        def _click(evt, st) -> None:
+        def _item_xy(st, p):
             z = max(float(st["zoom"]), 0.05)
-            src_w = src.width
+            px, py = mm_to_px(p.x, p.y, origin, ppm, bh)
+            if st["mirror"]:
+                px = src.width - 1 - px
+            return st["pan"][0] + px * z, st["pan"][1] + py * z
+
+        def _hits_in_rect(st, x0, y0, x1, y1):
+            xa, xb = sorted((float(x0), float(x1)))
+            ya, yb = sorted((float(y0), float(y1)))
+            hits = []
+            for i, p in enumerate(front):
+                cx, cy = _item_xy(st, p)
+                if xa <= cx <= xb and ya <= cy <= yb:
+                    hits.append(i)
+            return hits
+
+        def _click(evt, st) -> None:
             best, bd = None, 12.0
             for i, p in enumerate(front):
-                px, py = mm_to_px(p.x, p.y, origin, ppm, bh)
-                if st["mirror"]:
-                    px = src_w - 1 - px
-                cx = st["pan"][0] + px * z
-                cy = st["pan"][1] + py * z
+                cx, cy = _item_xy(st, p)
                 d = ((evt.x - cx) ** 2 + (evt.y - cy) ** 2) ** 0.5
                 if d < bd:
                     best, bd = i, d
@@ -1711,16 +1759,62 @@ class ViewerToolsMixin:
             self._redraw_boxes()
             self._redraw_labels()
             self.refresh_demo_status()
+            for v in views:
+                _redraw(v)
+
+        def _rpress(evt, st) -> None:
+            st["mq"] = [evt.x, evt.y, evt.x, evt.y]
+            st["drag"] = None
+
+        def _rmove(evt, st) -> None:
+            if not st.get("mq"):
+                return
+            st["mq"][2], st["mq"][3] = evt.x, evt.y
+            _redraw(st)
+
+        def _rrelease(evt, st) -> None:
+            mq = st.get("mq")
+            st["mq"] = None
+            if not mq:
+                _redraw(st)
+                return
+            x0, y0, x1, y1 = mq
+            if abs(x1 - x0) < 4 and abs(y1 - y0) < 4:
+                _redraw(st)
+                return
+            hits = _hits_in_rect(st, x0, y0, x1, y1)
+            self._boxed = list(hits)
+            if hits:
+                self._sel_i = hits[0]
+            self._redraw_boxes()
+            self._redraw_labels()
+            self.refresh_demo_status()
+            for v in views:
+                _redraw(v)
+
+        def select_rect(st, x0, y0, x1, y1):
+            hits = _hits_in_rect(st, x0, y0, x1, y1)
+            self._boxed = list(hits)
+            if hits:
+                self._sel_i = hits[0]
+            self._redraw_boxes()
+            self._redraw_labels()
+            self.refresh_demo_status()
+            for v in views:
+                _redraw(v)
+            return hits
 
         def _bind(st) -> None:
             cv = st["canvas"]
             cv.bind("<ButtonPress-1>", lambda e, s=st: (_press(e, s), _click(e, s)))
             cv.bind("<B1-Motion>", lambda e, s=st: _move(e, s))
             cv.bind("<ButtonRelease-1>", lambda e, s=st: _release(e, s))
+            cv.bind("<ButtonPress-3>", lambda e, s=st: _rpress(e, s))
+            cv.bind("<B3-Motion>", lambda e, s=st: _rmove(e, s))
+            cv.bind("<ButtonRelease-3>", lambda e, s=st: _rrelease(e, s))
             cv.bind("<MouseWheel>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Button-4>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Button-5>", lambda e, s=st: _wheel(e, s))
-
         for st in views:
             _bind(st)
 
@@ -1738,6 +1832,8 @@ class ViewerToolsMixin:
         tk.Button(bar, text="关闭", font=FONT_UI, command=win.destroy).pack(side=tk.LEFT, padx=8)
         self._dual_photos = photos
         self._dual_win = win
+        self._dual_views = views
+        self._dual_select_rect = select_rect
         win.after(40, _first_draw)
 
     def reverse_sot(self) -> None:
@@ -1850,6 +1946,14 @@ class ViewerToolsMixin:
             item.part = kind_var.get() or item.part
             if grid:
                 item.x, item.y = grid.x, grid.y
+            set_machine_fields(
+                item,
+                feeder=feeder_var.get(),
+                nozzle=nozzle_var.get(),
+                pick_angle=pick_var.get(),
+                speed=speed_var.get(),
+                kind=kind_var.get(),
+            )
             self._redraw_labels()
             self._redraw_boxes()
             win.destroy()
@@ -2001,10 +2105,11 @@ class ViewerToolsMixin:
         nb.add(frm_ci, text="元件信息")
         nb.add(frm_mi, text="标记信息")
         nb.add(frm_ch, text="元件帮助")
-        feeder_var = tk.StringVar(value="自动托盘交换器")
-        nozzle_var = tk.StringVar(value="CN065")
-        pick_var = tk.StringVar(value="0.000")
-        speed_var = tk.StringVar(value="100")
+        ex = dict(getattr(item, "extra", None) or {})
+        feeder_var = tk.StringVar(value=str(ex.get("feeder") or "自动托盘交换器"))
+        nozzle_var = tk.StringVar(value=str(ex.get("nozzle") or "CN065"))
+        pick_var = tk.StringVar(value=str(ex.get("pick_angle") or "0.000"))
+        speed_var = tk.StringVar(value=str(ex.get("speed") or "100"))
         for r, lab, var in (
             (0, "供料器", feeder_var),
             (1, "吸嘴", nozzle_var),

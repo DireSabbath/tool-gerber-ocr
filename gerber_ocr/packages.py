@@ -374,3 +374,22 @@ def next_bga_ball(
         return (0.0, 0.0, size, size)
     last = pads[-1]
     return (float(last[0]) + pitch_x, float(last[1]) + pitch_y, float(last[2]), float(last[3]))
+
+
+def set_machine_fields(
+    item,
+    *,
+    feeder: str = "",
+    nozzle: str = "",
+    pick_angle: str = "",
+    speed: str = "",
+    kind: str = "",
+) -> None:
+    extra = dict(getattr(item, "extra", None) or {})
+    extra["feeder"] = str(feeder)
+    extra["nozzle"] = str(nozzle)
+    extra["pick_angle"] = str(pick_angle)
+    extra["speed"] = str(speed)
+    if kind:
+        extra["bga_kind"] = str(kind)
+    item.extra = extra

@@ -817,6 +817,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="跳到序号", command=self.goto_index)
         menu.add_command(label="锁定十字", command=self.toggle_cross_lock)
         menu.add_command(label="跳到中心", command=self.jump_to_center)
+        menu.add_command(label="F9两点对齐", command=self._teach_at_cross)
         menu.add_command(label="从拼块填入", command=self.fill_array_from_tiles)
         menu.add_command(label="导出", command=self.export_dialog)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
@@ -1490,6 +1491,8 @@ class CadApp(ViewerToolsMixin):
         ]
 
     def _clear_boxed(self) -> None:
+        self._overlay_align_src = None
+        self._overlay_align_msg = ""
         self._boxed = []
         self._pad_sel = []
         self._marquee = None
@@ -2021,6 +2024,10 @@ class CadApp(ViewerToolsMixin):
                 return
         except Exception:
             pass
+        if getattr(self, "_overlay_layer", None) is not None and self._overlay_layer() is not None:
+            step = self.move_step_mm()
+            self.shift_overlay(sx * step, sy * step)
+            return
         if self._selected_indices():
             self._nudge_selected(sx, sy)
             return

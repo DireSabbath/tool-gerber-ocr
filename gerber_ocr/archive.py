@@ -29,6 +29,7 @@ def _place_to_dict(p: Placement) -> dict:
         "part": getattr(p, "part", ""),
         "library": getattr(p, "library", ""),
         "material": getattr(p, "material", ""),
+        "extra": dict(getattr(p, "extra", None) or {}),
     }
 
 
@@ -50,6 +51,7 @@ def _place_from_dict(d: dict) -> Placement:
         part=str(d.get("part") or ""),
         library=str(d.get("library") or ""),
         material=str(d.get("material") or ""),
+        extra=dict(d.get("extra") or {}),
     )
 
 

@@ -643,3 +643,80 @@ def test_ctrl_click_does_not_steal_origin():
     app.root.update()
     assert app.origin_mm == (0.0, 0.0)
     app.root.destroy()
+
+
+def test_overlay_f9_two_point_align():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    layer = app.view_layers[gerber_i]
+    app._layer_sel = gerber_i
+    layer.selectable = False
+    layer.offset_x = 0.0
+    layer.offset_y = 0.0
+    x0 = app.placements()[0].x if app.placements() else None
+    app.cross = (10, 20)
+
+    def _mm(cx, cy):
+        if (cx, cy) == (10, 20):
+            return (1.0, 2.0)
+        return (4.0, 6.0)
+
+    app._canvas_to_mm = _mm
+    app._teach_at_cross()
+    assert app._overlay_align_src == (1.0, 2.0)
+    assert "\u5bf9\u9f50\u70b91" in (app._overlay_align_msg or "")
+    app.cross = (30, 40)
+    app._teach_at_cross()
+    assert app._overlay_align_src is None
+    assert app._overlay_align_msg == "\u56fe\u7eb8\u5df2\u5bf9\u9f50"
+    ppm = float(app.ppm)
+    assert abs(layer.offset_x - 3.0 * ppm) < 1e-6
+    assert abs(layer.offset_y + 4.0 * ppm) < 1e-6
+    if x0 is not None:
+        assert abs(app.placements()[0].x - x0) < 1e-9
+    layer.selectable = True
+    app.root.destroy()
+
+
+def test_overlay_arrow_nudges_offset():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    layer = app.view_layers[gerber_i]
+    app._layer_sel = gerber_i
+    layer.selectable = False
+    layer.offset_x = 0.0
+    layer.offset_y = 0.0
+    app._boxed = []
+    app._sel_i = None
+    app.set_move_step(0.01)
+    app._on_arrow(0, 0, 1, 0)
+    assert abs(layer.offset_x - 0.01 * float(app.ppm)) < 1e-6
+    app.root.destroy()
+
+
+def test_dual_marquee_selects_components():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.update_idletasks()
+    app.root.update()
+    win = app._dual_win
+    assert win is not None
+    views = getattr(app, "_dual_views", None)
+    assert views
+    hits = app._dual_select_rect(views[0], 0, 0, 20000, 20000)
+    assert len(hits) >= 2
+    assert app._boxed == hits
+    win.destroy()
+    app.root.destroy()

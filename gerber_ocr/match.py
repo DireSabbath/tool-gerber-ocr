@@ -27,6 +27,7 @@ class Placement:
     part: str = ""
     library: str = ""
     material: str = ""
+    extra: dict = field(default_factory=dict)
 
     def to_row(self) -> dict:
         return {

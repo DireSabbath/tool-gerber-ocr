@@ -373,3 +373,39 @@ def test_add_image_layer_accepts_page(tmp_path: Path):
     overlay = add_image_layer(layers, path, page=1)
     assert overlay.selectable is False
     assert overlay.mask is not None
+
+def test_set_machine_fields_and_archive_extra(tmp_path: Path):
+    from gerber_ocr.packages import set_machine_fields
+    p = _p("U1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)])
+    set_machine_fields(p, feeder="8mm", nozzle="CN065", pick_angle="90", speed="80", kind="BGA")
+    assert p.extra["feeder"] == "8mm"
+    assert p.extra["nozzle"] == "CN065"
+    assert p.extra["pick_angle"] == "90"
+    assert p.extra["speed"] == "80"
+    assert p.extra["bga_kind"] == "BGA"
+    path = dump_archive(tmp_path / "job.kcjson", files=["/tmp/a.gtp"], placements=[p])
+    data = load_archive(path)
+    got = data["placements"][0]
+    assert got.extra["feeder"] == "8mm"
+    assert got.extra["nozzle"] == "CN065"
+
+
+def test_build_view_layers_progress_sixty_files(tmp_path: Path):
+    from gerber_ocr.gerber import clear_parse_cache
+    from gerber_ocr.view_layers import build_view_layers
+    mini = "%FSLAX25Y25*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\nX0Y0D03*\nX10000Y10000D03*\nM02*\n"
+    files = []
+    for i in range(60):
+        path = tmp_path / ("L%02d.gbr" % i)
+        path.write_text(mini, encoding="ascii")
+        files.append(str(path))
+    seen = []
+    clear_parse_cache()
+    layers, origin, ppm = build_view_layers(
+        files, dpi=30, progress=lambda i, n, name: seen.append((i, n, name))
+    )
+    assert len(seen) == 60
+    assert seen[0] == (1, 60, "L00.gbr")
+    assert seen[-1][0] == 60 and seen[-1][1] == 60
+    assert len([L for L in layers if L.kind == "gerber"]) == 60
+    assert ppm > 0
