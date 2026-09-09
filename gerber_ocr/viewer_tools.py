@@ -1307,6 +1307,49 @@ class ViewerToolsMixin:
         )
         return chosen or None
 
+    def _ask_pdf_page(self, path: str, info: dict) -> int | None:
+        pages = max(1, int(info.get("pages") or 1))
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("420x220")
+        win.transient(self.root)
+        tk.Label(win, text="PDF 信息", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        summary = (
+            f"{info.get('title') or Path(path).name}\n"
+            f"页数 {pages}  "
+            f"尺寸 {float(info.get('width_pt') or 0):.1f}x{float(info.get('height_pt') or 0):.1f} pt"
+        )
+        tk.Label(win, text=summary, font=FONT_UI, justify="left", anchor="w").pack(fill=tk.X, padx=8)
+        row = tk.Frame(win)
+        row.pack(fill=tk.X, padx=8, pady=8)
+        tk.Label(row, text=f"PDF 页码 1-{pages}:", font=FONT_UI).pack(side=tk.LEFT)
+        page_var = tk.StringVar(value="1")
+        tk.Entry(row, textvariable=page_var, width=8, font=FONT_MONO).pack(side=tk.LEFT, padx=6)
+        result: dict = {"page": None}
+
+        def _ok() -> None:
+            try:
+                result["page"] = max(1, min(pages, int(float(page_var.get() or 1))))
+            except (TypeError, ValueError):
+                result["page"] = 1
+            win.destroy()
+
+        def _cancel() -> None:
+            result["page"] = None
+            win.destroy()
+
+        bar = tk.Frame(win)
+        bar.pack(pady=8)
+        tk.Button(bar, text="打开", font=FONT_UI, command=_ok).pack(side=tk.LEFT, padx=6)
+        tk.Button(bar, text="取消", font=FONT_UI, command=_cancel).pack(side=tk.LEFT, padx=6)
+        self._pdf_win = win
+        try:
+            win.grab_set()
+        except tk.TclError:
+            pass
+        win.wait_window()
+        return result["page"]
+
     def import_overlay(self) -> None:
         path = filedialog.askopenfilename(
             parent=self.root,
@@ -1319,21 +1362,10 @@ class ViewerToolsMixin:
         if Path(path).suffix.lower() == ".pdf":
             from .view_layers import pdf_info
             info = pdf_info(path)
-            pages = int(info.get("pages") or 1)
-            messagebox.showinfo(
-                APP_TITLE,
-                f"PDF {info.get('title') or Path(path).name}\n"
-                f"页数 {pages}  "
-                f"尺寸 {info.get('width_pt'):.1f}x{info.get('height_pt'):.1f} pt",
-            )
-            if pages > 1:
-                raw = simpledialog.askstring(
-                    APP_TITLE, f"PDF 页码 1-{pages}:", parent=self.root
-                )
-                try:
-                    page = max(1, min(pages, int(float(raw or 1))))
-                except (TypeError, ValueError):
-                    page = 1
+            picked = self._ask_pdf_page(path, info)
+            if picked is None:
+                return
+            page = picked
         try:
             overlay = add_image_layer(self.view_layers, path, page=page)
         except Exception as exc:

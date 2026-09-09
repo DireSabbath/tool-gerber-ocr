@@ -1122,3 +1122,53 @@ def test_dual_back_src_uses_gbl_layer():
     assert not front_hit
     app._dual_win.destroy()
     app.root.destroy()
+
+
+def test_import_pdf_opens_info_window(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+    from gerber_ocr.view_layers import ViewLayer
+    import numpy as np
+
+    pdf = tmp_path / "map.pdf"
+    pdf.write_bytes(
+        b"%PDF-1.1\n"
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 2 >>endobj\n"
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>endobj\n"
+        b"trailer<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    app = CadApp(SAMPLES)
+    app.root.update()
+    seen = {}
+
+    def fake_add(layers, path, color=(248, 248, 255), page=1):
+        layer = ViewLayer(
+            str(path), Path(path).name, "gerber", color,
+            mask=np.zeros((8, 8), dtype=bool), selectable=False, path=str(path),
+        )
+        layers.append(layer)
+        seen["page"] = page
+        return layer
+
+    def confirm():
+        win = getattr(app, "_pdf_win", None)
+        assert win is not None
+        labels = [c.cget("text") for c in win.winfo_children() if c.winfo_class() == "Label"]
+        assert any("PDF \u4fe1\u606f" in t for t in labels)
+        assert any("\u9875\u6570" in t for t in labels)
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+        btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u6253\u5f00")
+        btn.invoke()
+
+    with patch.object(viewer_tools.filedialog, "askopenfilename", return_value=str(pdf)), patch.object(
+        viewer_tools, "add_image_layer", side_effect=fake_add
+    ):
+        app.root.after(200, confirm)
+        app.import_overlay()
+    assert seen.get("page") == 1
+    assert any((getattr(L, "path", "") or "") == str(pdf) for L in app.view_layers)
+    app.root.destroy()
