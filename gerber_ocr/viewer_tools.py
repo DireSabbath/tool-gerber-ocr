@@ -31,7 +31,7 @@ from .packages import (
     write_pos_balls,
 )
 from .render import mm_to_px
-from .view_layers import COORD_KEY, add_image_layer
+from .view_layers import COORD_KEY, add_image_layer, compose_side, layer_side
 from .panel import front_back_pair, marks_from_tiles
 from .view_layers import ViewLayer
 
@@ -1770,6 +1770,17 @@ class ViewerToolsMixin:
         left_c.pack(fill=tk.BOTH, expand=True)
         right_c.pack(fill=tk.BOTH, expand=True)
         src = self.board_image.copy() if self.board_image is not None else Image.new("RGB", (8, 8), (0, 0, 0))
+        layers = list(getattr(self, "view_layers", None) or [])
+        front_img = compose_side(layers, "front")
+        if front_img.size[0] <= 8:
+            front_img = src
+        if any(layer_side(L) == "back" for L in layers):
+            back_img = compose_side(layers, "back")
+            if back_img.size[0] <= 8:
+                back_img = front_img
+            back_img = back_img.transpose(Image.FLIP_LEFT_RIGHT)
+        else:
+            back_img = front_img.transpose(Image.FLIP_LEFT_RIGHT)
         origin = getattr(self, "origin", (0.0, 0.0, 0.0, 0.0))
         ppm = float(getattr(self, "ppm", 1.0) or 1.0)
         bh = src.height
@@ -1778,7 +1789,7 @@ class ViewerToolsMixin:
                 "canvas": left_c,
                 "items": front,
                 "mirror": False,
-                "src": src,
+                "src": front_img,
                 "pan": [8.0, 24.0],
                 "zoom": 1.0,
                 "photo": None,
@@ -1790,7 +1801,7 @@ class ViewerToolsMixin:
                 "canvas": right_c,
                 "items": back,
                 "mirror": True,
-                "src": src.transpose(Image.FLIP_LEFT_RIGHT),
+                "src": back_img,
                 "pan": [8.0, 24.0],
                 "zoom": 1.0,
                 "photo": None,
@@ -1870,9 +1881,9 @@ class ViewerToolsMixin:
             x, y = float(p.x), float(p.y)
             if st["mirror"]:
                 x = float(st.get("pitch_x") or 0.0) - x
-            px, py = mm_to_px(x, y, origin, ppm, bh)
+            px, py = mm_to_px(x, y, origin, ppm, st["src"].height or bh)
             if st["mirror"]:
-                px = src.width - 1 - px
+                px = st["src"].width - 1 - px
             return st["pan"][0] + px * z, st["pan"][1] + py * z
 
         def _hits_in_rect(st, x0, y0, x1, y1):

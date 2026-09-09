@@ -65,6 +65,40 @@ def view_kind_for(path: str) -> str:
     return "unknown"
 
 
+def layer_side(layer: ViewLayer) -> str:
+    """front / back / both / none from filename (gtl vs gbl, 表面 vs 里面)."""
+    if getattr(layer, "kind", "") == "coord":
+        return "none"
+    path = getattr(layer, "path", None) or getattr(layer, "name", "") or ""
+    name = Path(str(path)).name.lower()
+    ext = _suffix(name)
+    if ext in {"gko", "gm1"} or getattr(layer, "view_kind", "") == "outline":
+        return "both"
+    if ext in {"gbl", "gbo", "gbs", "gbp"}:
+        return "back"
+    if ext in {"gtl", "gto", "gts", "gtp"}:
+        return "front"
+    stem = Path(name).stem
+    if "bottom" in name or "backside" in name or "反面" in name or "里面" in name or "背面" in name:
+        return "back"
+    if stem in {"bot", "back"} or stem.endswith("-bot") or stem.endswith("_bot") or stem.endswith("-back"):
+        return "back"
+    if "top" in name or "正面" in name or "表面" in name:
+        return "front"
+    return "front"
+
+
+def compose_side(layers: list[ViewLayer], side: str, *, negative: bool = False) -> Image.Image:
+    picked = []
+    for layer in layers or []:
+        s = layer_side(layer)
+        if s == "none":
+            continue
+        if s == "both" or s == side:
+            picked.append(layer)
+    return compose_view(picked, negative=negative)
+
+
 def raster_kwargs_for(kind: str) -> dict:
     if kind in ("copper", "paste", "mask"):
         return {"skip_large_outlines": True, "draw_strokes": False}

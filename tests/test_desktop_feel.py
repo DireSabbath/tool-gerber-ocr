@@ -1088,3 +1088,37 @@ def test_bga_editor_speed_presets_and_reverse_set():
     assert "40" in entries
     win.destroy()
     app.root.destroy()
+
+
+def test_dual_back_src_uses_gbl_layer():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.view_layers import ViewLayer
+    import numpy as np
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber = next(L for L in app.view_layers if L.kind == "gerber" and L.mask is not None)
+    h, w = gerber.mask.shape
+    blob = np.zeros((h, w), dtype=bool)
+    blob[3:12, w - 14 : w - 3] = True
+    gbl = ViewLayer(
+        "gbl",
+        "board.gbl",
+        "gerber",
+        (0, 255, 0),
+        mask=blob,
+        view_kind="copper",
+        path="board.gbl",
+    )
+    app.view_layers.append(gbl)
+    app.open_front_back()
+    app.root.update()
+    front = np.array(app._dual_views[0]["src"])
+    back = np.array(app._dual_views[1]["src"])
+    green = np.array((0, 255, 0))
+    back_hit = np.any(np.all(np.abs(back.astype(int) - green) < 8, axis=2))
+    front_hit = np.any(np.all(np.abs(front.astype(int) - green) < 8, axis=2))
+    assert back_hit
+    assert not front_hit
+    app._dual_win.destroy()
+    app.root.destroy()

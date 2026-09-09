@@ -152,3 +152,30 @@ def test_compose_window_mixed_gerber_keeps_overlay():
     assert has_ov(crop)
     assert has_ov(arr)
 
+
+def test_compose_side_keeps_gbl_off_front():
+    from gerber_ocr.view_layers import ViewLayer, compose_side, layer_side
+    h, w = 24, 24
+    front_m = np.zeros((h, w), dtype=bool)
+    front_m[2:6, 2:6] = True
+    back_m = np.zeros((h, w), dtype=bool)
+    back_m[14:20, 14:20] = True
+    outline = np.zeros((h, w), dtype=bool)
+    outline[0, :] = True
+    layers = [
+        ViewLayer("c", "\u5750\u6807\u5c42", "coord", (1, 1, 1)),
+        ViewLayer("o", "board.gko", "gerber", (80, 80, 80), mask=outline, view_kind="outline", path="board.gko"),
+        ViewLayer("t", "board.gtl", "gerber", (255, 0, 0), mask=front_m, view_kind="copper", path="board.gtl"),
+        ViewLayer("b", "board.gbl", "gerber", (0, 255, 0), mask=back_m, view_kind="copper", path="board.gbl"),
+    ]
+    assert layer_side(layers[1]) == "both"
+    assert layer_side(layers[2]) == "front"
+    assert layer_side(layers[3]) == "back"
+    front = np.array(compose_side(layers, "front"))
+    back = np.array(compose_side(layers, "back"))
+    assert tuple(int(x) for x in front[3, 3]) == (255, 0, 0)
+    assert tuple(int(x) for x in back[16, 16]) == (0, 255, 0)
+    assert not np.array_equal(front[3, 3], (0, 255, 0))
+    assert not np.array_equal(back[16, 16], (255, 0, 0))
+    bot = ViewLayer("n", "bot.dxf", "gerber", (0, 0, 255), mask=back_m, path="bot.dxf")
+    assert layer_side(bot) == "back"
