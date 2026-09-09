@@ -447,6 +447,7 @@ def test_locator_status_and_block_copy():
     app._arr_nx.set("2")
     app._confirm_block_copy()
     assert len(app.placements()) == before + 1
+    assert "已块复制" in app._load_hud.cget("text")
     app.root.destroy()
 
 
@@ -2400,3 +2401,50 @@ def test_mode_component_actions_match_video():
         "元件全取消",
     ):
         assert s in block
+
+
+def test_f5_cycles_step_and_flashes_hud():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.viewer_tools import F5_STEPS
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._sel_i = 0
+    app._boxed = [0]
+    app._f5_i = 0
+    r0 = float(app.placements()[0].rotation)
+    app._overlay_angle(+1)
+    assert abs((float(app.placements()[0].rotation) - r0 - F5_STEPS[0]) % 360) < 1e-6
+    hud = app._load_hud.cget("text")
+    assert "F5步进" in hud
+    assert "0.5" in hud
+    assert "F5步进" in app._move_lbl.cget("text")
+    r1 = float(app.placements()[0].rotation)
+    app._overlay_angle(+1)
+    assert abs((float(app.placements()[0].rotation) - r1 - F5_STEPS[1]) % 360) < 1e-6
+    gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    layer = app.view_layers[gerber_i]
+    app._layer_sel = gerber_i
+    layer.selectable = False
+    layer.angle = 0.0
+    app._f5_i = 2
+    app._overlay_angle(+1)
+    assert abs(float(layer.angle) - F5_STEPS[2]) < 1e-6
+    assert "F5步进" in app._load_hud.cget("text")
+    app.root.destroy()
+
+
+def test_confirm_extend_flashes_count():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.result.placements = list(app.result.placements[:3])
+    before = len(app.placements())
+    app._arr_px.set("10")
+    app._arr_nx.set("2")
+    app._arr_ny.set("1")
+    app._confirm_extend()
+    assert len(app.placements()) == before * 2
+    assert "已扩展" in app._load_hud.cget("text")
+    app.root.destroy()

@@ -320,10 +320,9 @@ class ViewerToolsMixin:
         move_s = f"移动量 {step:.3f} mm"
         if getattr(self, "_follow_rotate", False):
             move_s += "  跟随鼠标旋转"
-        if self._overlay_layer() is not None:
-            step_deg = F5_STEPS[getattr(self, "_f5_i", 0) % len(F5_STEPS)]
-            move_s += f"  F5步进 {step_deg:g}"
-            move_s += chr(176)
+        step_deg = F5_STEPS[getattr(self, "_f5_i", 0) % len(F5_STEPS)]
+        move_s += f"  F5步进 {step_deg:g}"
+        move_s += chr(176)
         lbl = getattr(self, "_move_lbl", None)
         if lbl is not None:
             try:
@@ -771,9 +770,12 @@ class ViewerToolsMixin:
             changed = getattr(self, "_on_view_layers_changed", None)
             if callable(changed):
                 changed()
-            self.refresh_demo_status()
-            return
-        self._nudge_angle(sign * step)
+        else:
+            self._nudge_angle(sign * step)
+        self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"F5步进 {step:g}")
 
     def _mirror_layer(self, axis: str = "x") -> None:
         layers = getattr(self, "view_layers", [])

@@ -2370,9 +2370,15 @@ class CadApp(ViewerToolsMixin):
             count_x=max(1, int(f(self._arr_nx, float) or 1)),
             count_y=max(1, int(f(self._arr_ny, float) or 1)),
         )
+        before = len(self.result.placements)
         self.result.placements = extend_array(self.result.placements, spec)
+        n = len(self.result.placements) - before
         self.refresh_status()
         self._redraw_labels()
+        self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"已扩展 {n}")
 
     def _array_spec(self):
         def f(var, cast=float):
@@ -2398,10 +2404,15 @@ class CadApp(ViewerToolsMixin):
             return
         subset = [self.result.placements[i] for i in self._boxed if 0 <= i < len(self.result.placements)]
         extra = extend_array(subset, spec)
-        self.result.placements.extend(extra[len(subset):])
+        added = extra[len(subset):]
+        self.result.placements.extend(added)
         self.refresh_status()
         self._redraw_labels()
         self._redraw_boxes()
+        self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"已块复制 {len(added)}")
 
     def _delete_boxed(self) -> None:
         if self.result is None or not self._boxed:

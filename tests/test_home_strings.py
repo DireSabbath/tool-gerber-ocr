@@ -120,3 +120,9 @@ def test_home_and_new_modules_keep_product_title():
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
     for s in ("已复制画面", "已选同类", "已同宽高", "已删除空位号", "重复位号"):
         assert s in tools
+
+    desk = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "已扩展" in desk
+    assert "已块复制" in desk
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert 'flash(f"F5步进 {step:g}")' in tools
