@@ -152,6 +152,7 @@ def run_pipeline(
     roi_ocr: bool = True,
     existing: PipelineResult | None = None,
     side: str | None = None,
+    parsed: dict | None = None,
 ) -> PipelineResult:
     if isinstance(files, (str, Path)) and Path(files).is_dir():
         files = collect_gerbers(files)
@@ -160,6 +161,14 @@ def run_pipeline(
     files = [str(f) for f in files if Path(f).suffix.lower() not in {".dxf", ".dwg"}]
     if not files:
         raise FileNotFoundError("未找到 Gerber 文件")
+
+    parsed_map = {str(k): v for k, v in dict(parsed or {}).items()}
+
+    def _parsed_layer(path: str):
+        hit = parsed_map.get(path) or parsed_map.get(str(Path(path)))
+        if hit is not None:
+            return hit
+        return parse_gerber(path)
 
     all_files = list(getattr(existing, "all_files", None) or files)
     work_side = side or getattr(existing, "side", None) or "front"
@@ -187,9 +196,9 @@ def run_pipeline(
         coord_layers = paste or pads or silk
     else:
         roles = guess_roles(list(files))
-        silk = [parse_gerber(p) for p in roles.get("silk", [])]
-        paste = [parse_gerber(p) for p in roles.get("paste", [])]
-        pads = [parse_gerber(p) for p in roles.get("pads", [])]
+        silk = [_parsed_layer(p) for p in roles.get("silk", [])]
+        paste = [_parsed_layer(p) for p in roles.get("paste", [])]
+        pads = [_parsed_layer(p) for p in roles.get("pads", [])]
         notes = []
         if dedicated_back and dedicated_front and work_side == "front":
             notes.append("已按正面层抓取坐标（反面留给正反拼板独立识别）")

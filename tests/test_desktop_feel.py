@@ -1443,3 +1443,28 @@ def test_dual_back_has_ysup_list():
     assert app._dual_active is app._dual_views[1]
     win.destroy()
     app.root.destroy()
+
+
+def test_load_hud_parse_progress_and_prepare():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    hud0 = getattr(app, "_load_hud", None)
+    assert hud0 is None or not hud0.winfo_ismapped()
+    app._set_load_progress(29, 60, "fff.gbx")
+    app.root.update()
+    hud = app._load_hud
+    assert hud is not None
+    assert hud.winfo_ismapped()
+    assert hud.cget("text") == "\u89e3\u6790 29/60\uff1afff.gbx"
+    assert "fff.gbx" in app.layer_lbl.cget("text")
+    assert "\u89e3\u6790 29/60" in app.layer_lbl.cget("text")
+    assert "fff.gbx" in app._rel_lbl.cget("text")
+    app._set_load_prepare()
+    app.root.update()
+    assert hud.cget("text") == "\u6570\u636e\u51c6\u5907\u4e2d"
+    app._hide_load_progress()
+    app.root.update()
+    assert not hud.winfo_ismapped()
+    app.root.destroy()

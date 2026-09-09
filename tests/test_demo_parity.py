@@ -728,3 +728,28 @@ def test_common_db_defaults_when_missing(tmp_path: Path):
     assert any("1nF" in n for n in names)
     assert any(p.library == "305000040" for p in parts)
     assert any(p.kind == "\u5012\u88c5\u82af\u7247" for p in parts)
+
+
+def test_run_pipeline_uses_preparsed_layers(tmp_path: Path):
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr import pipeline as pl
+
+    mini = "%FSLAX25Y25*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\nX0Y0D03*\nX10000Y10000D03*\nM02*\n"
+    path = tmp_path / "silk.gto"
+    path.write_text(mini, encoding="ascii")
+    parsed = parse_gerber(path)
+    calls = []
+    real = pl.parse_gerber
+
+    def boom(p):
+        calls.append(str(p))
+        raise AssertionError("should reuse parsed layer")
+
+    pl.parse_gerber = boom
+    try:
+        result = pl.run_pipeline([str(path)], do_ocr=False, parsed={str(path): parsed})
+        assert result.silk
+        assert result.silk[0] is parsed
+        assert calls == []
+    finally:
+        pl.parse_gerber = real
