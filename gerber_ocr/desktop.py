@@ -594,6 +594,7 @@ class CadApp(ViewerToolsMixin):
         self._load_hud = None
 
         self.root = tk.Tk()
+        self.root.bind("<Destroy>", self._on_root_destroy, add="+")
         self.root.title(APP_TITLE)
         self.root.geometry("1280x800")
         self.root.minsize(960, 600)
@@ -1122,6 +1123,11 @@ class CadApp(ViewerToolsMixin):
     def _set_load_prepare(self) -> None:
         self._paint_load_hud("数据准备中")
 
+    def _on_root_destroy(self, evt) -> None:
+        if getattr(evt, "widget", None) is not self.root:
+            return
+        self._cancel_hud_hide()
+
     def _cancel_hud_hide(self) -> None:
         job = getattr(self, "_hud_hide_job", None)
         if job is not None:
@@ -1132,7 +1138,12 @@ class CadApp(ViewerToolsMixin):
             self._hud_hide_job = None
 
     def _hide_load_progress(self) -> None:
-        self._cancel_hud_hide()
+        self._hud_hide_job = None
+        try:
+            if not getattr(self, "root", None) or not self.root.winfo_exists():
+                return
+        except tk.TclError:
+            return
         hud = getattr(self, "_load_hud", None)
         if hud is not None:
             try:
