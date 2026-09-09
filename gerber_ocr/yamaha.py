@@ -753,3 +753,18 @@ def ysup_placement_line(index: int, p, *, current: bool = False) -> str:
         f"{n} {star}{n} {float(p.x):.3f} {float(p.y):.3f} "
         f"{float(getattr(p, 'rotation', 0) or 0):.3f} {machine}{tail}"
     )
+
+
+def ysup_count_line(items, *, machine: str = "", placed: int | None = None) -> str:
+    rows = list(items or ())
+    n = len(rows)
+    p = n if placed is None else int(placed)
+    mach = str(machine or "").strip()
+    if not mach:
+        extra = dict(getattr(rows[0], "extra", None) or {}) if rows else {}
+        mach = str(extra.get("machine") or extra.get("line") or "1-yg200")
+    if mach.startswith("生产线"):
+        mach = "1-yg200"
+    if not mach:
+        mach = "1-yg200"
+    return f"机器{mach}贴装点数[{p}]合计点数[{n}]"

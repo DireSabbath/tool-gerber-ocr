@@ -39,7 +39,7 @@ from .view_layers import COORD_KEY, add_image_layer, compose_side, layer_side
 from .gerber import path_side
 from .pipeline import run_pipeline
 from .panel import front_back_pair, marks_from_tiles
-from .yamaha import ysup_line_path, ysup_placement_line
+from .yamaha import ysup_count_line, ysup_line_path, ysup_placement_line
 from .view_layers import ViewLayer
 
 SHIFT = 0x0001
@@ -2650,6 +2650,14 @@ class ViewerToolsMixin:
             _finish_dual_sel()
             return pads
 
+        def _refresh_dual_counts() -> None:
+            items = list(views[1]["items"])
+            extracted = getattr(self, "_extracted", None)
+            placed = len(items) if extracted is None else sum(1 for i in extracted if 0 <= i < len(items))
+            lbl = getattr(self, "_dual_count_lbl", None)
+            if lbl is not None:
+                lbl.config(text=ysup_count_line(items, placed=placed))
+
         def _refresh_dual_list() -> None:
             lb.delete(0, tk.END)
             cur = getattr(self, "_sel_i", None)
@@ -2663,6 +2671,7 @@ class ViewerToolsMixin:
                 lb.selection_clear(0, tk.END)
                 lb.selection_set(cur)
                 lb.see(cur)
+            _refresh_dual_counts()
 
         def _dual_nudge(sx: int, sy: int):
             st = getattr(self, "_dual_active", None) or views[0]
@@ -2688,17 +2697,16 @@ class ViewerToolsMixin:
                 _redraw(v)
             _refresh_dual_list()
 
-        def _local_zoom() -> None:
-            st = getattr(self, "_dual_active", None) or views[0]
+        def _fit_local(st, idxs):
             rows = list(st.get("items") or [])
-            idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(rows)]
-            if not idxs:
-                idxs = list(range(len(rows)))
-            if not idxs:
-                return
+            use = [i for i in idxs if 0 <= i < len(rows)]
+            if not use:
+                use = list(range(len(rows)))
+            if not use:
+                return None
             xs: list[float] = []
             ys: list[float] = []
-            for i in idxs:
+            for i in use:
                 p = rows[i]
                 xs.append(float(p.x))
                 ys.append(float(p.y))
@@ -2721,12 +2729,21 @@ class ViewerToolsMixin:
             sx, sy = _mm_xy(st, cx_mm, cy_mm)
             st["pan"] = [cw / 2.0 - sx, ch / 2.0 - sy]
             _redraw(st)
+            return cx_mm, cy_mm
+
+        def _local_zoom() -> None:
+            boxed = list(getattr(self, "_boxed", None) or [])
+            last = None
+            for st in views:
+                last = _fit_local(st, boxed) or last
+            if last is None:
+                return
             flash = getattr(self, "_flash_hud", None)
             if callable(flash):
                 flash("局部")
             lbl = getattr(self, "_dual_coord_lbl", None)
             if lbl is not None:
-                lbl.config(text=f"x={cx_mm:.3f}:y={cy_mm:.3f}")
+                lbl.config(text=f"x={last[0]:.3f}:y={last[1]:.3f}")
 
         def _compass_hit(st, x, y):
             for px, py, sx, sy in st.get("compass") or ():
@@ -2855,6 +2872,8 @@ class ViewerToolsMixin:
                 extra["machine"] = "1-yg200"
                 p.extra = extra
             lb.insert(tk.END, ysup_placement_line(i, p, current=False))
+        self._dual_count_lbl = tk.Label(list_fr, text=ysup_count_line(back), font=FONT_MONO)
+        self._dual_count_lbl.pack(anchor="w")
 
         def _pick_dual(_evt=None):
             sel = lb.curselection()

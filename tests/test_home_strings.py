@@ -141,3 +141,7 @@ def test_home_and_new_modules_keep_product_title():
 
     assert "apply_taught_angle" in Path(packages.__file__).read_text(encoding="utf-8")
     assert "def _teach_pattern_name" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+
+    assert "ysup_count_line" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "\u8d34\u88c5\u70b9\u6570" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "def _fit_local" in Path(viewer_tools.__file__).read_text(encoding="utf-8")

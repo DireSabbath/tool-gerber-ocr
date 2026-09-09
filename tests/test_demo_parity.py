@@ -842,3 +842,14 @@ def test_apply_taught_angle_turns_pads_to_seed():
     seed_vec = sorted((round(p[0] - seed.x, 3), round(p[1] - seed.y, 3)) for p in seed.pads)
     other_vec = sorted((round(p[0] - other.x, 3), round(p[1] - other.y, 3)) for p in other.pads)
     assert seed_vec == other_vec
+
+
+def test_ysup_count_line_matches_demo():
+    from gerber_ocr.yamaha import ysup_count_line
+    rows = [_p("R1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)]) for _ in range(3)]
+    rows[0].extra = {"machine": "1-yg200"}
+    text = ysup_count_line(rows)
+    assert text == "\u673a\u5668" + "1-yg200" + "\u8d34\u88c5\u70b9\u6570[3]\u5408\u8ba1\u70b9\u6570[3]"
+    fewer = ysup_count_line(rows, placed=1)
+    assert "\u8d34\u88c5\u70b9\u6570[1]" in fewer
+    assert "\u5408\u8ba1\u70b9\u6570[3]" in fewer

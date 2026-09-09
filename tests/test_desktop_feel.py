@@ -2727,18 +2727,28 @@ def test_dual_local_zoom_fits_selection():
     app.root.update()
     app.open_front_back()
     app.root.update()
-    st = app._dual_views[0]
-    st["canvas"].update()
-    z0 = float(st["zoom"])
-    idx = next(i for i, p in enumerate(st["items"]) if getattr(p, "pads", None))
+    front = app._dual_views[0]
+    back = app._dual_views[1]
+    front["canvas"].update()
+    back["canvas"].update()
+    z0 = float(front["zoom"])
+    z1 = float(back["zoom"])
+    idx = next(i for i, p in enumerate(front["items"]) if getattr(p, "pads", None))
     app._boxed = [idx]
-    app._dual_active = st
+    app._dual_active = front
     app._dual_local_zoom()
     app.root.update()
-    assert float(st["zoom"]) >= z0
+    assert float(front["zoom"]) >= z0
+    assert float(back["zoom"]) >= z1
     assert "\u5c40\u90e8" in app._load_hud.cget("text")
     txt = app._dual_coord_lbl.cget("text")
     assert txt.startswith("x=")
+    count = getattr(app, "_dual_count_lbl", None)
+    assert count is not None
+    ctxt = count.cget("text")
+    assert "\u8d34\u88c5\u70b9\u6570" in ctxt
+    assert "\u5408\u8ba1\u70b9\u6570" in ctxt
+    assert "1-yg200" in ctxt
     app._dual_win.destroy()
     app.root.destroy()
 
