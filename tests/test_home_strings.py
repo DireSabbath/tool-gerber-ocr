@@ -37,3 +37,10 @@ def test_home_and_new_modules_keep_product_title():
     assert "COMMON数据库" in Path(library.__file__).read_text(encoding="utf-8")
     assert "Ball元件" in Path(packages.__file__).read_text(encoding="utf-8")
     assert "简易BGA" in Path(packages.__file__).read_text(encoding="utf-8")
+    assert "含样品" in desk
+    assert "删除选中元件" in desk
+    ysrc = Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "检测到问题" in ysrc
+    assert "仍然继续" in ysrc
+    assert "取消（先处理）" in ysrc
+

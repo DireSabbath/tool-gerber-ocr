@@ -12,6 +12,7 @@ from .yamaha import (
     merge_cad_bom,
     parse_table,
     parse_yamaha_fdx,
+    ask_cad_bom_continue,
     precheck_bom,
     simplify_bom,
     write_merged_csv,
@@ -153,7 +154,12 @@ class HomeWindow:
             f"{'✓ 数量一致' if not check['mismatch'] else '⚠ 位号/数量不一致 ' + str(len(check['mismatch'])) + ' 行'}"
         )
         if not check["ok"]:
-            if not messagebox.askokcancel(APP_TITLE, msg + "\n\n仍然继续？"):
+            extra = []
+            for item in check["mismatch"][:12]:
+                extra.append(f"{item.get('refdes')}: qty={item.get('qty')} expanded={item.get('expanded')}")
+            for name in check["duplicates"][:12]:
+                extra.append(f"{name} duplicate")
+            if not ask_cad_bom_continue(self.root, msg + "\n" + "\n".join(extra)):
                 return
         simple = simplify_bom(self._bom_rows, sep=self.sep.get() or ",", dash=self.dash.get() or "-")
         out = write_yamaha_bom(simple, self._out_dir() / f"{self._stem()}_简化BOM.csv", sep=self.sep.get() or ",")

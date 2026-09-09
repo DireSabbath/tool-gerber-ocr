@@ -242,10 +242,12 @@ def build_view_layers(
     *,
     dpi: int = 180,
     parsed: dict[str, GerberLayer] | None = None,
+    drawings: dict | None = None,
     progress=None,
 ) -> tuple[list[ViewLayer], tuple[float, float, float, float], float]:
     files = [str(f) for f in files]
     parsed = dict(parsed or {})
+    drawings = dict(drawings or {})
     gerbers: list[tuple[str, GerberLayer]] = []
     dxfs: list[str] = []
     n = max(len(files), 1)
@@ -306,20 +308,25 @@ def build_view_layers(
     if dxfs:
         from .dxf_io import convert_dwg
 
-        drawings = []
+        loaded = []
         for path in dxfs:
             try:
-                src = convert_dwg(path) if Path(path).suffix.lower() == ".dwg" else path
-                drawings.append((path, parse_dxf(src)))
+                d = drawings.get(path)
+                if d is None:
+                    src = convert_dwg(path) if Path(path).suffix.lower() == ".dwg" else path
+                    d = parse_dxf(src)
+                    drawings[path] = d
+                loaded.append((path, d))
             except Exception:
                 continue
-        if drawings and not layers_g:
-            bounds = drawings[0][1].bounds
-            for _p, d in drawings[1:]:
+        drawings_list = loaded
+        if drawings_list and not layers_g:
+            bounds = drawings_list[0][1].bounds
+            for _p, d in drawings_list[1:]:
                 b = d.bounds
                 bounds = (min(bounds[0], b[0]), min(bounds[1], b[1]), max(bounds[2], b[2]), max(bounds[3], b[3]))
             origin = bounds
-        for i, (path, drawing) in enumerate(drawings):
+        for i, (path, drawing) in enumerate(drawings_list):
             img, origin, ppm, mask = rasterize_dxf(drawing, dpi=dpi, bounds=origin)
             out.append(
                 ViewLayer(

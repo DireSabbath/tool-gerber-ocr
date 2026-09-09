@@ -414,3 +414,48 @@ def apply_bom_to_placements(placements, bom_rows, *, sep: str = ",", dash: str =
         elif hit.part and hasattr(p, "material") and not getattr(p, "material", ""):
             p.material = hit.part
     return report
+
+
+CAD_BOM_PROBLEM = "检测到问题！请先到BOM/CAD页手动处理（高亮行已标出）"
+CAD_BOM_CONTINUE = "仍然继续"
+CAD_BOM_CANCEL = "取消（先处理）"
+
+
+def ask_cad_bom_continue(parent, detail: str = "") -> bool:
+    import tkinter as tk
+    from tkinter import messagebox
+
+    title = "Gerber 位号识别"
+    if parent is None:
+        return bool(messagebox.askokcancel(title, CAD_BOM_PROBLEM + "\n\n" + (detail or "")))
+    win = tk.Toplevel(parent)
+    win.title(title)
+    win.geometry("560x280")
+    held = {"ok": False}
+    tk.Label(win, text=CAD_BOM_PROBLEM, wraplength=520, justify="left").pack(anchor="w", padx=12, pady=8)
+    if detail:
+        lb = tk.Listbox(win, height=8)
+        lb.pack(fill=tk.BOTH, expand=True, padx=12, pady=4)
+        for line in detail.splitlines()[:80]:
+            lb.insert(tk.END, line)
+            try:
+                lb.itemconfig(tk.END, bg="#ffe14a")
+            except tk.TclError:
+                pass
+
+    def yes():
+        held["ok"] = True
+        win.destroy()
+
+    def no():
+        held["ok"] = False
+        win.destroy()
+
+    bar = tk.Frame(win)
+    bar.pack(fill=tk.X, pady=8)
+    tk.Button(bar, text=CAD_BOM_CONTINUE, command=yes).pack(side=tk.LEFT, padx=12)
+    tk.Button(bar, text=CAD_BOM_CANCEL, command=no).pack(side=tk.LEFT, padx=8)
+    win.transient(parent)
+    win.grab_set()
+    win.wait_window()
+    return bool(held["ok"])

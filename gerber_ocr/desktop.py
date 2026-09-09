@@ -723,7 +723,7 @@ class CadApp(ViewerToolsMixin):
             extra = "/" + Path(self.result.roles["silk"][0]).name
         busy = "  识别中" if self._busy else ""
         n = len(self.placements())
-        geom = f"  几何匹配：{n}组" if n else ""
+        geom = f"  几何匹配：{n}组（含样品）" if n else ""
         bom = getattr(self, "_bom_report", None)
         bom_s = f"  已导入BOM：{bom['bom']}行" if bom else ""
         return f"{self.layer_name}{extra}{busy}{geom}{bom_s}"
@@ -1060,10 +1060,12 @@ class CadApp(ViewerToolsMixin):
             for g in list(self.result.silk) + list(self.result.paste) + list(self.result.pads):
                 if getattr(g, "path", None):
                     parsed[g.path] = g
+        dpi = 120 if len(self.files) >= 24 else 180
         layers, origin, ppm = build_view_layers(
             self.files,
-            dpi=180,
+            dpi=dpi,
             parsed=parsed or None,
+            drawings=getattr(self, "_dxf_parsed", None),
             progress=getattr(self, "_set_load_progress", None),
         )
         if keep_settings:
@@ -1112,14 +1114,24 @@ class CadApp(ViewerToolsMixin):
         nfiles = max(len(self.files), 1)
         from .gerber import parse_gerber
         parsed = {}
+        dxf_parsed = {}
+        from .dxf_io import parse_dxf
         for i, path in enumerate(self.files, start=1):
             self._set_load_progress(i, nfiles, Path(path).name)
-            if Path(path).suffix.lower() in skip:
+            suf = Path(path).suffix.lower()
+            if suf in IMAGE_SUFFIXES:
+                continue
+            if suf in {".dxf", ".dwg"}:
+                try:
+                    dxf_parsed[path] = parse_dxf(path)
+                except Exception:
+                    continue
                 continue
             try:
                 parsed[path] = parse_gerber(path)
             except Exception:
                 continue
+        self._dxf_parsed = dxf_parsed
         if gerber_files:
             self.result = run_pipeline(gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr)
         else:
@@ -2166,6 +2178,10 @@ class CadApp(ViewerToolsMixin):
     def _delete_boxed(self) -> None:
         if self.result is None or not self._boxed:
             return
+        n = len(self._boxed)
+        if n >= 2:
+            if not messagebox.askokcancel(APP_TITLE_SHORT, f"删除选中元件{n}个"):
+                return
         drop = set(self._boxed)
         self.result.placements = [
             p for i, p in enumerate(self.result.placements) if i not in drop

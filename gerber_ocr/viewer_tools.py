@@ -1152,6 +1152,13 @@ class ViewerToolsMixin:
         if not rows:
             messagebox.showinfo(APP_TITLE, "BOM 表为空")
             return
+        from .yamaha import ask_cad_bom_continue, bom_cad_report
+        preview = bom_cad_report(self.placements(), rows)
+        if preview["cad_only"] or preview["bom_only"]:
+            lines = [f"{n}  CAD有/BOM无" for n in preview["cad_only"][:40]]
+            lines += [f"{n}  BOM有/CAD无" for n in preview["bom_only"][:40]]
+            if not ask_cad_bom_continue(self.root, "\n".join(lines)):
+                return
         report = apply_bom_to_placements(self.placements(), rows)
         self._bom_report = report
         cad_only = set(report["cad_only"])

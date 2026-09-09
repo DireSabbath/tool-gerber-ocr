@@ -76,3 +76,45 @@ def test_panel_array_and_front_back():
     front, back = front_back_pair([p], pitch_x=50)
     assert len(front) == 1 and len(back) == 1
     assert back[0].x == -1.0 + 50 or abs(back[0].x - 49.0) < 1e-6
+
+
+def test_parse_dxf_insert_block(tmp_path: Path):
+    from gerber_ocr.dxf_io import clear_dxf_cache, parse_dxf, placements_from_dxf
+    dxf = tmp_path / "block.dxf"
+    dxf.write_text(
+        "\n".join(
+            [
+                "0", "SECTION", "2", "BLOCKS",
+                "0", "BLOCK", "2", "REF", "10", "0", "20", "0",
+                "0", "TEXT", "8", "0", "10", "0", "20", "0", "40", "1", "1", "R99",
+                "0", "ENDBLK",
+                "0", "ENDSEC",
+                "0", "SECTION", "2", "ENTITIES",
+                "0", "INSERT", "2", "REF", "10", "10", "20", "20", "50", "0",
+                "0", "ENDSEC", "0", "EOF", "",
+            ]
+        ),
+        encoding="ascii",
+    )
+    clear_dxf_cache()
+    d = parse_dxf(dxf)
+    rows = placements_from_dxf(d)
+    assert any(p.refdes == "R99" for p in rows)
+    hit = next(p for p in rows if p.refdes == "R99")
+    assert abs(hit.x - 10.0) < 1e-6
+    assert abs(hit.y - 20.0) < 1e-6
+    again = parse_dxf(dxf)
+    assert again is d
+
+
+def test_parse_dxf_cache_same_object(tmp_path: Path):
+    from gerber_ocr.dxf_io import clear_dxf_cache, parse_dxf
+    dxf = tmp_path / "tiny.dxf"
+    dxf.write_text(
+        "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n10\n1\n20\n2\n1\nC1\n0\nENDSEC\n0\nEOF\n",
+        encoding="ascii",
+    )
+    clear_dxf_cache()
+    a = parse_dxf(dxf)
+    b = parse_dxf(dxf)
+    assert a is b
