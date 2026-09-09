@@ -20,6 +20,7 @@ from .layer_panel import LayerPanel
 from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_sample_jobs, run_pipeline
 from .render import mm_to_px, rasterize_layers
 from .dxf_io import parse_dxf, placements_from_dxf, collect_drawings
+from .packages import MOVE_STEPS, rotate_item
 from .panel import PanelSpec, extend_array
 from .viewer_tools import ViewerToolsMixin, evt_alt, evt_ctrl, evt_shift
 from .view_layers import (
@@ -596,10 +597,12 @@ class CadApp(ViewerToolsMixin):
         self.root.bind("<F2>", lambda e: self.ocr_dlg.next() if self.ocr_dlg else None)
         self.root.bind("<Control-o>", lambda e: self.open_import())
         self.root.bind("<Control-e>", lambda e: self.export_dialog())
-        self.root.bind("<Left>", lambda e: self._nudge(40, 0))
-        self.root.bind("<Right>", lambda e: self._nudge(-40, 0))
-        self.root.bind("<Up>", lambda e: self._nudge(0, 40))
-        self.root.bind("<Down>", lambda e: self._nudge(0, -40))
+        self.root.bind("<Left>", lambda e: self._on_arrow(40, 0, -1, 0))
+        self.root.bind("<Right>", lambda e: self._on_arrow(-40, 0, 1, 0))
+        self.root.bind("<Up>", lambda e: self._on_arrow(0, 40, 0, 1))
+        self.root.bind("<Down>", lambda e: self._on_arrow(0, -40, 0, -1))
+        self.root.bind("m", lambda e: self.cycle_move_step(e))
+        self.root.bind("M", lambda e: self.cycle_move_step(e))
         self.root.bind("<plus>", lambda e: self._zoom_at_center(1.12))
         self.root.bind("<minus>", lambda e: self._zoom_at_center(1 / 1.12))
         self.root.bind("<equal>", lambda e: self._zoom_at_center(1.12))
@@ -681,6 +684,20 @@ class CadApp(ViewerToolsMixin):
         )
         self.layer_lbl.pack(side=tk.LEFT)
 
+        row4 = tk.Frame(cluster, bg=HUD_BG)
+        row4.pack(anchor="w", pady=(4, 0))
+        tk.Label(row4, text="移动量", fg=YELLOW, bg=HUD_BG, font=FONT_MONO).pack(side=tk.LEFT)
+        for step in MOVE_STEPS:
+            _btn(row4, f"{step:.3f}", lambda s=step: self.set_move_step(s), width=6).pack(
+                side=tk.LEFT, padx=1
+            )
+        _btn(row4, "90度R", lambda: self._nudge_angle(90), width=6).pack(side=tk.LEFT, padx=2)
+        self._move_lbl = tk.Label(
+            row4, text="移动量 0.010 mm", fg="#7dff7d", bg=HUD_BG, font=FONT_MONO
+        )
+        self._move_lbl.pack(side=tk.LEFT, padx=6)
+        _btn(row4, "跟随鼠标旋转", self.toggle_follow_rotate, width=12).pack(side=tk.LEFT, padx=2)
+
         self.side = tk.Frame(self.root, bg=HUD_BG)
         self.side.place(relx=1.0, x=-10, y=10, anchor="ne")
         self.btn_open = _btn(self.side, "打开", self.open_import, width=8, pady=2)
@@ -753,6 +770,8 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="自动示教检查", command=self.teach_inspect)
         menu.add_command(label="设基准", command=self._set_origin_at_cross)
         menu.add_command(label="任意角度示教", command=self.teach_any_angle)
+        menu.add_command(label="跟随鼠标旋转", command=self.toggle_follow_rotate)
+        menu.add_command(label="90度R", command=lambda: self._nudge_angle(90))
         menu.add_command(label="编辑元件", command=self.edit_component)
         menu.add_command(label="一键反选", command=self._invert_boxed)
         menu.add_command(label="同类元件", command=self._select_same_kind)
@@ -1358,6 +1377,8 @@ class CadApp(ViewerToolsMixin):
         self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
         self._sync_rel_label(evt.x, evt.y)
         self._sync_cross()
+        if getattr(self, "_follow_rotate", False):
+            self._follow_rotate_at(x, y)
 
     def _nearest_index(self, x: float, y: float) -> int | None:
         rows = self.placements()
@@ -1557,6 +1578,53 @@ class CadApp(ViewerToolsMixin):
         cy = iy0 * z + self.pan[1]
         return photo, (cx, cy)
 
+    def _invert_polygons_array(self, polys_mm):
+        if self.board_image is None or not polys_mm:
+            return None
+        arr = self._board_arr()
+        ih, iw = arr.shape[:2]
+        z = max(float(self.view_zoom), 1e-6)
+        h = self.board_image.height
+        px_polys = []
+        all_xs: list[float] = []
+        all_ys: list[float] = []
+        for pts_mm in polys_mm:
+            if len(pts_mm) < 3:
+                continue
+            pts = [mm_to_px(x, y, self.origin, self.ppm, h) for x, y in pts_mm]
+            px_polys.append(pts)
+            all_xs.extend(p[0] for p in pts)
+            all_ys.extend(p[1] for p in pts)
+        if not px_polys:
+            return None
+        cw = max(self.canvas.winfo_width(), 2)
+        ch = max(self.canvas.winfo_height(), 2)
+        vis0 = max(0, int(math.floor((0 - self.pan[0]) / z)))
+        vis1 = max(0, int(math.floor((0 - self.pan[1]) / z)))
+        vis2 = min(iw, int(math.ceil((cw - self.pan[0]) / z)))
+        vis3 = min(ih, int(math.ceil((ch - self.pan[1]) / z)))
+        ix0 = max(vis0, min(iw, int(math.floor(min(all_xs)))))
+        iy0 = max(vis1, min(ih, int(math.floor(min(all_ys)))))
+        ix1 = min(vis2, max(0, int(math.ceil(max(all_xs)))))
+        iy1 = min(vis3, max(0, int(math.ceil(max(all_ys)))))
+        if ix1 - ix0 < 1 or iy1 - iy0 < 1:
+            return None
+        crop = np.array(arr[iy0:iy1, ix0:ix1], copy=True)
+        mask = Image.new("L", (crop.shape[1], crop.shape[0]), 0)
+        draw = ImageDraw.Draw(mask)
+        for pts in px_polys:
+            local = [(x - ix0, y - iy0) for x, y in pts]
+            if len(local) >= 3:
+                draw.polygon(local, fill=255)
+        m = np.array(mask) > 0
+        gfx = m & (crop.max(axis=2) > 18)
+        if self.negative:
+            gfx = m & (crop.min(axis=2) < 248)
+        if not np.any(gfx):
+            return None
+        crop[gfx] = (255, 255, 255) if not self.negative else (0, 0, 0)
+        return crop, ix0, iy0, z
+
     def _invert_polygon_array(self, pts_mm):
         if self.board_image is None or len(pts_mm) < 3:
             return None
@@ -1662,23 +1730,27 @@ class CadApp(ViewerToolsMixin):
                 pads = list(getattr(rows[i], "pads", None) or ())
                 if 0 <= j < len(pads):
                     pad_items.append(pads[j])
-        if len(pad_items) > 720:
-            pad_items = pad_items[:720]
         for px, py, w, h in pad_items:
             pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
             if pts and len(pts) >= 3:
                 polys.append(pts)
-        for pts in polys:
-            coords = []
-            for x, y in pts:
-                cx, cy = self._mm_to_canvas(x, y)
-                coords.extend((cx, cy))
-            if len(coords) < 6:
-                continue
-            self.canvas.create_polygon(
-                coords, fill="#ffffff", outline="", tags="invert"
-            )
-            self._invert_photos.append(True)
+            else:
+                hw, hh = max(w, 0.15) / 2.0, max(h, 0.15) / 2.0
+                polys.append(
+                    (
+                        (px - hw, py - hh),
+                        (px + hw, py - hh),
+                        (px + hw, py + hh),
+                        (px - hw, py + hh),
+                    )
+                )
+        packed = self._invert_polygons_array(polys) if polys else None
+        if packed is not None:
+            crop, ix0, iy0, z = packed
+            photo, pos = self._photo_from_crop(crop, ix0, iy0, z)
+            if photo is not None:
+                self._invert_photos.append(photo)
+                self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
         if not self.canvas.find_withtag("invert"):
             rects_mm = []
             if self._select_mm is not None:
@@ -1901,6 +1973,12 @@ class CadApp(ViewerToolsMixin):
         self._shift_pan(dx, dy)
         self._redraw_boxes()
 
+    def _on_arrow(self, dx_px: float, dy_px: float, sx: int, sy: int) -> None:
+        if self._selected_indices():
+            self._nudge_selected(sx, sy)
+            return
+        self._nudge(dx_px, dy_px)
+
     def _pan_move(self, evt) -> None:
         if not self._drag:
             return
@@ -2001,7 +2079,8 @@ class CadApp(ViewerToolsMixin):
         self._arr_nx = tk.StringVar(value="1")
         self._arr_ny = tk.StringVar(value="1")
         box = tk.Frame(self.root, bg="#1a1a1a", bd=1, relief=tk.GROOVE)
-        box.place(relx=1.0, x=-10, y=280, anchor="ne")
+        self._arr_box = box
+        box.place(relx=1.0, rely=1.0, x=-10, y=-48, anchor="se")
         tk.Label(box, text="拼板阵列", fg="#ffe14a", bg="#1a1a1a", font=FONT_UI).grid(
             row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2
         )
@@ -2022,6 +2101,9 @@ class CadApp(ViewerToolsMixin):
         )
         tk.Button(box, text="块复制", font=FONT_UI, command=self._confirm_block_copy).grid(
             row=len(rows) + 1, column=1, pady=4
+        )
+        tk.Button(box, text='隐藏阵列', font=FONT_UI, command=self.toggle_array_panel).grid(
+            row=len(rows) + 2, column=0, columnspan=2, pady=2
         )
         self._build_mark_table(box)
 
@@ -2090,14 +2172,24 @@ class CadApp(ViewerToolsMixin):
     def _nudge_angle(self, delta: float) -> None:
         if self.result is None:
             return
-        idxs = list(self._boxed)
-        if not idxs and self._sel_i is not None:
-            idxs = [self._sel_i]
+        idxs = self._selected_indices()
+        if not idxs:
+            i = self._nearest_index(*self._canvas_to_mm(*getattr(self, "cross", (0, 0))))
+            if i is not None:
+                idxs = [i]
+        if not idxs:
+            return
+        self._pad_undo.append(self._snapshot_placements())
+        geom = abs(abs(delta) % 180 - 90) < 1e-6
         for i in idxs:
-            if 0 <= i < len(self.result.placements):
-                item = self.result.placements[i]
+            item = self.result.placements[i]
+            if geom:
+                rotate_item(item, delta)
+            else:
                 item.rotation = (item.rotation + delta) % 360
         self._redraw_labels()
+        self._redraw_boxes()
+        self.refresh_demo_status()
 
 
 def launch(samples_root: str | Path = ".", *, home: bool = True) -> None:

@@ -1,4 +1,5 @@
 import os
+import tkinter as tk
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -475,4 +476,56 @@ def test_graphic_marquee_mode_leaves_components():
     _left_drag(app, cx - 20, cy - 20, cx + 20, cy + 20)
     assert 0 in app._boxed
     assert app._pad_sel
+    app.root.destroy()
+
+
+def test_move_step_nudges_selected_component():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    assert app.placements()
+    app._boxed = [0]
+    x0 = app.placements()[0].x
+    app.set_move_step(0.01)
+    app._nudge_selected(1, 0)
+    assert abs(app.placements()[0].x - (x0 + 0.01)) < 1e-9
+    app.root.destroy()
+
+
+def test_front_back_window_has_dual_views():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    win = app._dual_win
+    assert win is not None
+    canvases = []
+
+    def walk(w):
+        if w.winfo_class() == "Canvas":
+            canvases.append(w)
+        for c in w.winfo_children():
+            walk(c)
+
+    walk(win)
+    assert len(canvases) >= 2
+    blob = []
+    def texts(w):
+        try:
+            blob.append(str(w.cget("text")))
+        except tk.TclError:
+            pass
+        for c in w.winfo_children():
+            texts(c)
+    texts(win)
+    joined = " ".join(blob)
+    assert "主视图" in joined or "正反拼板" in joined
+    win.destroy()
     app.root.destroy()

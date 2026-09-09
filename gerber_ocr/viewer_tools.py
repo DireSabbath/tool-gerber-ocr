@@ -3,18 +3,33 @@
 from __future__ import annotations
 
 import copy
+import math
 import tkinter as tk
 from dataclasses import replace
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog
 
-from PIL import Image
+from PIL import Image, ImageTk
 
 from .archive import dump_archive, load_archive
 from .fonts import mono_font, ui_font
 from .layer_ops import transform_many, xor_masks
 from .match import Placement
-from .packages import bga_from_pads, detect_tiles, estimate_rotation, pad_fingerprint, parse_pos_balls, similar_indices, sot23_from_pads, write_pos_balls
+from .packages import (
+    BGA_KINDS,
+    MOVE_STEPS,
+    bga_from_pads,
+    detect_tiles,
+    estimate_rotation,
+    next_bga_ball,
+    pad_fingerprint,
+    parse_pos_balls,
+    shift_item,
+    similar_indices,
+    sot23_from_pads,
+    write_pos_balls,
+)
+from .render import mm_to_px
 from .view_layers import COORD_KEY, add_image_layer
 from .panel import front_back_pair, marks_from_tiles
 from .view_layers import ViewLayer
@@ -65,6 +80,12 @@ class ViewerToolsMixin:
         self._coord_mode = "rel"
         self._lib_root = None
         self._sel_kind = "both"
+        self._move_step_i = 0
+        self._follow_rotate = False
+        self._follow_job = None
+        self._arr_hidden = False
+        self._bga_clip = []
+        self._move_lbl = None
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -98,6 +119,11 @@ class ViewerToolsMixin:
         root.bind("<F7>", lambda e: self.teach_inspect())
         root.bind("<F9>", lambda e: self._teach_at_cross())
         root.bind("<F10>", lambda e: self._show_panel_info())
+        root.bind("<Key-1>", lambda e: self.set_move_step(MOVE_STEPS[0], e))
+        root.bind("<Key-2>", lambda e: self.set_move_step(MOVE_STEPS[1], e))
+        root.bind("<Key-3>", lambda e: self.set_move_step(MOVE_STEPS[2], e))
+        root.bind("<Alt-r>", lambda e: self._nudge_angle(90))
+        root.bind("<Alt-R>", lambda e: self._nudge_angle(90))
         self.canvas.bind("<ButtonPress-3>", self._right_press)
         self.canvas.bind("<B3-Motion>", self._right_move)
         self.canvas.bind("<ButtonRelease-3>", self._right_release)
@@ -211,6 +237,16 @@ class ViewerToolsMixin:
                     )
                 )
         self._sync_rel_label(*getattr(self, "cross", (0, 0)))
+        step = MOVE_STEPS[getattr(self, "_move_step_i", 0) % len(MOVE_STEPS)]
+        move_s = f"移动量 {step:.3f} mm"
+        if getattr(self, "_follow_rotate", False):
+            move_s += "  跟随鼠标旋转"
+        lbl = getattr(self, "_move_lbl", None)
+        if lbl is not None:
+            try:
+                lbl.config(text=move_s)
+            except tk.TclError:
+                pass
 
     def _sync_rel_label(self, cx: float, cy: float) -> None:
         if self._rel_lbl is None:
@@ -1186,6 +1222,85 @@ class ViewerToolsMixin:
             for name, err in issues[:200]:
                 lb.insert(tk.END, f"错误    1       贴装    {name:12s}  {name:12s}  {err}")
 
+    def _selected_indices(self) -> list[int]:
+        rows = self.placements()
+        idxs = [i for i in getattr(self, "_boxed", []) or [] if 0 <= i < len(rows)]
+        if not idxs and getattr(self, "_sel_i", None) is not None and 0 <= self._sel_i < len(rows):
+            idxs = [self._sel_i]
+        return idxs
+
+    def move_step_mm(self) -> float:
+        return MOVE_STEPS[getattr(self, "_move_step_i", 0) % len(MOVE_STEPS)]
+
+    def set_move_step(self, step: float, evt=None) -> None:
+        if evt is not None:
+            try:
+                focus = self.root.focus_get()
+                if focus is not None and focus.winfo_class() in ("Entry", "Text", "Spinbox", "TEntry"):
+                    return
+            except tk.TclError:
+                pass
+        best, dist = 0, 1e9
+        for i, val in enumerate(MOVE_STEPS):
+            d = abs(val - step)
+            if d < dist:
+                best, dist = i, d
+        self._move_step_i = best
+        self.refresh_demo_status()
+
+    def cycle_move_step(self, evt=None) -> None:
+        if evt is not None:
+            try:
+                focus = self.root.focus_get()
+                if focus is not None and focus.winfo_class() in ("Entry", "Text", "Spinbox", "TEntry"):
+                    return
+            except tk.TclError:
+                pass
+        self._move_step_i = (getattr(self, "_move_step_i", 0) + 1) % len(MOVE_STEPS)
+        self.refresh_demo_status()
+
+    def toggle_follow_rotate(self) -> None:
+        self._follow_rotate = not getattr(self, "_follow_rotate", False)
+        self.refresh_demo_status()
+
+    def toggle_array_panel(self) -> None:
+        box = getattr(self, "_arr_box", None)
+        if box is None:
+            return
+        self._arr_hidden = not getattr(self, "_arr_hidden", False)
+        if self._arr_hidden:
+            box.place_forget()
+        else:
+            box.place(relx=1.0, rely=1.0, x=-10, y=-48, anchor="se")
+
+    def _nudge_selected(self, sx: int, sy: int) -> None:
+        idxs = self._selected_indices()
+        if not idxs or self.result is None:
+            return
+        step = self.move_step_mm()
+        dx, dy = sx * step, sy * step
+        self._pad_undo.append(self._snapshot_placements())
+        for i in idxs:
+            shift_item(self.result.placements[i], dx, dy)
+        self._redraw_labels()
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _follow_rotate_at(self, x: float, y: float) -> None:
+        idxs = self._selected_indices()
+        if not idxs or self.result is None:
+            return
+        item = self.result.placements[idxs[0]]
+        ang = math.degrees(math.atan2(y - item.y, x - item.x)) % 360
+        for i in idxs:
+            self.result.placements[i].rotation = ang
+        if getattr(self, "_follow_job", None) is None:
+            self._follow_job = self.root.after(80, self._flush_follow_rotate)
+
+    def _flush_follow_rotate(self) -> None:
+        self._follow_job = None
+        self.refresh_demo_status()
+
     def open_front_back(self) -> None:
         rows = self.placements()
         if not rows:
@@ -1196,50 +1311,163 @@ class ViewerToolsMixin:
         front, back = front_back_pair(rows, pitch_x=pitch)
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("960x520")
-        tk.Label(win, text="正反拼板", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        win.geometry("1100x640")
+        head = tk.Frame(win, bg="#111")
+        head.pack(fill=tk.X)
+        tk.Label(head, text="正反拼板", fg="#ffe14a", bg="#111", font=FONT_UI).pack(
+            side=tk.LEFT, padx=8, pady=4
+        )
         body = tk.Frame(win, bg="#000")
         body.pack(fill=tk.BOTH, expand=True)
-        left_c = tk.Canvas(body, bg="#000", width=460, height=360, highlightthickness=0)
-        right_c = tk.Canvas(body, bg="#000", width=460, height=360, highlightthickness=0)
-        left_c.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
-        right_c.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
-        photos = []
-        if self.board_image is not None:
-            from PIL import Image as _Image
-            from PIL import ImageTk as _ImageTk
-            src = self.board_image.copy()
-            src.thumbnail((450, 340))
-            pf = _ImageTk.PhotoImage(src, master=win)
-            pb = _ImageTk.PhotoImage(src.transpose(_Image.FLIP_LEFT_RIGHT), master=win)
-            photos.extend((pf, pb))
-            left_c.create_image(8, 8, anchor="nw", image=pf)
-            right_c.create_image(8, 8, anchor="nw", image=pb)
+        left_box = tk.Frame(body, bg="#000")
+        right_box = tk.Frame(body, bg="#000")
+        left_box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
+        right_box.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
+        tk.Label(left_box, text="主视图 正面", fg="#ffe14a", bg="#000", font=FONT_UI).pack(anchor="w")
+        tk.Label(right_box, text="子视图 反面", fg="#ffe14a", bg="#000", font=FONT_UI).pack(anchor="w")
+        left_c = tk.Canvas(left_box, bg="#000", highlightthickness=0)
+        right_c = tk.Canvas(right_box, bg="#000", highlightthickness=0)
+        left_c.pack(fill=tk.BOTH, expand=True)
+        right_c.pack(fill=tk.BOTH, expand=True)
+        src = self.board_image.copy() if self.board_image is not None else Image.new("RGB", (8, 8), (0, 0, 0))
+        origin = getattr(self, "origin", (0.0, 0.0, 0.0, 0.0))
+        ppm = float(getattr(self, "ppm", 1.0) or 1.0)
+        bh = src.height
+        views = [
+            {
+                "canvas": left_c,
+                "items": front,
+                "mirror": False,
+                "src": src,
+                "pan": [8.0, 24.0],
+                "zoom": 1.0,
+                "photo": None,
+                "drag": None,
+            },
+            {
+                "canvas": right_c,
+                "items": back,
+                "mirror": True,
+                "src": src.transpose(Image.FLIP_LEFT_RIGHT),
+                "pan": [8.0, 24.0],
+                "zoom": 1.0,
+                "photo": None,
+                "drag": None,
+            },
+        ]
+        photos: list = []
 
-        def _dots(canvas, items, *, mirror: bool) -> None:
-            if not items:
+        def _fit(st) -> None:
+            cv = st["canvas"]
+            cw = max(cv.winfo_width(), 80)
+            ch = max(cv.winfo_height(), 80)
+            iw, ih = st["src"].size
+            st["zoom"] = min(cw / max(iw, 1), (ch - 8) / max(ih, 1), 8.0)
+            st["pan"] = [8.0, 8.0]
+
+        def _redraw(st) -> None:
+            cv = st["canvas"]
+            cv.delete("all")
+            im = st["src"]
+            z = max(float(st["zoom"]), 0.05)
+            w = max(1, int(im.width * z))
+            h = max(1, int(im.height * z))
+            shown = im.resize((w, h), Image.NEAREST)
+            photo = ImageTk.PhotoImage(shown, master=win)
+            st["photo"] = photo
+            photos.append(photo)
+            cv.create_image(st["pan"][0], st["pan"][1], anchor="nw", image=photo, tags="board")
+            src_w = src.width
+            for p in front:
+                px, py = mm_to_px(p.x, p.y, origin, ppm, bh)
+                if st["mirror"]:
+                    px = src_w - 1 - px
+                cx = st["pan"][0] + px * z
+                cy = st["pan"][1] + py * z
+                cv.create_oval(cx - 3, cy - 3, cx + 3, cy + 3, fill="#ffe14a", outline="", tags="dot")
+                if p.refdes:
+                    cv.create_text(
+                        cx + 4, cy - 6, text=p.refdes, fill="#7dff7d", anchor="sw", font=FONT_MONO, tags="dot"
+                    )
+            title = "主视图 正面" if not st["mirror"] else "子视图 反面"
+            n = len(st["items"])
+            cv.create_text(
+                8, max(cv.winfo_height(), 40) - 8, text=f"{title} {n}", fill="#ffe14a",
+                anchor="sw", font=FONT_MONO,
+            )
+
+        def _press(evt, st) -> None:
+            st["drag"] = (evt.x, evt.y)
+
+        def _move(evt, st) -> None:
+            if not st["drag"]:
                 return
-            xs = [p.x for p in items]
-            ys = [p.y for p in items]
-            minx, maxx = min(xs), max(xs)
-            miny, maxy = min(ys), max(ys)
-            span = max(maxx - minx, maxy - miny, 1.0)
-            s = 320.0 / span
-            for p in items:
-                x = (maxx + minx - p.x) if mirror else p.x
-                px = 24 + (x - minx) * s
-                py = 320 - (p.y - miny) * s
-                canvas.create_oval(px - 2, py - 2, px + 2, py + 2, fill="#ffe14a", outline="", tags="dot")
+            dx = evt.x - st["drag"][0]
+            dy = evt.y - st["drag"][1]
+            st["drag"] = (evt.x, evt.y)
+            st["pan"][0] += dx
+            st["pan"][1] += dy
+            _redraw(st)
 
-        _dots(left_c, front, mirror=False)
-        _dots(right_c, back, mirror=False)
-        left_c.create_text(8, 350, text=f"主视图 正面 {len(front)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
-        right_c.create_text(8, 350, text=f"子视图 反面 {len(back)}", fill="#ffe14a", anchor="sw", font=FONT_MONO)
+        def _release(_evt, st) -> None:
+            st["drag"] = None
+
+        def _wheel(evt, st) -> None:
+            factor = 1.12 if getattr(evt, "delta", 0) > 0 or getattr(evt, "num", 0) == 4 else 1 / 1.12
+            old = st["zoom"]
+            st["zoom"] = max(0.15, min(12.0, old * factor))
+            st["pan"][0] = evt.x - (evt.x - st["pan"][0]) * (st["zoom"] / old)
+            st["pan"][1] = evt.y - (evt.y - st["pan"][1]) * (st["zoom"] / old)
+            _redraw(st)
+
+        def _click(evt, st) -> None:
+            z = max(float(st["zoom"]), 0.05)
+            src_w = src.width
+            best, bd = None, 12.0
+            for i, p in enumerate(front):
+                px, py = mm_to_px(p.x, p.y, origin, ppm, bh)
+                if st["mirror"]:
+                    px = src_w - 1 - px
+                cx = st["pan"][0] + px * z
+                cy = st["pan"][1] + py * z
+                d = ((evt.x - cx) ** 2 + (evt.y - cy) ** 2) ** 0.5
+                if d < bd:
+                    best, bd = i, d
+            if best is None:
+                return
+            self._sel_i = best
+            self._boxed = [best]
+            self._redraw_boxes()
+            self._redraw_labels()
+            self.refresh_demo_status()
+
+        def _bind(st) -> None:
+            cv = st["canvas"]
+            cv.bind("<ButtonPress-1>", lambda e, s=st: (_press(e, s), _click(e, s)))
+            cv.bind("<B1-Motion>", lambda e, s=st: _move(e, s))
+            cv.bind("<ButtonRelease-1>", lambda e, s=st: _release(e, s))
+            cv.bind("<MouseWheel>", lambda e, s=st: _wheel(e, s))
+            cv.bind("<Button-4>", lambda e, s=st: _wheel(e, s))
+            cv.bind("<Button-5>", lambda e, s=st: _wheel(e, s))
+
+        for st in views:
+            _bind(st)
+
+        def _first_draw(_evt=None) -> None:
+            for st in views:
+                _fit(st)
+                _redraw(st)
+
+        left_c.bind("<Configure>", lambda e: _first_draw())
         bar = tk.Frame(win)
         bar.pack(fill=tk.X, pady=4)
-        tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=lambda: self._mirror_layer("x")).pack(side=tk.LEFT, padx=8)
+        tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=lambda: self._mirror_layer("x")).pack(
+            side=tk.LEFT, padx=8
+        )
+        tk.Button(bar, text="关闭", font=FONT_UI, command=win.destroy).pack(side=tk.LEFT, padx=8)
         self._dual_photos = photos
         self._dual_win = win
+        win.after(40, _first_draw)
 
     def reverse_sot(self) -> None:
         rows = self.placements()
@@ -1278,9 +1506,17 @@ class ViewerToolsMixin:
         grid = bga_from_pads(list(item.pads))
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("520x420")
+        win.geometry("640x560")
         tk.Label(win, text="随机球栅编辑", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        kinds = tk.Frame(win)
+        kinds.pack(anchor="w", padx=8)
+        kind_var = tk.StringVar(value=BGA_KINDS[2])
+        for name in BGA_KINDS:
+            tk.Radiobutton(kinds, text=name, variable=kind_var, value=name, font=FONT_UI).pack(
+                side=tk.LEFT, padx=2
+            )
         info = "未能拟合网格"
+        pitch_x = pitch_y = 1.0
         if grid:
             info = (
                 f"中心 ({grid.x:.3f},{grid.y:.3f})  "
@@ -1289,10 +1525,12 @@ class ViewerToolsMixin:
             )
             item.x, item.y = grid.x, grid.y
             item.part = item.part or f"BGA_{grid.rows}x{grid.cols}"
+            pitch_x = grid.pitch_x or 1.0
+            pitch_y = grid.pitch_y or 0.0
         tk.Label(win, text=info, font=FONT_MONO).pack(anchor="w", padx=8)
-        cv = tk.Canvas(win, bg="#111", width=480, height=320, highlightthickness=0)
+        cv = tk.Canvas(win, bg="#111", width=600, height=320, highlightthickness=0)
         cv.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-        state = {"pads": list(item.pads)}
+        state = {"pads": list(item.pads), "sel": None}
 
         def _redraw_balls() -> None:
             cv.delete("ball")
@@ -1305,16 +1543,17 @@ class ViewerToolsMixin:
             miny, maxy = min(ys), max(ys)
             span = max(maxx - minx, maxy - miny, 1.0)
             s = 280 / span
-            for x, y, w, h in pads:
+            for i, (x, y, w, h) in enumerate(pads):
                 px = 40 + (x - minx) * s
                 py = 300 - (y - miny) * s
                 r = max(2, min(w, h) * s * 0.35)
-                cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffe14a", fill="#444", tags="ball")
+                fill = "#ffe14a" if state["sel"] == i else "#444"
+                cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffe14a", fill=fill, tags="ball")
 
-        def _click_ball(evt) -> None:
+        def _hit_ball(evt):
             pads = state["pads"]
             if not pads:
-                return
+                return None
             xs = [p[0] for p in pads]
             ys = [p[1] for p in pads]
             minx, maxx = min(xs), max(xs)
@@ -1328,17 +1567,18 @@ class ViewerToolsMixin:
                 d = ((evt.x - px) ** 2 + (evt.y - py) ** 2) ** 0.5
                 if d < bd:
                     best, bd = i, d
-            if best is None:
-                return
-            state["pads"].pop(best)
+            return best
+
+        def _click_ball(evt) -> None:
+            state["sel"] = _hit_ball(evt)
             _redraw_balls()
 
         def _apply_bga() -> None:
             item.pads = list(state["pads"])
             item.pad_count = len(item.pads)
+            item.part = kind_var.get() or item.part
             if grid:
                 item.x, item.y = grid.x, grid.y
-                item.part = item.part or f"BGA_{grid.rows}x{grid.cols}"
             self._redraw_labels()
             self._redraw_boxes()
             win.destroy()
@@ -1356,6 +1596,7 @@ class ViewerToolsMixin:
                 messagebox.showinfo(APP_TITLE, "球位表为空")
                 return
             state["pads"] = balls
+            state["sel"] = None
             _redraw_balls()
 
         def _export_pos() -> None:
@@ -1371,24 +1612,45 @@ class ViewerToolsMixin:
             messagebox.showinfo(APP_TITLE, f"已导出 {len(state['pads'])} 个球位")
 
         def _add_ball() -> None:
-            pads = state["pads"]
-            if pads:
-                cx = sum(p[0] for p in pads) / len(pads)
-                cy = sum(p[1] for p in pads) / len(pads)
-                sz = pads[0][2]
+            state["pads"].append(next_bga_ball(state["pads"], pitch_x=pitch_x, pitch_y=0.0))
+            state["sel"] = len(state["pads"]) - 1
+            _redraw_balls()
+
+        def _insert_ball() -> None:
+            i = state["sel"]
+            ball = next_bga_ball(state["pads"], pitch_x=pitch_x, pitch_y=pitch_y)
+            if i is None:
+                state["pads"].append(ball)
+                state["sel"] = len(state["pads"]) - 1
             else:
-                cx, cy, sz = 0.0, 0.0, 0.45
-            state["pads"].append((cx + 0.5, cy, sz, sz))
+                state["pads"].insert(i + 1, ball)
+                state["sel"] = i + 1
+            _redraw_balls()
+
+        def _delete_ball() -> None:
+            i = state["sel"]
+            if i is None or not (0 <= i < len(state["pads"])):
+                return
+            state["pads"].pop(i)
+            state["sel"] = None if not state["pads"] else min(i, len(state["pads"]) - 1)
             _redraw_balls()
 
         def _copy_balls() -> None:
-            self._bga_clip = list(state["pads"])
+            if state["sel"] is not None and 0 <= state["sel"] < len(state["pads"]):
+                self._bga_clip = [state["pads"][state["sel"]]]
+            else:
+                self._bga_clip = list(state["pads"])
 
         def _paste_balls() -> None:
-            clip = getattr(self, "_bga_clip", None) or []
+            clip = list(getattr(self, "_bga_clip", None) or [])
             if not clip:
                 return
-            state["pads"] = list(clip)
+            for ball in clip:
+                if state["pads"]:
+                    state["pads"].append(next_bga_ball(state["pads"], pitch_x=pitch_x, pitch_y=0.0))
+                else:
+                    state["pads"].append(ball)
+            state["sel"] = len(state["pads"]) - 1
             _redraw_balls()
 
         cv.bind("<Button-1>", _click_ball)
@@ -1397,10 +1659,13 @@ class ViewerToolsMixin:
         for lab, cmd in (
             ("导入球位", _import_pos),
             ("导出球位", _export_pos),
-            ("添加", _add_ball),
             ("复制", _copy_balls),
             ("粘贴", _paste_balls),
-            ("应用缺球", _apply_bga),
+            ("插入", _insert_ball),
+            ("添加", _add_ball),
+            ("删除", _delete_ball),
+            ("取消", win.destroy),
+            ("OK", _apply_bga),
         ):
             tk.Button(bar, text=lab, font=FONT_UI, command=cmd).pack(side=tk.LEFT, padx=2)
 
@@ -1408,7 +1673,7 @@ class ViewerToolsMixin:
             from .library import LibPart, upsert_part
             part = LibPart(
                 name=getattr(item, "part", "") or item.refdes or "BGA",
-                kind="倒装芯片",
+                kind=kind_var.get() or "倒装芯片",
                 feeder="自动托盘交换器",
                 width=float(item.width or 0),
                 height=float(item.height or 0),
@@ -1424,11 +1689,14 @@ class ViewerToolsMixin:
             parts = load_db(which, getattr(self, "_lib_root", None))
             dlg = tk.Toplevel(win)
             dlg.title(APP_TITLE)
-            tk.Label(dlg, text="COMMON数据库" if which == "common" else "用户数据库", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+            tk.Label(dlg, text="COMMON数据库" if which == "common" else "用户数据库", font=FONT_UI).pack(
+                anchor="w", padx=8, pady=4
+            )
             lb = tk.Listbox(dlg, font=FONT_MONO, width=48)
             lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
             for part in parts:
                 lb.insert(tk.END, f"{part.name}  {part.kind}  {part.width:.3f}x{part.height:.3f}")
+
             def _pick() -> None:
                 sel = lb.curselection()
                 if not sel:
@@ -1439,6 +1707,7 @@ class ViewerToolsMixin:
                     state["pads"] = [tuple(x) for x in extra["pads"]]
                     _redraw_balls()
                 dlg.destroy()
+
             row = tk.Frame(dlg)
             row.pack(pady=4)
             tk.Button(row, text="设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
@@ -1448,6 +1717,7 @@ class ViewerToolsMixin:
         dbbar = tk.Frame(win)
         dbbar.pack(pady=2)
         tk.Label(win, text="简易倒装芯片 / 标准片式元件 / 特殊形状", font=FONT_UI).pack()
+        tk.Label(win, text="机器控制  标记帮助  元件信息  标记信息  元件帮助", font=FONT_UI).pack()
         for lab, cmd in (
             ("用户数据库", lambda: _open_db("user")),
             ("COMMON数据库", lambda: _open_db("common")),

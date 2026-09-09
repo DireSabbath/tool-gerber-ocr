@@ -310,3 +310,26 @@ def test_fdx_import_writes_common_db(tmp_path: Path):
     upsert_part(LibPart(name=rows[0].refdes, library="R0603", material=rows[0].part), "common", tmp_path)
     got = load_db("common", tmp_path)
     assert got[0].name == "R9"
+
+
+def test_shift_rotate_and_next_bga_ball():
+    from gerber_ocr.packages import MOVE_STEPS, next_bga_ball, rotate_item, shift_item
+    p = _p("R1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.6)])
+    shift_item(p, 0.01, -0.10)
+    assert abs(p.x - 1.01) < 1e-9
+    assert abs(p.y - 1.90) < 1e-9
+    assert abs(p.pads[0][0] - 1.01) < 1e-9
+    rotate_item(p, 90)
+    assert abs((p.rotation % 360) - 90) < 1e-6
+    assert abs(p.pads[0][2] - 0.6) < 1e-9
+    ball = next_bga_ball([(0.0, 0.0, 0.45, 0.45)], pitch_x=1.0)
+    assert abs(ball[0] - 1.0) < 1e-9
+    assert MOVE_STEPS == (0.01, 0.10, 1.00)
+
+
+def test_front_back_pair_keeps_counts():
+    from gerber_ocr.panel import front_back_pair
+    rows = [_p("R1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)]), _p("C1", 3.0, 2.0, [(3.0, 2.0, 0.5, 0.5)])]
+    front, back = front_back_pair(rows, pitch_x=20.0)
+    assert len(front) == 2 and len(back) == 2
+    assert back[0].x != front[0].x

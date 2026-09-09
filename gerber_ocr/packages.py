@@ -326,3 +326,51 @@ def write_pos_balls(pads, path) -> None:
     for i, pad in enumerate(pads or (), start=1):
         lines.append(f"{i},{float(pad[0]):.4f},{float(pad[1]):.4f}")
     dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+MOVE_STEPS = (0.01, 0.10, 1.00)
+BGA_KINDS = ("Ball元件", "简易BGA", "BGA", "简易倒装芯片", "倒装芯片", "标准")
+
+
+def shift_item(item, dx: float, dy: float) -> None:
+    """Shift placement XY and pads in millimetres."""
+    item.x = float(item.x) + dx
+    item.y = float(item.y) + dy
+    pads = []
+    for px, py, w, h in item.pads or ():
+        pads.append((float(px) + dx, float(py) + dy, w, h))
+    item.pads = pads
+
+
+def rotate_item(item, delta_deg: float, *, ox: float | None = None, oy: float | None = None) -> None:
+    """Rotate placement angle and pads about origin; swap w/h on 90 deg."""
+    if ox is None:
+        ox = float(item.x)
+    if oy is None:
+        oy = float(item.y)
+    a = math.radians(delta_deg)
+    c, s = math.cos(a), math.sin(a)
+
+    def rot(x: float, y: float) -> tuple[float, float]:
+        dx, dy = x - ox, y - oy
+        return ox + dx * c - dy * s, oy + dx * s + dy * c
+
+    item.x, item.y = rot(float(item.x), float(item.y))
+    item.rotation = (float(item.rotation) + delta_deg) % 360
+    swap = abs(abs(delta_deg) % 180 - 90) < 1e-6
+    pads = []
+    for px, py, w, h in item.pads or ():
+        qx, qy = rot(float(px), float(py))
+        pads.append((qx, qy, h, w) if swap else (qx, qy, w, h))
+    item.pads = pads
+
+
+def next_bga_ball(
+    pads: list[tuple[float, float, float, float]],
+    *, pitch_x: float = 1.0, pitch_y: float = 0.0, size: float = 0.45,
+) -> tuple[float, float, float, float]:
+    """Insert the next ball after the last one using pitch."""
+    if not pads:
+        return (0.0, 0.0, size, size)
+    last = pads[-1]
+    return (float(last[0]) + pitch_x, float(last[1]) + pitch_y, float(last[2]), float(last[3]))
