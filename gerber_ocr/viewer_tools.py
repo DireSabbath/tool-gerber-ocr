@@ -240,7 +240,8 @@ class ViewerToolsMixin:
         if getattr(self, "_cross_frozen", False):
             extra += "  锁定十字"
         mode = getattr(self, "_nav_sort", "refdes")
-        extra += f"  {mode}"
+        if mode and mode != "refdes":
+            extra += "  " + mode
         if len(pts) == 2:
             dx = pts[1][0] - pts[0][0]
             dy = pts[1][1] - pts[0][1]
@@ -1758,7 +1759,7 @@ class ViewerToolsMixin:
         grid = bga_from_pads(list(item.pads))
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("640x560")
+        win.geometry("720x700")
         tk.Label(win, text="随机球栅编辑", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
         kinds = tk.Frame(win)
         kinds.pack(anchor="w", padx=8)
@@ -1780,7 +1781,7 @@ class ViewerToolsMixin:
             pitch_x = grid.pitch_x or 1.0
             pitch_y = grid.pitch_y or 0.0
         tk.Label(win, text=info, font=FONT_MONO).pack(anchor="w", padx=8)
-        cv = tk.Canvas(win, bg="#111", width=600, height=320, highlightthickness=0)
+        cv = tk.Canvas(win, bg="#111", width=680, height=240, highlightthickness=0)
         cv.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
         state = {"pads": list(item.pads), "sel": None}
 
