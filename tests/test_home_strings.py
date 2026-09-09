@@ -126,3 +126,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "已块复制" in desk
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert 'flash(f"F5步进 {step:g}")' in tools
+
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "自定义旋转" in tools
+    assert "已任意角度示教" in tools
+    assert "取消跟随旋转" in tools

@@ -952,6 +952,7 @@ def test_teach_any_angle_opens_inspect():
     two = [i for i, p in enumerate(rows) if getattr(p, "pads", None) and p.pad_count == 2]
     app._boxed = [two[0]]
     app.teach_any_angle()
+    assert "已任意角度示教" in app._load_hud.cget("text")
     win = getattr(app, "_teach_win", None)
     assert win is not None
     kids = [c for c in win.winfo_children() if c.winfo_class() == "Label"]
@@ -2447,4 +2448,56 @@ def test_confirm_extend_flashes_count():
     app._confirm_extend()
     assert len(app.placements()) == before * 2
     assert "已扩展" in app._load_hud.cget("text")
+    app.root.destroy()
+
+
+def test_custom_rotate_overlay_uses_layer_angle():
+    from gerber_ocr.desktop import CadApp
+    from unittest.mock import patch
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    layer = app.view_layers[gerber_i]
+    app._layer_sel = gerber_i
+    layer.selectable = False
+    layer.angle = 0.0
+    layer.rot180 = False
+    with patch("gerber_ocr.viewer_tools.simpledialog.askstring", return_value="15"):
+        app._custom_rotate()
+    assert abs(float(layer.angle) - 15.0) < 1e-6
+    assert layer.rot180 is False
+    assert "自定义旋转" in app._load_hud.cget("text")
+    assert "15" in app._load_hud.cget("text")
+    app.root.destroy()
+
+
+def test_follow_rotate_toggle_flashes_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert app._follow_rotate is False
+    app.toggle_follow_rotate()
+    assert app._follow_rotate is True
+    assert "跟随鼠标旋转" in app._load_hud.cget("text")
+    assert "跟随鼠标旋转" in app._move_lbl.cget("text")
+    app.toggle_follow_rotate()
+    assert app._follow_rotate is False
+    assert "取消跟随旋转" in app._load_hud.cget("text")
+    app.root.destroy()
+
+
+def test_teach_any_angle_empty_flashes_not_dialog():
+    from gerber_ocr.desktop import CadApp
+    from unittest.mock import patch
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._boxed = []
+    app._sel_i = None
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        app.teach_any_angle()
+    info.assert_not_called()
+    assert "请先框选一颗示教元件" in app._load_hud.cget("text")
     app.root.destroy()

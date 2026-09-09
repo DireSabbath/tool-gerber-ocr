@@ -811,22 +811,29 @@ class ViewerToolsMixin:
             ang = float(raw)
         except ValueError:
             return
-        ox, oy = self.origin_mm
-        if self._sel_i is not None and self.result is not None:
-            item = self.result.placements[self._sel_i]
-            ox, oy = item.x, item.y
-        if self.result is not None:
+        layers = getattr(self, "view_layers", [])
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        overlay = 0 <= i < len(layers) and not bool(getattr(layers[i], "selectable", True))
+        if overlay:
+            layers[i].angle = (float(getattr(layers[i], "angle", 0.0) or 0.0) + ang) % 360
+            changed = getattr(self, "_on_view_layers_changed", None)
+            if callable(changed):
+                changed()
+        elif self.result is not None:
+            ox, oy = self.origin_mm
+            if self._sel_i is not None and 0 <= self._sel_i < len(self.result.placements):
+                item = self.result.placements[self._sel_i]
+                ox, oy = item.x, item.y
             idxs = list(self._boxed) or None
             self.result.placements = transform_many(
                 self.result.placements, angle=ang, origin=(ox, oy), indices=idxs
             )
-        layers = getattr(self, "view_layers", [])
-        i = int(getattr(self, "_layer_sel", 0) or 0)
-        if 0 <= i < len(layers) and abs(ang) >= 90:
-            layers[i].rot180 = not layers[i].rot180
-            self._on_view_layers_changed()
-        self._redraw_labels()
-        self._redraw_boxes()
+            self._redraw_labels()
+            self._redraw_boxes()
+        self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"自定义旋转 {ang:g}")
 
     def _assemble_mark(self, i: int) -> None:
         cx, cy = getattr(self, "cross", (0, 0))
@@ -1535,7 +1542,9 @@ class ViewerToolsMixin:
         if not seeds and getattr(self, "_sel_i", None) is not None:
             seeds = [self._sel_i]
         if not seeds:
-            messagebox.showinfo(APP_TITLE, "请先框选一颗示教元件")
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("请先框选一颗示教元件")
             return
         seed = seeds[0]
         hits = similar_indices(rows, seed)
@@ -1556,6 +1565,9 @@ class ViewerToolsMixin:
             item.extra = extra
         self._redraw_boxes()
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"已任意角度示教 {len(hits)}")
         self.teach_inspect()
 
     def _ask_saved_dxf(self, dwg_path, msg: str = "") -> str | None:
@@ -2050,6 +2062,9 @@ class ViewerToolsMixin:
     def toggle_follow_rotate(self) -> None:
         self._follow_rotate = not getattr(self, "_follow_rotate", False)
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("跟随鼠标旋转" if self._follow_rotate else "取消跟随旋转")
 
     def toggle_array_panel(self) -> None:
         win = getattr(self, "_tile_win", None)
