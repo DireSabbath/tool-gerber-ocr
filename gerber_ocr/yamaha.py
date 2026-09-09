@@ -904,7 +904,19 @@ def merge_result_lines(cad_rows, report, *, limit: int = 200) -> list[str]:
         if not ref:
             continue
         st = "CAD有/BOM无" if ref.upper() in cad_only else "OK"
-        lines.append(merge_result_line(n, row, st))
+        hit = bom_map.get(ref.upper())
+        part = str(getattr(row, "part", "") or "")
+        if not part and hit is not None:
+            part = str(getattr(hit, "part", "") or "")
+        shown = TableRow(
+            refdes=ref,
+            x=float(getattr(row, "x", 0) or 0),
+            y=float(getattr(row, "y", 0) or 0),
+            rotation=float(getattr(row, "rotation", 0) or 0),
+            part=part,
+            extra=dict(getattr(row, "extra", None) or {}),
+        )
+        lines.append(merge_result_line(n, shown, st))
         n += 1
         if len(lines) >= limit:
             return lines
@@ -912,7 +924,14 @@ def merge_result_lines(cad_rows, report, *, limit: int = 200) -> list[str]:
         if len(lines) >= limit:
             break
         hit = bom_map.get(str(name).upper())
-        dummy = hit if hit is not None else TableRow(refdes=str(name))
+        dummy = TableRow(
+            refdes=str(name),
+            x=float(getattr(hit, "x", 0) or 0) if hit is not None else 0.0,
+            y=float(getattr(hit, "y", 0) or 0) if hit is not None else 0.0,
+            rotation=float(getattr(hit, "rotation", 0) or 0) if hit is not None else 0.0,
+            part=str(getattr(hit, "part", "") or "") if hit is not None else "",
+            extra=dict(getattr(hit, "extra", None) or {}) if hit is not None else {},
+        )
         lines.append(merge_result_line(n, dummy, "BOM有/CAD无"))
         n += 1
     return lines

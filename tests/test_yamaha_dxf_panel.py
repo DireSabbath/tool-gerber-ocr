@@ -313,3 +313,22 @@ def test_parse_table_csv_named_xls(tmp_path: Path):
     rows = parse_table(src)
     assert rows[0].refdes == "R2"
     assert abs(rows[0].x - 3) < 1e-9
+
+
+def test_merge_result_lines_expand_glued_bom():
+    from gerber_ocr.yamaha import TableRow, bom_cad_report, merge_result_lines
+
+    cad = [
+        TableRow(refdes="M7", x=97.75, y=125.17, rotation=180),
+        TableRow(refdes="R1", x=1.0, y=2.0, rotation=0),
+    ]
+    bom = [
+        TableRow(refdes="M7M8M9", part="10k"),
+        TableRow(refdes="Q27Q41", part="4.7K"),
+    ]
+    report = bom_cad_report(cad, bom)
+    lines = merge_result_lines(cad, report)
+    assert any("M7 10k" in s and "OK" in s for s in lines)
+    assert any("R1" in s and "CAD\u6709/BOM\u65e0" in s for s in lines)
+    names = [s.split()[1] for s in lines if "BOM\u6709/CAD\u65e0" in s]
+    assert names == ["M8", "M9", "Q27", "Q41"]
