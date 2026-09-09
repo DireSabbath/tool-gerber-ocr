@@ -49,7 +49,7 @@ def test_pan_moves_canvas_without_new_photo():
     app.root.destroy()
 
 
-def test_hover_draws_white_pad_box():
+def test_mousemove_does_not_paint_boxes():
     from gerber_ocr.desktop import CadApp
 
     app = CadApp(SAMPLES)
@@ -58,42 +58,78 @@ def test_hover_draws_white_pad_box():
     cx, cy = app._mm_to_canvas(item.x, item.y)
     app._on_move(_Evt(int(cx), int(cy)))
     app.root.update()
-    assert app.canvas.find_withtag("hover")
+    assert not app.canvas.find_withtag("boxed")
+    assert not app.canvas.find_withtag("hover")
     app.root.destroy()
 
 
-def test_hover_same_footprint_paints_sibling_boxes():
-    from collections import defaultdict
-
+def test_right_drag_boxes_only_parts_in_rect():
     from gerber_ocr.desktop import CadApp, _group_key
 
     app = CadApp(SAMPLES)
     app.root.update()
-    rows = [p for p in app.placements() if getattr(p, "pads", None)]
-    groups = defaultdict(list)
-    for p in rows:
-        groups[_group_key(p)].append(p)
-    same = max(groups.values(), key=len)
-    assert len(same) >= 2
-    a, b = same[0], same[1]
-    c = next(p for p in rows if _group_key(p) != _group_key(a))
-    assert _group_key(a) == _group_key(b)
-    assert _group_key(a) != _group_key(c)
-    a.refdes = "U8S"
-    c.refdes = "U8S"
-    assert _group_key(a) != _group_key(c)
-    app._on_screen = lambda item: True
-    members = app._group_members(a)
-    assert a in members and b in members
-    assert c not in members
-    cx, cy = app._mm_to_canvas(a.x, a.y)
-    app._on_move(_Evt(int(cx), int(cy)))
+    rows = app.placements()
+    two = [p for p in rows if getattr(p, "pads", None) and p.pad_count == 2]
+    assert len(two) >= 2
+    a = two[0]
+    b = min(two[1:], key=lambda p: (p.x - a.x) ** 2 + (p.y - a.y) ** 2)
+    c = next(p for p in rows if _group_key(p) != _group_key(a) and abs(p.x - a.x) + abs(p.y - a.y) > 8)
+    ax, ay = app._mm_to_canvas(a.x, a.y)
+    bx, by = app._mm_to_canvas(b.x, b.y)
+    x0, x1 = min(ax, bx) - 12, max(ax, bx) + 12
+    y0, y1 = min(ay, by) - 12, max(ay, by) + 12
+    app._marquee_start(_Evt(x0, y0))
+    app._marquee_move(_Evt(x1, y1))
+    app._marquee_end(_Evt(x1, y1))
     app.root.update()
-    n = len(app.canvas.find_withtag("hover"))
-    one = 1 + (2 if len(a.pads) >= 2 else 0)
-    assert n >= one + 1
-    app._on_screen = lambda item, _a=a: item is _a
-    assert app._group_members(a) == [a]
+    boxed_idx = set(app._boxed)
+    assert rows.index(a) in boxed_idx
+    assert boxed_idx
+    assert rows.index(c) not in boxed_idx
+    assert app.canvas.find_withtag("boxed")
+    app._on_move(_Evt(int(ax) + 80, int(ay) + 80))
+    app.root.update()
+    assert set(app._boxed) == boxed_idx
+    app.root.destroy()
+
+
+def test_empty_click_and_tiny_right_click_clear_stuck_boxes():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = next(p for p in app.placements() if getattr(p, "pads", None))
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    app._marquee_start(_Evt(cx - 30, cy - 30))
+    app._marquee_end(_Evt(cx + 30, cy + 30))
+    assert app._boxed
+    assert app.canvas.find_withtag("boxed")
+    app._marquee_start(_Evt(10, 10))
+    app._marquee_end(_Evt(12, 11))
+    assert app._boxed == []
+    assert not app.canvas.find_withtag("boxed")
+    app._marquee_start(_Evt(cx - 30, cy - 30))
+    app._marquee_end(_Evt(cx + 30, cy + 30))
+    assert app._boxed
+    assert app.canvas.find_withtag("boxed")
+    app._nearest_index = lambda *a, **k: None
+    app._on_click(_Evt(8, 8))
+    assert app._boxed == []
+    assert app._sel_i is None
+    assert not app.canvas.find_withtag("boxed")
+    app.root.destroy()
+
+
+def test_highlight_does_not_latch_white_group_boxes():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = app.placements()[0]
+    app.highlight(item.x, item.y, index=0)
+    app.root.update()
+    assert app.canvas.find_withtag("hl")
+    assert not app.canvas.find_withtag("boxed")
     app.root.destroy()
 
 

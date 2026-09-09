@@ -499,8 +499,9 @@ class CadApp:
         self.pan = [80, 90]
         self.cross = (200, 200)
         self.hl = None
-        self._hover_i = None
         self._sel_i = None
+        self._boxed: list[int] = []
+        self._marquee = None
         self.negative = False
         self.show_markers = False
         self.ocr_dlg: OcrCorrectionWindow | None = None
@@ -529,8 +530,9 @@ class CadApp:
         self.canvas.bind("<ButtonPress-1>", self._on_click)
         self.canvas.bind("<ButtonPress-2>", self._pan_start)
         self.canvas.bind("<B2-Motion>", self._pan_move)
-        self.canvas.bind("<ButtonPress-3>", self._pan_start)
-        self.canvas.bind("<B3-Motion>", self._pan_move)
+        self.canvas.bind("<ButtonPress-3>", self._marquee_start)
+        self.canvas.bind("<B3-Motion>", self._marquee_move)
+        self.canvas.bind("<ButtonRelease-3>", self._marquee_end)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", lambda e: self._zoom(1.12, e))
         self.canvas.bind("<Button-5>", lambda e: self._zoom(1 / 1.12, e))
@@ -546,6 +548,7 @@ class CadApp:
         self.root.bind("<plus>", lambda e: self._zoom_at_center(1.12))
         self.root.bind("<minus>", lambda e: self._zoom_at_center(1 / 1.12))
         self.root.bind("<equal>", lambda e: self._zoom_at_center(1.12))
+        self.root.bind("<Escape>", lambda e: self._clear_boxed())
 
         self._build_hud()
         self.root.after(40, self._drain)
@@ -852,13 +855,15 @@ class CadApp:
         self._photo_cache.clear()
         self.view_zoom = 1.0
         self.pan = [90, 100]
-        self._hover_i = None
         self._sel_i = None
+        self._boxed = []
+        self._marquee = None
         self.hl = None
         self.canvas.delete("board")
         self.canvas.delete("frame")
         self.canvas.delete("labels")
-        self.canvas.delete("hover")
+        self.canvas.delete("boxed")
+        self.canvas.delete("marquee")
         self.canvas.delete("hl")
         self._board_item = None
         self._frame_item = None
@@ -970,7 +975,6 @@ class CadApp:
         x, y = self._canvas_to_mm(evt.x, evt.y)
         self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
         self._sync_cross()
-        self._update_hover(x, y)
 
     def _nearest_index(self, x: float, y: float) -> int | None:
         rows = self.placements()
@@ -996,7 +1000,7 @@ class CadApp:
         box = self._mm_rect_to_canvas(_pad_union_mm(item))
         self.canvas.create_rectangle(*box, outline=outline, width=width, tags=tag)
 
-    def _paint_hover(self, item) -> None:
+    def _paint_item_boxes(self, item, tag: str = "boxed") -> None:
         pads = list(getattr(item, "pads", None) or ())
         if 2 <= len(pads) <= 4:
             for px, y, w, h in pads:
@@ -1005,9 +1009,9 @@ class CadApp:
                     box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1,
                     outline="#ffffff",
                     width=2,
-                    tags="hover",
+                    tags=tag,
                 )
-        self._draw_box("hover", item, "#ffffff", 2)
+        self._draw_box(tag, item, "#ffffff", 2)
 
     def _on_screen(self, item) -> bool:
         cx, cy = self._mm_to_canvas(item.x, item.y)
@@ -1023,40 +1027,69 @@ class CadApp:
             if _group_key(p) == key and self._on_screen(p)
         ]
 
-    def _paint_group(self, item) -> None:
-        for member in self._group_members(item):
-            if member is item:
-                self._paint_hover(member)
-            else:
-                self._draw_box("hover", member, "#ffffff", 2)
+    def _clear_boxed(self) -> None:
+        self._boxed = []
+        self._marquee = None
+        self.canvas.delete("marquee")
+        self._redraw_boxes()
 
-    def _update_hover(self, x: float, y: float) -> None:
-        idx = self._nearest_index(x, y)
-        if idx == self._hover_i:
+    def _marquee_start(self, evt) -> None:
+        self._marquee = (evt.x, evt.y)
+        self._boxed = []
+        self.canvas.delete("boxed")
+        self.canvas.delete("marquee")
+        self.canvas.create_rectangle(
+            evt.x, evt.y, evt.x, evt.y, outline="#ffffff", dash=(4, 3), width=1, tags="marquee"
+        )
+        self.canvas.tag_raise("marquee")
+        self.canvas.tag_raise("cross")
+
+    def _marquee_move(self, evt) -> None:
+        if not self._marquee:
             return
-        self._hover_i = idx
+        x0, y0 = self._marquee
+        self.canvas.coords("marquee", x0, y0, evt.x, evt.y)
+        self.cross = (evt.x, evt.y)
+        mx, my = self._canvas_to_mm(evt.x, evt.y)
+        self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
+        self._sync_cross()
+        self.canvas.tag_raise("marquee")
+        self.canvas.tag_raise("cross")
+
+    def _item_in_canvas_rect(self, item, x0: float, y0: float, x1: float, y1: float) -> bool:
+        left, right = (x0, x1) if x0 <= x1 else (x1, x0)
+        top, bottom = (y0, y1) if y0 <= y1 else (y1, y0)
+        bx0, by0, bx1, by1 = self._mm_rect_to_canvas(_pad_union_mm(item))
+        return not (bx1 < left or bx0 > right or by1 < top or by0 > bottom)
+
+    def _marquee_end(self, evt) -> None:
+        if not self._marquee:
+            return
+        x0, y0 = self._marquee
+        self._marquee = None
+        self.canvas.delete("marquee")
+        if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
+            self._boxed = []
+            self._redraw_boxes()
+            return
+        rows = self.placements()
+        self._boxed = [
+            i for i, p in enumerate(rows) if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y)
+        ]
         self._redraw_boxes()
 
     def _redraw_boxes(self) -> None:
-        self.canvas.delete("hover")
+        self.canvas.delete("boxed")
         self.canvas.delete("hl")
         rows = self.placements()
-        hover_item = (
-            rows[self._hover_i]
-            if self._hover_i is not None and 0 <= self._hover_i < len(rows)
-            else None
-        )
+        for i in self._boxed:
+            if 0 <= i < len(rows):
+                self._paint_item_boxes(rows[i])
         sel_item = (
             rows[self._sel_i]
             if self._sel_i is not None and 0 <= self._sel_i < len(rows)
             else None
         )
-        painted = set()
-        if hover_item is not None:
-            self._paint_group(hover_item)
-            painted.add(_group_key(hover_item))
-        if sel_item is not None and _group_key(sel_item) not in painted:
-            self._paint_group(sel_item)
         if sel_item is not None:
             box = self._mm_rect_to_canvas(_pad_union_mm(sel_item))
             self.canvas.create_rectangle(
@@ -1067,8 +1100,9 @@ class CadApp:
             self.canvas.create_rectangle(
                 hx - 12, hy - 12, hx + 12, hy + 12, outline="#ff4040", width=2, tags="hl"
             )
-        self.canvas.tag_raise("hover")
+        self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
+        self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("cross")
 
     def _draw_overlay(self) -> None:
@@ -1104,8 +1138,9 @@ class CadApp:
                     font=font,
                     tags="labels",
                 )
-        self.canvas.tag_raise("hover")
+        self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
+        self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("compass")
         self.canvas.tag_raise("cross")
 
@@ -1146,11 +1181,11 @@ class CadApp:
         x, y = self._canvas_to_mm(evt.x, evt.y)
         best_i = self._nearest_index(x, y)
         if best_i is None:
-            best_i, best_d = 0, 1e9
-            for i, p in enumerate(self.placements()):
-                d = (p.x - x) ** 2 + (p.y - y) ** 2
-                if d < best_d:
-                    best_i, best_d = i, d
+            self._boxed = []
+            self._sel_i = None
+            self.hl = None
+            self._redraw_boxes()
+            return
         if self.ocr_dlg is None or not self.ocr_dlg.win.winfo_exists():
             self.ocr_dlg = OcrCorrectionWindow(self)
         self.ocr_dlg.show_placement(best_i)
