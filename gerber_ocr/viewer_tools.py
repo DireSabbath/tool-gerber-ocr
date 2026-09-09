@@ -2252,22 +2252,43 @@ class ViewerToolsMixin:
 
         def _redraw(st) -> None:
             cv = st["canvas"]
-            cv.delete("all")
-            im = st["src"]
-            z = max(float(st["zoom"]), 0.05)
-            w = max(1, int(im.width * z))
-            h = max(1, int(im.height * z))
-            shown = im.resize((w, h), Image.NEAREST)
-            photo = ImageTk.PhotoImage(shown, master=win)
-            st["photo"] = photo
-            photos.append(photo)
-            cv.create_image(st["pan"][0], st["pan"][1], anchor="nw", image=photo, tags="board")
+            cv.delete("dot")
+            cv.delete("pad")
+            cv.delete("mq")
+            cv.delete("chrome")
+            cv.delete("compass")
+            cv.delete("cross")
+            _ensure_board(st)
             boxed = set(getattr(self, "_boxed", None) or [])
+            z = max(float(st["zoom"]), 0.05)
+            cvw = max(cv.winfo_width(), 40)
+            cvh = max(cv.winfo_height(), 40)
             for i, p in enumerate(st["items"]):
                 cx, cy = _item_xy(st, p)
-                fill = "#ffffff" if i in boxed else "#ffe14a"
-                cv.create_oval(cx - 3, cy - 3, cx + 3, cy + 3, fill=fill, outline="#ffe14a", tags="dot")
-                if p.refdes:
+                if cx < -60 or cy < -60 or cx > cvw + 60 or cy > cvh + 60:
+                    continue
+                selected = i in boxed
+                pads = list(getattr(p, "pads", None) or ())
+                if pads and (selected or z >= 0.35):
+                    for pad in pads:
+                        pts = _pad_poly(st, pad)
+                        flat: list[float] = []
+                        for x, y in pts:
+                            flat.extend((x, y))
+                        if selected:
+                            cv.create_polygon(
+                                flat, fill="#ffffff", outline="#ffe14a", width=2, tags="dot"
+                            )
+                        else:
+                            cv.create_polygon(
+                                flat, fill="", outline="#ffe14a", width=1, tags="dot"
+                            )
+                else:
+                    fill = "#ffffff" if selected else "#ffe14a"
+                    cv.create_oval(
+                        cx - 3, cy - 3, cx + 3, cy + 3, fill=fill, outline="#ffe14a", tags="dot"
+                    )
+                if p.refdes and (selected or z >= 0.45):
                     cv.create_text(
                         cx + 4, cy - 6, text=p.refdes, fill="#7dff7d", anchor="sw", font=FONT_MONO, tags="dot"
                     )
@@ -2278,9 +2299,12 @@ class ViewerToolsMixin:
                 pads = list(getattr(items[i], "pads", None) or ())
                 if not (0 <= j < len(pads)):
                     continue
-                x0, y0, x1, y1 = _pad_box(st, pads[j])
-                cv.create_rectangle(
-                    x0, y0, x1, y1, outline="#ffe14a", fill="#ffffff", width=1, tags="pad"
+                pts = _pad_poly(st, pads[j])
+                flat = []
+                for x, y in pts:
+                    flat.extend((x, y))
+                cv.create_polygon(
+                    flat, fill="#ffffff", outline="#ffe14a", width=2, tags="pad"
                 )
             mq = st.get("mq")
             if mq:
@@ -2292,7 +2316,7 @@ class ViewerToolsMixin:
             label = f"{title} {n} {tag}".rstrip()
             cv.create_text(
                 8, max(cv.winfo_height(), 40) - 8, text=label, fill="#ffe14a",
-                anchor="sw", font=FONT_MONO,
+                anchor="sw", font=FONT_MONO, tags="chrome",
             )
             cvh = max(cv.winfo_height(), 40)
             cvw = max(cv.winfo_width(), 40)
@@ -2309,6 +2333,7 @@ class ViewerToolsMixin:
                 (cx, cy - 30, 0, 1),
                 (cx, cy + 30, 0, -1),
             )
+            _draw_cross(st)
 
         def _press(evt, st) -> None:
             self._dual_active = st
@@ -2323,6 +2348,7 @@ class ViewerToolsMixin:
             st["pan"][0] += dx
             st["pan"][1] += dy
             _redraw(st)
+            _hover(evt, st)
 
         def _release(_evt, st) -> None:
             st["drag"] = None
@@ -2354,6 +2380,85 @@ class ViewerToolsMixin:
             rw = max(2.0, float(pad[2]) * ppm * z / 2.0)
             rh = max(2.0, float(pad[3]) * ppm * z / 2.0)
             return cx - rw, cy - rh, cx + rw, cy + rh
+
+        def _xy_mm(st, cx, cy):
+            z = max(float(st["zoom"]), 0.05)
+            px = (float(cx) - st["pan"][0]) / z
+            py = (float(cy) - st["pan"][1]) / z
+            if st["mirror"]:
+                px = st["src"].width - 1 - px
+            xmin, ymin, _, _ = origin
+            height = st["src"].height or bh
+            xx = px / ppm + xmin
+            yy = (height - 1 - py) / ppm + ymin
+            if st["mirror"]:
+                xx = float(st.get("pitch_x") or 0.0) - xx
+            return xx, yy
+
+        def _pad_poly(st, pad):
+            px, py = float(pad[0]), float(pad[1])
+            hw = max(float(pad[2]), 0.05) / 2.0
+            hh = max(float(pad[3]), 0.05) / 2.0
+            corners = (
+                (px - hw, py - hh),
+                (px + hw, py - hh),
+                (px + hw, py + hh),
+                (px - hw, py + hh),
+            )
+            return [_mm_xy(st, x, y) for x, y in corners]
+
+        def _ensure_board(st) -> None:
+            cv = st["canvas"]
+            z = max(float(st["zoom"]), 0.05)
+            key = (id(st["src"]), round(z, 5), st["src"].size)
+            if st.get("board_key") != key or st.get("photo") is None:
+                im = st["src"]
+                w = max(1, int(im.width * z))
+                h = max(1, int(im.height * z))
+                shown = im.resize((w, h), Image.NEAREST)
+                photo = ImageTk.PhotoImage(shown, master=win)
+                st["photo"] = photo
+                st["board_key"] = key
+                photos.append(photo)
+            ids = cv.find_withtag("board")
+            if ids:
+                cv.coords(ids[0], st["pan"][0], st["pan"][1])
+                cv.itemconfig(ids[0], image=st["photo"])
+            else:
+                cv.create_image(st["pan"][0], st["pan"][1], anchor="nw", image=st["photo"], tags="board")
+            cv.tag_lower("board")
+
+        def _draw_cross(st) -> None:
+            cv = st["canvas"]
+            cv.delete("cross")
+            pos = st.get("cross")
+            if not pos:
+                return
+            x, y = pos
+            w = max(cv.winfo_width(), 2)
+            h = max(cv.winfo_height(), 2)
+            cv.create_line(0, y, w, y, fill="#ffffff", tags="cross")
+            cv.create_line(x, 0, x, h, fill="#ffffff", tags="cross")
+            cv.create_oval(x - 3, y - 3, x + 3, y + 3, outline="#ffe14a", fill="#ffe14a", tags="cross")
+
+        def _paint_mq(st) -> None:
+            cv = st["canvas"]
+            cv.delete("mq")
+            mq = st.get("mq")
+            if not mq:
+                return
+            outline = "#ffffff" if st.get("mq_kind") == "graphic" else "#ffe14a"
+            cv.create_rectangle(mq[0], mq[1], mq[2], mq[3], outline=outline, tags="mq")
+
+        def _hover(evt, st) -> None:
+            self._dual_active = st
+            if not getattr(self, "_cross_frozen", False):
+                st["cross"] = (evt.x, evt.y)
+            _draw_cross(st)
+            x, y = _xy_mm(st, evt.x, evt.y)
+            lbl = getattr(self, "_dual_coord_lbl", None)
+            if lbl is not None:
+                lbl.config(text=f"x={x:.3f}:y={y:.3f}")
 
         def _hits_in_rect(st, x0, y0, x1, y1):
             xa, xb = sorted((float(x0), float(x1)))
@@ -2453,10 +2558,11 @@ class ViewerToolsMixin:
             st["drag"] = None
 
         def _rmove(evt, st) -> None:
+            _hover(evt, st)
             if not st.get("mq"):
                 return
             st["mq"][2], st["mq"][3] = evt.x, evt.y
-            _redraw(st)
+            _paint_mq(st)
 
         def _rrelease(evt, st) -> None:
             mq = st.get("mq")
@@ -2545,6 +2651,46 @@ class ViewerToolsMixin:
                 _redraw(v)
             _refresh_dual_list()
 
+        def _local_zoom() -> None:
+            st = getattr(self, "_dual_active", None) or views[0]
+            rows = list(st.get("items") or [])
+            idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(rows)]
+            if not idxs:
+                idxs = list(range(len(rows)))
+            if not idxs:
+                return
+            xs: list[float] = []
+            ys: list[float] = []
+            for i in idxs:
+                p = rows[i]
+                xs.append(float(p.x))
+                ys.append(float(p.y))
+                for pad in getattr(p, "pads", None) or ():
+                    xs.append(float(pad[0]))
+                    ys.append(float(pad[1]))
+            xmin, xmax = min(xs) - 1.0, max(xs) + 1.0
+            ymin, ymax = min(ys) - 1.0, max(ys) + 1.0
+            cv = st["canvas"]
+            cw = max(cv.winfo_width(), 80)
+            ch = max(cv.winfo_height(), 80)
+            span_x = max((xmax - xmin) * ppm, 1.0)
+            span_y = max((ymax - ymin) * ppm, 1.0)
+            z = min(cw * 0.72 / span_x, ch * 0.72 / span_y, 12.0)
+            st["zoom"] = max(0.15, z)
+            st["board_key"] = None
+            st["pan"] = [0.0, 0.0]
+            cx_mm = (xmin + xmax) / 2.0
+            cy_mm = (ymin + ymax) / 2.0
+            sx, sy = _mm_xy(st, cx_mm, cy_mm)
+            st["pan"] = [cw / 2.0 - sx, ch / 2.0 - sy]
+            _redraw(st)
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("局部")
+            lbl = getattr(self, "_dual_coord_lbl", None)
+            if lbl is not None:
+                lbl.config(text=f"x={cx_mm:.3f}:y={cy_mm:.3f}")
+
         def _compass_hit(st, x, y):
             for px, py, sx, sy in st.get("compass") or ():
                 if abs(x - px) <= 22 and abs(y - py) <= 16:
@@ -2567,13 +2713,14 @@ class ViewerToolsMixin:
             st["lpress"] = (evt.x, evt.y)
 
         def _lmove(evt, st) -> None:
+            _hover(evt, st)
             if st.get("compass_hit"):
                 return
             mq = st.get("mq")
             if not mq:
                 return
             st["mq"][2], st["mq"][3] = evt.x, evt.y
-            _redraw(st)
+            _paint_mq(st)
 
         def _lrelease(evt, st) -> None:
             if st.get("compass_hit"):
@@ -2622,6 +2769,7 @@ class ViewerToolsMixin:
             cv.bind("<MouseWheel>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Button-4>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Button-5>", lambda e, s=st: _wheel(e, s))
+            cv.bind("<Motion>", lambda e, s=st: _hover(e, s))
         for st in views:
             _bind(st)
 
@@ -2704,7 +2852,18 @@ class ViewerToolsMixin:
                 command=lambda s=step: self.set_move_step(s),
                 width=6,
             ).pack(side=tk.LEFT, padx=1)
+        self._dual_coord_lbl = tk.Label(
+            tools,
+            text="x=0.000:y=0.000",
+            fg="#ffe14a",
+            bg="#111",
+            font=FONT_MONO,
+        )
+        self._dual_coord_lbl.pack(side=tk.RIGHT, padx=8)
         tk.Button(tools, text="90度R", font=FONT_UI, command=_dual_rotate90, width=6).pack(
+            side=tk.LEFT, padx=6
+        )
+        tk.Button(tools, text="局部", font=FONT_UI, command=_local_zoom, width=6).pack(
             side=tk.LEFT, padx=6
         )
         for lab, sx, sy in (("X-", -1, 0), ("X+", 1, 0), ("Y-", 0, -1), ("Y+", 0, 1)):
@@ -2952,7 +3111,13 @@ class ViewerToolsMixin:
         tk.Button(bar, text="应用正反坐标", font=FONT_UI, command=self.apply_front_back).pack(
             side=tk.LEFT, padx=8
         )
+        tk.Button(bar, text="保存（S）", font=FONT_UI, command=self.apply_front_back).pack(
+            side=tk.LEFT, padx=8
+        )
         tk.Button(bar, text="关闭", font=FONT_UI, command=win.destroy).pack(side=tk.LEFT, padx=8)
+        win.bind("<Control-s>", lambda e: self.apply_front_back())
+        win.bind("<Alt-s>", lambda e: self.apply_front_back())
+        win.bind("<Alt-S>", lambda e: self.apply_front_back())
         win.bind("<Left>", lambda e: _dual_nudge(-1, 0))
         win.bind("<Right>", lambda e: _dual_nudge(1, 0))
         win.bind("<Up>", lambda e: _dual_nudge(0, 1))
@@ -2971,6 +3136,12 @@ class ViewerToolsMixin:
         self._dual_select_all_graphics = _dual_select_all_graphics
         self._dual_clear_graphics = _dual_clear_graphics
         self._dual_delete_graphics = _dual_delete_graphics
+        self._dual_xy_mm = _xy_mm
+        self._dual_mm_xy = _mm_xy
+        self._dual_local_zoom = _local_zoom
+        self._dual_redraw = _redraw
+        self._dual_pad_poly = _pad_poly
+        self._dual_hover = _hover
         self._dual_sel_kind = getattr(self, "_dual_sel_kind", None) or "component"
         self._dual_pad_sel = []
         self._dual_active = views[0]

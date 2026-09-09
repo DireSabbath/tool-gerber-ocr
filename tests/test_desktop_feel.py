@@ -2681,3 +2681,63 @@ def test_bga_missing_and_export_flash_hud(tmp_path):
     assert "\u7403\u4f4d" in app._load_hud.cget("text")
     win.destroy()
     app.root.destroy()
+
+
+def test_dual_cursor_coord_and_pad_polygons():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    win = app._dual_win
+    st = app._dual_views[0]
+    cv = st["canvas"]
+    cv.update()
+    item = next(p for p in st["items"] if getattr(p, "pads", None))
+    cx, cy = app._dual_mm_xy(st, item.x, item.y)
+    mx, my = app._dual_xy_mm(st, cx, cy)
+    assert abs(mx - item.x) < 0.08
+    assert abs(my - item.y) < 0.08
+    cv.event_generate("<Motion>", x=int(cx), y=int(cy))
+    app.root.update()
+    txt = app._dual_coord_lbl.cget("text")
+    assert txt.startswith("x=")
+    assert ":y=" in txt
+    idx = next(i for i, p in enumerate(st["items"]) if getattr(p, "pads", None))
+    app._boxed = [idx]
+    app._dual_redraw(st)
+    app.root.update()
+    polys = [i for i in cv.find_withtag("dot") if cv.type(i) == "polygon"]
+    assert polys
+    crosses = cv.find_withtag("cross")
+    assert crosses
+    win.destroy()
+    app.root.destroy()
+
+
+def test_dual_local_zoom_fits_selection():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    st = app._dual_views[0]
+    st["canvas"].update()
+    z0 = float(st["zoom"])
+    idx = next(i for i, p in enumerate(st["items"]) if getattr(p, "pads", None))
+    app._boxed = [idx]
+    app._dual_active = st
+    app._dual_local_zoom()
+    app.root.update()
+    assert float(st["zoom"]) >= z0
+    assert "\u5c40\u90e8" in app._load_hud.cget("text")
+    txt = app._dual_coord_lbl.cget("text")
+    assert txt.startswith("x=")
+    app._dual_win.destroy()
+    app.root.destroy()
