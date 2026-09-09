@@ -1523,6 +1523,13 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _pointer_press(self, evt) -> None:
+        hit = self._compass_dir(evt.x, evt.y)
+        if hit is not None:
+            self._marquee = None
+            self._press_mode = "compass"
+            sx, sy = hit
+            self._on_arrow(-40 * sx, 40 * sy, sx, sy)
+            return
         self._marquee = (evt.x, evt.y)
         self._marquee_drag = False
         self._press_mode = ""
@@ -1560,6 +1567,9 @@ class CadApp(ViewerToolsMixin):
 
     def _pointer_release(self, evt) -> None:
         self._cancel_long_pan()
+        if self._press_mode == "compass":
+            self._press_mode = ""
+            return
         if self._press_mode == "pan":
             self._press_mode = ""
             self._drag = None
@@ -1972,7 +1982,19 @@ class CadApp(ViewerToolsMixin):
         self.canvas.create_text(cx - 44, cy, text="x-", fill="#ffffff", font=FONT_MONO, tags="compass")
         self.canvas.create_text(cx, cy - 36, text="y+", fill="#ffffff", font=FONT_MONO, tags="compass")
         self.canvas.create_text(cx, cy + 36, text="y-", fill="#ffffff", font=FONT_MONO, tags="compass")
+        self._compass_pts = (
+            (cx + 44, cy, 1, 0),
+            (cx - 44, cy, -1, 0),
+            (cx, cy - 36, 0, 1),
+            (cx, cy + 36, 0, -1),
+        )
         self.canvas.tag_raise("cross")
+
+    def _compass_dir(self, x: float, y: float):
+        for px, py, sx, sy in getattr(self, "_compass_pts", ()) or ():
+            if abs(x - px) <= 22 and abs(y - py) <= 16:
+                return sx, sy
+        return None
 
     def highlight(self, x: float, y: float, index: int | None = None) -> None:
         self.hl = (x, y)

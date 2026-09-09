@@ -462,3 +462,13 @@ def test_csv_includes_feeder_nozzle(tmp_path: Path):
     text = path.read_text(encoding="utf-8-sig")
     assert "供料器" in CSV_FIELDS and "吸嘴" in CSV_FIELDS
     assert "8mm" in text and "CN065" in text
+
+
+def test_detect_tiles_ds2_single_board_empty():
+    from pathlib import Path
+    from gerber_ocr.packages import detect_tiles
+    from gerber_ocr.pipeline import run_pipeline
+    ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
+    tiles = detect_tiles([(p.x, p.y) for p in ds2.placements])
+    assert tiles == []
+

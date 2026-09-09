@@ -1788,6 +1788,7 @@ class ViewerToolsMixin:
             )
 
         def _press(evt, st) -> None:
+            self._dual_active = st
             st["drag"] = (evt.x, evt.y)
 
         def _move(evt, st) -> None:
@@ -1849,6 +1850,7 @@ class ViewerToolsMixin:
                 _redraw(v)
 
         def _rpress(evt, st) -> None:
+            self._dual_active = st
             st["mq"] = [evt.x, evt.y, evt.x, evt.y]
             st["drag"] = None
 
@@ -1890,6 +1892,18 @@ class ViewerToolsMixin:
                 _redraw(v)
             return hits
 
+        def _dual_nudge(sx: int, sy: int):
+            st = getattr(self, "_dual_active", None) or views[0]
+            idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(st["items"])]
+            if not idxs:
+                return "break"
+            step = self.move_step_mm()
+            for i in idxs:
+                shift_item(st["items"][i], sx * step, sy * step)
+            for v in views:
+                _redraw(v)
+            return "break"
+
         def _bind(st) -> None:
             cv = st["canvas"]
             cv.bind("<ButtonPress-1>", lambda e, s=st: (_press(e, s), _click(e, s)))
@@ -1915,12 +1929,33 @@ class ViewerToolsMixin:
         tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=lambda: self._mirror_layer("x")).pack(
             side=tk.LEFT, padx=8
         )
+        tk.Button(bar, text="应用正反坐标", font=FONT_UI, command=self.apply_front_back).pack(
+            side=tk.LEFT, padx=8
+        )
         tk.Button(bar, text="关闭", font=FONT_UI, command=win.destroy).pack(side=tk.LEFT, padx=8)
+        win.bind("<Left>", lambda e: _dual_nudge(-1, 0))
+        win.bind("<Right>", lambda e: _dual_nudge(1, 0))
+        win.bind("<Up>", lambda e: _dual_nudge(0, 1))
+        win.bind("<Down>", lambda e: _dual_nudge(0, -1))
         self._dual_photos = photos
         self._dual_win = win
         self._dual_views = views
         self._dual_select_rect = select_rect
+        self._dual_active = views[0]
         win.after(40, _first_draw)
+
+    def apply_front_back(self) -> None:
+        views = getattr(self, "_dual_views", None) or []
+        if len(views) < 2 or self.result is None:
+            return
+        front = list(views[0]["items"])
+        back = list(views[1]["items"])
+        self.result.placements = front + back
+        self._boxed = []
+        self._sel_i = None
+        self._redraw_labels()
+        self._redraw_boxes()
+        self.refresh_demo_status()
 
     def reverse_sot(self) -> None:
         rows = self.placements()

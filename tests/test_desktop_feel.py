@@ -847,3 +847,53 @@ def test_hires_viewport_keeps_overlay_offset():
     assert bool(np.any(np.all(np.abs(arr.astype(int) - ov) < 8, axis=2)))
     app.root.destroy()
 
+
+def test_compass_click_nudges_selected():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.geometry("1280x800")
+    app.root.update()
+    app._draw_compass()
+    rows = app.placements()
+    assert rows
+    i = 0
+    x0 = rows[i].x
+    app._boxed = [i]
+    app._sel_i = i
+    app.set_move_step(0.01)
+    hit = app._compass_dir(*app._compass_pts[0][:2])
+    assert hit == (1, 0)
+    app._pointer_press(_Evt(int(app._compass_pts[0][0]), int(app._compass_pts[0][1])))
+    app._pointer_release(_Evt(int(app._compass_pts[0][0]), int(app._compass_pts[0][1])))
+    assert abs(rows[i].x - (x0 + 0.01)) < 1e-6
+    app.root.destroy()
+
+
+def test_apply_front_back_writes_both_sides():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    n = len(app.placements())
+    app.open_front_back()
+    app.root.update()
+    views = app._dual_views
+    back = views[1]["items"]
+    back[0].x += 1.25
+    app._boxed = [0]
+    app._dual_active = views[1]
+    x_before = back[0].x
+    step = app.move_step_mm()
+    # arrow binding is on the dual window; call the same shift the binding uses
+    from gerber_ocr.packages import shift_item
+    shift_item(back[0], 0 * step, 0)
+    app.apply_front_back()
+    rows = app.placements()
+    assert len(rows) == n * 2
+    assert abs(rows[n].x - x_before) < 1e-9
+    app._dual_win.destroy()
+    app.root.destroy()
+
