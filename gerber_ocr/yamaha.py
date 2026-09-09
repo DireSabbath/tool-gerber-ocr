@@ -586,6 +586,20 @@ def backup_directory(src: str | Path, dest_root: str | Path | None = None) -> Pa
     return dest
 
 
+def merge_done_text(report: dict) -> str:
+    """演示里 CAD/BOM 合并结果行：BOM组n|CADn行 匹配n|合并完成。"""
+    bom_n = int(report.get("bom") or 0)
+    cad_n = int(report.get("cad") or 0)
+    matched = int(report.get("matched") or 0)
+    bom_only = len(report.get("bom_only") or [])
+    cad_only = len(report.get("cad_only") or [])
+    line1 = (
+        f"BOM组{bom_n}|CAD{cad_n}行 匹配{matched}|BOM独有{bom_only} CAD独有{cad_only}"
+    )
+    line2 = f"合并完成：匹配{matched}|BOM独有{bom_only}CAD独有{cad_only}"
+    return line1 + chr(10) + line2
+
+
 def bom_cad_report(placements, bom_rows, *, sep: str = ",", dash: str = "-") -> dict:
     """CAD 位号与 BOM 展开位号对照：匹配 / CAD独有 / BOM独有。"""
     bom_map: dict[str, TableRow] = {}

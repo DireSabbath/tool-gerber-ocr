@@ -79,3 +79,7 @@ def test_home_and_new_modules_keep_product_title():
     assert "已提取元件" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "已清空" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "90度R" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "merge_done_text" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "合并完成" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "BOM组" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "文件加载中" in Path(desktop.__file__).read_text(encoding="utf-8")

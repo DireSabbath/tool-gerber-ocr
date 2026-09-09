@@ -1523,3 +1523,60 @@ def test_dual_view_has_move_step_and_rotate90():
     assert "1-yg200" in line
     win.destroy()
     app.root.destroy()
+
+
+def test_home_merge_shows_demo_summary(tmp_path):
+    from unittest.mock import patch
+    from gerber_ocr import home
+    from gerber_ocr.home import HomeWindow
+    from gerber_ocr.yamaha import TableRow
+
+    win = HomeWindow(tmp_path)
+    win._cad_rows = [TableRow(refdes="R1", x=1, y=2, part="")]
+    win._bom_rows = [TableRow(refdes="R1", part="10k"), TableRow(refdes="R2", part="1k")]
+    win.bom_path.set(str(tmp_path / "x.csv"))
+    shown = []
+    with patch.object(home.messagebox, "showinfo", lambda *a, **k: shown.append(" ".join(str(x) for x in a))):
+        win._merge()
+    blob = "\n".join(shown)
+    assert "BOM\u7ec4" in blob
+    assert "\u5408\u5e76\u5b8c\u6210" in blob
+    assert "\u5df2\u5408\u5e76" in blob
+    out = tmp_path / "out_\u5408\u5e76.csv"
+    assert out.is_file()
+    win.root.destroy()
+
+
+def test_import_bom_flashes_merge_complete(tmp_path):
+    from unittest.mock import patch
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+    from gerber_ocr import yamaha
+
+    bom = tmp_path / "bom.csv"
+    bom.write_text("\u4f4d\u53f7,\u89c4\u683c\u578b\u53f7\nR1,10k\nR999,1k\n", encoding="utf-8")
+    app = CadApp(SAMPLES)
+    app.root.update()
+    with patch.object(viewer_tools.filedialog, "askopenfilename", return_value=str(bom)), patch.object(
+        yamaha, "ask_cad_bom_continue", return_value=True
+    ):
+        app.import_bom()
+    app.root.update()
+    assert app._bom_report is not None
+    cap = app.layer_lbl.cget("text")
+    assert "\u5df2\u5bfc\u5165BOM" in cap
+    assert "\u5408\u5e76\u5b8c\u6210" in cap
+    hud = app._load_hud
+    assert hud is not None
+    assert "\u5408\u5e76\u5b8c\u6210" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_file_loading_hud_string():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._paint_load_hud("\u6587\u4ef6\u52a0\u8f7d\u4e2d")
+    app.root.update()
+    assert app._load_hud.cget("text") == "\u6587\u4ef6\u52a0\u8f7d\u4e2d"
+    app.root.destroy()

@@ -1654,7 +1654,7 @@ class ViewerToolsMixin:
         if not rows:
             messagebox.showinfo(APP_TITLE, "BOM 表为空")
             return
-        from .yamaha import ask_cad_bom_continue, bom_cad_report
+        from .yamaha import ask_cad_bom_continue, bom_cad_report, merge_done_text
         preview = bom_cad_report(self.placements(), rows)
         if preview["cad_only"] or preview["bom_only"]:
             lines = [f"{n}  CAD有/BOM无" for n in preview["cad_only"][:40]]
@@ -1675,11 +1675,12 @@ class ViewerToolsMixin:
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
         win.geometry("560x360")
-        summary = (
-            f"已导入BOM：{report['bom']}行  CAD：{report['cad']}行  "
-            f"匹配{report['matched']}  BOM独有{len(report['bom_only'])}  CAD独有{len(report['cad_only'])}"
-        )
+        done = merge_done_text(report)
+        summary = f"已导入BOM：{report['bom']}行  CAD：{report['cad']}行" + chr(10) + done
         tk.Label(win, text=summary, font=FONT_UI, anchor="w", justify="left").pack(fill=tk.X, padx=8, pady=4)
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(done.split(chr(10))[-1])
         lb = tk.Listbox(win, font=FONT_MONO)
         lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
         lb.insert(tk.END, "位号          结果")

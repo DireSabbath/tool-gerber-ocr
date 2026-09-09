@@ -753,3 +753,12 @@ def test_run_pipeline_uses_preparsed_layers(tmp_path: Path):
         assert calls == []
     finally:
         pl.parse_gerber = real
+
+
+def test_merge_done_text_matches_demo():
+    from gerber_ocr.yamaha import merge_done_text
+    text = merge_done_text(
+        {"bom": 163, "cad": 824, "matched": 785, "bom_only": ["R2"], "cad_only": ["C%d" % i for i in range(39)]}
+    )
+    assert "BOM\u7ec4163|CAD824\u884c \u5339\u914d785|BOM\u72ec\u67091 CAD\u72ec\u670939" in text
+    assert "\u5408\u5e76\u5b8c\u6210\uff1a\u5339\u914d785|BOM\u72ec\u67091CAD\u72ec\u670939" in text

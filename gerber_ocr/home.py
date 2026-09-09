@@ -9,7 +9,9 @@ from tkinter import colorchooser, filedialog, messagebox
 from .fonts import ui_font
 from .yamaha import (
     backup_directory,
+    bom_cad_report,
     merge_cad_bom,
+    merge_done_text,
     parse_table,
     parse_yamaha_fdx,
     ask_cad_bom_continue,
@@ -193,9 +195,15 @@ class HomeWindow:
             self._pick_bom()
         if not self._cad_rows:
             return
-        merged = merge_cad_bom(self._cad_rows, self._bom_rows, sep=self.sep.get() or ",", dash=self.dash.get() or "-")
+        sep = self.sep.get() or ","
+        dash = self.dash.get() or "-"
+        report = bom_cad_report(self._cad_rows, self._bom_rows, sep=sep, dash=dash)
+        merged = merge_cad_bom(self._cad_rows, self._bom_rows, sep=sep, dash=dash)
         out = write_merged_csv(merged, self._out_dir() / f"{self._stem()}_合并.csv")
-        messagebox.showinfo(APP_TITLE, f"已合并 {len(merged)} 条\n{out}")
+        messagebox.showinfo(
+            APP_TITLE,
+            merge_done_text(report) + "\n" + f"已合并 {len(merged)} 条" + "\n" + str(out),
+        )
 
     def _backup(self) -> None:
         d = filedialog.askdirectory(parent=self.root, title="选择要备份的目录", initialdir=str(self.samples_root))

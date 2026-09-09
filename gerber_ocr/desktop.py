@@ -752,7 +752,11 @@ class CadApp(ViewerToolsMixin):
         if n and seed is not None and 0 <= int(seed) < n:
             geom += f"[样品{int(seed)+1}图元，容差1]"
         bom = getattr(self, "_bom_report", None)
-        bom_s = f"  已导入BOM：{bom['bom']}行" if bom else ""
+        bom_s = ""
+        if bom:
+            from .yamaha import merge_done_text
+            done = merge_done_text(bom).split(chr(10))[-1]
+            bom_s = f"  已导入BOM：{bom['bom']}行  {done}"
         return f"{self.layer_name}{extra}{busy}{geom}{bom_s}"
 
     def _try_autoload(self) -> None:
@@ -1097,13 +1101,13 @@ class CadApp(ViewerToolsMixin):
             pady=10,
         )
 
-    def _paint_load_hud(self, msg: str) -> None:
+    def _paint_load_hud(self, msg: str, *, touch_layer: bool = True) -> None:
         self._cancel_hud_hide()
         self._ensure_load_hud()
         self._load_hud.config(text=msg)
         self._load_hud.place(relx=0.5, rely=0.45, anchor="center")
         self._load_hud.lift()
-        if hasattr(self, "layer_lbl") and self.layer_lbl is not None:
+        if touch_layer and hasattr(self, "layer_lbl") and self.layer_lbl is not None:
             self.layer_lbl.config(text=msg)
         rel = getattr(self, "_rel_lbl", None)
         if rel is not None:
@@ -1156,7 +1160,7 @@ class CadApp(ViewerToolsMixin):
             pass
 
     def _flash_hud(self, msg: str, ms: int = 1600) -> None:
-        self._paint_load_hud(msg)
+        self._paint_load_hud(msg, touch_layer=False)
         self._cancel_hud_hide()
         try:
             self._hud_hide_job = self.root.after(ms, self._hide_load_progress)
@@ -1241,6 +1245,7 @@ class CadApp(ViewerToolsMixin):
         dxf_parsed = {}
         from .dxf_io import parse_dxf
         try:
+            self._paint_load_hud("文件加载中")
             for i, path in enumerate(self.files, start=1):
                 self._set_load_progress(i, nfiles, Path(path).name)
                 suf = Path(path).suffix.lower()
