@@ -15,8 +15,10 @@ from PIL import Image, ImageTk
 from .export import write_csv, write_pdf_map, write_xlsx
 from .fonts import mono_font, ui_font
 from .gerber import content_bounds
+from .layer_panel import LayerPanel
 from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_sample_jobs, run_pipeline
 from .render import mm_to_px, rasterize_layers
+from .view_layers import COORD_KEY, build_view_layers, compose_view, gerber_union_mask
 
 APP_TITLE = "Gerber 位号识别"
 APP_TITLE_SHORT = "Gerber 位号识别"
@@ -416,7 +418,7 @@ class OcrCorrectionWindow:
         x0, y0 = int(cx - r), int(cy - r)
         x1, y1 = int(cx + r), int(cy + r)
         crop = img.crop((x0, y0, x1, y1)).resize((640, 420), Image.NEAREST)
-        self.photo = ImageTk.PhotoImage(crop)
+        self.photo = ImageTk.PhotoImage(crop, master=self.win)
         self.view.delete("all")
         self.view.create_image(0, 0, anchor="nw", image=self.photo)
         self.view.create_line(0, 210, 640, 210, fill="#ffffff")
@@ -509,6 +511,9 @@ class CadApp:
         self._invert_photos: list = []
         self._marquee_invert_photo = None
         self._select_mm = None
+        self.view_layers = []
+        self._layer_sel = 0
+        self.layer_panel = None
         self.negative = False
         self.show_markers = False
         self.ocr_dlg: OcrCorrectionWindow | None = None
@@ -557,6 +562,7 @@ class CadApp:
         self.root.bind("<Escape>", lambda e: self._clear_boxed())
 
         self._build_hud()
+        self.layer_panel = LayerPanel(self)
         self.root.after(40, self._drain)
         self._try_autoload()
 
@@ -748,6 +754,19 @@ class CadApp:
             self._redraw_labels()
 
     def _recolor(self) -> None:
+        if self.view_layers:
+            for layer in self.view_layers:
+                if layer.kind != "gerber":
+                    continue
+                name = layer.name.lower()
+                if any(k in name for k in ("gtl", "gbl", "tp", "paste", "钢网-.")):
+                    layer.color = tuple(self.pad_rgb)
+                elif any(k in name for k in ("gto", "gbo", "sy", "silk")):
+                    layer.color = tuple(self.silk_rgb)
+            self._apply_composed_board()
+            if self.layer_panel is not None:
+                self.layer_panel.rebuild()
+            return
         if self.silk_mask is None or self.paste_mask is None:
             if self.result is None:
                 return
@@ -768,6 +787,14 @@ class CadApp:
         self._blit_board()
 
     def _toggle_markers(self) -> None:
+        coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
+        if coord is not None:
+            coord.visible = not coord.visible
+            self._layer_sel = 0
+            self._on_view_layers_changed()
+            if self.layer_panel is not None:
+                self.layer_panel.rebuild()
+            return
         self.show_markers = not self.show_markers
         self._redraw_labels()
 
@@ -779,9 +806,15 @@ class CadApp:
         if self.result is None:
             self._render_layers(do_ocr=False)
         self.show_markers = True
+        coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
+        if coord is not None:
+            coord.visible = True
         n = len(self.placements())
         self.count_lbl.config(text=f" {n} ")
         self._redraw_labels()
+        if self.layer_panel is not None:
+            self.layer_panel.rebuild()
+        self._sync_coord_btn()
 
     def recognize(self) -> None:
         if self._busy:
@@ -839,28 +872,80 @@ class CadApp:
         self.result = result
         self._result_key = tuple(self.files)
         self.show_markers = True
+        coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
+        if coord is not None:
+            coord.visible = True
         self.refresh_status()
         self._set_busy_ui(False)
         self._redraw_labels()
+        if self.layer_panel is not None:
+            self.layer_panel.rebuild()
+        self._sync_coord_btn()
         if self.ocr_dlg is None or not self.ocr_dlg.win.winfo_exists():
             self.ocr_dlg = OcrCorrectionWindow(self)
         else:
             self.ocr_dlg.reload()
         self.ocr_dlg.win.lift()
 
+
+    def _sync_coord_btn(self) -> None:
+        if not hasattr(self, "layer_btn"):
+            return
+        coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
+        on = bool(coord.visible) if coord is not None else self.show_markers
+        if on:
+            self.layer_btn.configure(bg=YELLOW, fg="#111")
+        else:
+            self.layer_btn.configure(bg=BTN_BG, fg=BTN_FG)
+
+    def _apply_composed_board(self) -> None:
+        if not self.view_layers:
+            return
+        self.board_image = compose_view(self.view_layers, negative=False)
+        union = gerber_union_mask(self.view_layers)
+        self.silk_mask = union
+        self.paste_mask = union
+        coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
+        if coord is not None:
+            self.show_markers = coord.visible
+        self._photo_cache.clear()
+        if getattr(self, "canvas", None) is not None and self._board_item is not None:
+            self._blit_board()
+            self._redraw_labels()
+        self._sync_coord_btn()
+
+    def _on_view_layers_changed(self) -> None:
+        self._apply_composed_board()
+
+    def _rebuild_view_layers(self, *, keep_settings: bool) -> None:
+        old = {L.key: L for L in self.view_layers} if keep_settings else {}
+        layers, origin, ppm = build_view_layers(self.files, dpi=180)
+        if keep_settings:
+            for layer in layers:
+                prev = old.get(layer.key)
+                if prev is None:
+                    continue
+                layer.color = prev.color
+                layer.visible = prev.visible
+                layer.flip_x = prev.flip_x
+                layer.rot180 = prev.rot180
+        self.view_layers = layers
+        self.origin, self.ppm = origin, ppm
+        self._apply_composed_board()
+
+    def _add_view_files(self, paths: list[str]) -> None:
+        for path in paths:
+            if path not in self.files:
+                self.files.append(path)
+        self._rebuild_view_layers(keep_settings=True)
+        if self.layer_panel is not None:
+            self.layer_panel.rebuild()
+
     def _render_layers(self, *, do_ocr: bool) -> None:
+
         self.result = run_pipeline(self.files, do_ocr=do_ocr, roi_ocr=do_ocr)
         self._result_key = tuple(self.files)
-        silk, paste = self.result.silk, self.result.paste
-        img, origin, ppm, sm, pm = _cad_image(
-            silk,
-            paste or self.result.pads,
-            dpi=180,
-            pad_color=self.pad_rgb,
-            silk_color=self.silk_rgb,
-        )
-        self.board_image, self.origin, self.ppm = img, origin, ppm
-        self.silk_mask, self.paste_mask = sm, pm
+        self._rebuild_view_layers(keep_settings=False)
         self._photo_cache.clear()
         self.view_zoom = 1.0
         self.pan = [90, 100]
@@ -882,6 +967,9 @@ class CadApp:
         self._frame_item = None
         self._blit_board()
         self._draw_overlay()
+        refresh = getattr(self, "layer_panel", None)
+        if refresh is not None:
+            refresh.rebuild()
         self.refresh_status()
         self.layer_lbl.config(text=self._layer_caption())
 
@@ -898,12 +986,17 @@ class CadApp:
         h = max(8, int(img.height * self.view_zoom))
         return img.resize((w, h), Image.NEAREST)
 
+    def _view_fp(self):
+        return tuple(
+            (L.key, L.visible, L.color, L.flip_x, L.rot180) for L in self.view_layers
+        )
+
     def _photo_for_view(self):
-        key = (round(self.view_zoom, 3), self.negative)
+        key = (round(self.view_zoom, 3), self.negative, self._view_fp())
         photo = self._photo_cache.get(key)
         if photo is None:
             shown = self._shown()
-            photo = ImageTk.PhotoImage(shown)
+            photo = ImageTk.PhotoImage(shown, master=self.root)
             if len(self._photo_cache) >= 5:
                 self._photo_cache.pop(next(iter(self._photo_cache)))
             self._photo_cache[key] = photo
@@ -926,6 +1019,8 @@ class CadApp:
         self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
         self.hud.lift()
         self.side.lift()
+        if self.layer_panel is not None:
+            self.layer_panel.lift()
 
     def _sync_frame(self) -> None:
         if self.tk_board is None:
@@ -1146,7 +1241,7 @@ class CadApp:
         if not np.any(gfx):
             return None, None
         crop[gfx] = 255 - crop[gfx]
-        photo = ImageTk.PhotoImage(Image.fromarray(crop, "RGB"))
+        photo = ImageTk.PhotoImage(Image.fromarray(crop, "RGB"), master=self.root)
         cx = ix0 * z + self.pan[0]
         cy = iy0 * z + self.pan[1]
         return photo, (cx, cy)
