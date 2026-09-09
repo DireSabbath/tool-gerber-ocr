@@ -2487,7 +2487,6 @@ class ViewerToolsMixin:
             cv.create_rectangle(mq[0], mq[1], mq[2], mq[3], outline=outline, tags="mq")
 
         def _hover(evt, st) -> None:
-            self._dual_active = st
             if not getattr(self, "_cross_frozen", False):
                 st["cross"] = (evt.x, evt.y)
             _draw_cross(st)
@@ -2569,6 +2568,9 @@ class ViewerToolsMixin:
             self.refresh_demo_status()
             for v in views:
                 _redraw(v)
+            refresh = getattr(self, "_refresh_dual_list", None)
+            if callable(refresh):
+                refresh()
 
         def _click(evt, st) -> None:
             best, bd = None, 12.0
@@ -2586,9 +2588,17 @@ class ViewerToolsMixin:
             self.refresh_demo_status()
             for v in views:
                 _redraw(v)
+            refresh = getattr(self, "_refresh_dual_list", None)
+            if callable(refresh):
+                refresh()
 
         def _rpress(evt, st) -> None:
+            prev = getattr(self, "_dual_active", None)
             self._dual_active = st
+            if prev is not st:
+                refresh = getattr(self, "_refresh_dual_list", None)
+                if callable(refresh):
+                    refresh()
             st["mq"] = [evt.x, evt.y, evt.x, evt.y]
             st["mq_kind"] = _dual_kind(evt)
             st["drag"] = None
@@ -2649,8 +2659,14 @@ class ViewerToolsMixin:
             _finish_dual_sel()
             return pads
 
+        def _dual_list_view():
+            st = getattr(self, "_dual_active", None)
+            if st in views:
+                return st
+            return views[1]
+
         def _refresh_dual_counts() -> None:
-            items = list(views[1]["items"])
+            items = list(_dual_list_view()["items"])
             extracted = getattr(self, "_extracted", None)
             placed = len(items) if extracted is None else sum(1 for i in extracted if 0 <= i < len(items))
             lbl = getattr(self, "_dual_count_lbl", None)
@@ -2658,18 +2674,31 @@ class ViewerToolsMixin:
                 lbl.config(text=ysup_count_line(items, placed=placed))
 
         def _refresh_dual_list() -> None:
-            lb.delete(0, tk.END)
+            box = getattr(self, "_dual_list", None)
+            if box is None:
+                return
+            box.delete(0, tk.END)
             cur = getattr(self, "_sel_i", None)
-            for i, p in enumerate(views[1]["items"]):
+            st = _dual_list_view()
+            items = list(st["items"])
+            for i, p in enumerate(items):
                 extra = dict(getattr(p, "extra", None) or {})
                 if not extra.get("machine"):
                     extra["machine"] = "1-yg200"
                     p.extra = extra
-                lb.insert(tk.END, ysup_placement_line(i, p, current=(i == cur)))
-            if cur is not None and 0 <= cur < lb.size():
-                lb.selection_clear(0, tk.END)
-                lb.selection_set(cur)
-                lb.see(cur)
+                box.insert(tk.END, ysup_placement_line(i, p, current=(i == cur)))
+            if cur is not None and 0 <= cur < box.size():
+                box.selection_clear(0, tk.END)
+                box.selection_set(cur)
+                box.see(cur)
+            side_lbl = getattr(self, "_dual_list_lbl", None)
+            if side_lbl is not None:
+                if st.get("mirror"):
+                    side = "子视图 反面"
+                else:
+                    side = "主视图 正面"
+                kind = str(st.get("src_kind") or "").strip()
+                side_lbl.config(text=f"{side} {len(items)} {kind}".strip())
             _refresh_dual_counts()
 
         def _dual_nudge(sx: int, sy: int):
@@ -2751,7 +2780,10 @@ class ViewerToolsMixin:
             return None
 
         def _lpress(evt, st) -> None:
+            prev = getattr(self, "_dual_active", None)
             self._dual_active = st
+            if prev is not st:
+                _refresh_dual_list()
             st["drag"] = None
             hit = _compass_hit(st, evt.x, evt.y)
             if hit is not None:
@@ -2834,14 +2866,16 @@ class ViewerToolsMixin:
         left_c.bind("<Configure>", lambda e: _first_draw())
         list_fr = tk.Frame(win)
         list_fr.pack(fill=tk.X, padx=8, pady=2)
-        tk.Label(
+        self._dual_list_lbl = tk.Label(
             list_fr,
             text=f"子视图 反面 {len(back)} {back_kind}",
             font=FONT_UI,
-        ).pack(anchor="w")
+        )
+        self._dual_list_lbl.pack(anchor="w")
         jump = tk.Frame(list_fr)
         jump.pack(fill=tk.X)
         jvar = tk.StringVar()
+        self._dual_jump_var = jvar
         tk.Label(jump, text="跳到序号", font=FONT_UI).pack(side=tk.LEFT)
         tk.Entry(jump, textvariable=jvar, width=8, font=FONT_MONO).pack(side=tk.LEFT, padx=4)
 
@@ -2850,19 +2884,28 @@ class ViewerToolsMixin:
                 n = int(float(str(jvar.get()).strip()))
             except (TypeError, ValueError):
                 return
-            items = views[1]["items"]
+            st = _dual_list_view()
+            items = st["items"]
             if not (1 <= n <= len(items)):
                 return
-            self._dual_active = views[1]
+            self._dual_active = st
             self._sel_i = n - 1
             self._boxed = [n - 1]
-            lb.selection_clear(0, tk.END)
-            lb.selection_set(n - 1)
-            lb.see(n - 1)
+            _refresh_dual_list()
             for v in views:
                 _redraw(v)
 
+        def _show_dual_front():
+            self._dual_active = views[0]
+            _refresh_dual_list()
+
+        def _show_dual_back():
+            self._dual_active = views[1]
+            _refresh_dual_list()
+
         tk.Button(jump, text="跳到序号", font=FONT_UI, command=_jump_dual).pack(side=tk.LEFT, padx=4)
+        tk.Button(jump, text="正面", font=FONT_UI, command=_show_dual_front, width=4).pack(side=tk.LEFT, padx=2)
+        tk.Button(jump, text="反面", font=FONT_UI, command=_show_dual_back, width=4).pack(side=tk.LEFT, padx=2)
         lb = tk.Listbox(list_fr, font=FONT_MONO, height=6)
         lb.pack(fill=tk.X, pady=4)
         for i, p in enumerate(back):
@@ -2879,9 +2922,10 @@ class ViewerToolsMixin:
             if not sel:
                 return
             i = int(sel[0])
-            self._dual_active = views[1]
+            self._dual_active = _dual_list_view()
             self._sel_i = i
             self._boxed = [i]
+            _refresh_dual_list()
             for v in views:
                 _redraw(v)
 
@@ -3079,8 +3123,8 @@ class ViewerToolsMixin:
             _refresh_sel()
 
         def _dual_clear_graphics():
-            st, _rows = _dual_rows()
-            st["pad_sel"] = []
+            for v in views:
+                v["pad_sel"] = []
             self._dual_pad_sel = []
             _refresh_sel()
 
@@ -3201,6 +3245,8 @@ class ViewerToolsMixin:
         self._dual_sel_kind = getattr(self, "_dual_sel_kind", None) or "component"
         self._dual_pad_sel = []
         self._dual_active = views[0]
+        self._refresh_dual_list = _refresh_dual_list
+        _refresh_dual_list()
         win.after(40, _first_draw)
 
     def apply_back_mirror(self) -> None:

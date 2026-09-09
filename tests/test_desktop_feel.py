@@ -1450,16 +1450,22 @@ def test_dual_back_has_ysup_list():
     win = app._dual_win
     lb = getattr(app, "_dual_list", None)
     assert lb is not None
-    line = lb.get(0)
-    assert line.startswith("1 1 ")
-    assert "1-yg200" in line
-    assert "153" in line
-    assert "311_000006" in line
 
     def walk(w):
         yield w
         for c in w.winfo_children():
             yield from walk(c)
+
+    back_btn = next(
+        w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "反面"
+    )
+    back_btn.invoke()
+    app.root.update()
+    line = lb.get(0)
+    assert line.startswith("1 1 ")
+    assert "1-yg200" in line
+    assert "153" in line
+    assert "311_000006" in line
 
     labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
     assert any("\u5b50\u89c6\u56fe \u53cd\u9762" in t for t in labels)
@@ -2975,3 +2981,52 @@ def test_apply_back_mirror_rebuilds_back_from_front():
     assert flip1 == flip0
     app._dual_win.destroy()
     app.root.destroy()
+
+def test_dual_list_follows_active_side():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    views = app._dual_views
+    front, back = views[0]["items"], views[1]["items"]
+    assert abs(float(front[0].x) - float(back[0].x)) > 1.0
+    lb = app._dual_list
+    line = lb.get(0)
+    assert abs(float(line.split()[2]) - float(front[0].x)) < 1e-3
+    assert app._dual_active is views[0]
+    assert "主视图 正面" in app._dual_list_lbl.cget("text")
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(app._dual_win) if w.winfo_class() == "Button"]
+    assert "正面" in texts and "反面" in texts
+    btn = next(w for w in walk(app._dual_win) if w.winfo_class() == "Button" and w.cget("text") == "反面")
+    btn.invoke()
+    app.root.update()
+    assert app._dual_active is views[1]
+    line = lb.get(0)
+    assert abs(float(line.split()[2]) - float(back[0].x)) < 1e-3
+    assert "子视图 反面" in app._dual_list_lbl.cget("text")
+    app._dual_jump_var.set("1")
+    jump = next(w for w in walk(app._dual_win) if w.winfo_class() == "Button" and w.cget("text") == "跳到序号")
+    jump.invoke()
+    app.root.update()
+    assert app._sel_i == 0
+    assert app._dual_active is views[1]
+    btn = next(w for w in walk(app._dual_win) if w.winfo_class() == "Button" and w.cget("text") == "正面")
+    btn.invoke()
+    app.root.update()
+    assert app._dual_active is views[0]
+    line = lb.get(0)
+    assert abs(float(line.split()[2]) - float(front[0].x)) < 1e-3
+    assert "主视图 正面" in app._dual_list_lbl.cget("text")
+    app._dual_win.destroy()
+    app.root.destroy()
+
