@@ -145,7 +145,7 @@ def build_view_layers(
                 name=Path(path).name,
                 kind="gerber",
                 color=color_for_filename(path, i),
-                visible=True,
+                visible=kind != "mask",
                 path=path,
                 mask=np.array(img) > 20,
                 parsed=g,

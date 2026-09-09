@@ -11,7 +11,7 @@ from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
 import numpy as np
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from .export import write_csv, write_pdf_map, write_xlsx
 from .fonts import mono_font, ui_font
@@ -1241,13 +1241,13 @@ class CadApp:
                 cx, cy = self._mm_to_canvas(x, y)
                 coords.extend((cx, cy))
             self.canvas.create_polygon(
-                coords, outline="#ffffff", fill="", width=2, tags=tag
+                coords, outline="#ffe14a", fill="", width=2, tags=tag
             )
             return True
         box = self._mm_rect_to_canvas((px - w / 2, py - h / 2, px + w / 2, py + h / 2))
         self.canvas.create_rectangle(
             box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1,
-            outline="#ffffff",
+            outline="#ffe14a",
             width=2,
             tags=tag,
         )
@@ -1262,7 +1262,7 @@ class CadApp:
                     n_poly += 1
             if n_poly and len(pads) <= 4:
                 return
-        self._draw_box(tag, item, "#ffffff", 2)
+        self._draw_box(tag, item, "#ffe14a", 2)
 
     def _on_screen(self, item) -> bool:
         cx, cy = self._mm_to_canvas(item.x, item.y)
@@ -1357,12 +1357,56 @@ class CadApp:
         bx0, by0, bx1, by1 = self._mm_rect_to_canvas(_pad_union_mm(item))
         return not (bx1 < left or bx0 > right or by1 < top or by0 > bottom)
 
-    def _invert_region_array(self, x0: float, y0: float, x1: float, y1: float):
-        if self.board_image is None:
-            return None
+    def _board_arr(self):
         arr = np.asarray(self.board_image)
         if self.negative:
             arr = 255 - arr
+        return arr
+
+    def _photo_from_crop(self, crop, ix0: int, iy0: int, z: float):
+        dw = max(1, int(round(crop.shape[1] * z)))
+        dh = max(1, int(round(crop.shape[0] * z)))
+        shown = Image.fromarray(crop, "RGB")
+        if shown.size != (dw, dh):
+            shown = shown.resize((dw, dh), Image.NEAREST)
+        photo = ImageTk.PhotoImage(shown, master=self.root)
+        cx = ix0 * z + self.pan[0]
+        cy = iy0 * z + self.pan[1]
+        return photo, (cx, cy)
+
+    def _invert_polygon_array(self, pts_mm):
+        if self.board_image is None or len(pts_mm) < 3:
+            return None
+        arr = self._board_arr()
+        ih, iw = arr.shape[:2]
+        z = max(float(self.view_zoom), 1e-6)
+        h = self.board_image.height
+        pts = [mm_to_px(x, y, self.origin, self.ppm, h) for x, y in pts_mm]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        ix0 = max(0, min(iw, int(np.floor(min(xs)))))
+        iy0 = max(0, min(ih, int(np.floor(min(ys)))))
+        ix1 = max(0, min(iw, int(np.ceil(max(xs)))))
+        iy1 = max(0, min(ih, int(np.ceil(max(ys)))))
+        if ix1 - ix0 < 1 or iy1 - iy0 < 1:
+            return None
+        crop = np.array(arr[iy0:iy1, ix0:ix1], copy=True)
+        mask = Image.new("L", (crop.shape[1], crop.shape[0]), 0)
+        local = [(x - ix0, y - iy0) for x, y in pts]
+        ImageDraw.Draw(mask).polygon(local, fill=255)
+        m = np.array(mask) > 0
+        gfx = m & (crop.max(axis=2) > 18)
+        if self.negative:
+            gfx = m & (crop.min(axis=2) < 248)
+        if not np.any(gfx):
+            return None
+        crop[gfx] = (255, 255, 255) if not self.negative else (0, 0, 0)
+        return crop, ix0, iy0, z
+
+    def _invert_region_array(self, x0: float, y0: float, x1: float, y1: float):
+        if self.board_image is None:
+            return None
+        arr = self._board_arr()
         ih, iw = arr.shape[:2]
         z = max(float(self.view_zoom), 1e-6)
         px0 = (min(x0, x1) - self.pan[0]) / z
@@ -1392,15 +1436,7 @@ class CadApp:
         if packed is None:
             return None, None
         crop, ix0, iy0, z = packed
-        dw = max(1, int(round(crop.shape[1] * z)))
-        dh = max(1, int(round(crop.shape[0] * z)))
-        shown = Image.fromarray(crop, "RGB")
-        if shown.size != (dw, dh):
-            shown = shown.resize((dw, dh), Image.NEAREST)
-        photo = ImageTk.PhotoImage(shown, master=self.root)
-        cx = ix0 * z + self.pan[0]
-        cy = iy0 * z + self.pan[1]
-        return photo, (cx, cy)
+        return self._photo_from_crop(crop, ix0, iy0, z)
 
     def _paint_rect_invert(self, x0, y0, x1, y1, *, tag: str, store: str) -> None:
         self.canvas.delete(tag)
@@ -1428,21 +1464,40 @@ class CadApp:
     def _paint_boxed_invert(self) -> None:
         self.canvas.delete("invert")
         self._invert_photos = []
-        rects_mm = []
-        if self._select_mm is not None:
-            rects_mm.append(self._select_mm)
-        else:
-            rows = self.placements()
-            for i in self._boxed:
-                if 0 <= i < len(rows):
-                    rects_mm.append(_pad_union_mm(rows[i]))
-        for mm in rects_mm:
-            box = self._mm_rect_to_canvas(mm)
-            photo, pos = self._invert_region_photo(*box)
-            if photo is None:
+        rows = self.placements()
+        polys = []
+        for i in self._boxed:
+            if not (0 <= i < len(rows)):
                 continue
+            item = rows[i]
+            pads = list(getattr(item, "pads", None) or ())
+            for px, py, w, h in pads:
+                pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
+                if pts and len(pts) >= 3:
+                    polys.append(pts)
+        for pts in polys:
+            packed = self._invert_polygon_array(pts)
+            if packed is None:
+                continue
+            crop, ix0, iy0, z = packed
+            photo, pos = self._photo_from_crop(crop, ix0, iy0, z)
             self._invert_photos.append(photo)
             self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
+        if not self._invert_photos:
+            rects_mm = []
+            if self._select_mm is not None:
+                rects_mm.append(self._select_mm)
+            else:
+                for i in self._boxed:
+                    if 0 <= i < len(rows):
+                        rects_mm.append(_pad_union_mm(rows[i]))
+            for mm in rects_mm:
+                box = self._mm_rect_to_canvas(mm)
+                photo, pos = self._invert_region_photo(*box)
+                if photo is None:
+                    continue
+                self._invert_photos.append(photo)
+                self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
         if self.canvas.find_withtag("invert"):
             self.canvas.tag_raise("invert")
 

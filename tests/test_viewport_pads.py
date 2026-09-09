@@ -93,3 +93,21 @@ def test_boxed_pads_use_rotated_polygons_on_111():
     ys = coords[1::2]
     assert len(set(round(x, 1) for x in xs)) >= 3 or len(set(round(y, 1) for y in ys)) >= 3
     app.root.destroy()
+
+
+def test_polygon_invert_is_white():
+    app = _load_111()
+    app.grab_coords()
+    app.root.update()
+    pts = next(p for _x, _y, p in app._pad_shapes if len(p) >= 4)
+    packed = app._invert_polygon_array(pts)
+    assert packed is not None
+    crop, _ix, _iy, _z = packed
+    white = crop.max(axis=2) >= 250
+    assert np.any(white)
+    pix = crop[white]
+    assert pix[:, 0].min() >= 250
+    assert abs(int(pix[:, 1].mean()) - int(pix[:, 0].mean())) < 8
+    # 不是绿：G 不应明显高于 R
+    assert int(pix[:, 1].mean()) - int(pix[:, 0].mean()) < 12
+    app.root.destroy()
