@@ -100,6 +100,25 @@ def _pad_union_mm(item) -> tuple[float, float, float, float]:
     return x - w / 2, y - h / 2, x + w / 2, y + h / 2
 
 
+def _q(value: float, step: float) -> float:
+    return round(round(float(value) / step) * step, 3)
+
+
+def _group_key(item) -> tuple:
+    """按焊盘数量、焊盘大小和封装外形分组（与位号无关）。"""
+    pads = tuple(getattr(item, "pads", None) or ())
+    w = float(getattr(item, "width", 0) or 0)
+    h = float(getattr(item, "height", 0) or 0)
+    n = len(pads) or int(getattr(item, "pad_count", 0) or 0)
+    span = (_q(min(w, h), 1.0), _q(max(w, h), 1.0))
+    if pads:
+        mins = [min(float(p[2]), float(p[3])) for p in pads]
+        maxs = [max(float(p[2]), float(p[3])) for p in pads]
+        pad = (_q(sum(mins) / len(mins), 0.2), _q(sum(maxs) / len(maxs), 0.2))
+        return ("p", n, pad, span)
+    return ("s", n, span)
+
+
 def _refdes_sort_key(refdes: str, idx: int):
     r = (refdes or "").upper()
     m = _REF_KEY.fullmatch(r)
@@ -404,11 +423,23 @@ class OcrCorrectionWindow:
         def to_view(px: float, py: float) -> tuple[float, float]:
             return (px - x0) * 640.0 / cw, (py - y0) * 420.0 / ch
 
-        ux0, uy0, ux1, uy1 = _pad_union_mm(item)
-        p0 = mm_to_px(ux0, uy1, origin, ppm, h)
-        p1 = mm_to_px(ux1, uy0, origin, ppm, h)
-        vx0, vy0 = to_view(min(p0[0], p1[0]), min(p0[1], p1[1]))
-        vx1, vy1 = to_view(max(p0[0], p1[0]), max(p0[1], p1[1]))
+        def view_union(pitem):
+            ux0, uy0, ux1, uy1 = _pad_union_mm(pitem)
+            p0 = mm_to_px(ux0, uy1, origin, ppm, h)
+            p1 = mm_to_px(ux1, uy0, origin, ppm, h)
+            vx0, vy0 = to_view(min(p0[0], p1[0]), min(p0[1], p1[1]))
+            vx1, vy1 = to_view(max(p0[0], p1[0]), max(p0[1], p1[1]))
+            return vx0, vy0, vx1, vy1
+
+        key = _group_key(item)
+        for other in self.app.placements():
+            ox, oy = mm_to_px(other.x, other.y, origin, ppm, h)
+            if ox < x0 - 8 or oy < y0 - 8 or ox > x1 + 8 or oy > y1 + 8:
+                continue
+            box = view_union(other)
+            outline = "#ffffff" if _group_key(other) == key else "#d0d0d0"
+            self.view.create_rectangle(*box, outline=outline, width=1)
+        vx0, vy0, vx1, vy1 = view_union(item)
         self.view.create_rectangle(vx0, vy0, vx1, vy1, outline="#ffffff", width=1)
         self.view.create_rectangle(
             vx0 - 2, vy0 - 2, vx1 + 2, vy1 + 2, outline="#ff4040", width=1
@@ -967,7 +998,7 @@ class CadApp:
 
     def _paint_hover(self, item) -> None:
         pads = list(getattr(item, "pads", None) or ())
-        if len(pads) >= 2:
+        if 2 <= len(pads) <= 4:
             for px, y, w, h in pads:
                 box = self._mm_rect_to_canvas((px - w / 2, y - h / 2, px + w / 2, y + h / 2))
                 self.canvas.create_rectangle(
@@ -978,29 +1009,56 @@ class CadApp:
                 )
         self._draw_box("hover", item, "#ffffff", 2)
 
+    def _on_screen(self, item) -> bool:
+        cx, cy = self._mm_to_canvas(item.x, item.y)
+        w = max(self.canvas.winfo_width(), 2)
+        h = max(self.canvas.winfo_height(), 2)
+        return -80 <= cx <= w + 80 and -80 <= cy <= h + 80
+
+    def _group_members(self, item):
+        key = _group_key(item)
+        return [
+            p
+            for p in self.placements()
+            if _group_key(p) == key and self._on_screen(p)
+        ]
+
+    def _paint_group(self, item) -> None:
+        for member in self._group_members(item):
+            if member is item:
+                self._paint_hover(member)
+            else:
+                self._draw_box("hover", member, "#ffffff", 2)
+
     def _update_hover(self, x: float, y: float) -> None:
         idx = self._nearest_index(x, y)
         if idx == self._hover_i:
             return
         self._hover_i = idx
-        self.canvas.delete("hover")
-        if idx is None:
-            return
-        self._paint_hover(self.placements()[idx])
-        self.canvas.tag_raise("hover")
-        self.canvas.tag_raise("hl")
-        self.canvas.tag_raise("cross")
+        self._redraw_boxes()
 
     def _redraw_boxes(self) -> None:
         self.canvas.delete("hover")
         self.canvas.delete("hl")
         rows = self.placements()
-        if self._hover_i is not None and 0 <= self._hover_i < len(rows):
-            self._paint_hover(rows[self._hover_i])
-        if self._sel_i is not None and 0 <= self._sel_i < len(rows):
-            item = rows[self._sel_i]
-            self._draw_box("hl", item, "#ffffff", 1)
-            box = self._mm_rect_to_canvas(_pad_union_mm(item))
+        hover_item = (
+            rows[self._hover_i]
+            if self._hover_i is not None and 0 <= self._hover_i < len(rows)
+            else None
+        )
+        sel_item = (
+            rows[self._sel_i]
+            if self._sel_i is not None and 0 <= self._sel_i < len(rows)
+            else None
+        )
+        painted = set()
+        if hover_item is not None:
+            self._paint_group(hover_item)
+            painted.add(_group_key(hover_item))
+        if sel_item is not None and _group_key(sel_item) not in painted:
+            self._paint_group(sel_item)
+        if sel_item is not None:
+            box = self._mm_rect_to_canvas(_pad_union_mm(sel_item))
             self.canvas.create_rectangle(
                 box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
             )
@@ -1009,6 +1067,8 @@ class CadApp:
             self.canvas.create_rectangle(
                 hx - 12, hy - 12, hx + 12, hy + 12, outline="#ff4040", width=2, tags="hl"
             )
+        self.canvas.tag_raise("hover")
+        self.canvas.tag_raise("hl")
         self.canvas.tag_raise("cross")
 
     def _draw_overlay(self) -> None:
