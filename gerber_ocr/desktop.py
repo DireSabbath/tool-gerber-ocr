@@ -100,6 +100,22 @@ def _pad_union_mm(item) -> tuple[float, float, float, float]:
     return x - w / 2, y - h / 2, x + w / 2, y + h / 2
 
 
+def _group_key(item) -> tuple:
+    name = (getattr(item, "refdes", None) or "").strip().upper()
+    if name:
+        return ("n", name)
+    pads = tuple(getattr(item, "pads", None) or ())
+    if pads:
+        sig = tuple(sorted((round(p[2], 2), round(p[3], 2)) for p in pads))
+        return ("p", len(pads), sig)
+    return (
+        "s",
+        int(getattr(item, "pad_count", 0) or 0),
+        round(float(getattr(item, "width", 0) or 0), 1),
+        round(float(getattr(item, "height", 0) or 0), 1),
+    )
+
+
 def _refdes_sort_key(refdes: str, idx: int):
     r = (refdes or "").upper()
     m = _REF_KEY.fullmatch(r)
@@ -978,29 +994,43 @@ class CadApp:
                 )
         self._draw_box("hover", item, "#ffffff", 2)
 
+    def _group_members(self, item):
+        key = _group_key(item)
+        return [p for p in self.placements() if _group_key(p) == key]
+
+    def _paint_group(self, item) -> None:
+        for member in self._group_members(item):
+            self._paint_hover(member)
+
     def _update_hover(self, x: float, y: float) -> None:
         idx = self._nearest_index(x, y)
         if idx == self._hover_i:
             return
         self._hover_i = idx
-        self.canvas.delete("hover")
-        if idx is None:
-            return
-        self._paint_hover(self.placements()[idx])
-        self.canvas.tag_raise("hover")
-        self.canvas.tag_raise("hl")
-        self.canvas.tag_raise("cross")
+        self._redraw_boxes()
 
     def _redraw_boxes(self) -> None:
         self.canvas.delete("hover")
         self.canvas.delete("hl")
         rows = self.placements()
-        if self._hover_i is not None and 0 <= self._hover_i < len(rows):
-            self._paint_hover(rows[self._hover_i])
-        if self._sel_i is not None and 0 <= self._sel_i < len(rows):
-            item = rows[self._sel_i]
-            self._draw_box("hl", item, "#ffffff", 1)
-            box = self._mm_rect_to_canvas(_pad_union_mm(item))
+        hover_item = (
+            rows[self._hover_i]
+            if self._hover_i is not None and 0 <= self._hover_i < len(rows)
+            else None
+        )
+        sel_item = (
+            rows[self._sel_i]
+            if self._sel_i is not None and 0 <= self._sel_i < len(rows)
+            else None
+        )
+        painted = set()
+        if hover_item is not None:
+            self._paint_group(hover_item)
+            painted.add(_group_key(hover_item))
+        if sel_item is not None and _group_key(sel_item) not in painted:
+            self._paint_group(sel_item)
+        if sel_item is not None:
+            box = self._mm_rect_to_canvas(_pad_union_mm(sel_item))
             self.canvas.create_rectangle(
                 box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
             )
@@ -1009,6 +1039,8 @@ class CadApp:
             self.canvas.create_rectangle(
                 hx - 12, hy - 12, hx + 12, hy + 12, outline="#ff4040", width=2, tags="hl"
             )
+        self.canvas.tag_raise("hover")
+        self.canvas.tag_raise("hl")
         self.canvas.tag_raise("cross")
 
     def _draw_overlay(self) -> None:

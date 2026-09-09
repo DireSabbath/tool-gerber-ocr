@@ -62,6 +62,32 @@ def test_hover_draws_white_pad_box():
     app.root.destroy()
 
 
+def test_hover_same_refdes_paints_sibling_boxes():
+    from gerber_ocr.desktop import CadApp, _group_key
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = [p for p in app.placements() if getattr(p, "pads", None)]
+    assert len(rows) >= 3
+    a, b, c = rows[0], rows[1], rows[2]
+    a.refdes = "U8S"
+    b.refdes = "U8S"
+    c.refdes = "Q1"
+    assert _group_key(a) == _group_key(b)
+    assert _group_key(a) != _group_key(c)
+    cx, cy = app._mm_to_canvas(a.x, a.y)
+    app._on_move(_Evt(int(cx), int(cy)))
+    app.root.update()
+    members = app._group_members(a)
+    assert a in members and b in members
+    assert c not in members
+    n = len(app.canvas.find_withtag("hover"))
+    one = 1 + (2 if len(a.pads) >= 2 else 0)
+    two = one + 1 + (2 if len(b.pads) >= 2 else 0)
+    assert n >= two
+    app.root.destroy()
+
+
 def test_grab_coords_skips_pipeline_when_loaded():
     from gerber_ocr import desktop
     from gerber_ocr.desktop import CadApp
