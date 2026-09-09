@@ -1294,7 +1294,7 @@ class ViewerToolsMixin:
             item.rotation = estimate_rotation(src.pads or (), item.pads or ())
         self._redraw_boxes()
         self.refresh_demo_status()
-        messagebox.showinfo(APP_TITLE, f"任意角度示教命中 {len(hits)} 颗")
+        self.teach_inspect()
 
     def import_overlay(self) -> None:
         path = filedialog.askopenfilename(
@@ -1575,7 +1575,7 @@ class ViewerToolsMixin:
         for i, p in enumerate(rows):
             pads = list(getattr(p, "pads", None) or ())
             if not pads:
-                issues.append((i, p.refdes or f"#{i+1}", "XY：无焊盘"))
+                issues.append((i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行"))
                 continue
             areas = [max(a[2] * a[3], 1e-6) for a in pads]
             if min(areas) < 0.04:
@@ -1586,10 +1586,18 @@ class ViewerToolsMixin:
                     radii = sorted(fp[1], reverse=True)
                     k = min(3, len(radii) - 1)
                     if radii[0] > 0 and (radii[0] - radii[k]) / radii[0] < 0.12:
-                        issues.append((i, p.refdes or f"#{i+1}", "角度：未找到示教角度"))
+                        issues.append(
+                            (i, p.refdes or f"#{i+1}", "角度：未找到示教角度。XY：因无法继续而未执行")
+                        )
+        prev = getattr(self, "_teach_win", None)
+        if prev is not None:
+            try:
+                prev.destroy()
+            except tk.TclError:
+                pass
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("520x320")
+        win.geometry("640x360")
         tk.Label(win, text="自动示教 检查结果", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
         lb = tk.Listbox(win, font=FONT_MONO)
         lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
@@ -1597,8 +1605,9 @@ class ViewerToolsMixin:
             lb.insert(tk.END, "无错误")
         else:
             lb.insert(tk.END, "种类    机器    贴装    元件          图样名          错误内容")
-            for _idx, name, err in issues[:200]:
-                lb.insert(tk.END, f"错误    1       贴装    {name:12s}  {name:12s}  {err}")
+            for idx, name, err in issues[:200]:
+                lb.insert(tk.END, f"错误    1       贴装    {idx+1:<6d}{name:12s}  {err}")
+        self._teach_win = win
 
         rows_map = [None] + [it[0] for it in issues[:200]]
 

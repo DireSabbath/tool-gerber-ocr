@@ -917,3 +917,42 @@ def test_geom_hud_shows_sample_and_select_all_pads():
     assert int(txt.split(":")[-1]) == len(app._pad_sel)
     app.root.destroy()
 
+
+def test_teach_any_angle_opens_inspect():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    two = [i for i, p in enumerate(rows) if getattr(p, "pads", None) and p.pad_count == 2]
+    app._boxed = [two[0]]
+    app.teach_any_angle()
+    win = getattr(app, "_teach_win", None)
+    assert win is not None
+    kids = [c for c in win.winfo_children() if c.winfo_class() == "Label"]
+    assert any("\u68c0\u67e5\u7ed3\u679c" in c.cget("text") for c in kids)
+    lb = next(c for c in win.winfo_children() if c.winfo_class() == "Listbox")
+    lines = [lb.get(i) for i in range(lb.size())]
+    assert lines
+    win.destroy()
+    app.root.destroy()
+
+
+def test_teach_inspect_empty_pad_uses_demo_phrase():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.result.placements.append(
+        Placement("QZ9", 0.0, 0.0, 0, 0, 0, 0, 1, "geom", pads=())
+    )
+    app.teach_inspect()
+    win = app._teach_win
+    lb = next(c for c in win.winfo_children() if c.winfo_class() == "Listbox")
+    text = "\n".join(lb.get(i) for i in range(lb.size()))
+    assert "\u56e0\u65e0\u6cd5\u7ee7\u7eed\u800c\u672a\u6267\u884c" in text
+    assert "QZ9" in text
+    win.destroy()
+    app.root.destroy()
+
