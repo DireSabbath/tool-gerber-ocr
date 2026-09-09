@@ -268,10 +268,20 @@ class HomeWindow:
     def _view_pdf(self) -> None:
         from .desktop import CadApp
 
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="查看PDF与坐标",
+            filetypes=[
+                ("PDF / PNG / JPG", "*.pdf *.png *.jpg *.jpeg *.bmp *.tif"),
+                ("全部", "*.*"),
+            ],
+        )
+        if not path:
+            return
         samples = self.samples_root
         self.root.destroy()
         app = CadApp(samples)
-        app.import_overlay()
+        app.import_overlay(path)
         app.run()
 
     def run(self) -> None:

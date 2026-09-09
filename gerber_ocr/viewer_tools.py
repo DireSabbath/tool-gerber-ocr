@@ -1437,12 +1437,13 @@ class ViewerToolsMixin:
         win.wait_window()
         return result["page"]
 
-    def import_overlay(self) -> None:
-        path = filedialog.askopenfilename(
-            parent=self.root,
-            title="导入图纸",
-            filetypes=[("PNG / JPG / PDF", "*.png *.jpg *.jpeg *.bmp *.tif *.pdf"), ("*.*", "*.*")],
-        )
+    def import_overlay(self, path: str | None = None) -> None:
+        if not path:
+            path = filedialog.askopenfilename(
+                parent=self.root,
+                title="导入图纸",
+                filetypes=[("PNG / JPG / PDF", "*.png *.jpg *.jpeg *.bmp *.tif *.pdf"), ("*.*", "*.*")],
+            )
         if not path:
             return
         page = 1
@@ -1841,7 +1842,17 @@ class ViewerToolsMixin:
             if d < dist:
                 best, dist = i, d
         self._move_step_i = best
+        self._sync_dual_step_lbl()
         self.refresh_demo_status()
+
+    def _sync_dual_step_lbl(self) -> None:
+        lbl = getattr(self, "_dual_step_lbl", None)
+        if lbl is None:
+            return
+        try:
+            lbl.config(text=f"{self.move_step_mm():.3f} mm")
+        except tk.TclError:
+            pass
 
     def cycle_move_step(self, evt=None) -> None:
         if evt is not None:
@@ -1852,6 +1863,7 @@ class ViewerToolsMixin:
             except tk.TclError:
                 pass
         self._move_step_i = (getattr(self, "_move_step_i", 0) + 1) % len(MOVE_STEPS)
+        self._sync_dual_step_lbl()
         self.refresh_demo_status()
 
     def toggle_follow_rotate(self) -> None:
@@ -2464,6 +2476,14 @@ class ViewerToolsMixin:
         tools = tk.Frame(win, bg="#111")
         tools.pack(fill=tk.X, padx=8, pady=2)
         tk.Label(tools, text="移动量", fg="#ffe14a", bg="#111", font=FONT_MONO).pack(side=tk.LEFT)
+        self._dual_step_lbl = tk.Label(
+            tools,
+            text=f"{self.move_step_mm():.3f} mm",
+            fg="#ffe14a",
+            bg="#111",
+            font=FONT_MONO,
+        )
+        self._dual_step_lbl.pack(side=tk.LEFT, padx=4)
         for step in MOVE_STEPS:
             tk.Button(
                 tools,

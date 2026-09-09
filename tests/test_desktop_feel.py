@@ -1958,3 +1958,72 @@ def test_dual_shift_alt_adds_pads():
     assert len(st["pad_sel"]) == len(all_pads)
     app._dual_win.destroy()
     app.root.destroy()
+
+
+def test_import_overlay_with_path_skips_dialog():
+    from unittest.mock import patch
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.view_layers import ViewLayer
+    import numpy as np
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    from pathlib import Path
+    cand = Path("/tmp/overlay_stub.png")
+    cand.write_bytes(
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f"
+        b"\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    seen = {}
+
+    def fake_add(layers, path, color=(248, 248, 255), page=1):
+        layer = ViewLayer(
+            str(path), Path(path).name, "gerber", color,
+            mask=np.zeros((8, 8), dtype=bool), selectable=False, path=str(path),
+        )
+        layers.append(layer)
+        seen["path"] = str(path)
+        return layer
+
+    def boom(*_a, **_k):
+        raise AssertionError("file dialog should not open when path is given")
+
+    with patch("gerber_ocr.viewer_tools.filedialog.askopenfilename", boom), patch(
+        "gerber_ocr.viewer_tools.add_image_layer", side_effect=fake_add
+    ):
+        app.import_overlay(str(cand))
+    assert seen.get("path") == str(cand)
+    assert "F9" in (app._overlay_align_msg or "")
+    assert "\u5bf9\u9f50" in (app._overlay_align_msg or "")
+    app.root.destroy()
+
+
+def test_dual_move_step_shows_mm():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    win = app._dual_win
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(win) if w.winfo_class() in ("Button", "Label")]
+    assert any(t.endswith(" mm") for t in texts), texts
+    lbl = app._dual_step_lbl
+    assert lbl.cget("text") == "0.010 mm"
+    app.set_move_step(0.1)
+    app.root.update()
+    assert lbl.cget("text") == "0.100 mm"
+    app.set_move_step(1.0)
+    app.root.update()
+    assert lbl.cget("text") == "1.000 mm"
+    win.destroy()
+    app.root.destroy()
