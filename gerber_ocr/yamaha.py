@@ -337,3 +337,45 @@ def backup_directory(src: str | Path, dest_root: str | Path | None = None) -> Pa
     dest = dest_root / f"{src.name}_备份_{stamp}"
     shutil.copytree(src, dest, dirs_exist_ok=False)
     return dest
+
+
+def bom_cad_report(placements, bom_rows, *, sep: str = ",", dash: str = "-") -> dict:
+    """CAD 位号与 BOM 展开位号对照：匹配 / CAD独有 / BOM独有。"""
+    bom_map: dict[str, TableRow] = {}
+    for row in bom_rows:
+        for name in expand_refdes(row.refdes, sep=sep, dash=dash) or [row.refdes]:
+            if name:
+                bom_map[name.upper()] = row
+    cad = [(p.refdes or "").upper() for p in placements if (p.refdes or "").strip()]
+    cad_set = set(cad)
+    bom_set = set(bom_map)
+    matched = cad_set & bom_set
+    return {
+        "cad": len(cad_set),
+        "bom": len(bom_set),
+        "matched": len(matched),
+        "cad_only": sorted(cad_set - bom_set),
+        "bom_only": sorted(bom_set - cad_set),
+        "map": bom_map,
+    }
+
+
+def apply_bom_to_placements(placements, bom_rows, *, sep: str = ",", dash: str = "-") -> dict:
+    report = bom_cad_report(placements, bom_rows, sep=sep, dash=dash)
+    bom_map = report["map"]
+    for p in placements:
+        hit = bom_map.get((p.refdes or "").upper())
+        if hit is None:
+            continue
+        if hit.part and hasattr(p, "part"):
+            p.part = hit.part
+        extra = hit.extra or {}
+        lib = extra.get("library") or extra.get("库号") or ""
+        mat = extra.get("material") or extra.get("物料编码") or extra.get("料号") or ""
+        if lib and hasattr(p, "library"):
+            p.library = str(lib)
+        if mat and hasattr(p, "material"):
+            p.material = str(mat)
+        elif hit.part and hasattr(p, "material") and not getattr(p, "material", ""):
+            p.material = hit.part
+    return report

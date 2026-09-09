@@ -178,3 +178,21 @@ def test_block_copy_extends_only_selection():
     assert len(extra) == 4
     copies = extra[2:]
     assert {p.refdes for p in copies} == {"R1_10", "C1_10"} or all("_" in p.refdes for p in copies)
+
+
+def test_bom_cad_report_and_apply():
+    from gerber_ocr.yamaha import TableRow, apply_bom_to_placements, bom_cad_report
+    p1 = _p("R1", 1, 2, [(1, 2, 0.4, 0.4)])
+    p2 = _p("C9", 3, 4, [(3, 4, 0.5, 0.5)])
+    bom = [
+        TableRow(refdes="R1", part="10k", extra={"library": "R0603", "物料编码": "304000001"}),
+        TableRow(refdes="R2", part="10k"),
+    ]
+    report = bom_cad_report([p1, p2], bom)
+    assert report["matched"] == 1
+    assert "C9" in report["cad_only"]
+    assert "R2" in report["bom_only"]
+    apply_bom_to_placements([p1, p2], bom)
+    assert p1.part == "10k"
+    assert p1.library == "R0603"
+    assert p1.material == "304000001"

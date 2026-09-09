@@ -13,7 +13,10 @@ def test_home_and_new_modules_keep_product_title():
     for s in ("选择BOM文件", "转化yamahaCAD模板", "转化yamahaBOM模板", "处理Gerber或Dxf", "合并CAD与BOM", "目录备份", "查看PDF与坐标"):
         assert s in src
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    for s in ("打开文件", "清空图层", "存档", "读档", "选中元件", "相对坐标", "焊盘反识别", "正反拼板", "任意角度示教", "编辑元件", "复制画面", "导入图纸", "一键反选", "同类元件", "删除空位号", "重复位号标注", "导入球位", "导出球位", "元件定位"):
+    for s in ("打开文件", "清空图层", "存档", "读档", "选中元件", "相对坐标", "焊盘反识别", "正反拼板", "任意角度示教", "编辑元件", "复制画面", "导入图纸", "导入BOM", "一键反选", "同类元件", "删除空位号", "重复位号标注", "导入球位", "导出球位", "元件定位"):
         assert s in tools
     desk = Path(desktop.__file__).read_text(encoding="utf-8")
     assert "块复制" in desk
+    assert "几何匹配" in desk
+    assert "已导入BOM" in desk
+    assert "导入BOM" in desk

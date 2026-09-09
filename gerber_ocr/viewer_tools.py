@@ -922,6 +922,49 @@ class ViewerToolsMixin:
         self.refresh_demo_status()
 
 
+
+    def import_bom(self) -> None:
+        from .yamaha import apply_bom_to_placements, parse_table
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="导入BOM",
+            filetypes=[("CSV / Excel", "*.csv *.xlsx *.xls"), ("全部", "*.*")],
+        )
+        if not path:
+            return
+        rows = parse_table(path)
+        if not rows:
+            messagebox.showinfo(APP_TITLE, "BOM 表为空")
+            return
+        report = apply_bom_to_placements(self.placements(), rows)
+        self._bom_report = report
+        cad_only = set(report["cad_only"])
+        if cad_only:
+            self._boxed = [
+                i for i, p in enumerate(self.placements())
+                if (p.refdes or "").upper() in cad_only
+            ]
+            self._redraw_boxes()
+        self._redraw_labels()
+        self.refresh_status()
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("560x360")
+        summary = (
+            f"已导入BOM：{report['bom']}行  CAD：{report['cad']}行  "
+            f"匹配{report['matched']}  BOM独有{len(report['bom_only'])}  CAD独有{len(report['cad_only'])}"
+        )
+        tk.Label(win, text=summary, font=FONT_UI, anchor="w", justify="left").pack(fill=tk.X, padx=8, pady=4)
+        lb = tk.Listbox(win, font=FONT_MONO)
+        lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        lb.insert(tk.END, "位号          结果")
+        for name in report["cad_only"][:80]:
+            lb.insert(tk.END, f"{name:12s}  CAD有/BOM无")
+        for name in report["bom_only"][:80]:
+            lb.insert(tk.END, f"{name:12s}  BOM有/CAD无")
+        if not report["cad_only"] and not report["bom_only"]:
+            lb.insert(tk.END, "全部匹配 OK")
+
     def import_coords(self) -> None:
         from .yamaha import parse_table, reconcile_placements
         path = filedialog.askopenfilename(

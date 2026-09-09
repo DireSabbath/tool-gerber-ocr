@@ -705,7 +705,11 @@ class CadApp(ViewerToolsMixin):
         if self.result and self.result.roles.get("silk"):
             extra = "/" + Path(self.result.roles["silk"][0]).name
         busy = "  识别中" if self._busy else ""
-        return f"{self.layer_name}{extra}{busy}"
+        n = len(self.placements())
+        geom = f"  几何匹配：{n}组" if n else ""
+        bom = getattr(self, "_bom_report", None)
+        bom_s = f"  已导入BOM：{bom['bom']}行" if bom else ""
+        return f"{self.layer_name}{extra}{busy}{geom}{bom_s}"
 
     def _try_autoload(self) -> None:
         for name in ("DS2L02196A", "111"):
@@ -732,6 +736,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="导入坐标核对", command=self.import_coords)
         menu.add_command(label="清空图层", command=self.clear_layers)
         menu.add_command(label="导入图纸", command=self.import_overlay)
+        menu.add_command(label="导入BOM", command=self.import_bom)
         menu.add_separator()
         menu.add_command(label="退出", command=self.root.destroy)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
