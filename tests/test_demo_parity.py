@@ -212,6 +212,8 @@ def test_pdf_info_reads_pages(tmp_path: Path):
     assert info["pages"] >= 1
     assert info["width_pt"] == 200
     assert info["height_pt"] == 100
+    assert info.get("error") == "\u65e0"
+    assert info.get("title")
 
 
 def test_ascii_dwg_named_dxf_parses(tmp_path: Path):

@@ -1393,15 +1393,20 @@ class ViewerToolsMixin:
         pages = max(1, int(info.get("pages") or 1))
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("420x220")
+        title = str(info.get("title") or Path(path).name)
+        err = str(info.get("error") or "无")
+        win.geometry("460x280")
         win.transient(self.root)
         tk.Label(win, text="PDF 信息", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
-        summary = (
-            f"{info.get('title') or Path(path).name}\n"
-            f"页数 {pages}  "
-            f"尺寸 {float(info.get('width_pt') or 0):.1f}x{float(info.get('height_pt') or 0):.1f} pt"
-        )
-        tk.Label(win, text=summary, font=FONT_UI, justify="left", anchor="w").pack(fill=tk.X, padx=8)
+        tk.Label(win, text=f"图样名  {title}", font=FONT_UI, justify="left", anchor="w").pack(fill=tk.X, padx=8)
+        tk.Label(
+            win,
+            text=f"页数 {pages}  尺寸 {float(info.get('width_pt') or 0):.1f}x{float(info.get('height_pt') or 0):.1f} pt",
+            font=FONT_UI,
+            justify="left",
+            anchor="w",
+        ).pack(fill=tk.X, padx=8)
+        tk.Label(win, text=f"错误内容  {err}", font=FONT_UI, justify="left", anchor="w").pack(fill=tk.X, padx=8)
         row = tk.Frame(win)
         row.pack(fill=tk.X, padx=8, pady=8)
         tk.Label(row, text=f"PDF 页码 1-{pages}:", font=FONT_UI).pack(side=tk.LEFT)
@@ -2192,11 +2197,50 @@ class ViewerToolsMixin:
                 _redraw(v)
             _refresh_dual_list()
 
+        def _lpress(evt, st) -> None:
+            self._dual_active = st
+            st["drag"] = None
+            st["mq"] = [evt.x, evt.y, evt.x, evt.y]
+            st["lpress"] = (evt.x, evt.y)
+
+        def _lmove(evt, st) -> None:
+            mq = st.get("mq")
+            if not mq:
+                return
+            st["mq"][2], st["mq"][3] = evt.x, evt.y
+            _redraw(st)
+
+        def _lrelease(evt, st) -> None:
+            origin = st.get("lpress")
+            st["lpress"] = None
+            st["mq"] = None
+            if origin is None:
+                _redraw(st)
+                return
+            x0, y0 = origin
+            x1, y1 = evt.x, evt.y
+            if abs(x1 - x0) < 4 and abs(y1 - y0) < 4:
+                _click(evt, st)
+                _redraw(st)
+                return
+            hits = _hits_in_rect(st, x0, y0, x1, y1)
+            self._boxed = list(hits)
+            if hits:
+                self._sel_i = hits[0]
+            self._redraw_boxes()
+            self._redraw_labels()
+            self.refresh_demo_status()
+            for v in views:
+                _redraw(v)
+
         def _bind(st) -> None:
             cv = st["canvas"]
-            cv.bind("<ButtonPress-1>", lambda e, s=st: (_press(e, s), _click(e, s)))
-            cv.bind("<B1-Motion>", lambda e, s=st: _move(e, s))
-            cv.bind("<ButtonRelease-1>", lambda e, s=st: _release(e, s))
+            cv.bind("<ButtonPress-1>", lambda e, s=st: _lpress(e, s))
+            cv.bind("<B1-Motion>", lambda e, s=st: _lmove(e, s))
+            cv.bind("<ButtonRelease-1>", lambda e, s=st: _lrelease(e, s))
+            cv.bind("<ButtonPress-2>", lambda e, s=st: _press(e, s))
+            cv.bind("<B2-Motion>", lambda e, s=st: _move(e, s))
+            cv.bind("<ButtonRelease-2>", lambda e, s=st: _release(e, s))
             cv.bind("<ButtonPress-3>", lambda e, s=st: _rpress(e, s))
             cv.bind("<B3-Motion>", lambda e, s=st: _rmove(e, s))
             cv.bind("<ButtonRelease-3>", lambda e, s=st: _rrelease(e, s))

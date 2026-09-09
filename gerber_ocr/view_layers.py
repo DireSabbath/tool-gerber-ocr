@@ -168,7 +168,7 @@ def pdf_info(path: str | Path) -> dict:
     import subprocess
 
     path = Path(path)
-    info = {"path": str(path), "pages": 1, "width_pt": 0.0, "height_pt": 0.0, "title": path.name}
+    info = {"path": str(path), "pages": 1, "width_pt": 0.0, "height_pt": 0.0, "title": path.name, "error": "无"}
     data = b""
     try:
         data = path.read_bytes()[: 2_000_000]

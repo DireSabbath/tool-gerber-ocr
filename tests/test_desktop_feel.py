@@ -1186,6 +1186,8 @@ def test_import_pdf_opens_info_window(tmp_path):
         labels = [c.cget("text") for c in win.winfo_children() if c.winfo_class() == "Label"]
         assert any("PDF \u4fe1\u606f" in t for t in labels)
         assert any("\u9875\u6570" in t for t in labels)
+        assert any("\u56fe\u6837\u540d" in t for t in labels)
+        assert any("\u9519\u8bef\u5185\u5bb9" in t for t in labels)
         def walk(w):
             yield w
             for c in w.winfo_children():
@@ -1580,3 +1582,109 @@ def test_file_loading_hud_string():
     app.root.update()
     assert app._load_hud.cget("text") == "\u6587\u4ef6\u52a0\u8f7d\u4e2d"
     app.root.destroy()
+
+
+
+def test_dual_left_marquee_selects_without_panning():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    win = app._dual_win
+    views = app._dual_views
+    st = views[0]
+    cv = st["canvas"]
+    cv.update_idletasks()
+    app.root.update()
+    pan0 = list(st["pan"])
+    app._boxed = []
+    dots = cv.find_withtag("dot")
+    xs, ys = [], []
+    for d in dots:
+        c = cv.coords(d)
+        if len(c) >= 4:
+            xs.append((c[0] + c[2]) / 2)
+            ys.append((c[1] + c[3]) / 2)
+        elif len(c) >= 2:
+            xs.append(c[0])
+            ys.append(c[1])
+    assert xs and ys
+    x0, x1 = min(xs) - 12, max(xs) + 12
+    y0, y1 = min(ys) - 12, max(ys) + 12
+    cv.event_generate("<ButtonPress-1>", x=int(x0), y=int(y0))
+    cv.event_generate("<B1-Motion>", x=int(x1), y=int(y1))
+    app.root.update()
+    assert list(st["pan"]) == pan0
+    mq = st.get("mq")
+    assert mq is not None
+    cv.event_generate("<ButtonRelease-1>", x=int(x1), y=int(y1))
+    app.root.update()
+    assert len(app._boxed) >= 2
+    assert st.get("mq") is None
+    win.destroy()
+    app.root.destroy()
+
+
+def test_dual_middle_button_pans():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    st = app._dual_views[0]
+    cv = st["canvas"]
+    pan0 = list(st["pan"])
+    cv.event_generate("<ButtonPress-2>", x=40, y=40)
+    cv.event_generate("<B2-Motion>", x=70, y=55)
+    app.root.update()
+    assert abs(st["pan"][0] - pan0[0] - 30) < 1.5
+    assert abs(st["pan"][1] - pan0[1] - 15) < 1.5
+    cv.event_generate("<ButtonRelease-2>", x=70, y=55)
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_left_click_without_drag_selects_one():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    st = app._dual_views[0]
+    cv = st["canvas"]
+    ovals = [d for d in cv.find_withtag("dot") if cv.type(d) == "oval"]
+    assert ovals
+    c = cv.coords(ovals[0])
+    cx = int((c[0] + c[2]) / 2)
+    cy = int((c[1] + c[3]) / 2)
+    cv.event_generate("<ButtonPress-1>", x=cx, y=cy)
+    cv.event_generate("<ButtonRelease-1>", x=cx, y=cy)
+    app.root.update()
+    assert app._boxed == [0] or len(app._boxed) == 1
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_destroy_cancels_drain_job():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert getattr(app, "_drain_job", None) is not None
+    app.root.destroy()
+    assert app._alive is False
+    assert app._drain_job is None

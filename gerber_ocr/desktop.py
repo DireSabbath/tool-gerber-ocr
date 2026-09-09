@@ -635,7 +635,8 @@ class CadApp(ViewerToolsMixin):
         self._build_demo_toolbar()
         self._bind_demo_keys()
         self.layer_panel = LayerPanel(self)
-        self.root.after(40, self._drain)
+        self._alive = True
+        self._drain_job = self.root.after(40, self._drain)
         self._try_autoload()
 
     def _build_hud(self) -> None:
@@ -1019,6 +1020,8 @@ class CadApp(ViewerToolsMixin):
             self.layer_lbl.config(text=self._layer_caption())
 
     def _drain(self) -> None:
+        if not getattr(self, "_alive", True):
+            return
         try:
             while True:
                 kind, payload, jid = self._jobs.get_nowait()
@@ -1032,10 +1035,14 @@ class CadApp(ViewerToolsMixin):
                     messagebox.showerror(APP_TITLE_SHORT, str(payload))
         except queue.Empty:
             pass
+        if not getattr(self, "_alive", True):
+            return
         try:
-            self.root.after(40, self._drain)
+            if not getattr(self, "root", None) or not self.root.winfo_exists():
+                return
+            self._drain_job = self.root.after(40, self._drain)
         except tk.TclError:
-            pass
+            self._drain_job = None
 
     def _on_ocr_done(self, result: PipelineResult) -> None:
         self._busy = False
@@ -1130,7 +1137,15 @@ class CadApp(ViewerToolsMixin):
     def _on_root_destroy(self, evt) -> None:
         if getattr(evt, "widget", None) is not self.root:
             return
+        self._alive = False
         self._cancel_hud_hide()
+        job = getattr(self, "_drain_job", None)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            self._drain_job = None
 
     def _cancel_hud_hide(self) -> None:
         job = getattr(self, "_hud_hide_job", None)
