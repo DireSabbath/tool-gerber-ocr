@@ -271,6 +271,7 @@ def build_view_layers(
     parsed: dict[str, GerberLayer] | None = None,
     drawings: dict | None = None,
     progress=None,
+    pick_dxf=None,
 ) -> tuple[list[ViewLayer], tuple[float, float, float, float], float]:
     files = [str(f) for f in files]
     parsed = dict(parsed or {})
@@ -333,15 +334,12 @@ def build_view_layers(
             )
         )
     if dxfs:
-        from .dxf_io import convert_dwg
-
         loaded = []
         for path in dxfs:
             try:
                 d = drawings.get(path)
                 if d is None:
-                    src = convert_dwg(path) if Path(path).suffix.lower() == ".dwg" else path
-                    d = parse_dxf(src)
+                    d = parse_dxf(path, pick_dxf=pick_dxf)
                     drawings[path] = d
                 loaded.append((path, d))
             except Exception:

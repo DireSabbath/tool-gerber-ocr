@@ -521,3 +521,35 @@ def test_reconcile_placements_lists_missing_names():
     assert report["missing"] == 1
     assert "C9" in report["missing_names"]
     assert report["ok"] is False
+
+
+def test_resolve_dwg_uses_picked_dxf(tmp_path: Path, monkeypatch):
+    import shutil
+    from gerber_ocr.dxf_io import parse_dxf, placements_from_dxf, resolve_dwg
+    dwg = tmp_path / "board.dwg"
+    dwg.write_bytes(b"AC1021" + b"\x00" * 80)
+    dxf = tmp_path / "saved.dxf"
+    dxf.write_text(
+        "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n10\n1.5\n20\n2.5\n1\nR12\n0\nENDSEC\n0\nEOF\n",
+        encoding="ascii",
+    )
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    got = resolve_dwg(dwg, pick_dxf=lambda path, msg: str(dxf))
+    assert got == dxf
+    drawing = parse_dxf(dwg, pick_dxf=lambda path, msg: str(dxf))
+    rows = placements_from_dxf(drawing)
+    assert any(p.refdes == "R12" for p in rows)
+
+
+def test_resolve_dwg_cancel_picker_raises(tmp_path: Path, monkeypatch):
+    import shutil
+    from gerber_ocr.dxf_io import resolve_dwg
+    dwg = tmp_path / "alone.dwg"
+    dwg.write_bytes(b"AC1021" + b"\x00" * 80)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    try:
+        resolve_dwg(dwg, pick_dxf=lambda path, msg: "")
+    except ValueError as exc:
+        assert "DXF" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")

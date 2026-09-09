@@ -1032,3 +1032,27 @@ def test_import_coords_ok_when_table_matches(tmp_path):
     app.result.placements = kept
     win.destroy()
     app.root.destroy()
+
+
+def test_dwg_without_sidecar_picks_dxf(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+
+    dwg = tmp_path / "board.dwg"
+    dwg.write_bytes(b"AC1021" + b"\x00" * 80)
+    dxf = tmp_path / "saved.dxf"
+    dxf.write_text(
+        "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n10\n1.5\n20\n2.5\n1\nR12\n0\nENDSEC\n0\nEOF\n",
+        encoding="ascii",
+    )
+    app = CadApp(SAMPLES)
+    app.root.update()
+    with patch.object(viewer_tools.messagebox, "showinfo", return_value="ok"), patch.object(
+        viewer_tools.filedialog, "askopenfilename", return_value=str(dxf)
+    ):
+        app._load_files([str(dwg)], "board")
+    app.root.update()
+    assert any(p.refdes == "R12" for p in app.placements())
+    names = [L.name for L in app.view_layers]
+    assert any("saved.dxf" in n or "board.dwg" in n for n in names)
+    app.root.destroy()

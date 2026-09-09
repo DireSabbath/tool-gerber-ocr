@@ -146,6 +146,24 @@ def convert_dwg(path: str | Path) -> Path:
     raise ValueError("DWG 需先另存为 DXF 再导入（可把同名 .dxf 放在旁边）")
 
 
+def resolve_dwg(path: str | Path, pick_dxf=None) -> Path:
+    """Binary DWG -> sidecar/converter, or a DXF the caller picked."""
+    path = Path(path)
+    try:
+        return convert_dwg(path)
+    except ValueError as exc:
+        if callable(pick_dxf):
+            chosen = pick_dxf(path, str(exc))
+            if chosen:
+                cand = Path(chosen)
+                try:
+                    if cand.is_file() and cand.stat().st_size > 32:
+                        return cand
+                except OSError:
+                    pass
+        raise
+
+
 def _read_pairs(path: Path):
     # ASCII DXF: group code then value, one per line.
     text = path.read_text(encoding="latin-1", errors="replace")
@@ -170,10 +188,10 @@ def clear_dxf_cache() -> None:
     _DXF_CACHE.clear()
 
 
-def parse_dxf(path: str | Path) -> DxfDrawing:
+def parse_dxf(path: str | Path, *, pick_dxf=None) -> DxfDrawing:
     path = Path(path)
     if is_dwg(path):
-        path = convert_dwg(path)
+        path = resolve_dwg(path, pick_dxf)
     try:
         st = path.stat()
         key = (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))

@@ -1296,6 +1296,17 @@ class ViewerToolsMixin:
         self.refresh_demo_status()
         self.teach_inspect()
 
+    def _ask_saved_dxf(self, dwg_path, msg: str = "") -> str | None:
+        from tkinter import filedialog, messagebox
+        messagebox.showinfo(APP_TITLE, msg or "DWG 需先另存为 DXF 再导入（可把同名 .dxf 放在旁边）")
+        chosen = filedialog.askopenfilename(
+            parent=self.root,
+            title="选择已另存的 DXF",
+            initialdir=str(Path(dwg_path).parent),
+            filetypes=[("DXF", "*.dxf *.DXF"), ("全部", "*.*")],
+        )
+        return chosen or None
+
     def import_overlay(self) -> None:
         path = filedialog.askopenfilename(
             parent=self.root,

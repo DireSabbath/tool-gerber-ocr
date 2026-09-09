@@ -1086,7 +1086,7 @@ class CadApp(ViewerToolsMixin):
         except tk.TclError:
             pass
 
-    def _rebuild_view_layers(self, *, keep_settings: bool) -> None:
+    def _rebuild_view_layers(self, *, keep_settings: bool, pick_dxf: bool = False) -> None:
         old = {L.key: L for L in self.view_layers} if keep_settings else {}
         parsed = {}
         if self.result is not None:
@@ -1100,6 +1100,7 @@ class CadApp(ViewerToolsMixin):
             parsed=parsed or None,
             drawings=getattr(self, "_dxf_parsed", None),
             progress=getattr(self, "_set_load_progress", None),
+            pick_dxf=self._ask_saved_dxf if pick_dxf else None,
         )
         if keep_settings:
             for layer in layers:
@@ -1133,7 +1134,7 @@ class CadApp(ViewerToolsMixin):
             if path not in self.files:
                 self.files.append(path)
         if gerbers:
-            self._rebuild_view_layers(keep_settings=True)
+            self._rebuild_view_layers(keep_settings=True, pick_dxf=True)
         for path in images:
             add_image_layer(self.view_layers, path)
         if images or gerbers:
@@ -1159,10 +1160,8 @@ class CadApp(ViewerToolsMixin):
                 continue
             if suf in {".dxf", ".dwg"}:
                 try:
-                    dxf_parsed[path] = parse_dxf(path)
-                except ValueError as exc:
-                    from tkinter import messagebox as _mb
-                    _mb.showinfo(APP_TITLE, str(exc))
+                    dxf_parsed[path] = parse_dxf(path, pick_dxf=self._ask_saved_dxf)
+                except ValueError:
                     continue
                 except Exception as exc:
                     from tkinter import messagebox as _mb
@@ -1189,10 +1188,12 @@ class CadApp(ViewerToolsMixin):
                 notes=["DXF"],
             )
         for path in dxf_files:
-            try:
-                drawing = parse_dxf(path)
-            except Exception:
-                continue
+            drawing = dxf_parsed.get(path)
+            if drawing is None:
+                try:
+                    drawing = parse_dxf(path)
+                except Exception:
+                    continue
             extra = placements_from_dxf(drawing)
             self.result.placements.extend(extra)
             self.result.notes.append(f"DXF {Path(path).name} 文字 {len(extra)}")
