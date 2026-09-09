@@ -2224,3 +2224,53 @@ def test_f10_hides_tile_info_then_array_panel():
     assert app._arr_hidden is False
     win.destroy()
     app.root.destroy()
+
+
+def test_alt_z_sets_origin_zero_and_status():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.cross = (180, 140)
+    pt = app._canvas_to_mm(180, 140)
+    app._set_origin_at_cross()
+    assert abs(app.origin_mm[0] - pt[0]) < 1e-9
+    assert abs(app.origin_mm[1] - pt[1]) < 1e-9
+    app.refresh_demo_status()
+    text = app._rel_lbl.cget("text")
+    assert "0.000, 0.000" in text
+    assert "\u57fa\u51c6" in text
+    app.root.destroy()
+
+
+def test_space_toggles_cross_lock_status():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert app._cross_frozen is False
+    app.root.event_generate("<space>")
+    app.root.update()
+    assert app._cross_frozen is True
+    assert "\u9501\u5b9a\u5341\u5b57" in app._status_meta.cget("text")
+    app.root.event_generate("<space>")
+    app.root.update()
+    assert app._cross_frozen is False
+    app.root.destroy()
+
+
+def test_reverse_sot_updates_three_pad_pose():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    pads = [(0.0, 0.0, 0.8, 0.6), (1.9, 0.0, 0.8, 0.6), (0.95, 1.6, 0.8, 0.6)]
+    row = Placement("Q1", 0.0, 0.0, 0, 3, 1, 1, 1, "geom", pads=pads)
+    app.result.placements = [row]
+    app._sel_i = 0
+    app._boxed = [0]
+    app.reverse_sot()
+    assert abs(row.x - 0.95) < 0.05
+    assert row.part.startswith("SOT")
+    app.root.destroy()

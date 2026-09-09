@@ -657,10 +657,21 @@ class ViewerToolsMixin:
 
     def _set_origin_at_cross(self, evt=None) -> None:
         cx, cy = getattr(self, "cross", (0, 0))
-        if evt is not None and hasattr(evt, "x"):
+        widget = getattr(evt, "widget", None) if evt is not None else None
+        if widget is not None and widget is getattr(self, "canvas", None) and hasattr(evt, "x"):
             cx, cy = evt.x, evt.y
         self.origin_mm = self._canvas_to_mm(cx, cy)
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("已设零点")
+        lbl = getattr(self, "coord_lbl", None)
+        if lbl is not None:
+            ox, oy = self.origin_mm
+            try:
+                lbl.config(text=f"({ox:.2f}, {oy:.2f})")
+            except tk.TclError:
+                pass
 
     def _overlay_layer(self):
         layers = getattr(self, "view_layers", []) or []
@@ -975,6 +986,9 @@ class ViewerToolsMixin:
             return
         self._cross_frozen = not bool(getattr(self, "_cross_frozen", False))
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("锁定十字" if self._cross_frozen else "十字跟随")
         return "break"
 
     def jump_to_center(self, evt=None):
@@ -2946,7 +2960,12 @@ class ViewerToolsMixin:
             n += 1
         self._redraw_labels()
         self._redraw_boxes()
-        messagebox.showinfo(APP_TITLE, f"已反识别 {n} 颗 SOT")
+        msg = f"已反识别 {n} 颗 SOT"
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(msg)
+        else:
+            messagebox.showinfo(APP_TITLE, msg)
 
     def open_bga_editor(self) -> None:
         rows = self.placements()
