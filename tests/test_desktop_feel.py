@@ -91,9 +91,13 @@ def test_left_drag_boxes_only_parts_in_rect():
     assert boxed_idx
     assert rows.index(c) not in boxed_idx
     assert app.canvas.find_withtag("boxed")
+    assert app.canvas.find_withtag("invert")
+    assert app._invert_photos
+    assert app._select_mm is not None
     app._on_move(_Evt(int(ax) + 80, int(ay) + 80))
     app.root.update()
     assert set(app._boxed) == boxed_idx
+    assert app.canvas.find_withtag("invert")
     app.root.destroy()
 
 
@@ -110,6 +114,7 @@ def test_right_button_does_not_box_parts():
     app.root.update()
     assert app._boxed == []
     assert not app.canvas.find_withtag("boxed")
+    assert not app.canvas.find_withtag("invert")
     app.root.destroy()
 
 
@@ -123,6 +128,7 @@ def test_tiny_left_click_selects_and_empty_click_clears_boxes():
     _left_drag(app, cx - 30, cy - 30, cx + 30, cy + 30)
     assert app._boxed
     assert app.canvas.find_withtag("boxed")
+    assert app.canvas.find_withtag("invert")
     app.canvas.event_generate("<ButtonPress-1>", x=int(cx), y=int(cy))
     app.canvas.event_generate("<ButtonRelease-1>", x=int(cx) + 1, y=int(cy) + 1)
     app.root.update()
@@ -136,7 +142,38 @@ def test_tiny_left_click_selects_and_empty_click_clears_boxes():
     app.root.update()
     assert app._boxed == []
     assert app._sel_i is None
+    assert app._select_mm is None
     assert not app.canvas.find_withtag("boxed")
+    assert not app.canvas.find_withtag("invert")
+    app.root.destroy()
+
+
+def test_grab_coords_then_marquee_inverts_pads():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    item = next(p for p in app.placements() if getattr(p, "pads", None))
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    app.canvas.event_generate("<ButtonPress-1>", x=int(cx) - 28, y=int(cy) - 28)
+    app.canvas.event_generate("<B1-Motion>", x=int(cx) + 28, y=int(cy) + 28)
+    app.root.update()
+    assert app.canvas.find_withtag("marquee")
+    assert app.canvas.find_withtag("marquee_invert")
+    app.canvas.event_generate("<ButtonRelease-1>", x=int(cx) + 28, y=int(cy) + 28)
+    app.root.update()
+    assert app._boxed
+    assert app.canvas.find_withtag("invert")
+    assert not app.canvas.find_withtag("marquee_invert")
+    photo = app._invert_photos[0]
+    assert photo.width() >= 4
+    assert photo.height() >= 4
+    app.root.event_generate("<Escape>")
+    app.root.update()
+    assert app._boxed == []
+    assert not app.canvas.find_withtag("invert")
     app.root.destroy()
 
 
