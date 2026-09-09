@@ -594,3 +594,52 @@ def test_fill_array_from_tiles_writes_pitch():
     assert float(app._arr_px.get()) >= 30
     assert int(app._arr_nx.get()) >= 2
     app.root.destroy()
+
+
+def test_ctrl_marquee_selects_components_only():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    item = next(p for p in rows if getattr(p, "pads", None) and p.pad_count == 2)
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    app._pad_sel = [(0, 0)]
+    app._boxed = []
+    app.canvas.event_generate("<ButtonPress-1>", x=int(cx) - 24, y=int(cy) - 24, state=4)
+    app.canvas.event_generate("<B1-Motion>", x=int(cx) + 24, y=int(cy) + 24, state=4)
+    app.canvas.event_generate("<ButtonRelease-1>", x=int(cx) + 24, y=int(cy) + 24, state=4)
+    app.root.update()
+    assert app._boxed, "Ctrl+marquee should select components"
+    assert (0, 0) in app._pad_sel
+    app.root.destroy()
+
+
+def test_f10_toggles_array_panel():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    assert getattr(app, "_arr_hidden", False) is False
+    app.root.event_generate("<F10>")
+    app.root.update()
+    assert app._arr_hidden is True
+    app.root.event_generate("<F10>")
+    app.root.update()
+    assert app._arr_hidden is False
+    app.root.destroy()
+
+
+def test_ctrl_click_does_not_steal_origin():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.origin_mm = (0.0, 0.0)
+    item = next(p for p in app.placements() if getattr(p, "pads", None))
+    cx, cy = app._mm_to_canvas(item.x, item.y)
+    app.canvas.event_generate("<ButtonPress-1>", x=int(cx), y=int(cy), state=4)
+    app.canvas.event_generate("<ButtonRelease-1>", x=int(cx) + 1, y=int(cy) + 1, state=4)
+    app.root.update()
+    assert app.origin_mm == (0.0, 0.0)
+    app.root.destroy()

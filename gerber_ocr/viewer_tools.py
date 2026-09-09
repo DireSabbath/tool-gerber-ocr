@@ -89,6 +89,7 @@ class ViewerToolsMixin:
         self._cross_frozen = False
         self._nav_sort = "refdes"
         self._ocr_zoom = 1.0
+        self._drag_kind = None
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -121,7 +122,8 @@ class ViewerToolsMixin:
         root.bind("<F8>", lambda e: self._set_origin_at_cross())
         root.bind("<F7>", lambda e: self.teach_inspect())
         root.bind("<F9>", lambda e: self._teach_at_cross())
-        root.bind("<F10>", lambda e: self._show_panel_info())
+        root.bind("<F10>", lambda e: self.toggle_array_panel())
+        root.bind("<Shift-F10>", lambda e: self._show_panel_info())
         root.bind("<F4>", lambda e: self.jump_to_center())
         root.bind("<F12>", lambda e: self.export_dialog())
         root.bind("<Alt-z>", lambda e: self._set_origin_at_cross())
@@ -559,10 +561,22 @@ class ViewerToolsMixin:
         self._redraw_boxes()
         self.refresh_demo_status()
 
+    def _begin_marquee_mods(self, evt) -> None:
+        self._marquee_add = evt_shift(evt) or evt_alt(evt)
+        if evt_ctrl(evt):
+            self._drag_kind = "component"
+        elif evt_alt(evt):
+            self._drag_kind = "graphic"
+        else:
+            self._drag_kind = None
+
+    def _active_sel_kind(self) -> str:
+        return getattr(self, "_drag_kind", None) or getattr(self, "_sel_kind", "both") or "both"
+
     def _right_press(self, evt) -> None:
         self._r_origin = (evt.x, evt.y)
         self._r_drag = False
-        self._marquee_add = evt_alt(evt) or evt_shift(evt)
+        self._begin_marquee_mods(evt)
 
     def _right_move(self, evt) -> None:
         if not getattr(self, "_r_origin", None):
@@ -575,11 +589,15 @@ class ViewerToolsMixin:
             self._marquee = (x0, y0)
             self._marquee_drag = True
             if not getattr(self, "_marquee_add", False):
-                self._boxed = []
-                self._pad_sel = []
+                kind = self._active_sel_kind()
+                if kind != "graphic":
+                    self._boxed = []
+                if kind != "component":
+                    self._pad_sel = []
                 self._invert_photos = []
                 self._select_mm = None
-                self.canvas.delete("boxed")
+                if kind != "graphic":
+                    self.canvas.delete("boxed")
                 self.canvas.delete("invert")
             self.canvas.delete("marquee")
             self.canvas.create_rectangle(

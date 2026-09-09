@@ -24,6 +24,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "状态栏显示绝对坐标" in desk
     assert "光绘框选" in desk
     assert "元件框选" in desk
+    assert "Ctrl框选元件" in desk
+    assert "Alt框选光绘" in desk
     assert "解析" in desk
     assert "移动量" in desk
     assert "90度R" in desk

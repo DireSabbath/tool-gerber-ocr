@@ -808,6 +808,8 @@ class CadApp(ViewerToolsMixin):
         menu.add_cascade(label="元件动作", menu=comp)
         menu.add_command(label="光绘框选", command=lambda: setattr(self, "_sel_kind", "graphic"))
         menu.add_command(label="元件框选", command=lambda: setattr(self, "_sel_kind", "component"))
+        menu.add_command(label="Ctrl框选元件", command=lambda: setattr(self, "_sel_kind", "component"))
+        menu.add_command(label="Alt框选光绘", command=lambda: setattr(self, "_sel_kind", "graphic"))
         menu.add_command(label="状态栏显示绝对坐标", command=lambda: self.set_coord_mode("abs"))
         menu.add_command(label="状态栏显示相对坐标", command=lambda: self.set_coord_mode("rel"))
         menu.add_command(label="导入PDF", command=self.import_overlay)
@@ -1505,10 +1507,7 @@ class CadApp(ViewerToolsMixin):
         self._marquee = (evt.x, evt.y)
         self._marquee_drag = False
         self._press_mode = ""
-        self._marquee_add = evt_shift(evt) or evt_alt(evt)
-        if evt_ctrl(evt):
-            self.origin_mm = self._canvas_to_mm(evt.x, evt.y)
-            self.refresh_demo_status()
+        self._begin_marquee_mods(evt)
         self._arm_long_pan()
 
     def _pointer_move(self, evt) -> None:
@@ -1524,7 +1523,7 @@ class CadApp(ViewerToolsMixin):
             self._cancel_long_pan()
             self._marquee_drag = True
             if not getattr(self, "_marquee_add", False):
-                kind = getattr(self, "_sel_kind", "both") or "both"
+                kind = self._active_sel_kind()
                 if kind != "graphic":
                     self._boxed = []
                 if kind != "component":
@@ -1592,7 +1591,7 @@ class CadApp(ViewerToolsMixin):
         self._paint_rect_invert(x0, y0, evt.x, evt.y, tag="marquee_invert", store="_marquee_invert_photo")
         n_comp = sum(1 for p in self.placements() if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y))
         n_pad = len(self._pads_in_rect(x0, y0, evt.x, evt.y))
-        shown = n_comp if getattr(self, "_sel_kind", "both") != "graphic" else n_pad
+        shown = n_comp if self._active_sel_kind() != "graphic" else n_pad
         self.coord_lbl.config(
             text=f"({mx:.2f}, {my:.2f})  已选：{shown}（松开完成）"
         )
@@ -1828,7 +1827,7 @@ class CadApp(ViewerToolsMixin):
             self._redraw_boxes()
             return
         if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
-            kind = getattr(self, "_sel_kind", "both") or "both"
+            kind = self._active_sel_kind()
             if kind == "graphic":
                 self._pad_sel = []
             elif kind == "component":
@@ -1837,6 +1836,7 @@ class CadApp(ViewerToolsMixin):
                 self._boxed = []
                 self._pad_sel = []
             self._select_mm = None
+            self._drag_kind = None
             self._redraw_boxes()
             return
         rows = self.placements()
@@ -1844,13 +1844,14 @@ class CadApp(ViewerToolsMixin):
             i for i, p in enumerate(rows) if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y)
         ]
         pads = self._pads_in_rect(x0, y0, evt.x, evt.y)
-        kind = getattr(self, "_sel_kind", "both") or "both"
+        kind = self._active_sel_kind()
         add = getattr(self, "_marquee_add", False)
         if kind != "component":
             self._pad_sel = sorted(set(self._pad_sel) | set(pads)) if add else pads
         if kind != "graphic":
             self._boxed = sorted(set(self._boxed) | set(hits)) if add else hits
         self._select_mm = self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)
+        self._drag_kind = None
         self._redraw_boxes()
         self.refresh_demo_status()
 
@@ -1975,10 +1976,6 @@ class CadApp(ViewerToolsMixin):
             return
         x, y = self._canvas_to_mm(evt.x, evt.y)
         best_i = self._nearest_index(x, y)
-        if evt_ctrl(evt):
-            self.origin_mm = (x, y)
-            self.refresh_demo_status()
-            return
         if best_i is None:
             if evt_shift(evt):
                 self._boxed = []
