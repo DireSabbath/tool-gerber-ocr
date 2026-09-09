@@ -55,6 +55,51 @@ def _place_from_dict(d: dict) -> Placement:
     )
 
 
+def layer_snapshot(layers) -> list[dict]:
+    out = []
+    for layer in layers or []:
+        out.append(
+            {
+                "key": str(getattr(layer, "key", "") or ""),
+                "name": str(getattr(layer, "name", "") or ""),
+                "visible": bool(getattr(layer, "visible", True)),
+                "selectable": bool(getattr(layer, "selectable", True)),
+                "offset_x": float(getattr(layer, "offset_x", 0.0) or 0.0),
+                "offset_y": float(getattr(layer, "offset_y", 0.0) or 0.0),
+                "angle": float(getattr(layer, "angle", 0.0) or 0.0),
+                "positive": bool(getattr(layer, "positive", True)),
+                "flip_x": bool(getattr(layer, "flip_x", False)),
+                "flip_y": bool(getattr(layer, "flip_y", False)),
+            }
+        )
+    return out
+
+
+def apply_layer_snapshot(layers, states) -> None:
+    rows = [s for s in (states or []) if isinstance(s, dict)]
+    by_key = {str(s.get("key") or ""): s for s in rows}
+    by_name = {str(s.get("name") or ""): s for s in rows}
+    for layer in layers or []:
+        st = by_key.get(str(getattr(layer, "key", "") or "")) or by_name.get(
+            str(getattr(layer, "name", "") or "")
+        )
+        if not st:
+            continue
+        if "visible" in st:
+            layer.visible = bool(st.get("visible"))
+        if "selectable" in st:
+            layer.selectable = bool(st.get("selectable"))
+        layer.offset_x = float(st.get("offset_x") or 0.0)
+        layer.offset_y = float(st.get("offset_y") or 0.0)
+        layer.angle = float(st.get("angle") or 0.0)
+        if "positive" in st:
+            layer.positive = bool(st.get("positive"))
+        if "flip_x" in st:
+            layer.flip_x = bool(st.get("flip_x"))
+        if "flip_y" in st:
+            layer.flip_y = bool(st.get("flip_y"))
+
+
 def dump_archive(
     path: str | Path,
     *,
@@ -65,6 +110,7 @@ def dump_archive(
     panel: dict | None = None,
     layer_name: str = "",
     library: dict | None = None,
+    layers: list | None = None,
 ) -> Path:
     path = Path(path)
     payload = {
@@ -77,6 +123,7 @@ def dump_archive(
         "panel": panel or {},
         "placements": [_place_to_dict(p) for p in placements],
         "library": library or {},
+        "layers": layers or [],
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

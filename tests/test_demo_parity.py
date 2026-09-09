@@ -409,3 +409,30 @@ def test_build_view_layers_progress_sixty_files(tmp_path: Path):
     assert seen[-1][0] == 60 and seen[-1][1] == 60
     assert len([L for L in layers if L.kind == "gerber"]) == 60
     assert ppm > 0
+
+
+def test_layer_snapshot_roundtrip(tmp_path: Path):
+    from gerber_ocr.archive import apply_layer_snapshot, layer_snapshot
+    from gerber_ocr.view_layers import ViewLayer
+    import numpy as np
+    layer = ViewLayer("k", "silk.png", "gerber", (1, 1, 1), mask=np.zeros((4, 4), dtype=bool))
+    layer.selectable = False
+    layer.offset_x = 3.5
+    layer.offset_y = -2.0
+    layer.angle = 15.0
+    snap = layer_snapshot([layer])
+    other = ViewLayer("k", "silk.png", "gerber", (1, 1, 1), mask=np.zeros((4, 4), dtype=bool))
+    apply_layer_snapshot([other], snap)
+    assert other.selectable is False
+    assert abs(other.offset_x - 3.5) < 1e-9
+    assert abs(other.offset_y + 2.0) < 1e-9
+    assert abs(other.angle - 15.0) < 1e-9
+    path = dump_archive(
+        tmp_path / "job.kcjson",
+        files=["/tmp/a.gtp"],
+        placements=[_p("R1", 0, 0, [(0, 0, 0.4, 0.4)])],
+        layers=snap,
+    )
+    data = load_archive(path)
+    assert data["layers"][0]["offset_x"] == 3.5
+    assert data["layers"][0]["selectable"] is False

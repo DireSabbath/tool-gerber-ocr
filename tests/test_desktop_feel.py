@@ -720,3 +720,24 @@ def test_dual_marquee_selects_components():
     assert app._boxed == hits
     win.destroy()
     app.root.destroy()
+
+
+def test_rebuild_keeps_overlay_offset():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    layer = app.view_layers[gerber_i]
+    key = layer.key
+    layer.offset_x = 6.0
+    layer.offset_y = -4.0
+    layer.angle = 12.0
+    layer.selectable = False
+    app._rebuild_view_layers(keep_settings=True)
+    got = next(L for L in app.view_layers if L.key == key)
+    assert abs(got.offset_x - 6.0) < 1e-9
+    assert abs(got.offset_y + 4.0) < 1e-9
+    assert abs(got.angle - 12.0) < 1e-9
+    assert got.selectable is False
+    app.root.destroy()

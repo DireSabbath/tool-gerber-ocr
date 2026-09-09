@@ -1104,6 +1104,9 @@ class CadApp(ViewerToolsMixin):
                 layer.flip_y = getattr(prev, "flip_y", False)
                 layer.selectable = bool(getattr(prev, "selectable", True))
                 layer.positive = bool(getattr(prev, "positive", True))
+                layer.offset_x = float(getattr(prev, "offset_x", 0.0) or 0.0)
+                layer.offset_y = float(getattr(prev, "offset_y", 0.0) or 0.0)
+                layer.angle = float(getattr(prev, "angle", 0.0) or 0.0)
         self.view_layers = layers
         self.origin, self.ppm = origin, ppm
         self._index_pad_shapes()

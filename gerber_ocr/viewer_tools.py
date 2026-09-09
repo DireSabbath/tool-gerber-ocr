@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, simpledialog
 
 from PIL import Image, ImageTk
 
-from .archive import dump_archive, load_archive
+from .archive import apply_layer_snapshot, dump_archive, layer_snapshot, load_archive
 from .fonts import mono_font, ui_font
 from .layer_ops import transform_many, xor_masks
 from .match import Placement
@@ -1350,6 +1350,7 @@ class ViewerToolsMixin:
             },
             layer_name=self.layer_name,
             library=library,
+            layers=layer_snapshot(self.view_layers),
         )
         messagebox.showinfo(APP_TITLE, f"已存档\n{path}")
 
@@ -1400,6 +1401,14 @@ class ViewerToolsMixin:
         self.origin_mm = data.get("origin_mm") or (0.0, 0.0)
         if data.get("marks"):
             self._marks = data["marks"]
+        apply_layer_snapshot(self.view_layers, data.get("layers") or [])
+        if data.get("layers"):
+            changed = getattr(self, "_on_view_layers_changed", None)
+            if callable(changed):
+                changed()
+            panel = getattr(self, "layer_panel", None)
+            if panel is not None:
+                panel.rebuild()
         self.show_markers = True
         self.refresh_status()
         self._redraw_labels()
@@ -1498,18 +1507,18 @@ class ViewerToolsMixin:
         for i, p in enumerate(rows):
             pads = list(getattr(p, "pads", None) or ())
             if not pads:
-                issues.append((p.refdes or f"#{i+1}", "XY：无焊盘"))
+                issues.append((i, p.refdes or f"#{i+1}", "XY：无焊盘"))
                 continue
             areas = [max(a[2] * a[3], 1e-6) for a in pads]
             if min(areas) < 0.04:
-                issues.append((p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率"))
+                issues.append((i, p.refdes or f"#{i+1}", "XY：小于焊盘最小面积比率"))
             if len(pads) >= 4:
                 fp = pad_fingerprint(pads)
                 if fp is not None and fp[1]:
                     radii = sorted(fp[1], reverse=True)
                     k = min(3, len(radii) - 1)
                     if radii[0] > 0 and (radii[0] - radii[k]) / radii[0] < 0.12:
-                        issues.append((p.refdes or f"#{i+1}", "角度：未找到示教角度"))
+                        issues.append((i, p.refdes or f"#{i+1}", "角度：未找到示教角度"))
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
         win.geometry("520x320")
@@ -1520,8 +1529,28 @@ class ViewerToolsMixin:
             lb.insert(tk.END, "无错误")
         else:
             lb.insert(tk.END, "种类    机器    贴装    元件          图样名          错误内容")
-            for name, err in issues[:200]:
+            for _idx, name, err in issues[:200]:
                 lb.insert(tk.END, f"错误    1       贴装    {name:12s}  {name:12s}  {err}")
+
+        rows_map = [None] + [it[0] for it in issues[:200]]
+
+        def _goto(_evt=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            i = rows_map[sel[0]] if sel[0] < len(rows_map) else None
+            if i is None:
+                return
+            self._sel_i = i
+            self._boxed = [i]
+            jump = getattr(self, "jump_to_center", None)
+            if callable(jump):
+                jump()
+            self._redraw_boxes()
+            self.refresh_demo_status()
+
+        lb.bind("<Double-Button-1>", _goto)
+        lb.bind("<Return>", _goto)
 
     def _selected_indices(self) -> list[int]:
         rows = self.placements()
