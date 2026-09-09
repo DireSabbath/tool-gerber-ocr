@@ -21,6 +21,12 @@ def test_home_and_new_modules_keep_product_title():
     assert "库号码" in tools
     assert "镜像正面" in tools
     assert "生产线" in tools
+    assert "机器控制" in tools
+    assert "已设置机器控制" in tools
+    assert "def open_machine_control" in tools
+    pkg = Path(packages.__file__).read_text(encoding="utf-8")
+    for s in ("负压确认", "提前取料", "传送装置Y轴速度", "传送电机的速度（%）", "运行模式", "跳过重试", "贴装/正式点胶"):
+        assert s in pkg
     desk = Path(desktop.__file__).read_text(encoding="utf-8")
     assert "块复制" in desk
     assert "几何匹配" in desk

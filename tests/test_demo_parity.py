@@ -395,6 +395,25 @@ def test_set_machine_fields_and_archive_extra(tmp_path: Path):
     assert got.extra["nozzle"] == "CN065"
 
 
+
+def test_machine_control_defaults_and_archive(tmp_path: Path):
+    from gerber_ocr.packages import apply_machine_control, machine_control_values
+    p = _p("U1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)])
+    vals = machine_control_values()
+    assert vals["vacuum_confirm"] == "执行"
+    assert vals["pre_pick"] == "不执行"
+    assert vals["run_mode"] == "贴装/正式点胶"
+    apply_machine_control(p, {"vacuum_confirm": "不执行", "conveyor_y_speed": "标准"})
+    assert p.extra["vacuum_confirm"] == "不执行"
+    assert p.extra["conveyor_y_speed"] == "标准"
+    assert p.extra["pre_pick"] == "不执行"
+    path = dump_archive(tmp_path / "job.kcjson", files=["/tmp/a.gtp"], placements=[p])
+    data = load_archive(path)
+    got = data["placements"][0]
+    assert got.extra["vacuum_confirm"] == "不执行"
+    assert got.extra["run_mode"] == "贴装/正式点胶"
+
+
 def test_build_view_layers_progress_sixty_files(tmp_path: Path):
     from gerber_ocr.gerber import clear_parse_cache
     from gerber_ocr.view_layers import build_view_layers

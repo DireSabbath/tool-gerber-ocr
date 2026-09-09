@@ -449,3 +449,29 @@ def set_machine_fields(
     if kind:
         extra["bga_kind"] = str(kind)
     item.extra = extra
+
+
+MACHINE_CONTROL_FIELDS = (
+    ("vacuum_confirm", "负压确认", ("执行", "不执行"), "执行"),
+    ("retry_mode", "重试方式", ("拼板", "元件", "不使用"), "拼板"),
+    ("pre_pick", "提前取料", ("执行", "不执行"), "不执行"),
+    ("conveyor_y_speed", "传送装置Y轴速度", ("高速", "标准", "低速"), "高速"),
+    ("conveyor_motor_pct", "传送电机的速度（%）", ("标准", "高速", "低速"), "标准"),
+    ("run_mode", "运行模式", ("贴装/正式点胶", "贴装", "点胶"), "贴装/正式点胶"),
+    ("skip_retry", "跳过重试", ("不使用", "使用"), "不使用"),
+)
+
+
+def machine_control_values(extra=None) -> dict:
+    extra = dict(extra or {})
+    out = {}
+    for key, _lab, choices, default in MACHINE_CONTROL_FIELDS:
+        raw = str(extra.get(key) or default)
+        out[key] = raw if raw in choices else default
+    return out
+
+
+def apply_machine_control(item, values=None) -> None:
+    extra = dict(getattr(item, "extra", None) or {})
+    extra.update(machine_control_values({**extra, **dict(values or {})}))
+    item.extra = extra

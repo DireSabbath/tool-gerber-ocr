@@ -1001,6 +1001,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="跟随鼠标旋转", command=self.toggle_follow_rotate)
         menu.add_command(label="90度R", command=lambda: self._nudge_angle(90))
         menu.add_command(label="编辑元件", command=self.edit_component)
+        menu.add_command(label="机器控制", command=self.open_machine_control)
         menu.add_command(label="一键反选", command=self._invert_boxed)
         menu.add_command(label="同类元件", command=self._select_same_kind)
         menu.add_command(label="重复位号标注", command=self._mark_duplicate_refdes)

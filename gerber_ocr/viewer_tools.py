@@ -27,6 +27,9 @@ from .packages import (
     pad_fingerprint,
     invert_pick_angle,
     set_machine_fields,
+    MACHINE_CONTROL_FIELDS,
+    machine_control_values,
+    apply_machine_control,
     parse_pos_balls,
     rotate_item,
     shift_item,
@@ -100,6 +103,8 @@ class ViewerToolsMixin:
         self._cross_frozen = False
         self._nav_sort = "refdes"
         self._ocr_zoom = 1.0
+        self._machine_control = machine_control_values()
+        self._mc_win = None
         self._drag_kind = None
         self._overlay_align_src = None
         self._overlay_align_origin = None
@@ -576,6 +581,7 @@ class ViewerToolsMixin:
         menu.add_command(label="复制画面", command=self.copy_view)
         menu.add_command(label="到剪贴板", command=self.copy_coords_clip)
         menu.add_command(label="编辑元件", command=lambda: self.edit_component())
+        menu.add_command(label="机器控制", command=self.open_machine_control)
         menu.add_command(label="任意角度示教", command=self.teach_any_angle)
         menu.add_separator()
         menu.add_command(label="一键反选", command=self._invert_boxed)
@@ -3333,6 +3339,56 @@ class ViewerToolsMixin:
         else:
             self._flash_sel(msg)
 
+    def _pack_machine_control(self, parent, extra=None, *, start_row: int = 0) -> dict:
+        seed = {**(getattr(self, "_machine_control", None) or {}), **dict(extra or {})}
+        values = machine_control_values(seed)
+        vars_ = {}
+        for i, (key, lab, choices, _default) in enumerate(MACHINE_CONTROL_FIELDS):
+            var = tk.StringVar(value=values[key])
+            vars_[key] = var
+            tk.Label(parent, text=lab, font=FONT_UI).grid(row=start_row + i, column=0, sticky="e", padx=6, pady=2)
+            tk.OptionMenu(parent, var, *choices).grid(row=start_row + i, column=1, sticky="w", padx=6, pady=2)
+        return vars_
+
+    def open_machine_control(self) -> None:
+        prev = getattr(self, "_mc_win", None)
+        if prev is not None:
+            try:
+                prev.destroy()
+            except tk.TclError:
+                pass
+        rows = self.placements()
+        idxs = [i for i in (getattr(self, "_boxed", None) or []) if 0 <= i < len(rows)]
+        if not idxs:
+            i = getattr(self, "_sel_i", None)
+            if i is not None and 0 <= i < len(rows):
+                idxs = [i]
+        extra = dict(getattr(self, "_machine_control", None) or {})
+        if idxs:
+            extra = {**extra, **dict(getattr(rows[idxs[0]], "extra", None) or {})}
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("520x320")
+        tk.Label(win, text="机器控制", font=FONT_UI).grid(row=0, column=0, columnspan=2, sticky="w", padx=8, pady=6)
+        body = tk.Frame(win)
+        body.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=8)
+        vars_ = self._pack_machine_control(body, extra, start_row=0)
+
+        def _save() -> None:
+            vals = {k: v.get() for k, v in vars_.items()}
+            self._machine_control = machine_control_values(vals)
+            for i in idxs:
+                apply_machine_control(rows[i], vals)
+            self._flash_sel("已设置机器控制")
+            win.destroy()
+
+        bar = tk.Frame(win)
+        bar.grid(row=2, column=0, columnspan=2, pady=8)
+        tk.Button(bar, text="确定", command=_save, font=FONT_UI).pack(side=tk.LEFT, padx=6)
+        tk.Button(bar, text="取消", command=win.destroy, font=FONT_UI).pack(side=tk.LEFT, padx=6)
+        self._mc_win = win
+        win._mc_vars = vars_
+
     def open_bga_editor(self) -> None:
         rows = self.placements()
         item = None
@@ -3349,7 +3405,8 @@ class ViewerToolsMixin:
         grid = bga_from_pads(list(item.pads))
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("720x700")
+        win.geometry("760x820")
+        mc_vars = {}
         tk.Label(win, text="随机球栅编辑", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
         kinds = tk.Frame(win)
         kinds.pack(anchor="w", padx=8)
@@ -3433,6 +3490,8 @@ class ViewerToolsMixin:
                 kind=kind_var.get(),
                 line=line_var.get(),
             )
+            apply_machine_control(item, {k: v.get() for k, v in mc_vars.items()})
+            self._machine_control = machine_control_values({**(getattr(self, "_machine_control", None) or {}), **{k: v.get() for k, v in mc_vars.items()}})
             self._redraw_labels()
             self._redraw_boxes()
             win.destroy()
@@ -3660,6 +3719,8 @@ class ViewerToolsMixin:
         tk.Label(frm_mc, text=ysup_line_path(line_var.get()), font=FONT_MONO).grid(
             row=6, column=0, columnspan=2, sticky="w", padx=6, pady=2
         )
+        mc_vars.update(self._pack_machine_control(frm_mc, ex, start_row=7))
+        win._mc_vars = mc_vars
         tk.Label(
             frm_mh,
             text="Mark1 / Mark2 用于进板对准。在主视图十字线处点装配。",
@@ -3703,6 +3764,8 @@ class ViewerToolsMixin:
                 kind=kind_var.get(),
                 line=line_var.get(),
             )
+            apply_machine_control(item, {k: v.get() for k, v in mc_vars.items()})
+            self._machine_control = machine_control_values({**(getattr(self, "_machine_control", None) or {}), **{k: v.get() for k, v in mc_vars.items()}})
             self._redraw_labels()
             self._redraw_boxes()
             self._flash_sel("已设置")
@@ -3719,6 +3782,8 @@ class ViewerToolsMixin:
                 kind=kind_var.get(),
                 line=line_var.get(),
             )
+            apply_machine_control(item, {k: v.get() for k, v in mc_vars.items()})
+            self._machine_control = machine_control_values({**(getattr(self, "_machine_control", None) or {}), **{k: v.get() for k, v in mc_vars.items()}})
             from .library import copy_and_set
             copy_and_set(
                 item,

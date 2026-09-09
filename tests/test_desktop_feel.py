@@ -3357,3 +3357,73 @@ def test_ocr_scale_and_click_assigns_nearby_silk():
     assert app.placements()[cur].refdes == hit[4].strip().upper()
     dlg.win.destroy()
     app.root.destroy()
+
+
+def test_machine_control_dialog_saves_extra():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.packages import MACHINE_CONTROL_FIELDS
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
+    app._sel_i = idx
+    app.open_machine_control()
+    app.root.update()
+    win = getattr(app, "_mc_win", None)
+    assert win is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
+    for _key, lab, _choices, _default in MACHINE_CONTROL_FIELDS:
+        assert lab in labels
+    vars_ = win._mc_vars
+    vars_["vacuum_confirm"].set("\u4e0d\u6267\u884c")
+    vars_["pre_pick"].set("\u6267\u884c")
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
+    btn.invoke()
+    app.root.update()
+    extra = dict(getattr(app.placements()[idx], "extra", None) or {})
+    assert extra["vacuum_confirm"] == "\u4e0d\u6267\u884c"
+    assert extra["pre_pick"] == "\u6267\u884c"
+    assert extra["run_mode"] == "\u8d34\u88c5/\u6b63\u5f0f\u70b9\u80f6"
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u673a\u5668\u63a7\u5236" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_bga_machine_control_tab_persists():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
+    app._sel_i = idx
+    app.open_bga_editor()
+    app.root.update()
+    win = getattr(app, "_bga_win", None)
+    assert win is not None
+    vars_ = getattr(win, "_mc_vars", None)
+    assert vars_ is not None
+    vars_["conveyor_y_speed"].set("\u6807\u51c6")
+    vars_["skip_retry"].set("\u4f7f\u7528")
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u8bbe\u7f6e")
+    btn.invoke()
+    app.root.update()
+    extra = dict(getattr(app.placements()[idx], "extra", None) or {})
+    assert extra["conveyor_y_speed"] == "\u6807\u51c6"
+    assert extra["skip_retry"] == "\u4f7f\u7528"
+    win.destroy()
+    app.root.destroy()
