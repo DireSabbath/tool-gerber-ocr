@@ -274,3 +274,19 @@ def test_ysup_lib_table_and_board_entry_hooks():
     home_src = Path(home.__file__).read_text(encoding="utf-8")
     assert "pack_lib_table" in home_src
     assert "lib_row_text" not in home_src[home_src.find("def _show_common_db"):home_src.find("def _import_fdx")]
+
+
+def test_work_table_and_nozzle_type_hooks():
+    from gerber_ocr import yamaha, viewer_tools
+    ysrc = Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "A工作台" in ysrc
+    assert "B工作台" in ysrc
+    assert "TYPE-201" in ysrc
+    assert "def ysup_work_table" in ysrc
+    assert "def stamp_work_table" in ysrc
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "工作台" in tools
+    assert "TYPE-201" in tools
+    assert "stamp_work_table(front" in tools
+    assert "stamp_work_table(back" in tools
+    assert 'back=bool(st.get("mirror"))' in tools

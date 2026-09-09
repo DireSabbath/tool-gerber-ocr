@@ -1130,8 +1130,45 @@ def ysup_line_path(line: str = "", *, slot: int | None = None, root: str = "") -
     return f"{name}-{slot_n}-{path}"
 
 
-def ysup_placement_line(index: int, p, *, current: bool = False) -> str:
-    """YSUP-style CAD row: n *n X Y R 1-yg200 library."""
+WORK_TABLES = ("A工作台", "B工作台", "C工作台", "D工作台")
+NOZZLE_TYPES = ("TYPE-201", "TYPE-202", "TYPE-203", "TYPE-204")
+
+
+def ysup_work_table(p, *, back: bool = False) -> str:
+    extra = dict(getattr(p, "extra", None) or {})
+    raw = str(extra.get("work_table") or extra.get("工作台") or "").strip()
+    if raw:
+        if "工作台" not in raw:
+            letter = raw[0].upper() if raw else "A"
+            raw = f"{letter}工作台" if letter in "ABCD" else "A工作台"
+        return raw
+    return "B工作台" if back else "A工作台"
+
+
+def ysup_nozzle_type(p) -> str:
+    extra = dict(getattr(p, "extra", None) or {})
+    raw = str(extra.get("nozzle_type") or extra.get("TYPE") or extra.get("type") or "TYPE-201").strip()
+    up = raw.upper().replace(" ", "")
+    m = re.search(r"TYPE-?(\d+)", up)
+    if m:
+        return f"TYPE-{m.group(1)}"
+    if raw.isdigit():
+        return f"TYPE-{raw}"
+    return "TYPE-201"
+
+
+def stamp_work_table(items, table: str) -> None:
+    """Write 工作台 onto each row using a fresh extra dict (avoid shared refs)."""
+    name = str(table or "A工作台")
+    for p in items or ():
+        extra = dict(getattr(p, "extra", None) or {})
+        extra["work_table"] = name
+        extra.setdefault("nozzle_type", "TYPE-201")
+        p.extra = extra
+
+
+def ysup_placement_line(index: int, p, *, current: bool = False, back: bool = False) -> str:
+    """YSUP-style CAD row: n *n X Y R 1-yg200 library 工作台 TYPE."""
     n = int(index) + 1
     star = "*" if current else ""
     extra = dict(getattr(p, "extra", None) or {})
@@ -1149,9 +1186,11 @@ def ysup_placement_line(index: int, p, *, current: bool = False) -> str:
     tail = f" {lib}"
     if mat and mat != lib:
         tail += f" {mat}"
+    table = ysup_work_table(p, back=back)
+    ntype = ysup_nozzle_type(p)
     return (
         f"{n} {star}{n} {float(p.x):.3f} {float(p.y):.3f} "
-        f"{float(getattr(p, 'rotation', 0) or 0):.3f} {machine}{tail}"
+        f"{float(getattr(p, 'rotation', 0) or 0):.3f} {machine}{tail} {table} {ntype}"
     )
 
 

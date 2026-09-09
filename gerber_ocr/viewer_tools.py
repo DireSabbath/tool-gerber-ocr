@@ -42,7 +42,14 @@ from .view_layers import COORD_KEY, add_image_layer, compose_side, layer_side
 from .gerber import path_side
 from .pipeline import run_pipeline
 from .panel import front_back_pair, marks_from_tiles
-from .yamaha import ysup_count_line, ysup_line_path, ysup_placement_line
+from .yamaha import (
+    NOZZLE_TYPES,
+    WORK_TABLES,
+    stamp_work_table,
+    ysup_count_line,
+    ysup_line_path,
+    ysup_placement_line,
+)
 from .view_layers import ViewLayer
 
 SHIFT = 0x0001
@@ -1295,7 +1302,7 @@ class ViewerToolsMixin:
                 pass
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("780x440")
+        win.geometry("980x440")
         tk.Label(win, text="跳到序号", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
         bar = tk.Frame(win)
         bar.pack(fill=tk.X, padx=8)
@@ -1672,12 +1679,21 @@ class ViewerToolsMixin:
             ("机器", str(extra.get("machine") or "1-yg200")),
             ("基准角", str(extra.get("base_angle") or extra.get("基准角") or "0")),
             ("放置角", str(extra.get("place_angle") or extra.get("放置角") or f"{item.rotation:.3f}")),
+            ("工作台", str(extra.get("work_table") or extra.get("工作台") or "A工作台")),
+            ("TYPE", str(extra.get("nozzle_type") or extra.get("TYPE") or "TYPE-201")),
         )
+        from tkinter import ttk
+        combo = {"工作台": WORK_TABLES, "TYPE": NOZZLE_TYPES}
         vars_ = []
         for r, (lab, val) in enumerate(fields):
             tk.Label(win, text=lab, font=FONT_UI).grid(row=r, column=0, sticky="e", padx=6, pady=2)
             var = tk.StringVar(value=val)
-            tk.Entry(win, textvariable=var, width=22, font=FONT_MONO).grid(row=r, column=1, padx=6)
+            if lab in combo:
+                ttk.Combobox(win, textvariable=var, values=combo[lab], width=20, font=FONT_MONO).grid(
+                    row=r, column=1, padx=6
+                )
+            else:
+                tk.Entry(win, textvariable=var, width=22, font=FONT_MONO).grid(row=r, column=1, padx=6)
             vars_.append(var)
 
         def save() -> None:
@@ -1698,6 +1714,8 @@ class ViewerToolsMixin:
             extra["machine"] = vars_[10].get().strip() or "1-yg200"
             extra["base_angle"] = vars_[11].get().strip() or "0"
             extra["place_angle"] = vars_[12].get().strip() or "0"
+            extra["work_table"] = vars_[13].get().strip() or "A工作台"
+            extra["nozzle_type"] = vars_[14].get().strip() or "TYPE-201"
             try:
                 item.rotation = float(vars_[12].get())
             except ValueError:
@@ -2853,7 +2871,7 @@ class ViewerToolsMixin:
                 if not extra.get("machine"):
                     extra["machine"] = "1-yg200"
                     p.extra = extra
-                box.insert(tk.END, ysup_placement_line(i, p, current=(i == cur)))
+                box.insert(tk.END, ysup_placement_line(i, p, current=(i == cur), back=bool(st.get("mirror"))))
             if cur is not None and 0 <= cur < box.size():
                 box.selection_clear(0, tk.END)
                 box.selection_set(cur)
@@ -3080,7 +3098,7 @@ class ViewerToolsMixin:
             if not extra.get("machine"):
                 extra["machine"] = "1-yg200"
                 p.extra = extra
-            lb.insert(tk.END, ysup_placement_line(i, p, current=False))
+            lb.insert(tk.END, ysup_placement_line(i, p, current=False, back=True))
         self._dual_count_lbl = tk.Label(list_fr, text=ysup_count_line(back), font=FONT_MONO)
         self._dual_count_lbl.pack(anchor="w")
 
@@ -3529,6 +3547,8 @@ class ViewerToolsMixin:
             return
         front = list(views[0]["items"])
         back = list(views[1]["items"])
+        stamp_work_table(front, "A工作台")
+        stamp_work_table(back, "B工作台")
         self.result.placements = front + back
         self._boxed = []
         self._sel_i = None

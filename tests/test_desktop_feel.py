@@ -927,6 +927,9 @@ def test_apply_front_back_writes_both_sides():
     assert lb is not None
     assert lb.size() == n * 2
     assert "1-yg200" in lb.get(0)
+    assert "A\u5de5\u4f5c\u53f0" in lb.get(0)
+    assert "TYPE-201" in lb.get(0)
+    assert "B\u5de5\u4f5c\u53f0" in lb.get(n)
     assert "\u8d34\u88c5\u70b9\u6570" in app._list_count_lbl.cget("text")
     lw.destroy()
     app._dual_win.destroy()
@@ -1328,6 +1331,8 @@ def test_goto_index_opens_ysup_list():
     assert line.startswith("1 *1 ")
     assert "1-yg200" in line
     assert "155" in line
+    assert "A\u5de5\u4f5c\u53f0" in line
+    assert "TYPE-201" in line
     app._jump_to_number("2")
     app.root.update()
     assert app._sel_i == 1
@@ -1397,15 +1402,21 @@ def test_edit_component_has_ysup_machine_fields():
             yield from walk(c)
 
     labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
-    for s in ("\u5e93\u53f7\u7801", "\u4f9b\u6599\u5668", "\u5438\u5634", "\u751f\u4ea7\u7ebf", "\u673a\u5668", "\u57fa\u51c6\u89d2", "\u653e\u7f6e\u89d2"):
+    for s in ("\u5e93\u53f7\u7801", "\u4f9b\u6599\u5668", "\u5438\u5634", "\u751f\u4ea7\u7ebf", "\u673a\u5668", "\u57fa\u51c6\u89d2", "\u653e\u7f6e\u89d2", "\u5de5\u4f5c\u53f0", "TYPE"):
         assert s in labels
     entries = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
     assert "1-yg200" in entries
     assert "CN065" in entries
+    boxes = [w for w in walk(win) if w.winfo_class() == "TCombobox"]
+    assert any(w.get() == "A\u5de5\u4f5c\u53f0" for w in boxes)
+    type_cb = next(w for w in boxes if str(w.get()).startswith("TYPE"))
+    type_cb.set("TYPE-204")
     btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
     btn.invoke()
     app.root.update()
     assert app.placements()[0].extra.get("machine") == "1-yg200"
+    assert app.placements()[0].extra.get("nozzle_type") == "TYPE-204"
+    assert app.placements()[0].extra.get("work_table") == "A\u5de5\u4f5c\u53f0"
     app.root.destroy()
 
 
@@ -1493,6 +1504,8 @@ def test_dual_back_has_ysup_list():
     assert "1-yg200" in line
     assert "153" in line
     assert "311_000006" in line
+    assert "B\u5de5\u4f5c\u53f0" in line
+    assert "TYPE-201" in line
 
     labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
     assert any("\u5b50\u89c6\u56fe \u53cd\u9762" in t for t in labels)

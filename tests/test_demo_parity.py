@@ -662,9 +662,17 @@ def test_ysup_placement_line_matches_demo():
     assert "1-yg200" in line
     assert "153" in line
     assert "311_000006" in line
+    assert "A\u5de5\u4f5c\u53f0" in line
+    assert "TYPE-201" in line
     plain = ysup_placement_line(13, p, current=False)
     assert plain.startswith("14 14 ")
     assert "*" not in plain.split()[1]
+    p.extra["work_table"] = "B\u5de5\u4f5c\u53f0"
+    p.extra["nozzle_type"] = "TYPE-204"
+    other = ysup_placement_line(16, p, current=True)
+    assert "B\u5de5\u4f5c\u53f0" in other
+    assert "TYPE-204" in other
+    assert "A\u5de5\u4f5c\u53f0" not in other
 
 
 def test_lib_row_text_has_feeder_and_kind():
