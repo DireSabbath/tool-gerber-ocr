@@ -615,6 +615,72 @@ def merge_done_text(report: dict) -> str:
     return line1 + chr(10) + line2
 
 
+def merge_result_line(index: int, row, status: str) -> str:
+    """Video 16 row: n refdes x y r CAD有/BOM无 or OK."""
+    name = str(getattr(row, "refdes", "") or "")
+    x = float(getattr(row, "x", 0) or 0)
+    y = float(getattr(row, "y", 0) or 0)
+    rot = float(getattr(row, "rotation", 0) or 0)
+    part = str(getattr(row, "part", "") or getattr(row, "material", "") or "")
+    mid = f"{name} {part}".strip() if part and status == "OK" else name
+    return f"{int(index)} {mid} {x:.2f} {y:.2f} {rot:.0f} {status}"
+
+
+def merge_result_lines(cad_rows, report, *, limit: int = 200) -> list[str]:
+    cad_only = {str(n).upper() for n in (report.get("cad_only") or [])}
+    bom_map = report.get("map") or {}
+    lines: list[str] = []
+    n = 1
+    for row in cad_rows or []:
+        ref = str(getattr(row, "refdes", "") or "").strip()
+        if not ref:
+            continue
+        st = "CAD有/BOM无" if ref.upper() in cad_only else "OK"
+        lines.append(merge_result_line(n, row, st))
+        n += 1
+        if len(lines) >= limit:
+            return lines
+    for name in report.get("bom_only") or []:
+        if len(lines) >= limit:
+            break
+        hit = bom_map.get(str(name).upper())
+        dummy = hit if hit is not None else TableRow(refdes=str(name))
+        lines.append(merge_result_line(n, dummy, "BOM有/CAD无"))
+        n += 1
+    return lines
+
+
+def show_merge_result(parent, report, cad_rows, extra: str = ""):
+    import tkinter as tk
+    from .fonts import mono_font, ui_font
+    title = "Gerber 位号识别"
+    prev = getattr(parent, "_merge_result_win", None) if parent is not None else None
+    if prev is not None:
+        try:
+            prev.destroy()
+        except tk.TclError:
+            pass
+    win = tk.Toplevel(parent) if parent is not None else tk.Tk()
+    win.title(title)
+    win.geometry("720x420")
+    done = merge_done_text(report)
+    tk.Label(win, text=done, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8, pady=4)
+    if extra:
+        tk.Label(win, text=extra, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8)
+    lb = tk.Listbox(win, font=mono_font(10))
+    lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+    rows = merge_result_lines(cad_rows, report)
+    if not rows:
+        lb.insert(tk.END, "全部匹配 OK")
+    else:
+        for line in rows:
+            lb.insert(tk.END, line)
+    tk.Button(win, text="关闭", font=ui_font(10), command=win.destroy).pack(pady=6)
+    if parent is not None:
+        parent._merge_result_win = win
+    return win
+
+
 def bom_cad_report(placements, bom_rows, *, sep: str = ",", dash: str = "-") -> dict:
     """CAD 位号与 BOM 展开位号对照：匹配 / CAD独有 / BOM独有。"""
     bom_map: dict[str, TableRow] = {}

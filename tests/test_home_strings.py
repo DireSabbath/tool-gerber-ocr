@@ -148,3 +148,7 @@ def test_home_and_new_modules_keep_product_title():
 
     assert "def apply_back_mirror" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "\u5df2\u5e94\u7528\u53cd\u9762\u955c\u50cf" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+
+    assert "def merge_result_lines" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "show_merge_result" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "CAD\u6709/BOM\u65e0" in Path(yamaha.__file__).read_text(encoding="utf-8")

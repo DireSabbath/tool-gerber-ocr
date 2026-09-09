@@ -1875,7 +1875,7 @@ class ViewerToolsMixin:
         if not rows:
             self._flash_sel("BOM 表为空")
             return
-        from .yamaha import ask_cad_bom_continue, bom_cad_report, merge_done_text
+        from .yamaha import ask_cad_bom_continue, bom_cad_report, merge_done_text, merge_result_lines
         preview = bom_cad_report(self.placements(), rows)
         if preview["cad_only"] or preview["bom_only"]:
             lines = [f"{n}  CAD有/BOM无" for n in preview["cad_only"][:40]]
@@ -1904,13 +1904,12 @@ class ViewerToolsMixin:
             flash(done.split(chr(10))[-1])
         lb = tk.Listbox(win, font=FONT_MONO)
         lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-        lb.insert(tk.END, "位号          结果")
-        for name in report["cad_only"][:80]:
-            lb.insert(tk.END, f"{name:12s}  CAD有/BOM无")
-        for name in report["bom_only"][:80]:
-            lb.insert(tk.END, f"{name:12s}  BOM有/CAD无")
-        if not report["cad_only"] and not report["bom_only"]:
+        rows = merge_result_lines(self.placements(), report)
+        if not rows:
             lb.insert(tk.END, "全部匹配 OK")
+        else:
+            for line in rows:
+                lb.insert(tk.END, line)
 
     def import_coords(self) -> None:
         from .yamaha import parse_table, reconcile_placements

@@ -1571,12 +1571,24 @@ def test_home_merge_shows_demo_summary(tmp_path):
     shown = []
     with patch.object(home.messagebox, "showinfo", lambda *a, **k: shown.append(" ".join(str(x) for x in a))):
         win._merge()
-    blob = "\n".join(shown)
-    assert "BOM\u7ec4" in blob
-    assert "\u5408\u5e76\u5b8c\u6210" in blob
-    assert "\u5df2\u5408\u5e76" in blob
+    assert not shown
+    mw = getattr(win, "_merge_win", None)
+    assert mw is not None
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+    labels = "\n".join(w.cget("text") for w in walk(mw) if w.winfo_class() == "Label")
+    assert "BOM\u7ec4" in labels
+    assert "\u5408\u5e76\u5b8c\u6210" in labels
+    assert "\u5df2\u5408\u5e76" in labels
+    lb = next(w for w in walk(mw) if w.winfo_class() == "Listbox")
+    lines = [lb.get(i) for i in range(lb.size())]
+    assert any("R1" in s and "1.00" in s and "2.00" in s and "OK" in s for s in lines)
+    assert any("R2" in s and "BOM\u6709/CAD\u65e0" in s for s in lines)
     out = tmp_path / "out_\u5408\u5e76.csv"
     assert out.is_file()
+    mw.destroy()
     win.root.destroy()
 
 

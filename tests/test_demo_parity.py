@@ -853,3 +853,13 @@ def test_ysup_count_line_matches_demo():
     fewer = ysup_count_line(rows, placed=1)
     assert "\u8d34\u88c5\u70b9\u6570[1]" in fewer
     assert "\u5408\u8ba1\u70b9\u6570[3]" in fewer
+
+
+def test_merge_result_lines_have_xy_and_status():
+    from gerber_ocr.yamaha import TableRow, bom_cad_report, merge_result_lines
+    cad = [TableRow(refdes="R1", x=97.75, y=125.17, rotation=180, part="10k")]
+    bom = [TableRow(refdes="R2", part="1k")]
+    report = bom_cad_report(cad, bom)
+    lines = merge_result_lines(cad, report)
+    assert any("R1" in s and "97.75" in s and "125.17" in s and "180" in s and "CAD\u6709/BOM\u65e0" in s for s in lines)
+    assert any("R2" in s and "BOM\u6709/CAD\u65e0" in s for s in lines)
