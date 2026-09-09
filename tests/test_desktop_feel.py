@@ -315,7 +315,7 @@ def test_shift_toggle_select_all_and_pad_undo(tmp_path):
     app.origin_mm = (1.5, 2.5)
     app.cross = (10, 10)
     app.refresh_demo_status()
-    assert "相对坐标" in app._rel_lbl.cget("text")
+    assert "相对坝标" in app._rel_lbl.cget("text")
     assert "基准 (1.500, 2.500)" in app._rel_lbl.cget("text")
     path = dump_archive(
         tmp_path / "a.kcjson",
@@ -326,7 +326,7 @@ def test_shift_toggle_select_all_and_pad_undo(tmp_path):
     )
     data = load_archive(path)
     assert len(data["placements"]) == 3
-    assert app.root.title() == "Gerber 位号识别"
+    assert app.root.title() == "Gerber 佝坷识别"
     app.root.destroy()
 
 
@@ -431,7 +431,7 @@ def test_locator_status_and_block_copy():
     app.root.update()
     app._sel_i = 0
     app.refresh_demo_status()
-    assert "元件定位" in app._status_meta.cget("text")
+    assert "元件定佝" in app._status_meta.cget("text")
     before = len(app.placements())
     app._boxed = [0]
     app._arr_px.set("5")
@@ -461,10 +461,10 @@ def test_graphics_and_components_select_independently():
     app.set_coord_mode("abs")
     app.origin_mm = (1.0, 2.0)
     app.refresh_demo_status()
-    assert "绝对坐标" in app._rel_lbl.cget("text")
+    assert "绝对坝标" in app._rel_lbl.cget("text")
     app.set_coord_mode("rel")
     app.refresh_demo_status()
-    assert "相对坐标" in app._rel_lbl.cget("text")
+    assert "相对坝标" in app._rel_lbl.cget("text")
     app._select_same_station()
     gerber = next(L for L in app.view_layers if L.kind == "gerber")
     before = bool(gerber.positive)
@@ -535,7 +535,7 @@ def test_front_back_window_has_dual_views():
             texts(c)
     texts(win)
     joined = " ".join(blob)
-    assert "主视图" in joined or "正反拼板" in joined
+    assert "主视图" in joined or "正坝拼板" in joined
     win.destroy()
     app.root.destroy()
 
@@ -784,6 +784,7 @@ def test_overlay_f9_rotation_pair():
     app.cross = (2, 2)
     app._teach_at_cross()
     assert app._overlay_align_msg == "\u56fe\u7eb8\u5df2\u65cb\u8f6c\u5bf9\u9f50"
+    assert app._overlay_align_done is True
     ang = float(layer.angle) % 360.0
     assert min(abs(ang - 90.0), abs(ang - 270.0)) < 1e-4
     app.root.destroy()
@@ -2072,4 +2073,64 @@ def test_dual_keys_set_move_step_mm():
     app.root.update()
     assert app._dual_step_lbl.cget("text") == "0.010 mm"
     win.destroy()
+    app.root.destroy()
+
+
+def test_f9_teaches_component_after_overlay_rotation_done():
+    """教程 11：图纸旋转对齝完戝坎，F9 示教选中元件到坝字，冝次 F9 仝示教。"""
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    layer = app.view_layers[gerber_i]
+    app._layer_sel = gerber_i
+    layer.selectable = False
+    app._overlay_align_src = None
+    app._overlay_align_origin = None
+    app._overlay_align_done = True
+    app._overlay_align_msg = "\u56fe\u7eb8\u5df2\u65cb\u8f6c\u5bf9\u9f50"
+    rows = app.placements()
+    assert rows
+    app._boxed = [0]
+    app._sel_i = 0
+    x0, y0 = float(rows[0].x), float(rows[0].y)
+    app.cross = (10, 20)
+    app._canvas_to_mm = lambda cx, cy: (x0 + 1.5, y0 - 2.0)
+    app._teach_at_cross()
+    assert abs(float(rows[0].x) - (x0 + 1.5)) < 1e-6
+    assert abs(float(rows[0].y) - (y0 - 2.0)) < 1e-6
+    assert app._overlay_align_msg == "\u5df2\u793a\u6559\u4f4d\u7f6e"
+    assert app._overlay_align_src is None
+    app._canvas_to_mm = lambda cx, cy: (x0 + 3.0, y0 + 4.0)
+    app._teach_at_cross()
+    assert abs(float(rows[0].x) - (x0 + 3.0)) < 1e-6
+    assert abs(float(rows[0].y) - (y0 + 4.0)) < 1e-6
+    assert app._overlay_align_msg == "\u5df2\u793a\u6559\u4f4d\u7f6e"
+    assert app._overlay_align_src is None
+    app._restart_overlay_align()
+    assert "\u5bf9\u9f50\u70b91" in (app._overlay_align_msg or "")
+    assert app._overlay_align_src == (x0 + 3.0, y0 + 4.0)
+    app.root.destroy()
+
+
+def test_f9_teaches_all_boxed_by_seed_delta():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    assert len(rows) >= 2
+    app._layer_sel = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+    app.view_layers[app._layer_sel].selectable = True
+    app._boxed = [0, 1]
+    app._sel_i = 0
+    x0, y0 = float(rows[0].x), float(rows[0].y)
+    x1, y1 = float(rows[1].x), float(rows[1].y)
+    app.cross = (3, 3)
+    app._canvas_to_mm = lambda cx, cy: (x0 + 2.0, y0 + 3.0)
+    app._teach_at_cross()
+    assert abs(float(rows[0].x) - (x0 + 2.0)) < 1e-6
+    assert abs(float(rows[1].x) - (x1 + 2.0)) < 1e-6
+    assert abs(float(rows[1].y) - (y1 + 3.0)) < 1e-6
     app.root.destroy()

@@ -834,7 +834,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="跳到序号", command=self.goto_index)
         menu.add_command(label="锁定十字", command=self.toggle_cross_lock)
         menu.add_command(label="跳到中心", command=self.jump_to_center)
-        menu.add_command(label="F9两点对齐", command=self._teach_at_cross)
+        menu.add_command(label="F9两点对齐", command=self._restart_overlay_align)
         menu.add_command(label="从拼块填入", command=self.fill_array_from_tiles)
         menu.add_command(label="到剪贴板", command=self.copy_coords_clip)
         menu.add_command(label="导出", command=self.export_dialog)
@@ -1628,9 +1628,6 @@ class CadApp(ViewerToolsMixin):
         ]
 
     def _clear_boxed(self) -> None:
-        self._overlay_align_src = None
-        self._overlay_align_origin = None
-        self._overlay_align_msg = ""
         self._boxed = []
         self._pad_sel = []
         self._marquee = None

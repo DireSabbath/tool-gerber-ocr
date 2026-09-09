@@ -102,6 +102,7 @@ class ViewerToolsMixin:
         self._overlay_align_src = None
         self._overlay_align_origin = None
         self._overlay_align_msg = ""
+        self._overlay_align_done = False
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -668,24 +669,30 @@ class ViewerToolsMixin:
         cx, cy = getattr(self, "cross", (0, 0))
         pt = self._canvas_to_mm(cx, cy)
         self._teach = pt
-        if self._overlay_layer() is not None:
+        layer = self._overlay_layer()
+        done = bool(getattr(self, "_overlay_align_done", False))
+        msg = getattr(self, "_overlay_align_msg", "") or ""
+        if msg in ("图纸已旋转对齐", "已示教位置"):
+            done = True
+            self._overlay_align_done = True
+        if layer is not None and not done:
             src = getattr(self, "_overlay_align_src", None)
             origin = getattr(self, "_overlay_align_origin", None)
             if src is None and origin is None:
                 self._overlay_align_src = pt
-                self._overlay_align_msg = '已记下对齐点1，再按F9记下点2'
+                self._overlay_align_msg = "已记下对齐点1，再按F9记下点2"
                 self.refresh_demo_status()
                 return
             if src is not None and origin is None:
                 self.shift_overlay(pt[0] - src[0], pt[1] - src[1])
                 self._overlay_align_src = None
                 self._overlay_align_origin = pt
-                self._overlay_align_msg = '图纸已对齐'
+                self._overlay_align_msg = "图纸已对齐"
                 self.refresh_demo_status()
                 return
             if src is None and origin is not None:
                 self._overlay_align_src = pt
-                self._overlay_align_msg = '已记下旋转点1，再按F9记下点2'
+                self._overlay_align_msg = "已记下旋转点1，再按F9记下点2"
                 self.refresh_demo_status()
                 return
             import math
@@ -693,11 +700,11 @@ class ViewerToolsMixin:
             a0 = math.atan2(src[1] - oy, src[0] - ox)
             a1 = math.atan2(pt[1] - oy, pt[0] - ox)
             delta = (math.degrees(a1 - a0) + 360.0) % 360.0
-            layer = self._overlay_layer()
             layer.angle = (float(getattr(layer, "angle", 0.0) or 0.0) + delta) % 360.0
             self._overlay_align_src = None
             self._overlay_align_origin = None
-            self._overlay_align_msg = '图纸已旋转对齐'
+            self._overlay_align_done = True
+            self._overlay_align_msg = "图纸已旋转对齐"
             changed = getattr(self, "_on_view_layers_changed", None)
             if callable(changed):
                 changed()
@@ -705,12 +712,33 @@ class ViewerToolsMixin:
             return
         self._overlay_align_src = None
         self._overlay_align_origin = None
+        self._teach_component_at(pt)
+
+    def _restart_overlay_align(self) -> None:
+        self._overlay_align_src = None
+        self._overlay_align_origin = None
+        self._overlay_align_done = False
+        self._overlay_align_msg = "已导入图纸，F9两点对齐"
+        self._teach_at_cross()
+
+    def _teach_component_at(self, pt) -> None:
         x, y = pt
-        i = self._nearest_index(x, y)
-        if i is not None and self.result is not None:
-            item = self.result.placements[i]
-            item.x, item.y = x, y
-            self._sel_i = i
+        idxs = list(self._selected_indices()) if hasattr(self, "_selected_indices") else []
+        if not idxs:
+            i = self._nearest_index(x, y)
+            if i is not None:
+                idxs = [i]
+        if idxs and self.result is not None:
+            seed = idxs[0]
+            item = self.result.placements[seed]
+            dx, dy = x - float(item.x), y - float(item.y)
+            for i in idxs:
+                if 0 <= i < len(self.result.placements):
+                    p = self.result.placements[i]
+                    p.x = float(p.x) + dx
+                    p.y = float(p.y) + dy
+            self._sel_i = seed
+            self._overlay_align_msg = "已示教位置"
         self._redraw_labels()
         self._redraw_boxes()
         self.refresh_demo_status()
@@ -1465,6 +1493,7 @@ class ViewerToolsMixin:
             self._layer_sel = max(0, len(self.view_layers) - 1)
         self._overlay_align_src = None
         self._overlay_align_origin = None
+        self._overlay_align_done = False
         self._overlay_align_msg = "已导入图纸，F9两点对齐"
         changed = getattr(self, "_on_view_layers_changed", None)
         if callable(changed):
