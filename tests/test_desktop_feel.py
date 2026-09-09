@@ -429,3 +429,35 @@ def test_locator_status_and_block_copy():
     app._confirm_block_copy()
     assert len(app.placements()) == before + 1
     app.root.destroy()
+
+
+def test_graphics_and_components_select_independently():
+    from gerber_ocr.desktop import CadApp
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    assert rows
+    app._clear_boxed()
+    app._select_all_graphics()
+    assert app._pad_sel
+    assert app._boxed == []
+    assert "已选焊盘" in app._sel_pad_lbl.cget("text")
+    n_pad = int(app._sel_pad_lbl.cget("text").split(":")[-1])
+    assert n_pad == len(app._pad_sel)
+    app._invert_graphics()
+    assert app._pad_sel == []
+    app._select_all_components()
+    assert len(app._boxed) == len(rows)
+    app.set_coord_mode("abs")
+    app.origin_mm = (1.0, 2.0)
+    app.refresh_demo_status()
+    assert "绝对坐标" in app._rel_lbl.cget("text")
+    app.set_coord_mode("rel")
+    app.refresh_demo_status()
+    assert "相对坐标" in app._rel_lbl.cget("text")
+    app._select_same_station()
+    gerber = next(L for L in app.view_layers if L.kind == "gerber")
+    before = bool(gerber.positive)
+    app.layer_panel._toggle_positive(app.view_layers.index(gerber))
+    assert gerber.positive is (not before)
+    app.root.destroy()

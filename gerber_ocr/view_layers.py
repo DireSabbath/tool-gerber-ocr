@@ -1,4 +1,4 @@
-"""按文件拆开的预览层：坝标层 + 毝个 Gerber，坯坕独上色〝开关〝坠画。"""
+"""按文件拆开的预览层：坐标层 + 每个 Gerber，可单独上色、开关、叠画。"""
 
 from __future__ import annotations
 
@@ -91,6 +91,7 @@ class ViewLayer:
     flip_y: bool = False
     count: int = 0
     selectable: bool = True
+    positive: bool = True
 
     @property
     def hex_color(self) -> str:
@@ -106,8 +107,61 @@ class ViewLayer:
             m = np.flipud(m)
         if self.rot180:
             m = np.rot90(m, 2)
+        m = np.asarray(m, dtype=bool)
+        if not getattr(self, "positive", True):
+            m = np.logical_not(m)
         return m
 
+
+
+def pdf_info(path: str | Path) -> dict:
+    """读取页数与 MediaBox，对应演示里的 pdfinfo / 位号图导入。"""
+    import re
+    import shutil
+    import subprocess
+
+    path = Path(path)
+    info = {"path": str(path), "pages": 1, "width_pt": 0.0, "height_pt": 0.0, "title": path.name}
+    data = b""
+    try:
+        data = path.read_bytes()[: 2_000_000]
+    except OSError:
+        return info
+    pages = len(re.findall(rb"/Type\s*/Page(?![sS])", data))
+    if pages:
+        info["pages"] = pages
+    box = re.search(
+        rb"/MediaBox\s*\[\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s*\]",
+        data,
+    )
+    if box:
+        x0, y0, x1, y1 = (float(x) for x in box.groups())
+        info["width_pt"] = abs(x1 - x0)
+        info["height_pt"] = abs(y1 - y0)
+    bin_name = shutil.which("pdfinfo")
+    if bin_name:
+        try:
+            proc = subprocess.run(
+                [bin_name, str(path)], capture_output=True, text=True, timeout=8, check=False
+            )
+            text = proc.stdout or ""
+            for line in text.splitlines():
+                low = line.lower()
+                if low.startswith("pages:"):
+                    try:
+                        info["pages"] = int(line.split(":", 1)[1].strip())
+                    except ValueError:
+                        pass
+                elif low.startswith("page size:"):
+                    nums = re.findall(r"[0-9.]+", line)
+                    if len(nums) >= 2:
+                        info["width_pt"] = float(nums[0])
+                        info["height_pt"] = float(nums[1])
+                elif low.startswith("title:"):
+                    info["title"] = line.split(":", 1)[1].strip() or info["title"]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return info
 
 
 def _pdf_first_page(path: Path) -> Image.Image:
@@ -118,16 +172,31 @@ def _pdf_first_page(path: Path) -> Image.Image:
     import shutil
     import subprocess
     import tempfile
-    bin_name = shutil.which("pdftoppm")
-    if not bin_name:
-        raise ValueError("PDF 请先导出为 PNG / JPG")
+
     tmp = Path(tempfile.mkdtemp())
     stem = tmp / "page"
-    subprocess.run([bin_name, "-png", "-f", "1", "-l", "1", str(path), str(stem)], check=True, capture_output=True)
-    found = list(tmp.glob("*.png"))
-    if not found:
-        raise ValueError("PDF raster failed")
-    return Image.open(found[0])
+    pdftoppm = shutil.which("pdftoppm")
+    if pdftoppm:
+        subprocess.run(
+            [pdftoppm, "-png", "-f", "1", "-l", "1", str(path), str(stem)],
+            check=False,
+            capture_output=True,
+        )
+        found = list(tmp.glob("*.png"))
+        if found:
+            return Image.open(found[0])
+    gs = shutil.which("gs") or shutil.which("gswin64c")
+    if gs:
+        out = tmp / "page.png"
+        subprocess.run(
+            [gs, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r150",
+             f"-sOutputFile={out}", "-dFirstPage=1", "-dLastPage=1", str(path)],
+            check=False,
+            capture_output=True,
+        )
+        if out.is_file():
+            return Image.open(out)
+    raise ValueError("PDF 请先导出为 PNG / JPG")
 
 
 def mask_from_image(path: str | Path, shape: tuple[int, int] | None = None) -> np.ndarray:
@@ -173,12 +242,16 @@ def build_view_layers(
     *,
     dpi: int = 180,
     parsed: dict[str, GerberLayer] | None = None,
+    progress=None,
 ) -> tuple[list[ViewLayer], tuple[float, float, float, float], float]:
     files = [str(f) for f in files]
     parsed = dict(parsed or {})
     gerbers: list[tuple[str, GerberLayer]] = []
     dxfs: list[str] = []
-    for path in files:
+    n = max(len(files), 1)
+    for i, path in enumerate(files, start=1):
+        if callable(progress):
+            progress(i, n, Path(path).name)
         suf = Path(path).suffix.lower()
         if suf in {".dxf", ".dwg"}:
             dxfs.append(path)
@@ -231,10 +304,13 @@ def build_view_layers(
             )
         )
     if dxfs:
+        from .dxf_io import convert_dwg
+
         drawings = []
         for path in dxfs:
             try:
-                drawings.append((path, parse_dxf(path)))
+                src = convert_dwg(path) if Path(path).suffix.lower() == ".dwg" else path
+                drawings.append((path, parse_dxf(src)))
             except Exception:
                 continue
         if drawings and not layers_g:
@@ -318,6 +394,8 @@ def compose_window(
             m = np.flipud(m)
         if layer.rot180:
             m = np.rot90(m, 2)
+        if not getattr(layer, "positive", True):
+            m = np.logical_not(m)
         rgb[m] = layer.color
     if negative:
         rgb = 255 - rgb

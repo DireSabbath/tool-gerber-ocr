@@ -196,3 +196,82 @@ def test_bom_cad_report_and_apply():
     assert p1.part == "10k"
     assert p1.library == "R0603"
     assert p1.material == "304000001"
+
+
+def test_pdf_info_reads_pages(tmp_path: Path):
+    from gerber_ocr.view_layers import pdf_info
+    pdf = tmp_path / "map.pdf"
+    pdf.write_bytes(
+        b"%PDF-1.1\n"
+        b"1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n"
+        b"2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n"
+        b"3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>endobj\n"
+        b"trailer<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    info = pdf_info(pdf)
+    assert info["pages"] >= 1
+    assert info["width_pt"] == 200
+    assert info["height_pt"] == 100
+
+
+def test_ascii_dwg_named_dxf_parses(tmp_path: Path):
+    from gerber_ocr.dxf_io import convert_dwg, parse_dxf, placements_from_dxf
+    dxf = tmp_path / "silk.dwg"
+    dxf.write_text(
+        "0\nSECTION\n2\nENTITIES\n0\nTEXT\n8\n0\n10\n1.5\n20\n2.5\n1\nR12\n0\nENDSEC\n0\nEOF\n",
+        encoding="ascii",
+    )
+    assert convert_dwg(dxf) == dxf
+    drawing = parse_dxf(dxf)
+    rows = placements_from_dxf(drawing)
+    assert any(p.refdes == "R12" for p in rows)
+
+
+def test_layer_positive_inverts_mask():
+    import numpy as np
+    from gerber_ocr.view_layers import ViewLayer
+    mask = np.zeros((4, 4), dtype=bool)
+    mask[1:3, 1:3] = True
+    layer = ViewLayer("k", "n", "gerber", (1, 1, 1), mask=mask, positive=True)
+    assert int(layer.display_mask().sum()) == 4
+    layer.positive = False
+    assert int(layer.display_mask().sum()) == 12
+
+
+def test_user_and_common_library_roundtrip(tmp_path: Path):
+    from gerber_ocr.library import LibPart, apply_part, load_db, upsert_part
+    from gerber_ocr.match import Placement
+    part = LibPart(name="R0603", kind="标准片式元件", feeder="8mm带式", width=0.8, height=1.6, library="R0603", material="304")
+    upsert_part(part, "user", tmp_path)
+    upsert_part(part, "common", tmp_path)
+    user = load_db("user", tmp_path)
+    common = load_db("common", tmp_path)
+    assert user[0].name == "R0603"
+    assert common[0].kind == "标准片式元件"
+    p = Placement("R1", 0, 0, 0, 2, 0, 0, 1, "geom")
+    apply_part(p, user[0])
+    assert p.library == "R0603"
+    assert p.width == 0.8
+
+
+def test_parse_yamaha_fdx_roundtrip(tmp_path: Path):
+    from gerber_ocr.yamaha import TableRow, parse_yamaha_fdx, write_yamaha_fdx
+    src = [TableRow(refdes="C1", x=1.2, y=3.4, rotation=90, part="100nF", extra={"library": "C0603"})]
+    path = write_yamaha_fdx(src, tmp_path / "lib.fdx")
+    text = path.read_text(encoding="utf-8")
+    assert "COMMON数据库" in text
+    rows = parse_yamaha_fdx(path)
+    assert rows[0].refdes == "C1"
+    assert abs(rows[0].x - 1.2) < 1e-6
+    assert rows[0].extra.get("library") == "C0603"
+
+
+def test_archive_relink_by_filename(tmp_path: Path):
+    from gerber_ocr.archive import relink_archive_files
+    real = tmp_path / "board" / "a.gtp"
+    real.parent.mkdir()
+    real.write_text("%FSLAX25Y25*%\nM02*\n", encoding="ascii")
+    data = {"files": [str(tmp_path / "missing" / "a.gtp")]}
+    missing = relink_archive_files(data, [tmp_path])
+    assert missing == []
+    assert Path(data["files"][0]).is_file()

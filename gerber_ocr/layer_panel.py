@@ -106,8 +106,28 @@ class LayerPanel:
             if not bool(getattr(layer, "selectable", True)):
                 tk.Label(row, text="锁", bg=bg, fg="#ff9a3a", font=FONT).pack(side=tk.RIGHT, padx=2)
             n = int(getattr(layer, "count", 0) or 0)
-            cnt = tk.Label(row, text=str(n) if n else "", bg=bg, fg=fg, font=FONT, width=6, anchor="e")
-            cnt.pack(side=tk.RIGHT, padx=4)
+            cnt = tk.Label(
+                row,
+                text=(f"{n}[e]" if n else ""),
+                bg=bg,
+                fg=fg,
+                font=FONT,
+                width=8,
+                anchor="e",
+            )
+            cnt.pack(side=tk.RIGHT, padx=2)
+            if layer.kind == "gerber":
+                pos = bool(getattr(layer, "positive", True))
+                pol = tk.Label(
+                    row,
+                    text="正片（暗层）" if pos else "负片",
+                    bg=bg,
+                    fg="#9ad0ff" if pos else "#ffb070",
+                    font=FONT,
+                    cursor="hand2",
+                )
+                pol.pack(side=tk.RIGHT, padx=2)
+                pol.bind("<Button-1>", lambda e, idx=i: self._toggle_positive(idx))
             for w in (row, sw, lab, cnt):
                 w.bind("<Button-1>", lambda e, idx=i: self._select(idx))
             self._row_widgets.append(row)
@@ -146,6 +166,15 @@ class LayerPanel:
         if 0 <= i < len(layers):
             return layers[i]
         return None
+
+    def _toggle_positive(self, idx: int) -> None:
+        layers = self.app.view_layers
+        if not (0 <= idx < len(layers)):
+            return
+        layer = layers[idx]
+        layer.positive = not bool(getattr(layer, "positive", True))
+        self.app._on_view_layers_changed()
+        self.rebuild()
 
     def _hide_all(self) -> None:
         for layer in self.app.view_layers:
@@ -205,6 +234,7 @@ class LayerPanel:
             parsed=layer.parsed,
             view_kind=getattr(layer, "view_kind", "unknown"),
             selectable=bool(getattr(layer, "selectable", True)),
+            positive=bool(getattr(layer, "positive", True)),
         )
         self.app.view_layers.append(copy)
         self.app._layer_sel = len(self.app.view_layers) - 1

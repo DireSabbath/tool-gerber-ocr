@@ -64,6 +64,51 @@ def is_dwg(path: str | Path) -> bool:
     return head.startswith(b"AC10")
 
 
+def convert_dwg(path: str | Path) -> Path:
+    """二进制 DWG 尽量转成 DXF：同名 sidecar、系统转换器，否则保持原路径或报错。"""
+    import shutil
+    import subprocess
+    import tempfile
+
+    path = Path(path)
+    if path.suffix.lower() != ".dwg":
+        return path
+    if not is_dwg(path):
+        return path
+    sibling = path.with_suffix(".dxf")
+    if sibling.is_file():
+        return sibling
+    out_dir = Path(tempfile.mkdtemp(prefix="dwg2dxf-"))
+    dest = out_dir / (path.stem + ".dxf")
+    bins = []
+    for name in ("dwg2dxf", "ODAFileConverter", "odafileconverter", "dwg2dxf.exe"):
+        found = shutil.which(name)
+        if found:
+            bins.append(found)
+    for exe in bins:
+        try:
+            if "oda" in Path(exe).name.lower():
+                subprocess.run(
+                    [exe, str(path.parent), str(out_dir), "ACAD2018", "DXF", "0", "1", path.name],
+                    check=False,
+                    capture_output=True,
+                    timeout=60,
+                )
+            else:
+                subprocess.run(
+                    [exe, str(path), str(dest)],
+                    check=False,
+                    capture_output=True,
+                    timeout=60,
+                )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        found = dest if dest.is_file() else next(out_dir.glob("*.dxf"), None)
+        if found and found.is_file() and found.stat().st_size > 32:
+            return found
+    raise ValueError("DWG 需先另存为 DXF 再导入")
+
+
 def _read_pairs(path: Path):
     # ASCII DXF: group code then value, one per line.
     text = path.read_text(encoding="latin-1", errors="replace")
@@ -84,7 +129,7 @@ def _read_pairs(path: Path):
 def parse_dxf(path: str | Path) -> DxfDrawing:
     path = Path(path)
     if is_dwg(path):
-        raise ValueError("DWG 需先另存为 DXF 再导入")
+        path = convert_dwg(path)
     ents: list[DxfEntity] = []
     texts: list[DxfEntity] = []
     in_entities = False

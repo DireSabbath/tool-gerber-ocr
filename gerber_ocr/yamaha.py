@@ -281,7 +281,7 @@ def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
     """Yamaha 设备库文本子集（.fdx 风格 P 记录），可再读回。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = ["$$YAMAHA_FDX", "P,NAME,X,Y,R,PART,LIBRARY"]
+    lines = ["$$YAMAHA_FDX", "# COMMON数据库", "P,NAME,X,Y,R,PART,LIBRARY"]
     for row in rows:
         lib = row.extra.get("library") or row.extra.get("库号") or ""
         lines.append(
@@ -289,6 +289,41 @@ def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+
+def parse_yamaha_fdx(path: str | Path) -> list[TableRow]:
+    """读回文本 FDX 的 P 记录，便于 COMMON 数据库重新链接。"""
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    rows: list[TableRow] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s.startswith("P,") or s.startswith("P,NAME"):
+            continue
+        parts = [p.strip() for p in s.split(",")]
+        if len(parts) < 2:
+            continue
+        name = parts[1]
+        def f(i, default=0.0):
+            if i >= len(parts) or parts[i] == "":
+                return default
+            try:
+                return float(parts[i])
+            except ValueError:
+                return default
+        part = parts[5] if len(parts) > 5 else ""
+        lib = parts[6] if len(parts) > 6 else ""
+        rows.append(
+            TableRow(
+                refdes=name,
+                x=f(2),
+                y=f(3),
+                rotation=f(4),
+                part=part,
+                extra={"library": lib, "库号": lib},
+            )
+        )
+    return rows
 
 
 def write_merged_csv(rows: list[TableRow], path: str | Path) -> Path:

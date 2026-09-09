@@ -62,6 +62,8 @@ class ViewerToolsMixin:
         self._sel_pad_lbl = None
         self._sel_comp_lbl = None
         self._rel_lbl = None
+        self._coord_mode = "rel"
+        self._lib_root = None
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -183,11 +185,6 @@ class ViewerToolsMixin:
     def refresh_demo_status(self) -> None:
         n_comp = len(getattr(self, "_boxed", []) or [])
         n_pad = len(getattr(self, "_pad_sel", []) or [])
-        if n_pad == 0:
-            rows = self.placements()
-            for i in self._boxed:
-                if 0 <= i < len(rows):
-                    n_pad += len(getattr(rows[i], "pads", None) or ())
         if self._sel_pad_lbl is not None:
             self._sel_pad_lbl.config(text=f"已选焊盘:{n_pad}")
         if self._sel_comp_lbl is not None:
@@ -222,9 +219,14 @@ class ViewerToolsMixin:
         except Exception:
             x, y = 0.0, 0.0
         ox, oy = self.origin_mm
-        self._rel_lbl.config(
-            text=f"相对坐标: ({x - ox:.3f}, {y - oy:.3f}) [基准 ({ox:.3f}, {oy:.3f})]"
-        )
+        if getattr(self, "_coord_mode", "rel") == "abs":
+            self._rel_lbl.config(
+                text=f"绝对坐标: ({x:.3f}, {y:.3f}) [基准 ({ox:.3f}, {oy:.3f})]"
+            )
+        else:
+            self._rel_lbl.config(
+                text=f"相对坐标: ({x - ox:.3f}, {y - oy:.3f}) [基准 ({ox:.3f}, {oy:.3f})]"
+            )
 
     def _cancel_long_pan(self) -> None:
         job = getattr(self, "_long_job", None)
@@ -257,15 +259,51 @@ class ViewerToolsMixin:
         self.canvas.delete("marquee")
         self.canvas.delete("marquee_invert")
 
-    def _select_all(self) -> None:
-        rows = self.placements()
-        self._boxed = list(range(len(rows)))
-        self._pad_sel = [
-            (i, j) for i, p in enumerate(rows) for j in range(len(getattr(p, "pads", None) or ()))
+    def _all_pad_keys(self) -> list[tuple[int, int]]:
+        return [
+            (i, j)
+            for i, p in enumerate(self.placements())
+            for j in range(len(getattr(p, "pads", None) or ()))
         ]
+
+    def _select_all_graphics(self) -> None:
+        self._pad_sel = self._all_pad_keys()
         self._select_mm = None
         self._redraw_boxes()
         self.refresh_demo_status()
+
+    def _clear_graphics(self) -> None:
+        self._pad_sel = []
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _invert_graphics(self) -> None:
+        cur = set(self._pad_sel)
+        self._pad_sel = [k for k in self._all_pad_keys() if k not in cur]
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _select_all_components(self) -> None:
+        rows = self.placements()
+        self._boxed = list(range(len(rows)))
+        self._select_mm = None
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def _clear_components(self) -> None:
+        self._boxed = []
+        self._sel_i = None
+        self._select_mm = None
+        self._redraw_boxes()
+        self.refresh_demo_status()
+
+    def set_coord_mode(self, mode: str) -> None:
+        self._coord_mode = "abs" if mode == "abs" else "rel"
+        self.refresh_demo_status()
+
+    def _select_all(self) -> None:
+        self._select_all_components()
+        self._select_all_graphics()
 
     def _toggle_index(self, i: int) -> None:
         if i in self._boxed:
@@ -381,8 +419,24 @@ class ViewerToolsMixin:
         menu.add_command(label="全部选中", command=self._select_all)
         menu.add_command(label="全部取消", command=self._clear_boxed)
         menu.add_separator()
-        menu.add_command(label="光绘全选中", command=self._select_all)
-        menu.add_command(label="光绘全取消", command=self._clear_boxed)
+        graphic = tk.Menu(menu, tearoff=0, font=FONT_UI)
+        graphic.add_command(label="光绘全选中", command=self._select_all_graphics)
+        graphic.add_command(label="光绘全取消", command=self._clear_graphics)
+        graphic.add_command(label="一键反选光绘", command=self._invert_graphics)
+        menu.add_cascade(label="光绘动作", menu=graphic)
+        comp = tk.Menu(menu, tearoff=0, font=FONT_UI)
+        comp.add_command(label="元件全选中", command=self._select_all_components)
+        comp.add_command(label="元件全取消", command=self._clear_components)
+        comp.add_command(label="一键反选元件", command=self._invert_boxed)
+        comp.add_command(label="同类元件", command=self._select_same_kind)
+        comp.add_command(label="选中同规格", command=lambda: self._select_same_field("part"))
+        comp.add_command(label="选中同编码", command=lambda: self._select_same_field("material"))
+        comp.add_command(label="选中同位号", command=lambda: self._select_same_field("refdes"))
+        comp.add_command(label="选中同站位", command=self._select_same_station)
+        comp.add_command(label="选中同部基准", command=self._select_fiducials)
+        comp.add_command(label="选中同坏板标记", command=self._select_badmarks)
+        comp.add_command(label="一键同宽高", command=self._copy_size_from_seed)
+        menu.add_cascade(label="元件动作", menu=comp)
         menu.add_command(label="拼块识别", command=self._show_panel_info)
         menu.add_command(label="复制画面", command=self.copy_view)
         menu.add_command(label="编辑元件", command=lambda: self.edit_component())
@@ -647,6 +701,52 @@ class ViewerToolsMixin:
             return
         self._apply_boxed(similar_indices(rows, seed))
 
+    def _select_same_station(self) -> None:
+        rows = self.placements()
+        seed = self._seed_index()
+        if seed is None:
+            return
+        lib = (getattr(rows[seed], "library", "") or "").strip().upper()
+        if lib:
+            self._apply_boxed(
+                [i for i, p in enumerate(rows) if (getattr(p, "library", "") or "").strip().upper() == lib]
+            )
+            return
+        w = round(rows[seed].width, 1)
+        h = round(rows[seed].height, 1)
+        n = rows[seed].pad_count
+        self._apply_boxed(
+            [
+                i
+                for i, p in enumerate(rows)
+                if p.pad_count == n and round(p.width, 1) == w and round(p.height, 1) == h
+            ]
+        )
+
+    def _select_fiducials(self) -> None:
+        import re
+        rows = self.placements()
+        hits = [
+            i
+            for i, p in enumerate(rows)
+            if re.match(r"^(FID|MARK|M)\d+", (p.refdes or "").upper())
+            or "基准" in (getattr(p, "part", "") or "")
+        ]
+        if not hits:
+            hits = [i for i, p in enumerate(rows) if p.pad_count == 1]
+        self._apply_boxed(hits)
+
+    def _select_badmarks(self) -> None:
+        import re
+        rows = self.placements()
+        hits = [
+            i
+            for i, p in enumerate(rows)
+            if re.match(r"^(BM|BAD|SKIP|NG)", (p.refdes or "").upper())
+            or "坏板" in (getattr(p, "part", "") or "")
+        ]
+        self._apply_boxed(hits)
+
     def _select_same_field(self, field: str) -> None:
         import re
         rows = self.placements()
@@ -821,6 +921,15 @@ class ViewerToolsMixin:
         )
         if not path:
             return
+        if Path(path).suffix.lower() == ".pdf":
+            from .view_layers import pdf_info
+            info = pdf_info(path)
+            messagebox.showinfo(
+                APP_TITLE,
+                f"PDF {info.get('title') or Path(path).name}\n"
+                f"页数 {info.get('pages')}  "
+                f"尺寸 {info.get('width_pt'):.1f}x{info.get('height_pt'):.1f} pt",
+            )
         try:
             add_image_layer(self.view_layers, path)
         except Exception as exc:
@@ -885,6 +994,17 @@ class ViewerToolsMixin:
         if not path:
             return
         self._read_marks()
+        from .library import db_path, load_db
+
+        lib_root = getattr(self, "_lib_root", None)
+        library = {}
+        try:
+            library = {
+                "user": [p.__dict__ for p in load_db("user", lib_root)],
+                "common": [p.__dict__ for p in load_db("common", lib_root)],
+            }
+        except Exception:
+            library = {}
         dump_archive(
             path,
             files=self.files,
@@ -896,6 +1016,7 @@ class ViewerToolsMixin:
                 "offset_y": getattr(self, "_arr_oy", tk.StringVar(value="0")).get(),
             },
             layer_name=self.layer_name,
+            library=library,
         )
         messagebox.showinfo(APP_TITLE, f"已存档\n{path}")
 
@@ -908,6 +1029,36 @@ class ViewerToolsMixin:
         if not path:
             return
         data = load_archive(path)
+        from .archive import relink_archive_files
+        missing = relink_archive_files(data, [Path(path).parent, getattr(self, "samples_root", Path.cwd())])
+        if missing:
+            messagebox.showinfo(APP_TITLE, "档案文件带数据库导出需重新链接\n" + "\n".join(missing[:12]))
+        lib = data.get("library") or {}
+        if lib:
+            from .library import LibPart, save_db
+            root = getattr(self, "_lib_root", None)
+            for which in ("user", "common"):
+                parts = []
+                for item in lib.get(which) or []:
+                    if not isinstance(item, dict):
+                        continue
+                    parts.append(
+                        LibPart(
+                            name=str(item.get("name") or ""),
+                            kind=str(item.get("kind") or "标准片式元件"),
+                            feeder=str(item.get("feeder") or "8mm带式"),
+                            width=float(item.get("width") or 0),
+                            height=float(item.get("height") or 0),
+                            library=str(item.get("library") or ""),
+                            material=str(item.get("material") or ""),
+                            extra=dict(item.get("extra") or {}),
+                        )
+                    )
+                if parts:
+                    try:
+                        save_db(parts, which, root)
+                    except Exception:
+                        pass
         files = [f for f in data["files"] if Path(f).exists()]
         if files:
             self._load_files(files, data.get("layer_name") or Path(files[0]).parent.name)
@@ -1028,9 +1179,9 @@ class ViewerToolsMixin:
         if not issues:
             lb.insert(tk.END, "无错误")
         else:
-            lb.insert(tk.END, "种类    元件          错误内容")
+            lb.insert(tk.END, "种类    机器    贴装    元件          图样名          错误内容")
             for name, err in issues[:200]:
-                lb.insert(tk.END, f"元件  {name:12s}  {err}")
+                lb.insert(tk.END, f"错误    1       贴装    {name:12s}  {name:12s}  {err}")
 
     def open_front_back(self) -> None:
         rows = self.placements()
@@ -1246,5 +1397,58 @@ class ViewerToolsMixin:
             ("应用缺球", _apply_bga),
         ):
             tk.Button(bar, text=lab, font=FONT_UI, command=cmd).pack(side=tk.LEFT, padx=2)
+
+        def _save_to_db(which: str) -> None:
+            from .library import LibPart, upsert_part
+            part = LibPart(
+                name=getattr(item, "part", "") or item.refdes or "BGA",
+                kind="倒装芯片",
+                feeder="自动托盘交换器",
+                width=float(item.width or 0),
+                height=float(item.height or 0),
+                library=str(getattr(item, "library", "") or ""),
+                material=str(getattr(item, "material", "") or ""),
+                extra={"pads": list(state["pads"])},
+            )
+            upsert_part(part, which, getattr(self, "_lib_root", None))
+            messagebox.showinfo(APP_TITLE, f"已写入{'COMMON数据库' if which == 'common' else '用户数据库'}")
+
+        def _open_db(which: str) -> None:
+            from .library import load_db, apply_part
+            parts = load_db(which, getattr(self, "_lib_root", None))
+            dlg = tk.Toplevel(win)
+            dlg.title(APP_TITLE)
+            tk.Label(dlg, text="COMMON数据库" if which == "common" else "用户数据库", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+            lb = tk.Listbox(dlg, font=FONT_MONO, width=48)
+            lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+            for part in parts:
+                lb.insert(tk.END, f"{part.name}  {part.kind}  {part.width:.3f}x{part.height:.3f}")
+            def _pick() -> None:
+                sel = lb.curselection()
+                if not sel:
+                    return
+                apply_part(item, parts[sel[0]])
+                extra = parts[sel[0]].extra or {}
+                if extra.get("pads"):
+                    state["pads"] = [tuple(x) for x in extra["pads"]]
+                    _redraw_balls()
+                dlg.destroy()
+            row = tk.Frame(dlg)
+            row.pack(pady=4)
+            tk.Button(row, text="设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
+            tk.Button(row, text="复制&设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
+            tk.Button(row, text="关闭", font=FONT_UI, command=dlg.destroy).pack(side=tk.LEFT, padx=2)
+
+        dbbar = tk.Frame(win)
+        dbbar.pack(pady=2)
+        tk.Label(win, text="简易倒装芯片 / 标准片式元件 / 特殊形状", font=FONT_UI).pack()
+        for lab, cmd in (
+            ("用户数据库", lambda: _open_db("user")),
+            ("COMMON数据库", lambda: _open_db("common")),
+            ("设置", lambda: _save_to_db("user")),
+            ("复制&设置", lambda: _save_to_db("common")),
+            ("关闭", win.destroy),
+        ):
+            tk.Button(dbbar, text=lab, font=FONT_UI, command=cmd).pack(side=tk.LEFT, padx=2)
         _redraw_balls()
         self._redraw_labels()

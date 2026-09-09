@@ -1,4 +1,4 @@
-"""???? / ????????????????????"""
+"""图纸存档：焊盘坐标、基准、拼板、图层路径与元件库。"""
 
 from __future__ import annotations
 
@@ -62,17 +62,19 @@ def dump_archive(
     marks: list[dict] | None = None,
     panel: dict | None = None,
     layer_name: str = "",
+    library: dict | None = None,
 ) -> Path:
     path = Path(path)
     payload = {
         "version": ARCHIVE_VERSION,
-        "app": "Gerber ????",
+        "app": "Gerber 位号识别",
         "files": [str(f) for f in files],
         "layer_name": layer_name,
         "origin_mm": [float(origin_mm[0]), float(origin_mm[1])],
         "marks": marks or [],
         "panel": panel or {},
         "placements": [_place_to_dict(p) for p in placements],
+        "library": library or {},
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -98,3 +100,37 @@ def is_archive(path: str | Path) -> bool:
     except OSError:
         return False
     return '"app"' in head and "placements" in head
+
+
+def relink_archive_files(data: dict, search_dirs) -> list[str]:
+    """档案里的 Gerber 路径失效时，按文件名在搜索目录里重新链接。"""
+    dirs = [Path(d) for d in (search_dirs or []) if d]
+    missing: list[str] = []
+    linked: list[str] = []
+    for item in data.get("files") or []:
+        path = Path(item)
+        if path.is_file():
+            linked.append(str(path))
+            continue
+        found = None
+        for folder in dirs:
+            cand = folder / path.name
+            if cand.is_file():
+                found = cand
+                break
+            try:
+                for child in folder.rglob(path.name):
+                    if child.is_file():
+                        found = child
+                        break
+            except OSError:
+                found = None
+            if found is not None:
+                break
+        if found is not None:
+            linked.append(str(found))
+        else:
+            missing.append(path.name)
+            linked.append(str(path))
+    data["files"] = linked
+    return missing

@@ -736,6 +736,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="导入坐标核对", command=self.import_coords)
         menu.add_command(label="清空图层", command=self.clear_layers)
         menu.add_command(label="导入图纸", command=self.import_overlay)
+        menu.add_command(label="导入PDF", command=self.import_overlay)
         menu.add_command(label="导入BOM", command=self.import_bom)
         menu.add_separator()
         menu.add_command(label="退出", command=self.root.destroy)
@@ -757,6 +758,23 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="同类元件", command=self._select_same_kind)
         menu.add_command(label="重复位号标注", command=self._mark_duplicate_refdes)
         menu.add_command(label="删除空位号", command=self._delete_empty_refdes)
+        menu.add_separator()
+        graphic = tk.Menu(menu, tearoff=0, font=FONT_UI)
+        graphic.add_command(label="光绘全选中", command=self._select_all_graphics)
+        graphic.add_command(label="光绘全取消", command=self._clear_graphics)
+        graphic.add_command(label="一键反选光绘", command=self._invert_graphics)
+        menu.add_cascade(label="光绘动作", menu=graphic)
+        comp = tk.Menu(menu, tearoff=0, font=FONT_UI)
+        comp.add_command(label="元件全选中", command=self._select_all_components)
+        comp.add_command(label="元件全取消", command=self._clear_components)
+        comp.add_command(label="一键反选元件", command=self._invert_boxed)
+        comp.add_command(label="选中同站位", command=self._select_same_station)
+        comp.add_command(label="选中同部基准", command=self._select_fiducials)
+        comp.add_command(label="选中同坏板标记", command=self._select_badmarks)
+        menu.add_cascade(label="元件动作", menu=comp)
+        menu.add_command(label="状态栏显示绝对坐标", command=lambda: self.set_coord_mode("abs"))
+        menu.add_command(label="状态栏显示相对坐标", command=lambda: self.set_coord_mode("rel"))
+        menu.add_command(label="导入PDF", command=self.import_overlay)
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def open_import(self) -> None:
@@ -1006,9 +1024,19 @@ class CadApp(ViewerToolsMixin):
     def _on_view_layers_changed(self) -> None:
         self._apply_composed_board()
 
+    def _set_load_progress(self, i: int, n: int, name: str) -> None:
+        if hasattr(self, "layer_lbl") and self.layer_lbl is not None:
+            self.layer_lbl.config(text=f"解析 {i}/{n}：{name}")
+        try:
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
+
     def _rebuild_view_layers(self, *, keep_settings: bool) -> None:
         old = {L.key: L for L in self.view_layers} if keep_settings else {}
-        layers, origin, ppm = build_view_layers(self.files, dpi=180)
+        layers, origin, ppm = build_view_layers(
+            self.files, dpi=180, progress=getattr(self, "_set_load_progress", None)
+        )
         if keep_settings:
             for layer in layers:
                 prev = old.get(layer.key)
@@ -1020,6 +1048,7 @@ class CadApp(ViewerToolsMixin):
                 layer.rot180 = prev.rot180
                 layer.flip_y = getattr(prev, "flip_y", False)
                 layer.selectable = bool(getattr(prev, "selectable", True))
+                layer.positive = bool(getattr(prev, "positive", True))
         self.view_layers = layers
         self.origin, self.ppm = origin, ppm
         self._index_pad_shapes()
@@ -1050,7 +1079,10 @@ class CadApp(ViewerToolsMixin):
         from .view_layers import IMAGE_SUFFIXES
         skip = {".dxf", ".dwg"} | IMAGE_SUFFIXES
         gerber_files = [f for f in self.files if Path(f).suffix.lower() not in skip]
-        dxf_files = [f for f in self.files if Path(f).suffix.lower() == ".dxf"]
+        dxf_files = [f for f in self.files if Path(f).suffix.lower() in {".dxf", ".dwg"}]
+        nfiles = max(len(self.files), 1)
+        for i, path in enumerate(self.files, start=1):
+            self._set_load_progress(i, nfiles, Path(path).name)
         if gerber_files:
             self.result = run_pipeline(gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr)
         else:
@@ -1080,6 +1112,7 @@ class CadApp(ViewerToolsMixin):
         self.pan = [90, 100]
         self._sel_i = None
         self._boxed = []
+        self._pad_sel = []
         self._marquee = None
         self._marquee_drag = False
         self._invert_photos = []
@@ -1594,15 +1627,23 @@ class CadApp(ViewerToolsMixin):
         self._invert_photos = []
         rows = self.placements()
         polys = []
-        for i in self._boxed:
-            if not (0 <= i < len(rows)):
-                continue
-            item = rows[i]
-            pads = list(getattr(item, "pads", None) or ())
-            for px, py, w, h in pads:
-                pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
-                if pts and len(pts) >= 3:
-                    polys.append(pts)
+        pad_items: list[tuple[float, float, float, float]] = []
+        if self._boxed:
+            for i in self._boxed:
+                if not (0 <= i < len(rows)):
+                    continue
+                pad_items.extend(list(getattr(rows[i], "pads", None) or ()))
+        else:
+            for i, j in getattr(self, "_pad_sel", []) or []:
+                if not (0 <= i < len(rows)):
+                    continue
+                pads = list(getattr(rows[i], "pads", None) or ())
+                if 0 <= j < len(pads):
+                    pad_items.append(pads[j])
+        for px, py, w, h in pad_items:
+            pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
+            if pts and len(pts) >= 3:
+                polys.append(pts)
         for pts in polys:
             coords = []
             for x, y in pts:
