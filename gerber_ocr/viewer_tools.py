@@ -1997,6 +1997,7 @@ class ViewerToolsMixin:
                 "photo": None,
                 "drag": None,
                 "mq": None,
+                "pad_sel": [],
                 "pitch_x": pitch,
                 "src_kind": "",
             },
@@ -2010,6 +2011,7 @@ class ViewerToolsMixin:
                 "photo": None,
                 "drag": None,
                 "mq": None,
+                "pad_sel": [],
                 "pitch_x": pitch,
                 "src_kind": back_kind,
             },
@@ -2045,9 +2047,21 @@ class ViewerToolsMixin:
                     cv.create_text(
                         cx + 4, cy - 6, text=p.refdes, fill="#7dff7d", anchor="sw", font=FONT_MONO, tags="dot"
                     )
+            for i, j in st.get("pad_sel") or []:
+                items = st["items"]
+                if not (0 <= i < len(items)):
+                    continue
+                pads = list(getattr(items[i], "pads", None) or ())
+                if not (0 <= j < len(pads)):
+                    continue
+                x0, y0, x1, y1 = _pad_box(st, pads[j])
+                cv.create_rectangle(
+                    x0, y0, x1, y1, outline="#ffe14a", fill="#ffffff", width=1, tags="pad"
+                )
             mq = st.get("mq")
             if mq:
-                cv.create_rectangle(mq[0], mq[1], mq[2], mq[3], outline="#ffe14a", tags="mq")
+                outline = "#ffffff" if st.get("mq_kind") == "graphic" else "#ffe14a"
+                cv.create_rectangle(mq[0], mq[1], mq[2], mq[3], outline=outline, tags="mq")
             title = "主视图 正面" if not st["mirror"] else "子视图 反面"
             n = len(st["items"])
             tag = st.get("src_kind") or ""
@@ -2097,15 +2111,25 @@ class ViewerToolsMixin:
             st["pan"][1] = evt.y - (evt.y - st["pan"][1]) * (st["zoom"] / old)
             _redraw(st)
 
-        def _item_xy(st, p):
+        def _mm_xy(st, x, y):
             z = max(float(st["zoom"]), 0.05)
-            x, y = float(p.x), float(p.y)
+            xx, yy = float(x), float(y)
             if st["mirror"]:
-                x = float(st.get("pitch_x") or 0.0) - x
-            px, py = mm_to_px(x, y, origin, ppm, st["src"].height or bh)
+                xx = float(st.get("pitch_x") or 0.0) - xx
+            px, py = mm_to_px(xx, yy, origin, ppm, st["src"].height or bh)
             if st["mirror"]:
                 px = st["src"].width - 1 - px
             return st["pan"][0] + px * z, st["pan"][1] + py * z
+
+        def _item_xy(st, p):
+            return _mm_xy(st, p.x, p.y)
+
+        def _pad_box(st, pad):
+            cx, cy = _mm_xy(st, pad[0], pad[1])
+            z = max(float(st["zoom"]), 0.05)
+            rw = max(2.0, float(pad[2]) * ppm * z / 2.0)
+            rh = max(2.0, float(pad[3]) * ppm * z / 2.0)
+            return cx - rw, cy - rh, cx + rw, cy + rh
 
         def _hits_in_rect(st, x0, y0, x1, y1):
             xa, xb = sorted((float(x0), float(x1)))
@@ -2116,6 +2140,70 @@ class ViewerToolsMixin:
                 if xa <= cx <= xb and ya <= cy <= yb:
                     hits.append(i)
             return hits
+
+        def _pads_in_rect(st, x0, y0, x1, y1):
+            xa, xb = sorted((float(x0), float(x1)))
+            ya, yb = sorted((float(y0), float(y1)))
+            hits = []
+            for i, p in enumerate(st["items"]):
+                for j, pad in enumerate(getattr(p, "pads", None) or ()):
+                    cx, cy = _mm_xy(st, pad[0], pad[1])
+                    if xa <= cx <= xb and ya <= cy <= yb:
+                        hits.append((i, j))
+            return hits
+
+        def _nearest_pad(st, x, y):
+            best, bd = None, 14.0
+            for i, p in enumerate(st["items"]):
+                for j, pad in enumerate(getattr(p, "pads", None) or ()):
+                    cx, cy = _mm_xy(st, pad[0], pad[1])
+                    d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
+                    if d < bd:
+                        best, bd = (i, j), d
+            return best
+
+        def _dual_kind(evt, pressed=None):
+            if evt_ctrl(evt):
+                return "component"
+            if evt_alt(evt):
+                return "graphic"
+            if pressed:
+                return pressed
+            return getattr(self, "_dual_sel_kind", None) or "component"
+
+        def _apply_comp_hits(hits, add):
+            if add:
+                have = list(getattr(self, "_boxed", None) or [])
+                seen = set(have)
+                for i in hits:
+                    if i not in seen:
+                        have.append(i)
+                        seen.add(i)
+                self._boxed = have
+            else:
+                self._boxed = list(hits)
+            if hits:
+                self._sel_i = hits[0]
+
+        def _apply_pad_hits(st, pads, add):
+            if add:
+                have = list(st.get("pad_sel") or [])
+                seen = set(have)
+                for key in pads:
+                    if key not in seen:
+                        have.append(key)
+                        seen.add(key)
+                st["pad_sel"] = have
+            else:
+                st["pad_sel"] = list(pads)
+            self._dual_pad_sel = list(st.get("pad_sel") or [])
+
+        def _finish_dual_sel():
+            self._redraw_boxes()
+            self._redraw_labels()
+            self.refresh_demo_status()
+            for v in views:
+                _redraw(v)
 
         def _click(evt, st) -> None:
             best, bd = None, 12.0
@@ -2137,6 +2225,7 @@ class ViewerToolsMixin:
         def _rpress(evt, st) -> None:
             self._dual_active = st
             st["mq"] = [evt.x, evt.y, evt.x, evt.y]
+            st["mq_kind"] = _dual_kind(evt)
             st["drag"] = None
 
         def _rmove(evt, st) -> None:
@@ -2147,56 +2236,52 @@ class ViewerToolsMixin:
 
         def _rrelease(evt, st) -> None:
             mq = st.get("mq")
+            kind = _dual_kind(evt, st.get("mq_kind"))
             st["mq"] = None
+            st["mq_kind"] = None
             if not mq:
                 _redraw(st)
                 return
             x0, y0, x1, y1 = mq
             if abs(x1 - x0) < 4 and abs(y1 - y0) < 4:
                 if evt_shift(evt):
-                    best, bd = None, 12.0
-                    for i, p in enumerate(st["items"]):
-                        cx, cy = _item_xy(st, p)
-                        d = ((evt.x - cx) ** 2 + (evt.y - cy) ** 2) ** 0.5
-                        if d < bd:
-                            best, bd = i, d
-                    if best is not None:
-                        self._boxed = [x for x in (getattr(self, "_boxed", None) or []) if x != best]
+                    if kind == "graphic":
+                        hit = _nearest_pad(st, evt.x, evt.y)
+                        if hit is not None:
+                            st["pad_sel"] = [k for k in (st.get("pad_sel") or []) if k != hit]
+                            self._dual_pad_sel = list(st.get("pad_sel") or [])
+                    else:
+                        best, bd = None, 12.0
+                        for i, p in enumerate(st["items"]):
+                            cx, cy = _item_xy(st, p)
+                            d = ((evt.x - cx) ** 2 + (evt.y - cy) ** 2) ** 0.5
+                            if d < bd:
+                                best, bd = i, d
+                        if best is not None:
+                            self._boxed = [x for x in (getattr(self, "_boxed", None) or []) if x != best]
                     _redraw(st)
                     return
                 self._context_menu(evt)
                 _redraw(st)
                 return
-            hits = _hits_in_rect(st, x0, y0, x1, y1)
-            if evt_shift(evt):
-                have = list(getattr(self, "_boxed", None) or [])
-                seen = set(have)
-                for i in hits:
-                    if i not in seen:
-                        have.append(i)
-                        seen.add(i)
-                self._boxed = have
+            add = evt_shift(evt) or evt_alt(evt)
+            if kind == "graphic":
+                _apply_pad_hits(st, _pads_in_rect(st, x0, y0, x1, y1), add)
             else:
-                self._boxed = list(hits)
-            if hits:
-                self._sel_i = hits[0]
-            self._redraw_boxes()
-            self._redraw_labels()
-            self.refresh_demo_status()
-            for v in views:
-                _redraw(v)
+                _apply_comp_hits(_hits_in_rect(st, x0, y0, x1, y1), add)
+            _finish_dual_sel()
 
         def select_rect(st, x0, y0, x1, y1):
             hits = _hits_in_rect(st, x0, y0, x1, y1)
-            self._boxed = list(hits)
-            if hits:
-                self._sel_i = hits[0]
-            self._redraw_boxes()
-            self._redraw_labels()
-            self.refresh_demo_status()
-            for v in views:
-                _redraw(v)
+            _apply_comp_hits(hits, False)
+            _finish_dual_sel()
             return hits
+
+        def select_pads(st, x0, y0, x1, y1, add=False):
+            pads = _pads_in_rect(st, x0, y0, x1, y1)
+            _apply_pad_hits(st, pads, add)
+            _finish_dual_sel()
+            return pads
 
         def _refresh_dual_list() -> None:
             lb.delete(0, tk.END)
@@ -2254,6 +2339,7 @@ class ViewerToolsMixin:
                 return
             st["compass_hit"] = False
             st["mq"] = [evt.x, evt.y, evt.x, evt.y]
+            st["mq_kind"] = _dual_kind(evt)
             st["lpress"] = (evt.x, evt.y)
 
         def _lmove(evt, st) -> None:
@@ -2270,35 +2356,33 @@ class ViewerToolsMixin:
                 st["compass_hit"] = False
                 return
             origin = st.get("lpress")
+            kind = _dual_kind(evt, st.get("mq_kind"))
             st["lpress"] = None
             st["mq"] = None
+            st["mq_kind"] = None
             if origin is None:
                 _redraw(st)
                 return
             x0, y0 = origin
             x1, y1 = evt.x, evt.y
+            add = evt_shift(evt) or evt_alt(evt)
             if abs(x1 - x0) < 4 and abs(y1 - y0) < 4:
+                if kind == "graphic":
+                    hit = _nearest_pad(st, evt.x, evt.y)
+                    if hit is not None:
+                        _apply_pad_hits(st, [hit], add)
+                        _finish_dual_sel()
+                    else:
+                        _redraw(st)
+                    return
                 _click(evt, st)
                 _redraw(st)
                 return
-            hits = _hits_in_rect(st, x0, y0, x1, y1)
-            if evt_shift(evt):
-                have = list(getattr(self, "_boxed", None) or [])
-                seen = set(have)
-                for i in hits:
-                    if i not in seen:
-                        have.append(i)
-                        seen.add(i)
-                self._boxed = have
+            if kind == "graphic":
+                _apply_pad_hits(st, _pads_in_rect(st, x0, y0, x1, y1), add)
             else:
-                self._boxed = list(hits)
-            if hits:
-                self._sel_i = hits[0]
-            self._redraw_boxes()
-            self._redraw_labels()
-            self.refresh_demo_status()
-            for v in views:
-                _redraw(v)
+                _apply_comp_hits(_hits_in_rect(st, x0, y0, x1, y1), add)
+            _finish_dual_sel()
 
         def _bind(st) -> None:
             cv = st["canvas"]
@@ -2405,18 +2489,162 @@ class ViewerToolsMixin:
                 _redraw(v)
             _refresh_dual_list()
 
-        def _run_comp(fn) -> None:
-            fn()
+        def _dual_rows():
+            st = getattr(self, "_dual_active", None) or views[0]
+            return st, list(st.get("items") or [])
+
+        def _dual_select_all_components():
+            st, rows = _dual_rows()
+            self._dual_sel_kind = "component"
+            _apply_comp_hits(list(range(len(rows))), False)
             _refresh_sel()
 
-        def _dual_comp_menu(evt=None) -> None:
-            menu = tk.Menu(win, tearoff=0, font=FONT_UI)
-            menu.add_command(label="元件全选中", command=lambda: _run_comp(self._select_all_components))
-            menu.add_command(label="元件全取消", command=lambda: _run_comp(self._clear_components))
-            menu.add_command(label="同类元件", command=lambda: _run_comp(self._select_same_kind))
-            menu.add_command(label="一键同宽高", command=lambda: _run_comp(self._copy_size_from_seed))
-            menu.add_command(label="光绘全取消", command=lambda: _run_comp(self._clear_graphics))
-            self._dual_comp_menu = menu
+        def _dual_clear_components():
+            self._boxed = []
+            self._sel_i = None
+            _refresh_sel()
+
+        def _dual_invert_components():
+            st, rows = _dual_rows()
+            cur = set(getattr(self, "_boxed", None) or [])
+            _apply_comp_hits([i for i in range(len(rows)) if i not in cur], False)
+            _refresh_sel()
+
+        def _dual_select_same_kind():
+            st, rows = _dual_rows()
+            seed = self._sel_i if self._sel_i is not None and 0 <= self._sel_i < len(rows) else None
+            if seed is None:
+                boxed = getattr(self, "_boxed", None) or []
+                if boxed and 0 <= boxed[0] < len(rows):
+                    seed = boxed[0]
+            if seed is None:
+                return
+            _apply_comp_hits(similar_indices(rows, seed), False)
+            _refresh_sel()
+
+        def _dual_select_same_field(field: str):
+            import re
+            st, rows = _dual_rows()
+            seed = self._sel_i if self._sel_i is not None and 0 <= self._sel_i < len(rows) else None
+            if seed is None:
+                boxed = getattr(self, "_boxed", None) or []
+                if boxed and 0 <= boxed[0] < len(rows):
+                    seed = boxed[0]
+            if seed is None:
+                return
+            raw = (getattr(rows[seed], field, "") or "").strip().upper()
+            if not raw:
+                return
+            if field == "refdes":
+                m = re.match(r"([A-Z]+)", raw)
+                pre = m.group(1) if m else raw
+                hits = [i for i, p in enumerate(rows) if (p.refdes or "").upper().startswith(pre)]
+            else:
+                hits = [
+                    i
+                    for i, p in enumerate(rows)
+                    if (getattr(p, field, "") or "").strip().upper() == raw
+                ]
+            _apply_comp_hits(hits, False)
+            _refresh_sel()
+
+        def _dual_select_same_station():
+            st, rows = _dual_rows()
+            seed = self._sel_i if self._sel_i is not None and 0 <= self._sel_i < len(rows) else None
+            if seed is None:
+                boxed = getattr(self, "_boxed", None) or []
+                if boxed and 0 <= boxed[0] < len(rows):
+                    seed = boxed[0]
+            if seed is None:
+                return
+            lib = (getattr(rows[seed], "library", "") or "").strip().upper()
+            if lib:
+                hits = [
+                    i
+                    for i, p in enumerate(rows)
+                    if (getattr(p, "library", "") or "").strip().upper() == lib
+                ]
+            else:
+                w = round(rows[seed].width, 1)
+                h = round(rows[seed].height, 1)
+                n = rows[seed].pad_count
+                hits = [
+                    i
+                    for i, p in enumerate(rows)
+                    if p.pad_count == n and round(p.width, 1) == w and round(p.height, 1) == h
+                ]
+            _apply_comp_hits(hits, False)
+            _refresh_sel()
+
+        def _dual_select_fiducials():
+            import re
+            st, rows = _dual_rows()
+            hits = [
+                i
+                for i, p in enumerate(rows)
+                if re.match(r"^(FID|MARK|M)\d+", (p.refdes or "").upper())
+                or "基准" in (getattr(p, "part", "") or "")
+            ]
+            if not hits:
+                hits = [i for i, p in enumerate(rows) if p.pad_count == 1]
+            _apply_comp_hits(hits, False)
+            _refresh_sel()
+
+        def _dual_select_badmarks():
+            import re
+            st, rows = _dual_rows()
+            hits = [
+                i
+                for i, p in enumerate(rows)
+                if re.match(r"^(BM|BAD|SKIP|NG)", (p.refdes or "").upper())
+                or "坏板" in (getattr(p, "part", "") or "")
+            ]
+            _apply_comp_hits(hits, False)
+            _refresh_sel()
+
+        def _dual_copy_size():
+            st, rows = _dual_rows()
+            seed = self._sel_i if self._sel_i is not None and 0 <= self._sel_i < len(rows) else None
+            if seed is None:
+                boxed = getattr(self, "_boxed", None) or []
+                if boxed and 0 <= boxed[0] < len(rows):
+                    seed = boxed[0]
+            if seed is None:
+                return
+            w, h = rows[seed].width, rows[seed].height
+            targets = list(getattr(self, "_boxed", None) or []) or [seed]
+            for i in targets:
+                if 0 <= i < len(rows):
+                    rows[i].width = w
+                    rows[i].height = h
+            _refresh_sel()
+
+        def _dual_all_pad_keys(st):
+            return [
+                (i, j)
+                for i, p in enumerate(st["items"])
+                for j in range(len(getattr(p, "pads", None) or ()))
+            ]
+
+        def _dual_select_all_graphics():
+            st, _rows = _dual_rows()
+            self._dual_sel_kind = "graphic"
+            _apply_pad_hits(st, _dual_all_pad_keys(st), False)
+            _refresh_sel()
+
+        def _dual_clear_graphics():
+            st, _rows = _dual_rows()
+            st["pad_sel"] = []
+            self._dual_pad_sel = []
+            _refresh_sel()
+
+        def _dual_invert_graphics():
+            st, _rows = _dual_rows()
+            cur = set(st.get("pad_sel") or [])
+            _apply_pad_hits(st, [k for k in _dual_all_pad_keys(st) if k not in cur], False)
+            _refresh_sel()
+
+        def _popup_dual(menu, evt=None):
             try:
                 if evt is not None and hasattr(evt, "x_root"):
                     menu.tk_popup(int(evt.x_root), int(evt.y_root))
@@ -2430,6 +2658,36 @@ class ViewerToolsMixin:
                 except tk.TclError:
                     pass
 
+        def _dual_comp_menu(evt=None) -> None:
+            menu = tk.Menu(win, tearoff=0, font=FONT_UI)
+            menu.add_command(label="同类元件", command=_dual_select_same_kind)
+            menu.add_command(label="一键同宽高", command=_dual_copy_size)
+            menu.add_command(label="元件全选中", command=_dual_select_all_components)
+            menu.add_command(label="选中同位号", command=lambda: _dual_select_same_field("refdes"))
+            menu.add_command(label="选中同站位", command=_dual_select_same_station)
+            menu.add_command(label="选中同编码", command=lambda: _dual_select_same_field("material"))
+            menu.add_command(label="选中同规格", command=lambda: _dual_select_same_field("part"))
+            menu.add_command(label="选中同部基准", command=_dual_select_fiducials)
+            menu.add_command(label="选中同坏板标记", command=_dual_select_badmarks)
+            menu.add_command(label="一键反选元件", command=_dual_invert_components)
+            menu.add_command(label="元件全取消", command=_dual_clear_components)
+            menu.add_command(label="光绘全取消", command=_dual_clear_graphics)
+            self._dual_comp_menu = menu
+            _popup_dual(menu, evt)
+
+        def _dual_gfx_menu(evt=None) -> None:
+            menu = tk.Menu(win, tearoff=0, font=FONT_UI)
+            menu.add_command(label="光绘全选中", command=_dual_select_all_graphics)
+            menu.add_command(label="光绘全取消", command=_dual_clear_graphics)
+            menu.add_command(label="一键反选光绘", command=_dual_invert_graphics)
+            menu.add_command(label="光绘框选", command=lambda: setattr(self, "_dual_sel_kind", "graphic"))
+            menu.add_command(label="元件框选", command=lambda: setattr(self, "_dual_sel_kind", "component"))
+            self._dual_gfx_menu = menu
+            _popup_dual(menu, evt)
+
+        tk.Button(tools, text="光绘动作", font=FONT_UI, command=_dual_gfx_menu, width=8).pack(
+            side=tk.LEFT, padx=6
+        )
         tk.Button(tools, text="元件动作", font=FONT_UI, command=_dual_comp_menu, width=8).pack(
             side=tk.LEFT, padx=6
         )
@@ -2450,6 +2708,12 @@ class ViewerToolsMixin:
         self._dual_win = win
         self._dual_views = views
         self._dual_select_rect = select_rect
+        self._dual_select_pads = select_pads
+        self._dual_select_all_components = _dual_select_all_components
+        self._dual_select_all_graphics = _dual_select_all_graphics
+        self._dual_clear_graphics = _dual_clear_graphics
+        self._dual_sel_kind = getattr(self, "_dual_sel_kind", None) or "component"
+        self._dual_pad_sel = []
         self._dual_active = views[0]
         win.after(40, _first_draw)
 

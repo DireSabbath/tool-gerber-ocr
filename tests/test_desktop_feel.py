@@ -1817,3 +1817,144 @@ def test_dual_xy_buttons_and_compass_nudge():
     assert ids
     win.destroy()
     app.root.destroy()
+
+
+def test_dual_alt_marquee_selects_graphics_not_components():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    st = app._dual_views[0]
+    cv = st["canvas"]
+    cv.update_idletasks()
+    app.root.update()
+    n_pads = sum(len(getattr(p, "pads", None) or ()) for p in st["items"])
+    assert n_pads >= 2
+    app._boxed = [0]
+    st["pad_sel"] = []
+    dots = [d for d in cv.find_withtag("dot") if cv.type(d) == "oval"]
+    xs, ys = [], []
+    for d in dots[:80]:
+        c = cv.coords(d)
+        xs.append((c[0] + c[2]) / 2)
+        ys.append((c[1] + c[3]) / 2)
+    x0, x1 = min(xs) - 16, max(xs) + 16
+    y0, y1 = min(ys) - 16, max(ys) + 16
+    cv.event_generate("<ButtonPress-1>", x=int(x0), y=int(y0), state=8)
+    cv.event_generate("<B1-Motion>", x=int(x1), y=int(y1), state=8)
+    app.root.update()
+    assert st.get("mq_kind") == "graphic"
+    cv.event_generate("<ButtonRelease-1>", x=int(x1), y=int(y1), state=8)
+    app.root.update()
+    pads = st.get("pad_sel") or []
+    assert pads, "Alt drag should box-select gerber pads"
+    assert 0 in app._boxed
+    assert cv.find_withtag("pad")
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_graphic_mode_left_marquee_keeps_components():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    st = app._dual_views[0]
+    app._boxed = [0]
+    app._dual_sel_kind = "graphic"
+    hits = app._dual_select_pads(st, 0, 0, 20000, 20000)
+    assert hits
+    assert app._boxed == [0]
+    assert st["pad_sel"] == hits
+    assert app._dual_pad_sel == hits
+    app._dual_clear_graphics()
+    assert st["pad_sel"] == []
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_gfx_action_selects_all_pads():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    win = app._dual_win
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(win) if w.winfo_class() in ("Button", "Label")]
+    assert "\u5149\u7ed8\u52a8\u4f5c" in texts
+    assert "\u5143\u4ef6\u52a8\u4f5c" in texts
+    st = app._dual_views[0]
+    app._dual_active = st
+    app._boxed = [0]
+    app._dual_select_all_graphics()
+    n = sum(len(getattr(p, "pads", None) or ()) for p in st["items"])
+    assert n >= 2
+    assert len(st["pad_sel"]) == n
+    assert app._boxed == [0]
+    app._dual_select_all_components()
+    assert len(app._boxed) == len(st["items"])
+    gfx_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u5149\u7ed8\u52a8\u4f5c")
+    gfx_btn.invoke()
+    labels = [app._dual_gfx_menu.entrycget(i, "label") for i in range(app._dual_gfx_menu.index("end") + 1)]
+    assert "\u5149\u7ed8\u5168\u9009\u4e2d" in labels
+    assert "\u5149\u7ed8\u6846\u9009" in labels
+    cmp_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u5143\u4ef6\u52a8\u4f5c")
+    cmp_btn.invoke()
+    clabels = [app._dual_comp_menu.entrycget(i, "label") for i in range(app._dual_comp_menu.index("end") + 1)]
+    for s in (
+        "\u540c\u7c7b\u5143\u4ef6",
+        "\u4e00\u952e\u540c\u5bbd\u9ad8",
+        "\u9009\u4e2d\u540c\u4f4d\u53f7",
+        "\u9009\u4e2d\u540c\u7ad9\u4f4d",
+        "\u9009\u4e2d\u540c\u7f16\u7801",
+        "\u9009\u4e2d\u540c\u89c4\u683c",
+        "\u9009\u4e2d\u540c\u90e8\u57fa\u51c6",
+        "\u9009\u4e2d\u540c\u574f\u677f\u6807\u8bb0",
+        "\u5143\u4ef6\u5168\u9009\u4e2d",
+        "\u5143\u4ef6\u5168\u53d6\u6d88",
+    ):
+        assert s in clabels, s
+    win.destroy()
+    app.root.destroy()
+
+
+def test_dual_shift_alt_adds_pads():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    st = app._dual_views[0]
+    all_pads = app._dual_select_pads(st, 0, 0, 20000, 20000)
+    assert len(all_pads) >= 2
+    first = [all_pads[0]]
+    st["pad_sel"] = list(first)
+    extra = app._dual_select_pads(st, 0, 0, 20000, 20000, add=True)
+    assert extra[0] in st["pad_sel"]
+    assert len(st["pad_sel"]) == len(all_pads)
+    app._dual_win.destroy()
+    app.root.destroy()

@@ -89,7 +89,9 @@ def test_home_and_new_modules_keep_product_title():
     assert "_drain_job" in Path(desktop.__file__).read_text(encoding="utf-8")
 
     assert "_dual_comp_menu" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "_dual_gfx_menu" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "元件动作" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "光绘框选" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "x+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "X+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "struct.pack" in Path(yamaha.__file__).read_text(encoding="utf-8")
