@@ -72,7 +72,7 @@ class HomeWindow:
 
         drop = tk.Label(
             self.root,
-            text="请把csv格式的cad或bom文件拖进来!",
+            text="请把csv或Excel格式的cad或bom文件拖进来!",
             bg="#f4f4f4",
             relief=tk.SUNKEN,
             height=3,
@@ -80,6 +80,10 @@ class HomeWindow:
         )
         drop.pack(fill=tk.X, padx=8, pady=6)
         drop.bind("<Button-1>", lambda e: self._pick_csv())
+        self._drop = drop
+        from .dnd import bind_file_drop
+        bind_file_drop(drop, self._ingest_tables)
+        bind_file_drop(self.root, self._ingest_tables)
 
         row = tk.Frame(self.root)
         row.pack(fill=tk.X, **pad)
@@ -151,6 +155,30 @@ class HomeWindow:
             self._bom_rows = parse_table(p)
             self._flash_status(f"已载入 {len(self._bom_rows)} 行")
 
+    def _ingest_tables(self, paths) -> None:
+        cad_n = bom_n = 0
+        last_n = 0
+        for raw in paths or []:
+            path = Path(str(raw).strip().strip("{}"))
+            if not path.is_file():
+                continue
+            self._dropped.append(str(path))
+            rows = parse_table(path)
+            last_n = len(rows)
+            if any(r.x or r.y for r in rows):
+                self._cad_rows = rows
+                cad_n = len(rows)
+            else:
+                self._bom_rows = rows
+                self.bom_path.set(str(path))
+                bom_n = len(rows)
+        if cad_n and bom_n:
+            self._flash_status(f"已载入 CAD {cad_n} 行，BOM {bom_n} 行")
+        elif last_n:
+            self._flash_status(f"已载入 {last_n} 行")
+        else:
+            self._flash_status("未载入表格")
+
     def _pick_csv(self) -> None:
         p = filedialog.askopenfilename(
             parent=self.root,
@@ -159,13 +187,7 @@ class HomeWindow:
         )
         if not p:
             return
-        rows = parse_table(p)
-        if any(r.x or r.y for r in rows):
-            self._cad_rows = rows
-        else:
-            self._bom_rows = rows
-            self.bom_path.set(p)
-        self._flash_status(f"已载入 {len(rows)} 行")
+        self._ingest_tables([p])
 
     def _process_bom(self) -> None:
         if not self._bom_rows:

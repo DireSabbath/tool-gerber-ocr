@@ -1,11 +1,11 @@
 from pathlib import Path
 
 def test_home_and_new_modules_keep_product_title():
-    from gerber_ocr import archive, bench, desktop, dxf_io, home, layer_ops, layer_panel, library, packages, panel, viewer_tools, yamaha
+    from gerber_ocr import archive, bench, desktop, dnd, dxf_io, home, layer_ops, layer_panel, library, packages, panel, viewer_tools, yamaha
     assert home.APP_TITLE == "Gerber 位号识别"
     assert desktop.APP_TITLE == "Gerber 位号识别"
     assert viewer_tools.APP_TITLE == "Gerber 位号识别"
-    for mod in (home, yamaha, dxf_io, panel, desktop, archive, packages, layer_ops, viewer_tools, library, layer_panel, bench):
+    for mod in (home, yamaha, dxf_io, panel, desktop, archive, packages, layer_ops, viewer_tools, library, layer_panel, bench, dnd):
         src = Path(mod.__file__).read_text(encoding="utf-8")
         assert "cad与bom" not in src
         assert "by_QQ" not in src
@@ -197,3 +197,19 @@ def test_excel_table_hooks_in_home_and_yamaha():
     assert "_glued_refdes" in ysrc
     assert "_read_xlsx_rows" in ysrc
     assert "_read_xls_rows" in ysrc
+
+
+def test_drop_and_empty_gerber_hud_hooks():
+    from gerber_ocr import desktop, dnd, home
+    home_src = Path(home.__file__).read_text(encoding="utf-8")
+    assert "csv\u6216Excel" in home_src
+    assert "def _ingest_tables" in home_src
+    assert "bind_file_drop" in home_src
+    desk = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "def _on_os_drop" in desk
+    i = desk.find("def _load_files")
+    j = desk.find("from .archive import is_archive")
+    assert "showerror" not in desk[i:j]
+    assert "\u672a\u627e\u5230 Gerber \u6587\u4ef6" in desk[i:j]
+    assert "bind_file_drop" in Path(dnd.__file__).read_text(encoding="utf-8")
+    assert "split_drop_data" in Path(dnd.__file__).read_text(encoding="utf-8")

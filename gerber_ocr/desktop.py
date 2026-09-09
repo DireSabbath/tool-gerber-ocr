@@ -614,6 +614,9 @@ class CadApp(ViewerToolsMixin):
         self.canvas.bind("<Button-4>", lambda e: self._zoom(1.12, e))
         self.canvas.bind("<Button-5>", lambda e: self._zoom(1 / 1.12, e))
         self.canvas.bind("<Configure>", self._on_configure)
+        from .dnd import bind_file_drop
+        bind_file_drop(self.root, self._on_os_drop)
+        bind_file_drop(self.canvas, self._on_os_drop)
         self.root.bind("<F1>", lambda e: self.ocr_dlg.prev() if self.ocr_dlg else None)
         self.root.bind("<F2>", lambda e: self.ocr_dlg.next() if self.ocr_dlg else None)
         self.root.bind("<Control-o>", lambda e: self.open_import())
@@ -863,10 +866,30 @@ class CadApp(ViewerToolsMixin):
     def _load_dir(self, folder: Path) -> None:
         self._load_files(collect_gerbers(folder) + collect_drawings(folder), folder.name)
 
+    def _on_os_drop(self, paths) -> None:
+        files: list[str] = []
+        folder_name = None
+        table_suf = {".csv", ".xlsx", ".xls"}
+        for raw in paths or []:
+            path = Path(str(raw).strip().strip("{}"))
+            if path.is_dir():
+                files.extend(str(p) for p in collect_gerbers(path) + collect_drawings(path))
+                folder_name = path.name
+                continue
+            if not path.is_file():
+                continue
+            if path.suffix.lower() in table_suf:
+                continue
+            files.append(str(path))
+            folder_name = path.parent.name
+        self._load_files(files, folder_name)
+
     def _load_files(self, files, name: str | None = None) -> None:
         files = [str(f) for f in files]
         if not files:
-            messagebox.showerror(APP_TITLE_SHORT, "未找到 Gerber 文件")
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("未找到 Gerber 文件")
             return
         from .archive import is_archive, load_archive
         if len(files) == 1 and is_archive(files[0]):
@@ -1038,7 +1061,9 @@ class CadApp(ViewerToolsMixin):
                 else:
                     self._busy = False
                     self._set_busy_ui(False)
-                    messagebox.showerror(APP_TITLE_SHORT, str(payload))
+                    flash = getattr(self, "_flash_hud", None)
+                    if callable(flash):
+                        flash(str(payload))
         except queue.Empty:
             pass
         if not getattr(self, "_alive", True):

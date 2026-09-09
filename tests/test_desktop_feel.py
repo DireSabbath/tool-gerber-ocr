@@ -315,7 +315,7 @@ def test_shift_toggle_select_all_and_pad_undo(tmp_path):
     app.origin_mm = (1.5, 2.5)
     app.cross = (10, 10)
     app.refresh_demo_status()
-    assert "相对坐标" in app._rel_lbl.cget("text")
+    assert "相对坝标" in app._rel_lbl.cget("text")
     assert "基准（1.500,2.500）" in app._rel_lbl.cget("text")
     path = dump_archive(
         tmp_path / "a.kcjson",
@@ -326,7 +326,7 @@ def test_shift_toggle_select_all_and_pad_undo(tmp_path):
     )
     data = load_archive(path)
     assert len(data["placements"]) == 3
-    assert app.root.title() == "Gerber 位号识别"
+    assert app.root.title() == "Gerber 佝坷识别"
     app.root.destroy()
 
 
@@ -415,22 +415,22 @@ def test_invert_same_kind_and_empty_refdes():
     app._select_same_kind()
     assert two[0] in app._boxed
     assert len(app._boxed) >= 2
-    assert "已选同类" in app._load_hud.cget("text")
+    assert "已选坌类" in app._load_hud.cget("text")
     name = rows[0].refdes
     rows[1].refdes = name
     app._mark_duplicate_refdes()
     assert 0 in app._boxed and 1 in app._boxed
-    assert "重复位号" in app._load_hud.cget("text")
+    assert "針夝佝坷" in app._load_hud.cget("text")
     rows[3].refdes = ""
     before = len(app.placements())
     app._delete_empty_refdes()
     assert len(app.placements()) == before - 1
-    assert "已删除空位号" in app._load_hud.cget("text")
+    assert "已删除空佝坷" in app._load_hud.cget("text")
     app._sel_i = 0
     app._boxed = [0, 1] if len(app.placements()) > 1 else [0]
     w0 = app.placements()[0].width
     app._copy_size_from_seed()
-    assert "已同宽高" in app._load_hud.cget("text")
+    assert "已坌宽高" in app._load_hud.cget("text")
     assert app.placements()[0].width == w0
     app.root.destroy()
 
@@ -440,14 +440,14 @@ def test_locator_status_and_block_copy():
     app.root.update()
     app._sel_i = 0
     app.refresh_demo_status()
-    assert "元件定位" in app._status_meta.cget("text")
+    assert "元件定佝" in app._status_meta.cget("text")
     before = len(app.placements())
     app._boxed = [0]
     app._arr_px.set("5")
     app._arr_nx.set("2")
     app._confirm_block_copy()
     assert len(app.placements()) == before + 1
-    assert "已块复制" in app._load_hud.cget("text")
+    assert "已块夝制" in app._load_hud.cget("text")
     app.root.destroy()
 
 
@@ -471,10 +471,10 @@ def test_graphics_and_components_select_independently():
     app.set_coord_mode("abs")
     app.origin_mm = (1.0, 2.0)
     app.refresh_demo_status()
-    assert "绝对坐标" in app._rel_lbl.cget("text")
+    assert "绝对坝标" in app._rel_lbl.cget("text")
     app.set_coord_mode("rel")
     app.refresh_demo_status()
-    assert "相对坐标" in app._rel_lbl.cget("text")
+    assert "相对坝标" in app._rel_lbl.cget("text")
     app._select_same_station()
     gerber = next(L for L in app.view_layers if L.kind == "gerber")
     before = bool(gerber.positive)
@@ -545,7 +545,7 @@ def test_front_back_window_has_dual_views():
             texts(c)
     texts(win)
     joined = " ".join(blob)
-    assert "主视图" in joined or "正反拼板" in joined
+    assert "主视图" in joined or "正坝拼板" in joined
     win.destroy()
     app.root.destroy()
 
@@ -816,7 +816,7 @@ def test_copy_coords_clip_writes_tsv():
     info.assert_not_called()
     hud = getattr(app, "_load_hud", None)
     assert hud is not None
-    assert "已复制到剪贴板" in hud.cget("text")
+    assert "已夝制到剪贴板" in hud.cget("text")
     clip = app.root.clipboard_get()
     assert "X(mm)" in clip
     assert app.placements()[0].refdes in clip
@@ -962,7 +962,7 @@ def test_teach_any_angle_opens_inspect():
     two = [i for i, p in enumerate(rows) if getattr(p, "pads", None) and p.pad_count == 2]
     app._boxed = [two[0]]
     app.teach_any_angle()
-    assert "已任意角度示教" in app._load_hud.cget("text")
+    assert "已任愝角度示教" in app._load_hud.cget("text")
     win = getattr(app, "_teach_win", None)
     assert win is not None
     kids = [c for c in win.winfo_children() if c.winfo_class() == "Label"]
@@ -1474,7 +1474,7 @@ def test_dual_back_has_ysup_list():
             yield from walk(c)
 
     back_btn = next(
-        w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "反面"
+        w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "坝面"
     )
     back_btn.invoke()
     app.root.update()
@@ -2427,7 +2427,7 @@ def test_copy_view_flashes_hud_not_dialog():
     info.assert_not_called()
     hud = getattr(app, "_load_hud", None)
     assert hud is not None
-    assert "已复制画面" in hud.cget("text")
+    assert "已夝制画面" in hud.cget("text")
     app.root.destroy()
 
 
@@ -2440,17 +2440,17 @@ def test_mode_component_actions_match_video():
     j = src.find('menu.add_cascade(label="元件动作"', i)
     block = src[i:j]
     for s in (
-        "同类元件",
-        "一键同宽高",
+        "坌类元件",
+        "一键坌宽高",
         "元件全选中",
-        "选中同位号",
-        "选中同站位",
-        "选中同编码",
-        "选中同规格",
-        "选中同部基准",
-        "选中同坏板标记",
-        "一键反选元件",
-        "元件全取消",
+        "选中坌佝坷",
+        "选中坌站佝",
+        "选中坌编砝",
+        "选中坌规格",
+        "选中坌部基准",
+        "选中坌坝板标记",
+        "一键坝选元件",
+        "元件全坖消",
     ):
         assert s in block
 
@@ -2531,11 +2531,11 @@ def test_follow_rotate_toggle_flashes_hud():
     assert app._follow_rotate is False
     app.toggle_follow_rotate()
     assert app._follow_rotate is True
-    assert "跟随鼠标旋转" in app._load_hud.cget("text")
-    assert "跟随鼠标旋转" in app._move_lbl.cget("text")
+    assert "跟隝鼠标旋转" in app._load_hud.cget("text")
+    assert "跟隝鼠标旋转" in app._move_lbl.cget("text")
     app.toggle_follow_rotate()
     assert app._follow_rotate is False
-    assert "取消跟随旋转" in app._load_hud.cget("text")
+    assert "坖消跟隝旋转" in app._load_hud.cget("text")
     app.root.destroy()
 
 
@@ -3024,16 +3024,16 @@ def test_dual_list_follows_active_side():
             yield from walk(c)
 
     texts = [w.cget("text") for w in walk(app._dual_win) if w.winfo_class() == "Button"]
-    assert "正面" in texts and "反面" in texts
-    btn = next(w for w in walk(app._dual_win) if w.winfo_class() == "Button" and w.cget("text") == "反面")
+    assert "正面" in texts and "坝面" in texts
+    btn = next(w for w in walk(app._dual_win) if w.winfo_class() == "Button" and w.cget("text") == "坝面")
     btn.invoke()
     app.root.update()
     assert app._dual_active is views[1]
     line = lb.get(0)
     assert abs(float(line.split()[2]) - float(back[0].x)) < 1e-3
-    assert "子视图 反面" in app._dual_list_lbl.cget("text")
+    assert "孝视图 坝面" in app._dual_list_lbl.cget("text")
     app._dual_jump_var.set("1")
-    jump = next(w for w in walk(app._dual_win) if w.winfo_class() == "Button" and w.cget("text") == "跳到序号")
+    jump = next(w for w in walk(app._dual_win) if w.winfo_class() == "Button" and w.cget("text") == "跳到庝坷")
     jump.invoke()
     app.root.update()
     assert app._sel_i == 0
@@ -3149,3 +3149,51 @@ def test_home_xlsx_load_flash_status(tmp_path):
     assert win._cad_rows[0].refdes == "R1"
     assert abs(win._cad_rows[0].x - 1.25) < 1e-9
     win.root.destroy()
+
+
+def test_home_ingest_xlsx_and_xls_together(tmp_path):
+    from openpyxl import Workbook
+    from gerber_ocr.home import HomeWindow
+
+    cad = tmp_path / "cad.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["\u4f4d\u53f7", "X(mm)", "Y(mm)"])
+    ws.append(["M7", 1.0, 2.0])
+    ws.append(["M8", 3.0, 4.0])
+    wb.save(cad)
+    bom = tmp_path / "bom.xls"
+    bom.write_bytes((Path(__file__).parent / "fixtures" / "video05_bom.xls").read_bytes())
+    win = HomeWindow(tmp_path)
+    win._ingest_tables([str(cad), str(bom)])
+    assert len(win._cad_rows) == 2
+    assert len(win._bom_rows) == 2
+    text = win._status.cget("text")
+    assert "CAD" in text and "BOM" in text
+    assert "2" in text
+    win.root.destroy()
+
+
+def test_load_files_empty_flashes_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._load_files([], "empty")
+    app.root.update()
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "Gerber" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_os_drop_skips_tables_keeps_board(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    xlsx = tmp_path / "ignore.xlsx"
+    xlsx.write_bytes(b"PK\x03\x04not-a-real-xlsx")
+    app = CadApp(SAMPLES)
+    app.root.update()
+    before = list(app.files)
+    app._on_os_drop([str(xlsx)])
+    assert list(app.files) == before
+    app.root.destroy()
