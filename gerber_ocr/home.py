@@ -218,6 +218,27 @@ class HomeWindow:
         app.open_import()
         app.run()
 
+    def _show_common_db(self, parts) -> None:
+        prev = getattr(self, "_lib_win", None)
+        if prev is not None:
+            try:
+                prev.destroy()
+            except tk.TclError:
+                pass
+        from .fonts import mono_font
+        from .library import lib_row_text
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("720x380")
+        tk.Label(win, text="COMMON数据库", font=FONT).pack(anchor="w", padx=8, pady=4)
+        tk.Label(win, text=f"已写入 COMMON数据库 {len(parts)} 条", font=FONT).pack(anchor="w", padx=8)
+        lb = tk.Listbox(win, font=mono_font(10), width=80)
+        lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+        for part in parts:
+            lb.insert(tk.END, lib_row_text(part))
+        tk.Button(win, text="关闭", font=FONT, command=win.destroy).pack(pady=6)
+        self._lib_win = win
+
     def _import_fdx(self) -> None:
         p = filedialog.askopenfilename(
             parent=self.root,
@@ -228,11 +249,13 @@ class HomeWindow:
             return
         from .library import part_from_fdx_row, upsert_part
         rows = parse_yamaha_fdx(p)
-        n = 0
+        parts = []
+        root = getattr(self, "_lib_root", None)
         for row in rows:
-            upsert_part(part_from_fdx_row(row), "common")
-            n += 1
-        messagebox.showinfo(APP_TITLE, f"已写入 COMMON数据库 {n} 条")
+            part = part_from_fdx_row(row)
+            upsert_part(part, "common", root)
+            parts.append(part)
+        self._show_common_db(parts)
 
     def _view_pdf(self) -> None:
         from .desktop import CadApp

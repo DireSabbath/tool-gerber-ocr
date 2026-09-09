@@ -72,3 +72,5 @@ def test_home_and_new_modules_keep_product_title():
     assert "invert_pick_angle" in Path(packages.__file__).read_text(encoding="utf-8")
     assert "ysup_line_path" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
 
+    assert "_show_common_db" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "COMMON\u6570\u636e\u5e93" in Path(home.__file__).read_text(encoding="utf-8")

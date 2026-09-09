@@ -1337,3 +1337,52 @@ def test_edit_component_has_ysup_machine_fields():
     app.root.update()
     assert app.placements()[0].extra.get("machine") == "1-yg200"
     app.root.destroy()
+
+
+def test_home_import_fdx_opens_common_list(tmp_path):
+    from unittest.mock import patch
+    from gerber_ocr import home
+    from gerber_ocr.home import HomeWindow
+    from gerber_ocr.yamaha import TableRow, write_yamaha_fdx
+
+    path = write_yamaha_fdx(
+        [
+            TableRow(
+                refdes="C1",
+                x=1.2,
+                y=3.4,
+                rotation=90,
+                part="1nF10%_50V0603",
+                extra={
+                    "library": "305000040",
+                    "feeder": "8mm\u5e26\u5f0f",
+                    "kind": "\u6807\u51c6\u7247\u5f0f\u5143\u4ef6",
+                    "width": 0.75,
+                    "height": 1.5,
+                },
+            )
+        ],
+        tmp_path / "lib.fdx",
+    )
+    win = HomeWindow(tmp_path)
+    win._lib_root = tmp_path
+    win.root.update()
+    with patch.object(home.filedialog, "askopenfilename", return_value=str(path)):
+        win._import_fdx()
+    win.root.update()
+    dlg = getattr(win, "_lib_win", None)
+    assert dlg is not None
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    labels = [w.cget("text") for w in walk(dlg) if w.winfo_class() == "Label"]
+    assert any("COMMON\u6570\u636e\u5e93" in t for t in labels)
+    boxes = [w for w in walk(dlg) if w.winfo_class() == "Listbox"]
+    assert boxes
+    rows = list(boxes[0].get(0, "end"))
+    assert any("305000040" in r for r in rows)
+    assert any("1nF" in r for r in rows)
+    win.root.destroy()

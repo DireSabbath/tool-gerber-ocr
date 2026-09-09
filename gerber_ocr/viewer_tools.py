@@ -1266,9 +1266,9 @@ class ViewerToolsMixin:
             self.root.clipboard_append(text)
         except tk.TclError:
             return
-        self._overlay_align_msg = f"已复制到剪贴板 {len(idxs)} 行"
+        self._overlay_align_msg = f"已复制到剪贴板 {len(idxs)} 项"
         self.refresh_demo_status()
-        messagebox.showinfo(APP_TITLE, f"已复制到剪贴板 {len(idxs)} 行")
+        messagebox.showinfo(APP_TITLE, f"已复制到剪贴板 {len(idxs)} 项")
 
     def edit_component(self, evt=None) -> None:
         rows = self.placements()
