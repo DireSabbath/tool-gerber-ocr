@@ -2135,10 +2135,31 @@ class ViewerToolsMixin:
                 return
             x0, y0, x1, y1 = mq
             if abs(x1 - x0) < 4 and abs(y1 - y0) < 4:
+                if evt_shift(evt):
+                    best, bd = None, 12.0
+                    for i, p in enumerate(st["items"]):
+                        cx, cy = _item_xy(st, p)
+                        d = ((evt.x - cx) ** 2 + (evt.y - cy) ** 2) ** 0.5
+                        if d < bd:
+                            best, bd = i, d
+                    if best is not None:
+                        self._boxed = [x for x in (getattr(self, "_boxed", None) or []) if x != best]
+                    _redraw(st)
+                    return
+                self._context_menu(evt)
                 _redraw(st)
                 return
             hits = _hits_in_rect(st, x0, y0, x1, y1)
-            self._boxed = list(hits)
+            if evt_shift(evt):
+                have = list(getattr(self, "_boxed", None) or [])
+                seen = set(have)
+                for i in hits:
+                    if i not in seen:
+                        have.append(i)
+                        seen.add(i)
+                self._boxed = have
+            else:
+                self._boxed = list(hits)
             if hits:
                 self._sel_i = hits[0]
             self._redraw_boxes()
@@ -2224,7 +2245,16 @@ class ViewerToolsMixin:
                 _redraw(st)
                 return
             hits = _hits_in_rect(st, x0, y0, x1, y1)
-            self._boxed = list(hits)
+            if evt_shift(evt):
+                have = list(getattr(self, "_boxed", None) or [])
+                seen = set(have)
+                for i in hits:
+                    if i not in seen:
+                        have.append(i)
+                        seen.add(i)
+                self._boxed = have
+            else:
+                self._boxed = list(hits)
             if hits:
                 self._sel_i = hits[0]
             self._redraw_boxes()
@@ -2322,6 +2352,40 @@ class ViewerToolsMixin:
                 width=6,
             ).pack(side=tk.LEFT, padx=1)
         tk.Button(tools, text="90度R", font=FONT_UI, command=_dual_rotate90, width=6).pack(
+            side=tk.LEFT, padx=6
+        )
+
+        def _refresh_sel() -> None:
+            for v in views:
+                _redraw(v)
+            _refresh_dual_list()
+
+        def _run_comp(fn) -> None:
+            fn()
+            _refresh_sel()
+
+        def _dual_comp_menu(evt=None) -> None:
+            menu = tk.Menu(win, tearoff=0, font=FONT_UI)
+            menu.add_command(label="元件全选中", command=lambda: _run_comp(self._select_all_components))
+            menu.add_command(label="元件全取消", command=lambda: _run_comp(self._clear_components))
+            menu.add_command(label="同类元件", command=lambda: _run_comp(self._select_same_kind))
+            menu.add_command(label="一键同宽高", command=lambda: _run_comp(self._copy_size_from_seed))
+            menu.add_command(label="光绘全取消", command=lambda: _run_comp(self._clear_graphics))
+            self._dual_comp_menu = menu
+            try:
+                if evt is not None and hasattr(evt, "x_root"):
+                    menu.tk_popup(int(evt.x_root), int(evt.y_root))
+                else:
+                    menu.tk_popup(int(win.winfo_rootx()) + 120, int(win.winfo_rooty()) + 80)
+            except tk.TclError:
+                pass
+            finally:
+                try:
+                    menu.grab_release()
+                except tk.TclError:
+                    pass
+
+        tk.Button(tools, text="元件动作", font=FONT_UI, command=_dual_comp_menu, width=8).pack(
             side=tk.LEFT, padx=6
         )
         bar = tk.Frame(win)

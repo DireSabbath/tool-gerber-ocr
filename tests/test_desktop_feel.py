@@ -1688,3 +1688,83 @@ def test_destroy_cancels_drain_job():
     app.root.destroy()
     assert app._alive is False
     assert app._drain_job is None
+
+
+
+def test_dual_right_click_opens_component_menu():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    seen = []
+    app._context_menu = lambda e: seen.append(getattr(e, "x", None))
+    cv = app._dual_views[0]["canvas"]
+    cv.event_generate("<ButtonPress-3>", x=30, y=40)
+    cv.event_generate("<ButtonRelease-3>", x=31, y=41)
+    app.root.update()
+    assert seen
+    win = app._dual_win
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(win) if w.winfo_class() in ("Button", "Label")]
+    assert "\u5143\u4ef6\u52a8\u4f5c" in texts
+    win.destroy()
+    app.root.destroy()
+
+
+def test_dual_shift_left_marquee_adds_to_selection():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app.root.after(80, lambda: None)
+    app.root.update()
+    st = app._dual_views[0]
+    cv = st["canvas"]
+    app._boxed = [0]
+    ovals = [d for d in cv.find_withtag("dot") if cv.type(d) == "oval"]
+    xs, ys = [], []
+    for d in ovals[:40]:
+        c = cv.coords(d)
+        xs.append((c[0] + c[2]) / 2)
+        ys.append((c[1] + c[3]) / 2)
+    x0, x1 = min(xs) - 10, max(xs) + 10
+    y0, y1 = min(ys) - 10, max(ys) + 10
+    cv.event_generate("<ButtonPress-1>", x=int(x0), y=int(y0), state=1)
+    cv.event_generate("<B1-Motion>", x=int(x1), y=int(y1), state=1)
+    cv.event_generate("<ButtonRelease-1>", x=int(x1), y=int(y1), state=1)
+    app.root.update()
+    assert 0 in app._boxed
+    assert len(app._boxed) >= 2
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_comp_action_select_all_boxes_front():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    app._boxed = []
+    app._select_all_components()
+    n = len(app.placements())
+    assert len(app._boxed) == n
+    assert n >= 2
+    app._dual_win.destroy()
+    app.root.destroy()
