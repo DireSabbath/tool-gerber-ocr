@@ -54,6 +54,78 @@ FONT_MONO = mono_font(10)
 APP_TITLE = "Gerber 位号识别"
 F5_STEPS = (0.5, 1.0, 5.0, 15.0, 45.0, 90.0)
 
+TEACH_COL_SPECS = (
+    ("kind", "种类", 8),
+    ("machine", "机器", 12),
+    ("mount", "贴装", 10),
+    ("comp", "元件", 10),
+    ("pattern", "图样名", 16),
+    ("err", "错误内容", 0),
+)
+
+
+def _disp_w(s: str) -> int:
+    return sum(2 if ord(ch) > 127 else 1 for ch in str(s))
+
+
+def _pad_disp(s: str, width: int) -> str:
+    s = str(s)
+    return s + " " * max(0, width - _disp_w(s))
+
+
+def teach_inspect_header() -> str:
+    parts = []
+    for _key, lab, width in TEACH_COL_SPECS:
+        parts.append(_pad_disp(lab, width) if width else lab)
+    return "".join(parts)
+
+
+def teach_inspect_row(n: int, idx: int, name: str, err: str, machine: str = "", mount: str = "") -> str:
+    vals = {
+        "kind": f"{int(n)}错误",
+        "machine": machine or "",
+        "mount": mount or "",
+        "comp": "元件 " + str(int(idx) + 1),
+        "pattern": name or "",
+        "err": err or "",
+    }
+    parts = []
+    for key, _lab, width in TEACH_COL_SPECS:
+        parts.append(_pad_disp(vals[key], width) if width else vals[key])
+    return "".join(parts)
+
+
+def collect_teach_issues(rows) -> list:
+    issues = []
+    for i, p in enumerate(rows):
+        pads = list(getattr(p, "pads", None) or ())
+        extra = dict(getattr(p, "extra", None) or {})
+        machine = str(extra.get("machine") or extra.get("line") or "")
+        mount = str(extra.get("mount") or extra.get("run_mode") or "")
+        if "/" in mount:
+            mount = mount.split("/", 1)[0]
+        lib = str(getattr(p, "library", "") or "").strip()
+        ref = str(getattr(p, "refdes", "") or "").strip()
+        part = str(getattr(p, "part", "") or "").strip()
+        if lib and ref:
+            name = f"{lib}{ref}"
+        else:
+            name = part or ref or f"#{i + 1}"
+        if not pads:
+            issues.append((i, name, "角度：未找到示教角度。XY：因无法继续而未执行", machine, mount))
+            continue
+        areas = [max(a[2] * a[3], 1e-6) for a in pads]
+        if min(areas) < 0.04:
+            issues.append((i, name, "XY：小于焊盘最小面积比率", machine, mount))
+        if 3 <= len(pads) <= 8:
+            fp = pad_fingerprint(pads)
+            if fp is not None and fp[1]:
+                radii = sorted(fp[1], reverse=True)
+                k = min(3, len(radii) - 1)
+                if radii[0] > 0 and (radii[0] - radii[k]) / radii[0] < 0.12:
+                    issues.append((i, name, "角度：未找到示教角度。XY：因无法继续而未执行", machine, mount))
+    return issues
+
 
 def evt_shift(evt) -> bool:
     return bool(getattr(evt, "state", 0) & SHIFT)
@@ -1996,27 +2068,7 @@ class ViewerToolsMixin:
 
     def teach_inspect(self) -> None:
         rows = self.placements()
-        issues = []
-        for i, p in enumerate(rows):
-            pads = list(getattr(p, "pads", None) or ())
-            extra = dict(getattr(p, "extra", None) or {})
-            machine = str(extra.get("machine") or extra.get("line") or "")
-            name = self._teach_pattern_name(p, i)
-            if not pads:
-                issues.append((i, name, "角度：未找到示教角度。XY：因无法继续而未执行", machine))
-                continue
-            areas = [max(a[2] * a[3], 1e-6) for a in pads]
-            if min(areas) < 0.04:
-                issues.append((i, name, "XY：小于焊盘最小面积比率", machine))
-            if 3 <= len(pads) <= 8:
-                fp = pad_fingerprint(pads)
-                if fp is not None and fp[1]:
-                    radii = sorted(fp[1], reverse=True)
-                    k = min(3, len(radii) - 1)
-                    if radii[0] > 0 and (radii[0] - radii[k]) / radii[0] < 0.12:
-                        issues.append(
-                            (i, name, "角度：未找到示教角度。XY：因无法继续而未执行", machine)
-                        )
+        issues = collect_teach_issues(rows)
         prev = getattr(self, "_teach_win", None)
         if prev is not None:
             try:
@@ -2025,16 +2077,16 @@ class ViewerToolsMixin:
                 pass
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("720x380")
+        win.geometry("980x400")
         tk.Label(win, text="自动示教 检查结果", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
         lb = tk.Listbox(win, font=FONT_MONO)
         lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
         if not issues:
             lb.insert(tk.END, "无错误")
         else:
-            lb.insert(tk.END, "种类    机器    贴装    元件    图样名          错误内容")
-            for n, (idx, name, err, machine) in enumerate(issues[:200], start=1):
-                lb.insert(tk.END, f"{n}错误  元件  {idx+1} {name}  {err}")
+            lb.insert(tk.END, teach_inspect_header())
+            for n, (idx, name, err, machine, mount) in enumerate(issues[:200], start=1):
+                lb.insert(tk.END, teach_inspect_row(n, idx, name, err, machine, mount))
         self._teach_win = win
 
         rows_map = [None] + [it[0] for it in issues[:200]]
@@ -2056,6 +2108,7 @@ class ViewerToolsMixin:
 
         lb.bind("<Double-Button-1>", _goto)
         lb.bind("<Return>", _goto)
+
 
     def _selected_indices(self) -> list[int]:
         rows = self.placements()

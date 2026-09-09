@@ -3427,3 +3427,26 @@ def test_bga_machine_control_tab_persists():
     assert extra["skip_retry"] == "\u4f7f\u7528"
     win.destroy()
     app.root.destroy()
+
+
+def test_teach_inspect_columns_put_machine_under_header():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+    from gerber_ocr.viewer_tools import _disp_w, teach_inspect_header
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    p = Placement("QB16", 0.0, 0.0, 0, 0, 0, 0, 1, "geom", pads=(), library="153")
+    p.extra = {"machine": "1-yg200", "run_mode": "\u8d34\u88c5/\u6b63\u5f0f\u70b9\u80f6"}
+    app.result.placements.append(p)
+    app.teach_inspect()
+    win = app._teach_win
+    lb = next(c for c in win.winfo_children() if c.winfo_class() == "Listbox")
+    header = lb.get(0)
+    assert header == teach_inspect_header()
+    row = next(lb.get(i) for i in range(lb.size()) if "153QB16" in lb.get(i))
+    assert _disp_w(header[:header.find("\u673a\u5668")]) == _disp_w(row[:row.find("1-yg200")])
+    assert "\u9519\u8bef" in row
+    assert "\u8d34\u88c5" in row
+    win.destroy()
+    app.root.destroy()

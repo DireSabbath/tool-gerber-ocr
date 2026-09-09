@@ -396,6 +396,24 @@ def test_set_machine_fields_and_archive_extra(tmp_path: Path):
 
 
 
+
+def test_teach_inspect_row_aligns_columns():
+    from gerber_ocr.viewer_tools import _disp_w, teach_inspect_header, teach_inspect_row, collect_teach_issues
+    header = teach_inspect_header()
+    row = teach_inspect_row(1, 16, "153QB16", "XY", "1-yg200", "贴装")
+    assert header.find("机器") >= 0
+    assert _disp_w(header[:header.find("机器")]) == _disp_w(row[:row.find("1-yg200")])
+    assert _disp_w(header[:header.find("图样名")]) == _disp_w(row[:row.find("153QB16")])
+    p = _p("QB16", 0, 0, [])
+    p.library = "153"
+    p.extra = {"machine": "1-yg200", "run_mode": "贴装/正式点胶"}
+    issues = collect_teach_issues([p])
+    assert issues[0][1] == "153QB16"
+    assert issues[0][3] == "1-yg200"
+    assert issues[0][4] == "贴装"
+    assert "因无法继续而未执行" in issues[0][2]
+
+
 def test_machine_control_defaults_and_archive(tmp_path: Path):
     from gerber_ocr.packages import apply_machine_control, machine_control_values
     p = _p("U1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)])
