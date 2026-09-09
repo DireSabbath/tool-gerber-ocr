@@ -421,6 +421,9 @@ class ViewerToolsMixin:
     def set_coord_mode(self, mode: str) -> None:
         self._coord_mode = "abs" if mode == "abs" else "rel"
         self.refresh_demo_status()
+        self._flash_sel(
+            "状态栏显示绝对坐标" if self._coord_mode == "abs" else "状态栏显示相对坐标"
+        )
 
     def _select_all(self) -> None:
         self._select_all_components()
@@ -1644,7 +1647,7 @@ class ViewerToolsMixin:
         try:
             overlay = add_image_layer(self.view_layers, path, page=page)
         except Exception as exc:
-            messagebox.showinfo(APP_TITLE, "无法导入：" + str(exc))
+            self._flash_sel("无法导入：" + str(exc))
             return
         try:
             self._layer_sel = self.view_layers.index(overlay)
@@ -1661,6 +1664,7 @@ class ViewerToolsMixin:
         if panel is not None:
             panel.rebuild()
         self.refresh_demo_status()
+        self._flash_sel("已导入图纸")
 
     def clear_layers(self) -> None:
         self.files = []
@@ -2984,6 +2988,7 @@ class ViewerToolsMixin:
         self._redraw_labels()
         self._redraw_boxes()
         self.refresh_demo_status()
+        self._flash_sel("已应用正反坐标")
 
     def reverse_sot(self) -> None:
         rows = self.placements()
@@ -3022,7 +3027,7 @@ class ViewerToolsMixin:
             cands = [p for p in rows if len(getattr(p, "pads", None) or ()) >= 8]
             item = max(cands, key=lambda p: p.pad_count, default=None)
         if item is None or not item.pads:
-            messagebox.showinfo(APP_TITLE, "请先选中球栅元件")
+            self._flash_sel("请先选中球栅元件")
             return
         grid = bga_from_pads(list(item.pads))
         win = tk.Toplevel(self.root)
@@ -3125,7 +3130,7 @@ class ViewerToolsMixin:
                 return
             balls = parse_pos_balls(path)
             if not balls:
-                messagebox.showinfo(APP_TITLE, "球位表为空")
+                self._flash_sel("球位表为空")
                 return
             state["pads"] = balls
             state["sel"] = None
@@ -3141,7 +3146,7 @@ class ViewerToolsMixin:
             if not path:
                 return
             write_pos_balls(state["pads"], path)
-            messagebox.showinfo(APP_TITLE, f"已导出 {len(state['pads'])} 个球位")
+            self._flash_sel(f"已导出 {len(state['pads'])} 个球位")
 
         def _add_ball() -> None:
             state["pads"].append(next_bga_ball(state["pads"], pitch_x=pitch_x, pitch_y=0.0))
@@ -3214,7 +3219,7 @@ class ViewerToolsMixin:
                 extra={"pads": list(state["pads"])},
             )
             upsert_part(part, which, getattr(self, "_lib_root", None))
-            messagebox.showinfo(APP_TITLE, f"已写入{'COMMON数据库' if which == 'common' else '用户数据库'}")
+            self._flash_sel(f"已写入{'COMMON数据库' if which == 'common' else '用户数据库'}")
 
         def _open_db(which: str) -> None:
             from .library import apply_part, default_common_parts, load_db

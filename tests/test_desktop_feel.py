@@ -2618,3 +2618,66 @@ def test_export_dialog_flashes_hud(tmp_path):
     warn.assert_not_called()
     assert "\u8bf7\u5148\u6293\u53d6\u5750\u6807\u6216\u8bc6\u522b" in app._load_hud.cget("text")
     app.root.destroy()
+
+def test_coord_mode_and_front_back_flash_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        app.set_coord_mode("abs")
+    info.assert_not_called()
+    assert "\u72b6\u6001\u680f\u663e\u793a\u7edd\u5bf9\u5750\u6807" in app._load_hud.cget("text")
+    assert "\u7edd\u5bf9\u5750\u6807" in app._rel_lbl.cget("text")
+    app.set_coord_mode("rel")
+    assert "\u72b6\u6001\u680f\u663e\u793a\u76f8\u5bf9\u5750\u6807" in app._load_hud.cget("text")
+    app.open_front_back()
+    app.root.update()
+    app.apply_front_back()
+    app.root.update()
+    assert "\u5df2\u5e94\u7528\u6b63\u53cd\u5750\u6807" in app._load_hud.cget("text")
+    win = getattr(app, "_dual_win", None)
+    if win is not None:
+        win.destroy()
+    app.root.destroy()
+
+
+def test_bga_missing_and_export_flash_hud(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    saved = list(app.result.placements)
+    app.result.placements = []
+    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
+        app.open_bga_editor()
+    info.assert_not_called()
+    assert getattr(app, "_bga_win", None) is None
+    assert "\u8bf7\u5148\u9009\u4e2d\u7403\u6805\u5143\u4ef6" in app._load_hud.cget("text")
+    app.result.placements = saved
+    idx = max(range(len(saved)), key=lambda i: len(list(getattr(saved[i], "pads", None) or ())))
+    app._sel_i = idx
+    app.open_bga_editor()
+    win = app._bga_win
+    assert win is not None
+    path = tmp_path / "BGA_88.pos"
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    with patch.object(viewer_tools.filedialog, "asksaveasfilename", return_value=str(path)), patch(
+        "gerber_ocr.viewer_tools.messagebox.showinfo"
+    ) as info:
+        btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u5bfc\u51fa\u7403\u4f4d")
+        btn.invoke()
+    info.assert_not_called()
+    assert path.is_file()
+    assert "\u5df2\u5bfc\u51fa" in app._load_hud.cget("text")
+    assert "\u7403\u4f4d" in app._load_hud.cget("text")
+    win.destroy()
+    app.root.destroy()
