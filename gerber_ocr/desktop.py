@@ -345,6 +345,27 @@ def ocr_index_caption(total: int, idx: int) -> str:
     return f"{n}:{cur}"
 
 
+def ocr_split_char_boxes(x0, y0, x1, y1, text: str) -> list:
+    """Split a silk label box into one rectangle per glyph for Delete."""
+    t = str(text or "")
+    if not t:
+        return []
+    n = len(t)
+    fx0, fy0, fx1, fy1 = float(x0), float(y0), float(x1), float(y1)
+    wide = abs(fx1 - fx0) >= abs(fy1 - fy0)
+    out = []
+    for i, ch in enumerate(t):
+        if wide:
+            a = fx0 + (fx1 - fx0) * i / n
+            b = fx0 + (fx1 - fx0) * (i + 1) / n
+            out.append((a, fy0, b, fy1, ch, i))
+        else:
+            a = fy0 + (fy1 - fy0) * i / n
+            b = fy0 + (fy1 - fy0) * (i + 1) / n
+            out.append((fx0, a, fx1, b, ch, i))
+    return out
+
+
 class OcrCorrectionWindow:
     """位号OCR实时校正\uff1a左放大、右列表、F1/F2。"""
 
@@ -361,7 +382,9 @@ class OcrCorrectionWindow:
         self.order: list[int] = []
         self.photo = None
         self._silk_hits: list = []
+        self._char_hits: list = []
         self._silk_sel = None
+        self._char_sel = None
         self._scale_lock = True
         self.zoom_k = max(0.4, min(6.0, float(getattr(app, "_ocr_zoom", 1.0) or 1.0)))
 
@@ -486,6 +509,7 @@ class OcrCorrectionWindow:
         self.app._redraw_labels()
         if self.order:
             self._silk_sel = None
+            self._char_sel = None
             self.show(self.idx)
 
     def _nav_order(self) -> list[int]:
@@ -535,6 +559,7 @@ class OcrCorrectionWindow:
         img = self.app.board_image
         origin, ppm = self.app.origin, self.app.ppm
         self._silk_hits = []
+        self._char_hits = []
         if img is None:
             return
         h = img.height
@@ -548,10 +573,10 @@ class OcrCorrectionWindow:
         self.view.create_image(0, 0, anchor="nw", image=self.photo)
         self.view.create_line(0, 210, 640, 210, fill="#ffffff")
         self.view.create_line(320, 0, 320, 420, fill="#ffffff")
-        cw, ch = max(x1 - x0, 1), max(y1 - y0, 1)
+        cw, crop_h = max(x1 - x0, 1), max(y1 - y0, 1)
 
         def to_view(px: float, py: float) -> tuple[float, float]:
-            return (px - x0) * 640.0 / cw, (py - y0) * 420.0 / ch
+            return (px - x0) * 640.0 / cw, (py - y0) * 420.0 / crop_h
 
         def view_union(pitem):
             ux0, uy0, ux1, uy1 = _pad_union_mm(pitem)
@@ -594,7 +619,7 @@ class OcrCorrectionWindow:
             text = (other.ocr_text or other.refdes or "").strip()
             self._silk_hits.append((box[0], box[1], box[2], box[3], text, pi))
             if text:
-                self.view.create_text(
+                tid = self.view.create_text(
                     (box[0] + box[2]) / 2,
                     box[1] - 6,
                     text=text,
@@ -602,6 +627,12 @@ class OcrCorrectionWindow:
                     anchor="s",
                     font=FONT_MONO,
                 )
+                tb = self.view.bbox(tid)
+                if tb:
+                    for cx0, cy0, cx1, cy1, glyph, ci in ocr_split_char_boxes(
+                        tb[0], tb[1], tb[2], tb[3], text
+                    ):
+                        self._char_hits.append((cx0, cy0, cx1, cy1, glyph, pi, ci, text))
 
         # auto-label: select nearest other silk
         if bool(self.auto.get()) and self._silk_sel is None:
@@ -614,8 +645,13 @@ class OcrCorrectionWindow:
                 best = min(others, key=dist)
                 self._silk_sel = (best[4], best[5])
 
+        char_sel = getattr(self, "_char_sel", None)
         sel = self._silk_sel
-        if sel is not None:
+        if char_sel is not None:
+            for hx0, hy0, hx1, hy1, glyph, pi, ci, _full in self._char_hits:
+                if pi == char_sel[0] and ci == char_sel[1]:
+                    self.view.create_rectangle(hx0, hy0, hx1, hy1, outline="#ffe14a", width=2)
+        elif sel is not None:
             for hx0, hy0, hx1, hy1, text, pi in self._silk_hits:
                 if (text, pi) == sel or pi == sel[1]:
                     self.view.create_rectangle(hx0, hy0, hx1, hy1, outline="#ffe14a", width=2)
@@ -668,8 +704,60 @@ class OcrCorrectionWindow:
             self._commit()
         self.show(self.idx)
 
+    def _char_at(self, x: float, y: float):
+        best = None
+        best_a = 1e18
+        xx, yy = float(x), float(y)
+        for hit in self._char_hits:
+            hx0, hy0, hx1, hy1 = hit[0], hit[1], hit[2], hit[3]
+            if hx0 - 2 <= xx <= hx1 + 2 and hy0 - 2 <= yy <= hy1 + 2:
+                area = max(1.0, (hx1 - hx0) * (hy1 - hy0))
+                if area < best_a:
+                    best_a = area
+                    best = hit
+        return best
+
+    def pick_char_at(self, x: float, y: float) -> bool:
+        hit = self._char_at(x, y)
+        if hit is None:
+            return False
+        _x0, _y0, _x1, _y1, ch, pi, ci, full = hit
+        cur = self.order[self.idx] if self.order else None
+        if pi != cur:
+            return False
+        self._char_sel = (pi, ci, ch)
+        self._silk_sel = (full, pi)
+        self.show(self.idx)
+        return True
+
     def _on_ocr_click(self, evt) -> None:
+        if self.pick_char_at(float(evt.x), float(evt.y)):
+            return
+        self._char_sel = None
         self.pick_silk_at(float(evt.x), float(evt.y))
+
+    def _delete_selected_char(self) -> bool:
+        sel = getattr(self, "_char_sel", None)
+        if not sel:
+            return False
+        pi, ci, ch = sel[0], sel[1], sel[2]
+        cur = self.var.get()
+        if 0 <= ci < len(cur) and cur[ci] == ch:
+            nxt = cur[:ci] + cur[ci + 1 :]
+        elif ch and ch in cur:
+            nxt = cur.replace(ch, "", 1)
+        else:
+            return False
+        self.var.set(nxt)
+        self._commit()
+        ns = self.var.get()
+        if 0 <= ci < len(ns):
+            self._char_sel = (pi, ci, ns[ci])
+        else:
+            self._char_sel = None
+        if self.order:
+            self.show(self.idx)
+        return True
 
     def _on_ocr_delete(self, evt=None):
         try:
@@ -681,11 +769,13 @@ class OcrCorrectionWindow:
                 if self.entry.selection_present():
                     self.entry.delete(tk.SEL_FIRST, tk.SEL_LAST)
                     self.var.set(self.entry.get())
+                    self._char_sel = None
                     self._commit()
                     return "break"
             except tk.TclError:
                 pass
-            return None
+        if self._delete_selected_char():
+            return "break"
         sel = self._silk_sel
         if sel is not None and sel[0]:
             cur = self.var.get()
@@ -695,6 +785,7 @@ class OcrCorrectionWindow:
             else:
                 self.var.set("")
             self._silk_sel = None
+            self._char_sel = None
             self._commit()
             if self.order:
                 self.show(self.idx)
@@ -705,6 +796,7 @@ class OcrCorrectionWindow:
         sel = self.listbox.curselection()
         if sel:
             self._silk_sel = None
+            self._char_sel = None
             self.show(int(sel[0]))
 
     def _commit(self) -> None:
@@ -722,11 +814,13 @@ class OcrCorrectionWindow:
     def prev(self) -> None:
         self._commit()
         self._silk_sel = None
+        self._char_sel = None
         self.show(self.idx - 1)
 
     def next(self) -> None:
         self._commit()
         self._silk_sel = None
+        self._char_sel = None
         self.show(self.idx + 1)
 
 

@@ -3539,3 +3539,35 @@ def test_dual_delete_key_shift_alt_and_pad_undo():
     assert len(app.placements()) == main_n
     app._dual_win.destroy()
     app.root.destroy()
+
+
+def test_ocr_delete_drops_one_selected_glyph():
+    from gerber_ocr.desktop import CadApp, OcrCorrectionWindow, ocr_split_char_boxes
+
+    boxes = ocr_split_char_boxes(0, 0, 40, 10, "R5P6")
+    assert [b[4] for b in boxes] == list("R5P6")
+    app = CadApp(SAMPLES)
+    app.root.update()
+    dlg = OcrCorrectionWindow(app)
+    app.root.update()
+    pi = dlg.order[dlg.idx]
+    item = app.placements()[pi]
+    item.refdes = "R5P6"
+    item.ocr_text = "R5P6"
+    dlg.var.set("R5P6")
+    dlg._char_sel = None
+    dlg.show(dlg.idx)
+    app.root.update()
+    chars = [h for h in dlg._char_hits if h[5] == pi]
+    assert len(chars) >= 4
+    last = [h for h in chars if h[6] == 3]
+    assert last
+    h = last[0]
+    assert dlg.pick_char_at((h[0] + h[2]) / 2, (h[1] + h[3]) / 2)
+    assert dlg._char_sel is not None
+    dlg._on_ocr_delete()
+    app.root.update()
+    assert app.placements()[pi].refdes == "R5P"
+    assert dlg.var.get() == "R5P"
+    dlg.win.destroy()
+    app.root.destroy()
