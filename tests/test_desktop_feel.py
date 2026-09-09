@@ -1450,10 +1450,10 @@ def test_home_import_fdx_opens_common_list(tmp_path):
 
     labels = [w.cget("text") for w in walk(dlg) if w.winfo_class() == "Label"]
     assert any("COMMON\u6570\u636e\u5e93" in t for t in labels)
-    boxes = [w for w in walk(dlg) if w.winfo_class() == "Listbox"]
-    assert boxes
-    rows = list(boxes[0].get(0, "end"))
-    assert any(r.startswith("305000040 ") for r in rows)
+    trees = [w for w in walk(dlg) if w.winfo_class() == "Treeview"]
+    assert trees
+    rows = [" ".join(str(v) for v in trees[0].item(i)["values"]) for i in trees[0].get_children()]
+    assert any("305000040" in r for r in rows)
     assert any("1nF" in r and "0.750" in r and "1.500" in r for r in rows)
     win.root.destroy()
 
@@ -2838,9 +2838,10 @@ def test_bga_set_applies_library_copy_and_set_writes_back(tmp_path):
     common_btn.invoke()
     app.root.update()
     dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
-    lb = next(w for w in walk(dlg) if w.winfo_class() == "Listbox")
-    assert lb.size() >= 1
-    lb.selection_set(0)
+    tree = next(w for w in walk(dlg) if w.winfo_class() == "Treeview")
+    kids = tree.get_children()
+    assert len(kids) >= 1
+    tree.selection_set(kids[0])
     copy_btn = next(
         w for w in walk(dlg) if w.winfo_class() == "Button" and w.cget("text") == "\u590d\u5236&\u8bbe\u7f6e"
     )
@@ -2867,11 +2868,11 @@ def test_bga_set_applies_library_copy_and_set_writes_back(tmp_path):
     common_btn.invoke()
     app.root.update()
     dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
-    lb = next(w for w in walk(dlg) if w.winfo_class() == "Listbox")
-    names = [lb.get(i) for i in range(lb.size())]
+    tree = next(w for w in walk(dlg) if w.winfo_class() == "Treeview")
+    kids = tree.get_children()
+    names = [" ".join(str(v) for v in tree.item(i)["values"]) for i in kids]
     chip_i = next(i for i, n in enumerate(names) if "CHIP" in n or "1002" in n)
-    lb.selection_clear(0, "end")
-    lb.selection_set(chip_i)
+    tree.selection_set(kids[chip_i])
     set_btn = next(w for w in walk(dlg) if w.winfo_class() == "Button" and w.cget("text") == "\u8bbe\u7f6e")
     set_btn.invoke()
     app.root.update()
@@ -3581,3 +3582,79 @@ def test_ocr_delete_drops_one_selected_glyph():
     assert dlg.var.get() == "R5P"
     dlg.win.destroy()
     app.root.destroy()
+
+
+
+def test_bga_feeder_combobox_and_lib_table_columns():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.library import FEEDER_TYPES, LIB_TABLE_COLUMNS, default_common_parts, lib_table_values
+
+    assert "8mm\u5e26\u5f0f" in FEEDER_TYPES
+    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in FEEDER_TYPES
+    assert "\u5143\u4ef6\u7c7b\u522b" in LIB_TABLE_COLUMNS
+    parts = default_common_parts()
+    assert any(p.library == "502" and p.name == "R0805" for p in parts)
+    row = lib_table_values(next(p for p in parts if p.library == "255" and p.name == "BGA"), 0)
+    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in row
+    assert "\u5012\u88c5\u82af\u7247" in row
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app._lib_root = Path("/tmp/gerber-lib-table-test")
+    Path("/tmp/gerber-lib-table-test").mkdir(parents=True, exist_ok=True)
+    rows = app.placements()
+    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
+    app._sel_i = idx
+    app.open_bga_editor()
+    win = app._bga_win
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    boxes = [w for w in walk(win) if w.winfo_class() == "TCombobox"]
+    assert boxes
+    vals = list(boxes[0].cget("values"))
+    assert "8mm\u5e26\u5f0f" in vals
+    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in vals
+    common_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "COMMON\u6570\u636e\u5e93")
+    common_btn.invoke()
+    app.root.update()
+    dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
+    tree = next(w for w in walk(dlg) if w.winfo_class() == "Treeview")
+    heads = [tree.heading(c)["text"] for c in tree["columns"]]
+    assert heads == list(LIB_TABLE_COLUMNS)
+    texts = [" ".join(str(v) for v in tree.item(i)["values"]) for i in tree.get_children()]
+    assert any("8mm\u5e26\u5f0f" in r and "\u6807\u51c6\u7247\u5f0f\u5143\u4ef6" in r for r in texts)
+    win.destroy()
+    app.root.destroy()
+
+
+def test_rotate_board_entry_turns_gerber_layer():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    try:
+        layers = [L for L in app.view_layers if L.kind == "gerber"]
+        assert layers
+        for layer in layers:
+            layer.angle = 0.0
+        item = app.placements()[0]
+        rot0 = float(item.rotation)
+        app.rotate_board_entry(90)
+        app.root.update()
+        assert all(abs((float(L.angle) % 360) - 90.0) < 1e-6 for L in layers)
+        hud = app._load_hud.cget("text")
+        assert "\u8fdb\u677f\u65b9\u5f0f" in hud
+        assert "90" in hud
+        after = app.placements()[0]
+        assert abs((float(after.rotation) - rot0 - 90.0) % 360) < 1e-6
+        app.result.placements = []
+        app._sel_i = None
+        app._boxed = []
+        app._nudge_angle(90)
+        app.root.update()
+        assert "\u6ca1\u6709\u5143\u4ef6" in app._load_hud.cget("text")
+    finally:
+        app.root.destroy()

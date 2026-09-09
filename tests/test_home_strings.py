@@ -251,3 +251,26 @@ def test_delete_hud_strings_in_desktop_and_tools():
     assert "def _dual_undo_pads" in tools
     assert "win.bind(\"<Shift-Delete>\"" in tools
     assert "win.bind(\"<Control-z>\"" in tools
+
+
+def test_ysup_lib_table_and_board_entry_hooks():
+    from gerber_ocr import desktop, home, library, viewer_tools
+    lib = Path(library.__file__).read_text(encoding="utf-8")
+    assert "pack_lib_table" in lib
+    assert "FEEDER_TYPES" in lib
+    assert "元件类别" in lib
+    assert "R0805" in lib
+    assert "R1806" in lib
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "进板方式" in tools
+    assert "def rotate_board_entry" in tools
+    assert "def _mirror_under_cursor" in tools
+    assert "ttk.Combobox" in tools
+    assert "FEEDER_TYPES" in tools
+    assert 'self.rotate_board_entry()' in tools
+    desk = Path(desktop.__file__).read_text(encoding="utf-8")
+    assert "进板方式" in desk
+    assert "没有元件" in desk
+    home_src = Path(home.__file__).read_text(encoding="utf-8")
+    assert "pack_lib_table" in home_src
+    assert "lib_row_text" not in home_src[home_src.find("def _show_common_db"):home_src.find("def _import_fdx")]

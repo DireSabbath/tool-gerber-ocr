@@ -313,17 +313,14 @@ class HomeWindow:
                 prev.destroy()
             except tk.TclError:
                 pass
-        from .fonts import mono_font
-        from .library import lib_row_text
+        from .library import pack_lib_table
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
-        win.geometry("720x380")
+        win.geometry("920x420")
         tk.Label(win, text="COMMON数据库", font=FONT).pack(anchor="w", padx=8, pady=4)
         tk.Label(win, text=f"已写入 COMMON数据库 {len(parts)} 条", font=FONT).pack(anchor="w", padx=8)
-        lb = tk.Listbox(win, font=mono_font(10), width=80)
-        lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
-        for part in parts:
-            lb.insert(tk.END, lib_row_text(part))
+        tree = pack_lib_table(win, parts)
+        win._lib_tree = tree
         tk.Button(win, text="关闭", font=FONT, command=win.destroy).pack(pady=6)
         self._lib_win = win
 

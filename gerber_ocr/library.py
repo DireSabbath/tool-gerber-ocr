@@ -8,6 +8,26 @@ from pathlib import Path
 
 APP_TITLE = "Gerber 位号识别"
 
+FEEDER_TYPES = (
+    "8mm带式",
+    "12mm带式",
+    "16mm带式",
+    "24mm带式",
+    "32mm带式",
+    "自动托盘交换器",
+)
+PART_KINDS = (
+    "标准片式元件",
+    "特殊形状",
+    "倒装芯片",
+    "Ball元件",
+    "简易BGA",
+    "BGA",
+    "简易倒装芯片",
+    "简易倒装片",
+)
+LIB_TABLE_COLUMNS = ("序号", "库号码", "名称", "供料器", "元件类别", "W", "H")
+
 
 @dataclass
 class LibPart:
@@ -126,6 +146,54 @@ def lib_row_text(part: LibPart) -> str:
     return f"{lib} {name} {feeder} {kind} {float(part.width or 0):.3f} {float(part.height or 0):.3f}"
 
 
+def lib_table_values(part: LibPart, index: int = 0) -> tuple[str, ...]:
+    """YSUP-style table cells: seq library name feeder kind W H."""
+    return (
+        str(int(index) + 1),
+        str(part.library or part.material or "0"),
+        str(part.name or ""),
+        str(part.feeder or "8mm带式"),
+        str(part.kind or "标准片式元件"),
+        f"{float(part.width or 0):.3f}",
+        f"{float(part.height or 0):.3f}",
+    )
+
+
+def selected_lib_index(tree) -> int | None:
+    sel = getattr(tree, "selection", lambda: ())()
+    if not sel:
+        return None
+    iid = str(sel[0])
+    try:
+        return int(iid)
+    except ValueError:
+        kids = list(tree.get_children())
+        return kids.index(iid) if iid in kids else None
+
+
+def pack_lib_table(parent, parts, *, height: int = 14):
+    """COMMON/user database as a column table, not a one-line Listbox."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    wrap = tk.Frame(parent)
+    wrap.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
+    cols = ("seq", "library", "name", "feeder", "kind", "w", "h")
+    tree = ttk.Treeview(wrap, columns=cols, show="headings", height=height)
+    widths = (52, 100, 180, 120, 110, 70, 70)
+    for col, head, w in zip(cols, LIB_TABLE_COLUMNS, widths):
+        tree.heading(col, text=head)
+        tree.column(col, width=w, anchor="w", stretch=True)
+    vsb = tk.Scrollbar(wrap, orient=tk.VERTICAL, command=tree.yview)
+    tree.configure(yscrollcommand=vsb.set)
+    tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    vsb.pack(side=tk.RIGHT, fill=tk.Y)
+    for i, part in enumerate(parts):
+        tree.insert("", "end", iid=str(i), values=lib_table_values(part, i))
+    parent._lib_tree = tree
+    return tree
+
+
 def default_common_parts() -> list[LibPart]:
     """对照演示 COMMON 库里的片式 / 倒装默认条目。"""
     chip = "标准片式元件"
@@ -167,6 +235,10 @@ def default_common_parts() -> list[LibPart]:
             library="255",
             material="SPECIAL",
         ),
+        LibPart(name="R0805", kind=chip, feeder=tape, width=1.25, height=2.0, library="502", material="R0805"),
+        LibPart(name="R1206", kind=chip, feeder=tape, width=1.6, height=3.2, library="503", material="R1206"),
+        LibPart(name="R1210", kind=chip, feeder=tape, width=2.5, height=3.2, library="504", material="R1210"),
+        LibPart(name="R1806", kind=chip, feeder=tape, width=1.6, height=4.5, library="505", material="R1806"),
     ]
 
 

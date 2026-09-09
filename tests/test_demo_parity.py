@@ -955,3 +955,32 @@ def test_bench_expand_and_time_sixty(tmp_path: Path):
     boards = iter_gerbers(Path("/workspace/DS2L02196A")) + iter_gerbers(Path("/workspace/111"))
     names = {p.name for p in boards}
     assert any("GBR" in n or "gbx" in n.lower() for n in names)
+
+
+def test_lib_table_values_and_default_chip_feeders():
+    from gerber_ocr.library import (
+        FEEDER_TYPES,
+        LIB_TABLE_COLUMNS,
+        default_common_parts,
+        lib_table_values,
+    )
+    assert "8mm\u5e26\u5f0f" in FEEDER_TYPES
+    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in FEEDER_TYPES
+    assert "\u5e8f\u53f7" in LIB_TABLE_COLUMNS
+    assert "\u5e93\u53f7\u7801" in LIB_TABLE_COLUMNS
+    assert "\u4f9b\u6599\u5668" in LIB_TABLE_COLUMNS
+    assert "\u5143\u4ef6\u7c7b\u522b" in LIB_TABLE_COLUMNS
+    parts = default_common_parts()
+    by_lib = {p.library: p for p in parts}
+    assert by_lib["502"].name == "R0805"
+    assert by_lib["503"].name == "R1206"
+    assert by_lib["504"].name == "R1210"
+    assert by_lib["505"].name == "R1806"
+    bga = next(p for p in parts if p.name == "BGA")
+    vals = lib_table_values(bga, 9)
+    assert vals[0] == "10"
+    assert vals[1] == "255"
+    assert vals[3] == "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668"
+    assert vals[4] == "\u5012\u88c5\u82af\u7247"
+    assert vals[5] == "3.500"
+    assert vals[6] == "3.500"

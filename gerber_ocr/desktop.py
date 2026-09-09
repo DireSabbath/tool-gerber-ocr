@@ -1094,6 +1094,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="任意角度示教", command=self.teach_any_angle)
         menu.add_command(label="跟随鼠标旋转", command=self.toggle_follow_rotate)
         menu.add_command(label="90度R", command=lambda: self._nudge_angle(90))
+        menu.add_command(label="进板方式", command=self.rotate_board_entry)
         menu.add_command(label="编辑元件", command=self.edit_component)
         menu.add_command(label="机器控制", command=self.open_machine_control)
         menu.add_command(label="一键反选", command=self._invert_boxed)
@@ -2802,6 +2803,9 @@ class CadApp(ViewerToolsMixin):
             if i is not None:
                 idxs = [i]
         if not idxs:
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("没有元件")
             return
         self._pad_undo.append(self._snapshot_placements())
         geom = abs(abs(delta) % 180 - 90) < 1e-6

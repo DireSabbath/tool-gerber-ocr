@@ -227,6 +227,8 @@ class ViewerToolsMixin:
         root.bind("<Alt-e>", lambda e: self._custom_rotate())
         root.bind("<Alt-E>", lambda e: self._custom_rotate())
         root.bind("<Alt-Shift-R>", lambda e: self._nudge_angle(90))
+        root.bind("<Alt-Shift-X>", lambda e: self._mirror_under_cursor("x"))
+        root.bind("<Alt-Shift-Y>", lambda e: self._mirror_under_cursor("y"))
         root.bind("<Alt-u>", lambda e: self.toggle_ocr_correction())
         root.bind("<Alt-U>", lambda e: self.toggle_ocr_correction())
         root.bind("<F5>", lambda e: self._overlay_angle(+1))
@@ -250,8 +252,8 @@ class ViewerToolsMixin:
         root.bind("<Key-1>", lambda e: self.set_move_step(MOVE_STEPS[0], e))
         root.bind("<Key-2>", lambda e: self.set_move_step(MOVE_STEPS[1], e))
         root.bind("<Key-3>", lambda e: self.set_move_step(MOVE_STEPS[2], e))
-        root.bind("<Alt-r>", lambda e: self._nudge_angle(90))
-        root.bind("<Alt-R>", lambda e: self._nudge_angle(90))
+        root.bind("<Alt-r>", lambda e: self.rotate_board_entry())
+        root.bind("<Alt-R>", lambda e: self.rotate_board_entry())
         self.canvas.bind("<ButtonPress-3>", self._right_press)
         self.canvas.bind("<B3-Motion>", self._right_move)
         self.canvas.bind("<ButtonRelease-3>", self._right_release)
@@ -911,6 +913,66 @@ class ViewerToolsMixin:
         )
         self._redraw_labels()
         self._redraw_boxes()
+
+    def _image_center_mm(self) -> tuple[float, float]:
+        img = getattr(self, "board_image", None)
+        origin = getattr(self, "origin", (0.0, 0.0, 0.0, 0.0))
+        ppm = float(getattr(self, "ppm", 1.0) or 1.0)
+        xmin = float(origin[0] if origin else 0.0)
+        ymin = float(origin[1] if origin and len(origin) > 1 else 0.0)
+        if img is None:
+            return xmin, ymin
+        h = max(int(img.height), 1)
+        w = max(int(img.width), 1)
+        cx = xmin + (w / 2.0) / max(ppm, 1e-6)
+        cy = ymin + ((h - 1) - (h / 2.0)) / max(ppm, 1e-6)
+        return cx, cy
+
+    def rotate_board_entry(self, angle: float = 90.0) -> None:
+        """Tutorial 11: Alt+R switches board-entry by rotating gerber layers 90 deg."""
+        layers = getattr(self, "view_layers", []) or []
+        for layer in layers:
+            if getattr(layer, "kind", "") == "gerber":
+                layer.angle = (float(getattr(layer, "angle", 0.0) or 0.0) + float(angle)) % 360
+        changed = getattr(self, "_on_view_layers_changed", None)
+        if callable(changed):
+            changed()
+        if self.result is not None and self.result.placements:
+            ox, oy = self._image_center_mm()
+            self.result.placements = transform_many(
+                self.result.placements, angle=float(angle), origin=(ox, oy)
+            )
+            self._redraw_labels()
+            self._redraw_boxes()
+        self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash(f"进板方式 旋转{float(angle):g}")
+
+    def _mirror_under_cursor(self, axis: str = "x") -> None:
+        if self.result is None:
+            return
+        i = self._sel_i if self._sel_i is not None else None
+        if i is None:
+            i = self._nearest_index(*self._canvas_to_mm(*getattr(self, "cross", (0, 0))))
+        flash = getattr(self, "_flash_hud", None)
+        if i is None:
+            if callable(flash):
+                flash("没有元件")
+            return
+        item = self.result.placements[i]
+        ox, oy = float(item.x), float(item.y)
+        self.result.placements = transform_many(
+            self.result.placements,
+            mirror_x=(axis == "x"),
+            mirror_y=(axis == "y"),
+            origin=(ox, oy),
+            indices=[i],
+        )
+        self._redraw_labels()
+        self._redraw_boxes()
+        if callable(flash):
+            flash("镜像X" if axis == "x" else "镜像Y")
 
     def _custom_rotate(self) -> None:
         raw = simpledialog.askstring("自定义旋转", "图层旋转角度（度）:", parent=self.root)
@@ -3773,17 +3835,16 @@ class ViewerToolsMixin:
             tk.Label(dlg, text="COMMON数据库" if which == "common" else "用户数据库", font=FONT_UI).pack(
                 anchor="w", padx=8, pady=4
             )
-            lb = tk.Listbox(dlg, font=FONT_MONO, width=48)
-            lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
-            from .library import lib_row_text
-            for part in parts:
-                lb.insert(tk.END, lib_row_text(part))
+            dlg.geometry("920x420")
+            from .library import pack_lib_table, selected_lib_index
+            tree = pack_lib_table(dlg, parts)
+            dlg._lib_tree = tree
 
             def _apply_selected():
-                sel = lb.curselection()
-                if not sel:
+                i = selected_lib_index(tree)
+                if i is None:
                     return None
-                part = parts[sel[0]]
+                part = parts[i]
                 apply_part(item, part)
                 extra = part.extra or {}
                 if extra.get("pads"):
@@ -3803,8 +3864,8 @@ class ViewerToolsMixin:
 
             def _copy_set() -> None:
                 from .library import copy_and_set
-                sel = lb.curselection()
-                seed = parts[sel[0]] if sel else None
+                i = selected_lib_index(tree)
+                seed = parts[i] if i is not None else None
                 part = copy_and_set(
                     item,
                     seed,
@@ -3825,9 +3886,9 @@ class ViewerToolsMixin:
             row.pack(pady=4)
             def _reverse_pick() -> None:
                 pick_var.set(f"{invert_pick_angle(pick_var.get()):.3f}")
-                sel = lb.curselection()
-                if sel:
-                    apply_part(item, parts[sel[0]])
+                i = selected_lib_index(tree)
+                if i is not None:
+                    apply_part(item, parts[i])
                 dlg.destroy()
 
             tk.Button(row, text="逆设置", font=FONT_UI, command=_reverse_pick).pack(side=tk.LEFT, padx=2)
@@ -3867,8 +3928,13 @@ class ViewerToolsMixin:
         line_var = tk.StringVar(
             value=str(ex.get("line_path") or ysup_line_path(ex.get("line") or "生产线3"))
         )
+        from .library import FEEDER_TYPES
+        tk.Label(frm_mc, text="供料器", font=FONT_UI).grid(row=0, column=0, sticky="e", padx=6, pady=2)
+        feeder_cb = ttk.Combobox(
+            frm_mc, textvariable=feeder_var, values=FEEDER_TYPES, width=20, font=FONT_MONO
+        )
+        feeder_cb.grid(row=0, column=1, padx=6, pady=2)
         for r, lab, var in (
-            (0, "供料器", feeder_var),
             (1, "吸嘴", nozzle_var),
             (2, "拾取角度", pick_var),
             (3, "速度", speed_var),
