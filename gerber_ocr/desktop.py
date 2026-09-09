@@ -523,6 +523,7 @@ class CadApp:
         self._board_item = None
         self._frame_item = None
         self._viewport_xy = (0.0, 0.0)
+        self._viewport_img = None
         self._hires_job = None
         self._canvas_wh = (0, 0)
         self._pad_shapes: list = []
@@ -1113,12 +1114,15 @@ class CadApp:
             self._paint_boxed_invert()
             self.canvas.tag_raise("boxed")
             self.canvas.tag_raise("hl")
+            self.canvas.tag_raise("marquee")
+            self.canvas.tag_raise("labels")
             self.canvas.tag_raise("cross")
 
     def _blit_board(self, *, hires: bool = False) -> None:
         if self.board_image is None:
             return
         shown, vx, vy = self._make_viewport(hires=hires)
+        self._viewport_img = shown
         self._viewport_xy = (vx, vy)
         self.tk_board = ImageTk.PhotoImage(shown, master=self.root)
         if self._board_item is None:
@@ -1374,6 +1378,33 @@ class CadApp:
         cy = iy0 * z + self.pan[1]
         return photo, (cx, cy)
 
+    def _invert_from_viewport(self, x0: float, y0: float, x1: float, y1: float):
+        img = self._viewport_img
+        if img is None:
+            return None, None
+        vx, vy = self._viewport_xy
+        arr = np.asarray(img)
+        if arr.ndim != 3 or arr.shape[2] < 3:
+            return None, None
+        ih, iw = arr.shape[:2]
+        left, right = (x0, x1) if x0 <= x1 else (x1, x0)
+        top, bottom = (y0, y1) if y0 <= y1 else (y1, y0)
+        ix0 = max(0, min(iw, int(math.floor(left - vx))))
+        iy0 = max(0, min(ih, int(math.floor(top - vy))))
+        ix1 = max(0, min(iw, int(math.ceil(right - vx))))
+        iy1 = max(0, min(ih, int(math.ceil(bottom - vy))))
+        if ix1 - ix0 < 1 or iy1 - iy0 < 1:
+            return None, None
+        crop = np.array(arr[iy0:iy1, ix0:ix1], copy=True)
+        gfx = crop.max(axis=2) > 18
+        if self.negative:
+            gfx = crop.min(axis=2) < 248
+        if not np.any(gfx):
+            return None, None
+        crop[gfx] = (255, 255, 255) if not self.negative else (0, 0, 0)
+        photo = ImageTk.PhotoImage(Image.fromarray(crop, "RGB"), master=self.root)
+        return photo, (vx + ix0, vy + iy0)
+
     def _invert_polygon_array(self, pts_mm):
         if self.board_image is None or len(pts_mm) < 3:
             return None
@@ -1427,11 +1458,14 @@ class CadApp:
             gfx = crop.min(axis=2) < 248
         if not np.any(gfx):
             return None
-        # 反白：选中的 Gerber 图形变成白色，而不是 RGB 取反变绿。
+        # 反白：选框内的 Gerber 图形变成白色，而不是 RGB 取反变绿。
         crop[gfx] = (255, 255, 255) if not self.negative else (0, 0, 0)
         return crop, ix0, iy0, z
 
     def _invert_region_photo(self, x0: float, y0: float, x1: float, y1: float):
+        photo, pos = self._invert_from_viewport(x0, y0, x1, y1)
+        if photo is not None:
+            return photo, pos
         packed = self._invert_region_array(x0, y0, x1, y1)
         if packed is None:
             return None, None
@@ -1448,6 +1482,7 @@ class CadApp:
         self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
+        self.canvas.tag_raise("labels")
         self.canvas.tag_raise("cross")
 
     def _canvas_rect_to_mm(self, x0: float, y0: float, x1: float, y1: float):
@@ -1464,45 +1499,21 @@ class CadApp:
     def _paint_boxed_invert(self) -> None:
         self.canvas.delete("invert")
         self._invert_photos = []
-        rows = self.placements()
-        polys = []
-        for i in self._boxed:
-            if not (0 <= i < len(rows)):
-                continue
-            item = rows[i]
-            pads = list(getattr(item, "pads", None) or ())
-            for px, py, w, h in pads:
-                pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
-                if pts and len(pts) >= 3:
-                    polys.append(pts)
-        for pts in polys:
-            coords = []
-            for x, y in pts:
-                cx, cy = self._mm_to_canvas(x, y)
-                coords.extend((cx, cy))
-            if len(coords) < 6:
-                continue
-            self.canvas.create_polygon(
-                coords, fill="#ffffff", outline="", tags="invert"
-            )
-            self._invert_photos.append(True)
-        if not self.canvas.find_withtag("invert"):
-            rects_mm = []
-            if self._select_mm is not None:
-                rects_mm.append(self._select_mm)
-            else:
-                for i in self._boxed:
-                    if 0 <= i < len(rows):
-                        rects_mm.append(_pad_union_mm(rows[i]))
-            for mm in rects_mm:
-                box = self._mm_rect_to_canvas(mm)
-                photo, pos = self._invert_region_photo(*box)
-                if photo is None:
-                    continue
-                self._invert_photos.append(photo)
-                self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
-        if self.canvas.find_withtag("invert"):
-            self.canvas.tag_raise("invert")
+        if self._select_mm is None:
+            return
+        # 反白只作用在框选矩形内部的 Gerber，不能把整颗焊盘填白。
+        box = self._mm_rect_to_canvas(self._select_mm)
+        photo, pos = self._invert_region_photo(*box)
+        if photo is None:
+            return
+        self._invert_photos.append(photo)
+        self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags="invert")
+        self.canvas.tag_raise("invert")
+        self.canvas.tag_raise("boxed")
+        self.canvas.tag_raise("hl")
+        self.canvas.tag_raise("marquee")
+        self.canvas.tag_raise("labels")
+        self.canvas.tag_raise("cross")
 
     def _marquee_end(self, evt) -> None:
         if not self._marquee:
@@ -1511,11 +1522,11 @@ class CadApp:
         self._marquee = None
         self._marquee_drag = False
         self._marquee_invert_photo = None
-        self.canvas.delete("marquee")
         self.canvas.delete("marquee_invert")
         if abs(evt.x - x0) < 6 and abs(evt.y - y0) < 6:
             self._boxed = []
             self._select_mm = None
+            self.canvas.delete("marquee")
             self._redraw_boxes()
             return
         rows = self.placements()
@@ -1525,10 +1536,20 @@ class CadApp:
         self._select_mm = self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)
         self._redraw_boxes()
 
+    def _sync_select_marquee(self) -> None:
+        self.canvas.delete("marquee")
+        if self._select_mm is None:
+            return
+        box = self._mm_rect_to_canvas(self._select_mm)
+        self.canvas.create_rectangle(
+            *box, outline="#ffffff", dash=(4, 3), width=1, tags="marquee"
+        )
+
     def _redraw_boxes(self) -> None:
         self.canvas.delete("boxed")
         self.canvas.delete("hl")
         rows = self.placements()
+        self._sync_select_marquee()
         self._paint_boxed_invert()
         for i in self._boxed:
             if 0 <= i < len(rows):
@@ -1567,6 +1588,7 @@ class CadApp:
         self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
+        self.canvas.tag_raise("labels")
         self.canvas.tag_raise("cross")
 
     def _draw_overlay(self) -> None:

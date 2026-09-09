@@ -170,12 +170,12 @@ def test_grab_coords_then_marquee_inverts_pads():
     app.root.update()
     assert app._boxed
     assert app.canvas.find_withtag("invert")
-    fills = [
-        app.canvas.itemcget(i, "fill")
-        for i in app.canvas.find_withtag("invert")
-        if app.canvas.type(i) == "polygon"
+    assert app.canvas.find_withtag("marquee")
+    assert not [
+        i for i in app.canvas.find_withtag("invert") if app.canvas.type(i) == "polygon"
     ]
-    assert any(f.lower() in ("#ffffff", "white") for f in fills) or app._invert_photos
+    assert any(app.canvas.type(i) == "image" for i in app.canvas.find_withtag("invert"))
+    assert app._invert_photos
     app.root.event_generate("<Escape>")
     app.root.update()
     assert app._boxed == []
