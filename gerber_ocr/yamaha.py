@@ -278,28 +278,99 @@ def precheck_bom(rows: list[TableRow], sep: str = ",", dash: str = "-") -> dict:
     }
 
 
+def _ysfd_field(text, n: int) -> bytes:
+    raw = str(text or "").encode("utf-8")[:n]
+    return raw + b"\x00" * (n - len(raw))
+
+
+def _ysfd_unpad(blob: bytes) -> str:
+    return blob.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+
+
+YSFD_MAGIC = b"YSFD"
+YSFD_REC = 160
+
+
+def _ysfd_pack_row(row: TableRow) -> bytes:
+    extra = row.extra or {}
+    lib = extra.get("library") or extra.get("\u5e93\u53f7") or ""
+    feeder = extra.get("feeder") or extra.get("\u4f9b\u6599\u5668") or ""
+    kind = extra.get("kind") or extra.get("\u79cd\u7c7b") or ""
+    w = float(extra.get("width") or 0)
+    h = float(extra.get("height") or 0)
+    blob = (
+        _ysfd_field(row.refdes, 20)
+        + _ysfd_field(row.part, 32)
+        + _ysfd_field(lib, 20)
+        + _ysfd_field(feeder, 24)
+        + _ysfd_field(kind, 24)
+        + struct.pack("<5d", float(row.x or 0), float(row.y or 0), float(row.rotation or 0), w, h)
+    )
+    return blob.ljust(YSFD_REC, b"\x00")[:YSFD_REC]
+
+
+def _ysfd_unpack_row(blob: bytes) -> TableRow:
+    chunk = blob[:YSFD_REC].ljust(YSFD_REC, b"\x00")
+    ref = _ysfd_unpad(chunk[0:20])
+    part = _ysfd_unpad(chunk[20:52])
+    lib = _ysfd_unpad(chunk[52:72])
+    feeder = _ysfd_unpad(chunk[72:96])
+    kind = _ysfd_unpad(chunk[96:120])
+    x, y, rot, w, h = struct.unpack("<5d", chunk[120:160])
+    extra = {"library": lib, "\u5e93\u53f7": lib}
+    if feeder:
+        extra["feeder"] = feeder
+    if kind:
+        extra["kind"] = kind
+    if w:
+        extra["width"] = w
+    if h:
+        extra["height"] = h
+    return TableRow(refdes=ref, x=x, y=y, rotation=rot, part=part, extra=extra)
+
+
+def _parse_ysfd_grid(raw: bytes) -> list[TableRow]:
+    """YSFD \u5b9a\u957f\u8bb0\u5f55\u7f51\u683c\uff1a\u9b54\u6570 + \u6761\u6570 + \u6bcf\u6761 160 \u5b57\u8282\u3002"""
+    if not raw.startswith(YSFD_MAGIC) or len(raw) < 12:
+        return []
+    _ver, recsz, n = struct.unpack_from("<HHI", raw, 4)
+    if recsz != YSFD_REC or n > 200000:
+        return []
+    off = 12
+    if len(raw) >= 14 and raw[12:14] == b"\x1a\xff":
+        off = 14
+    end = off + n * recsz
+    if end > len(raw):
+        return []
+    rows: list[TableRow] = []
+    for i in range(n):
+        row = _ysfd_unpack_row(raw[off + i * recsz : off + (i + 1) * recsz])
+        if row.refdes:
+            rows.append(row)
+    return rows
+
+
 def write_yamaha_fdx(rows: list[TableRow], path: str | Path) -> Path:
-    """Yamaha 设备库 .fdx：YSFD 二进制盒 + UTF-8 P 记录岛，parse_yamaha_fdx 可读回。"""
+    """Yamaha \u8bbe\u5907\u5e93 .fdx\uff1aYSFD \u5b9a\u957f\u4e8c\u8fdb\u5236\u7f51\u683c + UTF-8 P \u8bb0\u5f55\u5c9b\u3002"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = ["$$YAMAHA_FDX", "# COMMON数据库", "P,NAME,X,Y,R,PART,LIBRARY"]
+    lines = ["$$YAMAHA_FDX", "# COMMON\u6570\u636e\u5e93", "P,NAME,X,Y,R,PART,LIBRARY"]
     for row in rows:
         extra = row.extra or {}
-        lib = extra.get("library") or extra.get("库号") or ""
+        lib = extra.get("library") or extra.get("\u5e93\u53f7") or ""
         line = f"P,{row.refdes},{row.x:.4f},{row.y:.4f},{row.rotation:.3f},{row.part},{lib}"
-        feeder = extra.get("feeder") or extra.get("供料器") or ""
-        kind = extra.get("kind") or extra.get("种类") or ""
+        feeder = extra.get("feeder") or extra.get("\u4f9b\u6599\u5668") or ""
+        kind = extra.get("kind") or extra.get("\u79cd\u7c7b") or ""
         w = extra.get("width")
         h = extra.get("height")
         if feeder or kind or w not in (None, "", 0, 0.0) or h not in (None, "", 0, 0.0):
             line += f",{feeder},{kind},{float(w or 0):.3f},{float(h or 0):.3f}"
         lines.append(line)
     payload = ("\n".join(lines) + "\n").encode("utf-8")
-    # high-bit magic so ASCII-island parser does not treat the header as a P/refdes row
-    header = b"\xff\xfe\x00\x01" + struct.pack("<I", len(payload)) + b"\x1a\xff"
-    path.write_bytes(header + payload + b"\x00")
+    recs = b"".join(_ysfd_pack_row(row) for row in rows)
+    header = YSFD_MAGIC + struct.pack("<HHI", 1, YSFD_REC, len(rows)) + b"\x1a\xff"
+    path.write_bytes(header + recs + b"\xff\xfe" + payload + b"\x00")
     return path
-
 
 
 def _is_fdx_float(tok: str) -> bool:
@@ -514,6 +585,7 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
 def parse_yamaha_fdx(path: str | Path) -> list[TableRow]:
     """读回文本/二进制 FDX 中的设备记录，便于 COMMON 数据库重新链接。"""
     raw = Path(path).read_bytes()
+    grid = _parse_ysfd_grid(raw)
     texts: list[str] = []
     mark = raw.find(b"$$YAMAHA_FDX")
     if mark >= 0:
@@ -547,6 +619,8 @@ def parse_yamaha_fdx(path: str | Path) -> list[TableRow]:
         score = sum(1 for r in rows if any(ch.isdigit() for ch in (r.refdes or "")))
         if score > best_score or (score == best_score and len(rows) > len(best)):
             best, best_score = rows, score
+    if grid:
+        return grid
     return best
 
 
@@ -678,6 +752,53 @@ def show_merge_result(parent, report, cad_rows, extra: str = ""):
     tk.Button(win, text="关闭", font=ui_font(10), command=win.destroy).pack(pady=6)
     if parent is not None:
         parent._merge_result_win = win
+    return win
+
+
+def yamaha_cad_lines(rows: list[TableRow]) -> list[str]:
+    lines = []
+    for i, row in enumerate(rows, 1):
+        lines.append(
+            f"{i} P,{row.refdes},{row.x:.4f},{row.y:.4f},{row.rotation:.3f},{row.part}"
+        )
+    return lines
+
+
+def yamaha_bom_lines(rows: list[TableRow], sep: str = ",") -> list[str]:
+    simple = simplify_bom(rows, sep=sep)
+    lines = []
+    for i, row in enumerate(simple, 1):
+        n = row.extra.get("count", 1)
+        lines.append(f"{i} {row.refdes} {n} {row.part}")
+    return lines
+
+
+def show_export_list(parent, header: str, lines: list[str], extra: str = ""):
+    import tkinter as tk
+    from .fonts import mono_font, ui_font
+    title = "Gerber 位号识别"
+    prev = getattr(parent, "_export_result_win", None) if parent is not None else None
+    if prev is not None:
+        try:
+            prev.destroy()
+        except tk.TclError:
+            pass
+    win = tk.Toplevel(parent) if parent is not None else tk.Tk()
+    win.title(title)
+    win.geometry("720x420")
+    tk.Label(win, text=header, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8, pady=4)
+    if extra:
+        tk.Label(win, text=extra, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8)
+    lb = tk.Listbox(win, font=mono_font(10))
+    lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+    if not lines:
+        lb.insert(tk.END, "OK")
+    else:
+        for line in lines:
+            lb.insert(tk.END, line)
+    tk.Button(win, text="关闭", font=ui_font(10), command=win.destroy).pack(pady=6)
+    if parent is not None:
+        parent._export_result_win = win
     return win
 
 

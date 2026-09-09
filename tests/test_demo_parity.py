@@ -94,7 +94,7 @@ def test_yamaha_precheck_and_fdx(tmp_path: Path):
     assert check["mismatch"]
     fdx = write_yamaha_fdx(rows, tmp_path / "lib.fdx")
     raw = fdx.read_bytes()
-    assert raw.startswith(b"\xff\xfe")
+    assert raw.startswith(b"YSFD")
     assert b"$$YAMAHA_FDX" in raw
     assert b"P,R1" in raw or b"P,C1" in raw
 
@@ -262,7 +262,7 @@ def test_parse_yamaha_fdx_roundtrip(tmp_path: Path):
     src = [TableRow(refdes="C1", x=1.2, y=3.4, rotation=90, part="100nF", extra={"library": "C0603"})]
     path = write_yamaha_fdx(src, tmp_path / "lib.fdx")
     raw = path.read_bytes()
-    assert raw.startswith(b"\xff\xfe")
+    assert raw.startswith(b"YSFD")
     assert "COMMON数据库".encode("utf-8") in raw
     rows = parse_yamaha_fdx(path)
     assert rows[0].refdes == "C1"
@@ -707,7 +707,7 @@ def test_write_yamaha_fdx_keeps_feeder_size(tmp_path: Path):
     ]
     path = write_yamaha_fdx(src, tmp_path / "lib.fdx")
     raw = path.read_bytes()
-    assert raw.startswith(b"\xff\xfe")
+    assert raw.startswith(b"YSFD")
     assert b"$$YAMAHA_FDX" in raw
     assert "8mm\u5e26\u5f0f".encode("utf-8") in raw
     rows = parse_yamaha_fdx(path)
@@ -779,7 +779,7 @@ def test_write_yamaha_fdx_binary_container_roundtrip(tmp_path: Path):
     src = [TableRow(refdes="R2", x=4.0, y=5.0, rotation=180, part="10k", extra={"library": "R0603"})]
     path = write_yamaha_fdx(src, tmp_path / "bin.fdx")
     raw = path.read_bytes()
-    assert raw.startswith(b"\xff\xfe")
+    assert raw.startswith(b"YSFD")
     assert b"\x00" in raw[:24]
     assert b"\xff" in raw[:40]
     try:
@@ -863,3 +863,41 @@ def test_merge_result_lines_have_xy_and_status():
     lines = merge_result_lines(cad, report)
     assert any("R1" in s and "97.75" in s and "125.17" in s and "180" in s and "CAD\u6709/BOM\u65e0" in s for s in lines)
     assert any("R2" in s and "BOM\u6709/CAD\u65e0" in s for s in lines)
+
+def test_ysfd_grid_roundtrip_without_text_island(tmp_path: Path):
+    from gerber_ocr.yamaha import TableRow, YSFD_MAGIC, YSFD_REC, parse_yamaha_fdx, write_yamaha_fdx, _parse_ysfd_grid
+    src = [
+        TableRow(
+            refdes="C1",
+            x=1.25,
+            y=3.5,
+            rotation=90,
+            part="100nF",
+            extra={"library": "305000040", "feeder": "8mm", "kind": "chip", "width": 0.75, "height": 1.5},
+        )
+    ]
+    path = write_yamaha_fdx(src, tmp_path / "grid.fdx")
+    raw = path.read_bytes()
+    assert raw.startswith(YSFD_MAGIC)
+    assert raw[12:14] == b"\x1a\xff"
+    grid_only = tmp_path / "grid_only.fdx"
+    recs = _parse_ysfd_grid(raw)
+    assert recs and recs[0].refdes == "C1"
+    header_len = 14
+    blob = raw[: header_len + YSFD_REC]
+    grid_only.write_bytes(blob)
+    rows = parse_yamaha_fdx(grid_only)
+    assert rows[0].refdes == "C1"
+    assert abs(rows[0].x - 1.25) < 1e-9
+    assert rows[0].extra.get("library") == "305000040"
+    assert rows[0].extra.get("feeder") == "8mm"
+    assert abs(float(rows[0].extra["width"]) - 0.75) < 1e-9
+
+
+def test_yamaha_cad_lines_have_p_records():
+    from gerber_ocr.yamaha import TableRow, yamaha_cad_lines, yamaha_bom_lines
+    rows = [TableRow(refdes="R1", x=97.75, y=125.17, rotation=180, part="10k")]
+    lines = yamaha_cad_lines(rows)
+    assert lines[0].startswith("1 P,R1,97.7500,125.1700,180.000,10k")
+    bom = yamaha_bom_lines(rows)
+    assert "R1" in bom[0] and "10k" in bom[0]

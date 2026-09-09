@@ -152,3 +152,6 @@ def test_home_and_new_modules_keep_product_title():
     assert "def merge_result_lines" in Path(yamaha.__file__).read_text(encoding="utf-8")
     assert "show_merge_result" in Path(home.__file__).read_text(encoding="utf-8")
     assert "CAD\u6709/BOM\u65e0" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "def show_export_list" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "YSFD" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "show_export_list" in Path(home.__file__).read_text(encoding="utf-8")

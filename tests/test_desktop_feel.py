@@ -3030,3 +3030,32 @@ def test_dual_list_follows_active_side():
     app._dual_win.destroy()
     app.root.destroy()
 
+def test_home_yamaha_cad_shows_export_list(tmp_path):
+    from unittest.mock import patch
+    from gerber_ocr import home
+    from gerber_ocr.home import HomeWindow
+    from gerber_ocr.yamaha import TableRow, YSFD_MAGIC
+
+    win = HomeWindow(tmp_path)
+    win._cad_rows = [TableRow(refdes="R1", x=97.75, y=125.17, rotation=180, part="10k")]
+    win.save_name.set("demo")
+    shown = []
+    with patch.object(home.messagebox, "showinfo", lambda *a, **k: shown.append(1)):
+        win._yamaha_cad()
+    assert not shown
+    ew = getattr(win, "_export_win", None)
+    assert ew is not None
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+    labels = "\n".join(w.cget("text") for w in walk(ew) if w.winfo_class() == "Label")
+    assert "Yamaha CAD" in labels
+    lb = next(w for w in walk(ew) if w.winfo_class() == "Listbox")
+    lines = [lb.get(i) for i in range(lb.size())]
+    assert any("P,R1,97.7500,125.1700,180.000,10k" in s for s in lines)
+    fdx = tmp_path / "demo_yamaha.fdx"
+    assert fdx.is_file()
+    assert fdx.read_bytes().startswith(YSFD_MAGIC)
+    ew.destroy()
+    win.root.destroy()

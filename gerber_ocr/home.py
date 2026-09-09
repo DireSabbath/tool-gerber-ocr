@@ -12,6 +12,9 @@ from .yamaha import (
     bom_cad_report,
     merge_cad_bom,
     show_merge_result,
+    show_export_list,
+    yamaha_bom_lines,
+    yamaha_cad_lines,
     parse_table,
     parse_yamaha_fdx,
     ask_cad_bom_continue,
@@ -165,7 +168,12 @@ class HomeWindow:
                 return
         simple = simplify_bom(self._bom_rows, sep=self.sep.get() or ",", dash=self.dash.get() or "-")
         out = write_yamaha_bom(simple, self._out_dir() / f"{self._stem()}_简化BOM.csv", sep=self.sep.get() or ",")
-        messagebox.showinfo(APP_TITLE, f"{msg}\n已简化 BOM\n{out}")
+        self._export_win = show_export_list(
+            self.root,
+            msg,
+            yamaha_bom_lines(simple, sep=self.sep.get() or ","),
+            extra=f"已简化 BOM\n{out}",
+        )
 
     def _yamaha_cad(self) -> None:
         rows = self._cad_rows
@@ -176,7 +184,12 @@ class HomeWindow:
             return
         out = write_yamaha_cad(rows, self._out_dir() / f"{self._stem()}_yamahaCAD.csv")
         fdx = write_yamaha_fdx(rows, self._out_dir() / f"{self._stem()}_yamaha.fdx")
-        messagebox.showinfo(APP_TITLE, f"已写出 Yamaha CAD\n{out}\n{fdx}")
+        self._export_win = show_export_list(
+            self.root,
+            "已写出 Yamaha CAD",
+            yamaha_cad_lines(rows),
+            extra=f"{out}\n{fdx}",
+        )
 
     def _yamaha_bom(self) -> None:
         rows = self._bom_rows or self._cad_rows
@@ -186,7 +199,12 @@ class HomeWindow:
         if not rows:
             return
         out = write_yamaha_bom(rows, self._out_dir() / f"{self._stem()}_yamahaBOM.csv", sep=self.sep.get() or ",")
-        messagebox.showinfo(APP_TITLE, f"已写出 Yamaha BOM\n{out}")
+        self._export_win = show_export_list(
+            self.root,
+            "已写出 Yamaha BOM",
+            yamaha_bom_lines(rows, sep=self.sep.get() or ","),
+            extra=str(out),
+        )
 
     def _merge(self) -> None:
         if not self._cad_rows:
