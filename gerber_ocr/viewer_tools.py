@@ -1557,17 +1557,39 @@ class ViewerToolsMixin:
             self._redraw_boxes()
         self._redraw_labels()
         self.refresh_status()
-        msg = (
-            f"已核对 {report['matched']} 条\n"
-            f"缺位号 {report['missing']}\n"
+        prev = getattr(self, "_coords_win", None)
+        if prev is not None:
+            try:
+                prev.destroy()
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("560x360")
+        summary = (
+            f"已核对 {report['matched']} 条  "
+            f"缺位号 {report['missing']}  "
             f"XY 偏差 {len(report['delta'])} 条"
         )
-        if report["delta"]:
-            sample = "\n".join(
-                f"{d['refdes']}: dx={d['dx']:.3f} dy={d['dy']:.3f}" for d in report["delta"][:8]
-            )
-            msg += "\n" + sample
-        messagebox.showinfo(APP_TITLE, msg)
+        tk.Label(win, text="坐标核对", font=FONT_UI).pack(anchor="w", padx=8, pady=4)
+        tk.Label(win, text=summary, font=FONT_UI, anchor="w").pack(fill=tk.X, padx=8)
+        lb = tk.Listbox(win, font=FONT_MONO)
+        lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        lb.insert(tk.END, "位号          dx(mm)    dy(mm)")
+        missing_names = list(report.get("missing_names") or [])
+        if not missing_names:
+            missing = report.get("missing")
+            if isinstance(missing, (list, tuple)):
+                missing_names = list(missing)
+            else:
+                missing_names = []
+        for d in report["delta"][:80]:
+            lb.insert(tk.END, f"{d['refdes']:12s}  {d['dx']:8.3f}  {d['dy']:8.3f}")
+        for name in missing_names[:40]:
+            lb.insert(tk.END, f"{str(name):12s}  缺位号")
+        if not report["delta"] and not missing_names:
+            lb.insert(tk.END, "全部核对 OK")
+        self._coords_win = win
 
     def teach_inspect(self) -> None:
         rows = self.placements()

@@ -472,3 +472,52 @@ def test_detect_tiles_ds2_single_board_empty():
     tiles = detect_tiles([(p.x, p.y) for p in ds2.placements])
     assert tiles == []
 
+
+def test_binary_dwg_uses_sidecar_dxf(tmp_path: Path):
+    from gerber_ocr.dxf_io import convert_dwg, find_dwg_sidecar
+    dwg = tmp_path / "board.dwg"
+    dwg.write_bytes(b"AC1021" + b"\x00" * 80)
+    sidecar = tmp_path / "board.dxf"
+    sidecar.write_text("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", encoding="ascii")
+    assert find_dwg_sidecar(dwg) == sidecar
+    assert convert_dwg(dwg) == sidecar
+
+
+def test_binary_dwg_uses_name_dwg_dxf(tmp_path: Path):
+    from gerber_ocr.dxf_io import convert_dwg, find_dwg_sidecar
+    dwg = tmp_path / "panel.dwg"
+    dwg.write_bytes(b"AC1021" + b"\x00" * 80)
+    sidecar = tmp_path / "panel.dwg.dxf"
+    sidecar.write_text("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n", encoding="ascii")
+    assert find_dwg_sidecar(dwg) == sidecar
+    assert convert_dwg(dwg) == sidecar
+
+
+def test_binary_dwg_without_sidecar_raises(tmp_path: Path, monkeypatch):
+    import shutil
+    from gerber_ocr.dxf_io import convert_dwg, find_dwg_sidecar
+    dwg = tmp_path / "alone.dwg"
+    dwg.write_bytes(b"AC1021" + b"\x00" * 80)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert find_dwg_sidecar(dwg) is None
+    try:
+        convert_dwg(dwg)
+    except ValueError as exc:
+        msg = str(exc)
+        assert "DXF" in msg
+        assert "\u53e6\u5b58\u4e3a" in msg
+    else:
+        raise AssertionError("expected ValueError")
+
+
+def test_reconcile_placements_lists_missing_names():
+    from gerber_ocr.yamaha import TableRow, reconcile_placements
+    from gerber_ocr.match import Placement
+    keep = Placement("R1", 1.0, 2.0, 0, 2, 1, 1, 1, "geom")
+    gone = Placement("C9", 3.0, 4.0, 0, 2, 1, 1, 1, "geom")
+    rows = [TableRow(refdes="R1", x=1.0, y=2.0, rotation=0, part="10k")]
+    report = reconcile_placements([keep, gone], rows, tol=0.05)
+    assert report["matched"] == 1
+    assert report["missing"] == 1
+    assert "C9" in report["missing_names"]
+    assert report["ok"] is False

@@ -392,12 +392,14 @@ def reconcile_placements(placements, rows, *, tol: float = 0.05) -> dict:
     by = {r.refdes.upper(): r for r in rows if r.refdes}
     matched = 0
     missing = 0
+    missing_names = []
     delta = []
     for p in placements:
         key = (p.refdes or "").upper()
         hit = by.get(key)
         if hit is None:
             missing += 1
+            missing_names.append(p.refdes or "")
             continue
         matched += 1
         dx = abs(float(p.x) - float(hit.x))
@@ -409,7 +411,7 @@ def reconcile_placements(placements, rows, *, tol: float = 0.05) -> dict:
         p.rotation = float(hit.rotation)
         if hit.part and hasattr(p, "part"):
             p.part = hit.part
-    return {"matched": matched, "missing": missing, "delta": delta, "ok": not delta and missing == 0}
+    return {"matched": matched, "missing": missing, "missing_names": missing_names, "delta": delta, "ok": not delta and missing == 0}
 
 
 def backup_directory(src: str | Path, dest_root: str | Path | None = None) -> Path:

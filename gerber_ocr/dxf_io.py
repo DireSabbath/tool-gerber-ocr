@@ -64,6 +64,35 @@ def is_dwg(path: str | Path) -> bool:
     return head.startswith(b"AC10")
 
 
+def find_dwg_sidecar(path: str | Path) -> Path | None:
+    """Look next to a binary DWG for AutoCAD DXF saved beside it."""
+    path = Path(path)
+    names = {
+        path.with_suffix(".dxf"),
+        path.with_suffix(".DXF"),
+        path.parent / (path.name + ".dxf"),
+        path.parent / (path.stem + ".dxf"),
+    }
+    try:
+        stem = path.stem.lower()
+        name = path.name.lower()
+        for child in path.parent.iterdir():
+            if child.suffix.lower() != ".dxf":
+                continue
+            low = child.name.lower()
+            if child.stem.lower() == stem or low == name + ".dxf":
+                names.add(child)
+    except OSError:
+        pass
+    for cand in names:
+        try:
+            if cand.is_file() and cand.stat().st_size > 32:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
 def convert_dwg(path: str | Path) -> Path:
     """二进制 DWG 尽量转成 DXF：同名 sidecar、系统转换器，否则保持原路径或报错。"""
     import shutil
@@ -75,9 +104,9 @@ def convert_dwg(path: str | Path) -> Path:
         return path
     if not is_dwg(path):
         return path
-    sibling = path.with_suffix(".dxf")
-    if sibling.is_file():
-        return sibling
+    sidecar = find_dwg_sidecar(path)
+    if sidecar is not None:
+        return sidecar
     out_dir = Path(tempfile.mkdtemp(prefix="dwg2dxf-"))
     dest = out_dir / (path.stem + ".dxf")
     bins = []

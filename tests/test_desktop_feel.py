@@ -977,3 +977,58 @@ def test_status_meta_uses_library_no_and_pad_suffix():
     assert f"\u710a\u76d8{item.pad_count}" in txt
     app.root.destroy()
 
+
+def test_import_coords_opens_reconcile_window(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    item = next(p for p in app.placements() if p.refdes)
+    csv = tmp_path / "coords.csv"
+    csv.write_text(
+        "\u4f4d\u53f7,X(mm),Y(mm),\u65cb\u8f6c\n{0},{1:.4f},{2:.4f},0\n".format(
+            item.refdes, item.x + 1.25, item.y
+        ),
+        encoding="utf-8",
+    )
+    with patch.object(viewer_tools.filedialog, "askopenfilename", return_value=str(csv)):
+        app.import_coords()
+    win = getattr(app, "_coords_win", None)
+    assert win is not None
+    labels = [c.cget("text") for c in win.winfo_children() if c.winfo_class() == "Label"]
+    assert any("\u5750\u6807\u6838\u5bf9" in t for t in labels)
+    assert any("\u5df2\u6838\u5bf9" in t for t in labels)
+    assert any("XY" in t and "\u504f\u5dee" in t for t in labels)
+    lb = next(c for c in win.winfo_children() if c.winfo_class() == "Listbox")
+    lines = [lb.get(i) for i in range(lb.size())]
+    blob = "\n".join(lines)
+    assert item.refdes in blob
+    assert app._boxed
+    win.destroy()
+    app.root.destroy()
+
+
+def test_import_coords_ok_when_table_matches(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr import viewer_tools
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = [p for p in app.placements() if p.refdes][:3]
+    lines = ["\u4f4d\u53f7,X(mm),Y(mm),\u65cb\u8f6c"]
+    for p in rows:
+        lines.append("{0},{1:.4f},{2:.4f},{3:.4f}".format(p.refdes, p.x, p.y, p.rotation))
+    csv = tmp_path / "same.csv"
+    csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    kept = list(app.result.placements)
+    app.result.placements = list(rows)
+    with patch.object(viewer_tools.filedialog, "askopenfilename", return_value=str(csv)):
+        app.import_coords()
+    win = app._coords_win
+    lb = next(c for c in win.winfo_children() if c.winfo_class() == "Listbox")
+    blob = "\n".join(lb.get(i) for i in range(lb.size()))
+    assert "\u5168\u90e8\u6838\u5bf9 OK" in blob
+    app.result.placements = kept
+    win.destroy()
+    app.root.destroy()
