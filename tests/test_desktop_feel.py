@@ -2935,3 +2935,31 @@ def test_teach_pattern_name_joins_library_and_refdes():
     bare = Placement("M8", 1.0, 2.0, 0, 0, 0, 0, 1, "geom", pads=())
     assert app._teach_pattern_name(bare, 7) == "M8"
     app.root.destroy()
+
+
+def test_apply_back_mirror_rebuilds_back_from_front():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    n = len(app.placements())
+    flip0 = [bool(getattr(L, "flip_x", False)) for L in app.view_layers]
+    app.open_front_back()
+    app.root.update()
+    views = app._dual_views
+    front = views[0]["items"]
+    pitch = float(views[1]["pitch_x"])
+    front[0].x += 5.0
+    app.apply_back_mirror()
+    app.root.update()
+    back = views[1]["items"]
+    assert abs(back[0].x - (-front[0].x + pitch)) < 1e-6
+    assert views[1].get("src_kind") == "\u955c\u50cf\u6b63\u9762"
+    assert "\u5df2\u5e94\u7528\u53cd\u9762\u955c\u50cf" in app._load_hud.cget("text")
+    assert len(app.placements()) == n
+    flip1 = [bool(getattr(L, "flip_x", False)) for L in app.view_layers]
+    assert flip1 == flip0
+    app._dual_win.destroy()
+    app.root.destroy()

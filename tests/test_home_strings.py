@@ -145,3 +145,6 @@ def test_home_and_new_modules_keep_product_title():
     assert "ysup_count_line" in Path(yamaha.__file__).read_text(encoding="utf-8")
     assert "\u8d34\u88c5\u70b9\u6570" in Path(yamaha.__file__).read_text(encoding="utf-8")
     assert "def _fit_local" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+
+    assert "def apply_back_mirror" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "\u5df2\u5e94\u7528\u53cd\u9762\u955c\u50cf" in Path(viewer_tools.__file__).read_text(encoding="utf-8")

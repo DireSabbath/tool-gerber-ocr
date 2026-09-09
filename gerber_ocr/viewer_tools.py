@@ -3161,7 +3161,7 @@ class ViewerToolsMixin:
         )
         bar = tk.Frame(win)
         bar.pack(fill=tk.X, pady=4)
-        tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=lambda: self._mirror_layer("x")).pack(
+        tk.Button(bar, text="应用反面镜像", font=FONT_UI, command=self.apply_back_mirror).pack(
             side=tk.LEFT, padx=8
         )
         tk.Button(bar, text="应用正反坐标", font=FONT_UI, command=self.apply_front_back).pack(
@@ -3196,12 +3196,37 @@ class ViewerToolsMixin:
         self._dual_mm_xy = _mm_xy
         self._dual_local_zoom = _local_zoom
         self._dual_redraw = _redraw
+        self._refresh_dual_list = _refresh_dual_list
         self._dual_pad_poly = _pad_poly
         self._dual_hover = _hover
         self._dual_sel_kind = getattr(self, "_dual_sel_kind", None) or "component"
         self._dual_pad_sel = []
         self._dual_active = views[0]
         win.after(40, _first_draw)
+
+    def apply_back_mirror(self) -> None:
+        views = getattr(self, "_dual_views", None) or []
+        if len(views) < 2:
+            return
+        front = list(views[0].get("items") or [])
+        if not front:
+            return
+        pitch = float(views[1].get("pitch_x") or 0.0)
+        if pitch <= 0:
+            xs = [float(p.x) for p in front]
+            pitch = (max(xs) - min(xs) + 10.0) if xs else 10.0
+        _front, back = front_back_pair(front, pitch_x=pitch)
+        views[1]["items"] = back
+        views[1]["src_kind"] = "镜像正面"
+        views[1]["pitch_x"] = pitch
+        redraw = getattr(self, "_dual_redraw", None)
+        if callable(redraw):
+            for st in views:
+                redraw(st)
+        refresh = getattr(self, "_refresh_dual_list", None)
+        if callable(refresh):
+            refresh()
+        self._flash_sel("已应用反面镜像")
 
     def apply_front_back(self) -> None:
         views = getattr(self, "_dual_views", None) or []
