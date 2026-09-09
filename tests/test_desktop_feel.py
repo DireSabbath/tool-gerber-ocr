@@ -1080,7 +1080,9 @@ def test_bga_editor_speed_presets_and_reverse_set():
             yield from walk(c)
 
     texts = [w.cget("text") for w in walk(win) if w.winfo_class() == "Button"]
+    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
     assert "\u9006\u8bbe\u7f6e" in texts
+    assert "\u751f\u4ea7\u7ebf" in labels
     for n in ("20", "40", "60", "80"):
         assert n in texts
     btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "40")
@@ -1173,4 +1175,46 @@ def test_import_pdf_opens_info_window(tmp_path):
         app.import_overlay()
     assert seen.get("page") == 1
     assert any((getattr(L, "path", "") or "") == str(pdf) for L in app.view_layers)
+    app.root.destroy()
+
+
+def test_dual_back_independent_from_gbl():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.match import Placement
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    n_front = len(app.placements())
+    app._back_placements = [
+        Placement("QB1", 12.0, 8.0, 0, 3, 2, 1, 1, "geom", pads=[(12.0, 8.0, 0.5, 0.5)]),
+        Placement("QB2", 16.0, 8.0, 0, 3, 2, 1, 1, "geom", pads=[(16.0, 8.0, 0.5, 0.5)]),
+    ]
+    app.open_front_back()
+    app.root.update()
+    views = app._dual_views
+    assert views[1]["src_kind"] == "\u72ec\u7acb\u8bc6\u522b"
+    assert len(views[0]["items"]) == n_front
+    assert len(views[1]["items"]) == 2
+    assert {p.refdes for p in views[1]["items"]} == {"QB1", "QB2"}
+    app._dual_win.destroy()
+    app.root.destroy()
+
+
+def test_dual_ds2_without_gbl_mirrors_front():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    n = len(app.placements())
+    app.open_front_back()
+    app.root.update()
+    views = app._dual_views
+    assert views[1]["src_kind"] == "\u955c\u50cf\u6b63\u9762"
+    assert len(views[0]["items"]) == n
+    assert len(views[1]["items"]) == n
+    app._dual_win.destroy()
     app.root.destroy()

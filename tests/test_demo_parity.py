@@ -377,11 +377,12 @@ def test_add_image_layer_accepts_page(tmp_path: Path):
 def test_set_machine_fields_and_archive_extra(tmp_path: Path):
     from gerber_ocr.packages import set_machine_fields
     p = _p("U1", 1.0, 2.0, [(1.0, 2.0, 0.4, 0.4)])
-    set_machine_fields(p, feeder="8mm", nozzle="CN065", pick_angle="90", speed="80", kind="BGA")
+    set_machine_fields(p, feeder="8mm", nozzle="CN065", pick_angle="90", speed="80", kind="BGA", line="L3")
     assert p.extra["feeder"] == "8mm"
     assert p.extra["nozzle"] == "CN065"
     assert p.extra["pick_angle"] == "90"
     assert p.extra["speed"] == "80"
+    assert p.extra["line"] == "L3"
     assert p.extra["bga_kind"] == "BGA"
     path = dump_archive(tmp_path / "job.kcjson", files=["/tmp/a.gtp"], placements=[p])
     data = load_archive(path)
@@ -553,3 +554,51 @@ def test_resolve_dwg_cancel_picker_raises(tmp_path: Path, monkeypatch):
         assert "DXF" in str(exc)
     else:
         raise AssertionError("expected ValueError")
+
+def _flash_gerber(path: Path, pts: list[tuple[float, float]]) -> None:
+    lines = ["%FSLAX25Y25*%", "%MOMM*%", "%ADD10C,0.80*%", "D10*"]
+    for x, y in pts:
+        lines.append(f"X{int(round(x * 1e5))}Y{int(round(y * 1e5))}D03*")
+    lines.append("M02*")
+    path.write_text("\n".join(lines) + "\n", encoding="ascii")
+
+
+def test_path_side_and_files_for_side():
+    from gerber_ocr.gerber import path_side
+    from gerber_ocr.pipeline import files_for_side
+    assert path_side("job.gbl") == "back"
+    assert path_side("job.gtl") == "front"
+    assert path_side("job.gko") == "both"
+    assert path_side("bot.dxf") == "back"
+    names = ["job.gtl", "job.gbl", "job.gko"]
+    assert [Path(f).name for f in files_for_side(names, "front")] == ["job.gtl", "job.gko"]
+    assert [Path(f).name for f in files_for_side(names, "back")] == ["job.gbl", "job.gko"]
+
+
+def test_pipeline_splits_gbl_off_front(tmp_path: Path):
+    from gerber_ocr.pipeline import run_pipeline
+    gtl = tmp_path / "job.gtl"
+    gbl = tmp_path / "job.gbl"
+    _flash_gerber(gtl, [(1.0, 1.0), (2.2, 1.0)])
+    _flash_gerber(gbl, [(1.0, 8.0), (2.2, 8.0), (20.0, 8.0), (21.2, 8.0)])
+    front = run_pipeline([str(gtl), str(gbl)], do_ocr=False)
+    assert front.side == "front"
+    assert len(front.placements) == 1
+    assert front.placements[0].pad_count == 2
+    assert any(Path(f).name == "job.gbl" for f in front.all_files)
+    assert any("独立识别" in n for n in front.notes)
+    back = run_pipeline([str(gtl), str(gbl)], do_ocr=False, side="back")
+    assert back.side == "back"
+    assert len(back.placements) == 2
+    assert {p.pad_count for p in back.placements} == {2}
+
+
+def test_bga_ball_name_jedec():
+    from gerber_ocr.packages import bga_ball_label, bga_ball_name, bga_from_pads
+    assert bga_ball_name(0, 0) == "A1"
+    assert bga_ball_name(1, 2) == "B3"
+    pads = [(i * 1.0, j * 1.0, 0.4, 0.4) for j in range(2) for i in range(3)]
+    grid = bga_from_pads(pads, min_balls=4)
+    assert grid is not None
+    assert bga_ball_label(0.0, 0.0, grid) == "A1"
+    assert bga_ball_label(2.0, 1.0, grid) == "B3"

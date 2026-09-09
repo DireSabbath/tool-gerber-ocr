@@ -376,6 +376,31 @@ def next_bga_ball(
     return (float(last[0]) + pitch_x, float(last[1]) + pitch_y, float(last[2]), float(last[3]))
 
 
+def bga_ball_name(row: int, col: int) -> str:
+    """JEDEC-style ball name: row 0 -> A, col 0 -> 1."""
+    n = int(row) + 1
+    letters: list[str] = []
+    while n > 0:
+        n, r = divmod(n - 1, 26)
+        letters.append(chr(65 + r))
+    return "".join(reversed(letters)) + str(int(col) + 1)
+
+
+def bga_ball_label(x: float, y: float, grid: BgaGrid | None, *, fallback: str = "") -> str:
+    """Map a ball XY onto the fitted grid (A1, B2, ...)."""
+    if grid is None or not grid.balls:
+        return fallback
+    eps_x = max(0.08, (grid.pitch_x or 0.5) * 0.35)
+    eps_y = max(0.08, (grid.pitch_y or grid.pitch_x or 0.5) * 0.35)
+    xs = _unique_axis([p[0] for p in grid.balls], eps_x)
+    ys = _unique_axis([p[1] for p in grid.balls], eps_y)
+    if not xs or not ys:
+        return fallback
+    ci = min(range(len(xs)), key=lambda i: abs(xs[i] - float(x)))
+    ri = min(range(len(ys)), key=lambda i: abs(ys[i] - float(y)))
+    return bga_ball_name(ri, ci) or fallback
+
+
 def set_machine_fields(
     item,
     *,
@@ -384,12 +409,14 @@ def set_machine_fields(
     pick_angle: str = "",
     speed: str = "",
     kind: str = "",
+    line: str = "",
 ) -> None:
     extra = dict(getattr(item, "extra", None) or {})
     extra["feeder"] = str(feeder)
     extra["nozzle"] = str(nozzle)
     extra["pick_angle"] = str(pick_angle)
     extra["speed"] = str(speed)
+    extra["line"] = str(line)
     if kind:
         extra["bga_kind"] = str(kind)
     item.extra = extra

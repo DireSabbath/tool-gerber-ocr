@@ -18,6 +18,7 @@ from .match import Placement
 from .packages import (
     BGA_KINDS,
     MOVE_STEPS,
+    bga_ball_label,
     bga_from_pads,
     detect_tiles,
     estimate_rotation,
@@ -32,6 +33,8 @@ from .packages import (
 )
 from .render import mm_to_px
 from .view_layers import COORD_KEY, add_image_layer, compose_side, layer_side
+from .gerber import path_side
+from .pipeline import run_pipeline
 from .panel import front_back_pair, marks_from_tiles
 from .view_layers import ViewLayer
 
@@ -86,6 +89,8 @@ class ViewerToolsMixin:
         self._follow_job = None
         self._arr_hidden = False
         self._bga_clip = []
+        self._back_placements = None
+        self._back_result = None
         self._move_lbl = None
         self._cross_frozen = False
         self._nav_sort = "refdes"
@@ -1773,6 +1778,46 @@ class ViewerToolsMixin:
         self._follow_job = None
         self.refresh_demo_status()
 
+    def _back_layer_files(self) -> list[str]:
+        seen: list[str] = []
+
+        def add(path) -> None:
+            if not path:
+                return
+            s = str(path)
+            if s in seen:
+                return
+            if path_side(s) != "back":
+                return
+            if Path(s).is_file():
+                seen.append(s)
+
+        result = getattr(self, "result", None)
+        for item in getattr(result, "all_files", None) or []:
+            add(item)
+        for layer in getattr(self, "view_layers", None) or []:
+            add(getattr(layer, "path", None))
+        for item in getattr(self, "files", None) or []:
+            add(item)
+        return seen
+
+    def _resolve_back_placements(self):
+        cached = getattr(self, "_back_placements", None)
+        if cached is not None:
+            return list(cached)
+        files = self._back_layer_files()
+        if not files:
+            return None
+        try:
+            res = run_pipeline(files, do_ocr=True, roi_ocr=False, side="back")
+        except Exception:
+            return None
+        if not res.placements:
+            return None
+        self._back_placements = list(res.placements)
+        self._back_result = res
+        return list(self._back_placements)
+
     def open_front_back(self) -> None:
         rows = self.placements()
         if not rows:
@@ -1780,7 +1825,14 @@ class ViewerToolsMixin:
             return
         xs = [p.x for p in rows]
         pitch = max(xs) - min(xs) + 10.0
-        front, back = front_back_pair(rows, pitch_x=pitch)
+        front, mirrored = front_back_pair(rows, pitch_x=pitch)
+        own = self._resolve_back_placements()
+        if own:
+            _, back = front_back_pair(own, pitch_x=pitch)
+            back_kind = "独立识别"
+        else:
+            back = mirrored
+            back_kind = "镜像正面"
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
         win.geometry("1100x640")
@@ -1828,6 +1880,7 @@ class ViewerToolsMixin:
                 "drag": None,
                 "mq": None,
                 "pitch_x": pitch,
+                "src_kind": "",
             },
             {
                 "canvas": right_c,
@@ -1840,6 +1893,7 @@ class ViewerToolsMixin:
                 "drag": None,
                 "mq": None,
                 "pitch_x": pitch,
+                "src_kind": back_kind,
             },
         ]
         photos: list = []
@@ -1878,8 +1932,10 @@ class ViewerToolsMixin:
                 cv.create_rectangle(mq[0], mq[1], mq[2], mq[3], outline="#ffe14a", tags="mq")
             title = "主视图 正面" if not st["mirror"] else "子视图 反面"
             n = len(st["items"])
+            tag = st.get("src_kind") or ""
+            label = f"{title} {n} {tag}".rstrip()
             cv.create_text(
-                8, max(cv.winfo_height(), 40) - 8, text=f"{title} {n}", fill="#ffe14a",
+                8, max(cv.winfo_height(), 40) - 8, text=label, fill="#ffe14a",
                 anchor="sw", font=FONT_MONO,
             )
 
@@ -2133,7 +2189,8 @@ class ViewerToolsMixin:
                 r = max(2, min(w, h) * s * 0.35)
                 fill = "#ffe14a" if state["sel"] == i else "#444"
                 cv.create_oval(px - r, py - r, px + r, py + r, outline="#ffe14a", fill=fill, tags="ball")
-                cv.create_text(px, py - r - 8, text=str(i + 1), fill="#ffe14a", font=FONT_MONO, tags="ball")
+                name = bga_ball_label(x, y, grid, fallback=str(i + 1))
+                cv.create_text(px, py - r - 8, text=name, fill="#ffe14a", font=FONT_MONO, tags="ball")
 
         def _hit_ball(evt):
             pads = state["pads"]
@@ -2171,6 +2228,7 @@ class ViewerToolsMixin:
                 pick_angle=pick_var.get(),
                 speed=speed_var.get(),
                 kind=kind_var.get(),
+                line=line_var.get(),
             )
             self._redraw_labels()
             self._redraw_boxes()
@@ -2329,16 +2387,18 @@ class ViewerToolsMixin:
         nozzle_var = tk.StringVar(value=str(ex.get("nozzle") or "CN065"))
         pick_var = tk.StringVar(value=str(ex.get("pick_angle") or "0.000"))
         speed_var = tk.StringVar(value=str(ex.get("speed") or "100"))
+        line_var = tk.StringVar(value=str(ex.get("line") or "生产线3"))
         for r, lab, var in (
             (0, "供料器", feeder_var),
             (1, "吸嘴", nozzle_var),
             (2, "拾取角度", pick_var),
             (3, "速度", speed_var),
+            (4, "生产线", line_var),
         ):
             tk.Label(frm_mc, text=lab, font=FONT_UI).grid(row=r, column=0, sticky="e", padx=6, pady=2)
             tk.Entry(frm_mc, textvariable=var, width=22, font=FONT_MONO).grid(row=r, column=1, padx=6, pady=2)
         spd = tk.Frame(frm_mc)
-        spd.grid(row=4, column=0, columnspan=2, pady=4)
+        spd.grid(row=5, column=0, columnspan=2, pady=4)
         for n in (20, 40, 60, 80):
             tk.Button(spd, text=str(n), font=FONT_UI, width=4, command=lambda v=n: speed_var.set(str(v))).pack(
                 side=tk.LEFT, padx=2

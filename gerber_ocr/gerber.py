@@ -534,6 +534,26 @@ def _suffix(name: str) -> str:
     return parts[-1] if parts else ""
 
 
+def path_side(path: str) -> str:
+    """front / back / both from filename (gtl vs gbl, 表面 vs 里面)."""
+    name = Path(str(path)).name.lower()
+    ext = _suffix(name)
+    if ext in {"gko", "gm1"}:
+        return "both"
+    if ext in {"gbl", "gbo", "gbs", "gbp"}:
+        return "back"
+    if ext in {"gtl", "gto", "gts", "gtp"}:
+        return "front"
+    stem = Path(name).stem
+    if any(k in name for k in ("bottom", "backside", "反面", "里面", "背面")):
+        return "back"
+    if stem in {"bot", "back"} or stem.endswith("-bot") or stem.endswith("_bot") or stem.endswith("-back"):
+        return "back"
+    if "top" in name or "正面" in name or "表面" in name:
+        return "front"
+    return "front"
+
+
 def _embedded_exts(layer: GerberLayer) -> set[str]:
     blob = " ".join([*layer.layers, *getattr(layer, "source_names", ())])
     return {m.group(1).lower() for m in LAYER_EXT_RE.finditer(blob.replace("\\", "/"))}
