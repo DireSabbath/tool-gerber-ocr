@@ -689,7 +689,7 @@ def test_write_yamaha_fdx_keeps_feeder_size(tmp_path: Path):
             rotation=90,
             part="100nF",
             extra={
-                "library": "C0603",
+                "library": "305000040",
                 "feeder": "8mm\u5e26\u5f0f",
                 "kind": "\u6807\u51c6\u7247\u5f0f\u5143\u4ef6",
                 "width": 0.75,
@@ -704,7 +704,9 @@ def test_write_yamaha_fdx_keeps_feeder_size(tmp_path: Path):
     rows = parse_yamaha_fdx(path)
     assert rows[0].refdes == "C1"
     assert rows[0].extra.get("feeder") == "8mm\u5e26\u5f0f"
+    assert rows[0].extra.get("library") == "305000040"
     assert abs(float(rows[0].extra["width"]) - 0.75) < 1e-9
+    assert abs(float(rows[0].extra["height"]) - 1.5) < 1e-9
 
 
 def test_invert_pick_angle_flips_180():

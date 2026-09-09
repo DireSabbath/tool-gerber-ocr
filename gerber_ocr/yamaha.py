@@ -396,6 +396,44 @@ def _parse_device_lib_line(s: str) -> TableRow | None:
     )
 
 
+def _fdx_num(tok, default: float = 0.0) -> float:
+    try:
+        return float(tok)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _parse_p_record(parts: list[str]) -> TableRow | None:
+    """P,NAME,X,Y,R,PART,LIBRARY[,FEEDER,KIND,W,H] — 库号保持原文字符串。"""
+    if not parts:
+        return None
+    name = parts[0]
+    if name.upper() in {"NAME", "REF", "REFDES", "位号", "P", "L"}:
+        return None
+    if not re.match(r"^[A-Za-z][A-Za-z0-9_\-]*$", name):
+        return None
+    x = _fdx_num(parts[1] if len(parts) > 1 else 0)
+    y = _fdx_num(parts[2] if len(parts) > 2 else 0)
+    rot = _fdx_num(parts[3] if len(parts) > 3 else 0)
+    part = parts[4] if len(parts) > 4 else ""
+    lib = parts[5] if len(parts) > 5 else ""
+    extra = {"library": lib, "库号": lib}
+    if len(parts) >= 8:
+        extra["feeder"] = parts[6]
+        extra["kind"] = parts[7]
+        if len(parts) > 8:
+            extra["width"] = _fdx_num(parts[8])
+        if len(parts) > 9:
+            extra["height"] = _fdx_num(parts[9])
+    elif len(parts) == 7:
+        tok = parts[6]
+        if _is_fdx_float(tok) and abs(float(tok)) <= 80:
+            extra["width"] = float(tok)
+        elif tok:
+            extra["feeder"] = tok
+    return TableRow(refdes=name, x=x, y=y, rotation=rot, part=part, extra=extra)
+
+
 def _parse_fdx_text(text: str) -> list[TableRow]:
     rows: list[TableRow] = []
     for line in text.splitlines():
@@ -408,10 +446,15 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
         if lib_row is not None:
             rows.append(lib_row)
             continue
-        if s.startswith("P,") or s.startswith("P\t") or s.startswith("P "):
+        is_p = s.startswith("P,") or s.startswith("P\t") or s.startswith("P ")
+        if is_p:
             parts = [p.strip() for p in re.split(r"[,;\t]+", s)]
             if parts and parts[0].upper() == "P":
                 parts = parts[1:]
+            row = _parse_p_record(parts)
+            if row is not None:
+                rows.append(row)
+            continue
         elif "," in s or "\t" in s or ";" in s:
             parts = [p.strip() for p in re.split(r"[,;\t]+", s)]
         else:
@@ -455,6 +498,7 @@ def _parse_fdx_text(text: str) -> list[TableRow]:
                 extra=extra,
             )
         )
+
     seen: dict[str, TableRow] = {}
     for row in rows:
         seen[(row.refdes or "").upper()] = row

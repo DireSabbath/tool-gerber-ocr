@@ -1383,6 +1383,6 @@ def test_home_import_fdx_opens_common_list(tmp_path):
     boxes = [w for w in walk(dlg) if w.winfo_class() == "Listbox"]
     assert boxes
     rows = list(boxes[0].get(0, "end"))
-    assert any("305000040" in r for r in rows)
-    assert any("1nF" in r for r in rows)
+    assert any(r.startswith("305000040 ") for r in rows)
+    assert any("1nF" in r and "0.750" in r and "1.500" in r for r in rows)
     win.root.destroy()
