@@ -3231,3 +3231,44 @@ def test_home_drop_handler_reads_event_data(tmp_path):
     assert win._cad_rows[0].refdes == "R1"
     assert "\u5df2\u8f7d\u5165" in win._status.cget("text")
     win.root.destroy()
+
+
+def test_delete_boxed_flashes_hud_not_dialog():
+    from unittest.mock import patch
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    before = len(app.placements())
+    assert before >= 3
+    app._boxed = [0, 1]
+    with patch("gerber_ocr.desktop.messagebox.askokcancel") as ask:
+        app._delete_boxed()
+        ask.assert_not_called()
+    assert len(app.placements()) == before - 2
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5220\u9664\u9009\u4e2d\u5143\u4ef6" in hud.cget("text")
+    assert "2" in hud.cget("text")
+    app.root.destroy()
+
+
+def test_delete_pads_and_undo_flash_hud():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    rows = app.placements()
+    i = next(n for n, p in enumerate(rows) if getattr(p, "pads", None))
+    before = len(rows[i].pads)
+    app._boxed = [i]
+    app._pad_sel = [(i, 0)]
+    app._delete_selected_pads()
+    assert len(app.placements()[i].pads) == before - 1
+    hud = getattr(app, "_load_hud", None)
+    assert hud is not None
+    assert "\u5df2\u5220\u9664\u710a\u76d8" in hud.cget("text")
+    app._undo_pads()
+    assert len(app.placements()[i].pads) == before
+    assert "\u64a4\u9500\u5df2\u5220\u9664\u710a\u76d8" in hud.cget("text")
+    app.root.destroy()

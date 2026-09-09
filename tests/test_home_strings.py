@@ -224,3 +224,15 @@ def test_drop_folder_hud_string_in_desktop():
     j = desk.find("def _load_files")
     assert "\u5df2\u62d6\u5165" in desk[i:j]
     assert "len(files)" in desk[i:j]
+
+
+def test_delete_hud_strings_in_desktop_and_tools():
+    from gerber_ocr import desktop, viewer_tools
+    desk = Path(desktop.__file__).read_text(encoding="utf-8")
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    i = desk.find("def _delete_boxed")
+    j = desk.find("def _nudge_angle")
+    assert "askokcancel" not in desk[i:j]
+    assert "\u5220\u9664\u9009\u4e2d\u5143\u4ef6" in desk[i:j]
+    assert "\u5df2\u5220\u9664\u9f20\u6807\u4e0b\u5143\u4ef6" in tools
+    assert "\u64a4\u9500\u5df2\u5220\u9664\u710a\u76d8" in tools

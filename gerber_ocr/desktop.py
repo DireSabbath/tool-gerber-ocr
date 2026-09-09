@@ -2458,9 +2458,6 @@ class CadApp(ViewerToolsMixin):
         if self.result is None or not self._boxed:
             return
         n = len(self._boxed)
-        if n >= 2:
-            if not messagebox.askokcancel(APP_TITLE_SHORT, f"删除选中元件{n}个"):
-                return
         drop = set(self._boxed)
         self.result.placements = [
             p for i, p in enumerate(self.result.placements) if i not in drop
@@ -2469,6 +2466,9 @@ class CadApp(ViewerToolsMixin):
         self.refresh_status()
         self._redraw_labels()
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("删除选中元件{0}个".format(n))
 
     def _nudge_angle(self, delta: float) -> None:
         if self.result is None:

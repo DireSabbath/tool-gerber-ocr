@@ -493,6 +493,9 @@ class ViewerToolsMixin:
         self.refresh_status()
         self._redraw_labels()
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("已删除鼠标下元件")
 
     def _delete_selected_pads(self) -> None:
         if self.result is None:
@@ -524,6 +527,9 @@ class ViewerToolsMixin:
         self.refresh_status()
         self._redraw_labels()
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("已删除焊盘")
 
     def _undo_pads(self, _evt=None):
         if not self._pad_undo or self.result is None:
@@ -533,6 +539,9 @@ class ViewerToolsMixin:
         self.refresh_status()
         self._redraw_labels()
         self.refresh_demo_status()
+        flash = getattr(self, "_flash_hud", None)
+        if callable(flash):
+            flash("撤销已删除焊盘")
         return "break"
 
     def _context_menu(self, evt) -> None:
