@@ -1,0 +1,77 @@
+from gerber_ocr.view_input import event_canvas_xy, wheel_notches, wheel_zoom_factor
+
+
+def test_wheel_notches_windows_and_x11():
+    assert wheel_notches(120, 0) == 1.0
+    assert wheel_notches(-120, 0) == -1.0
+    assert wheel_notches(0, 4) == 1.0
+    assert wheel_notches(0, 5) == -1.0
+    assert wheel_notches(0, 0) == 0.0
+    assert abs(wheel_notches(30, 0) - 0.25) < 1e-9
+    assert wheel_notches(1200, 0) == 4.0
+    assert wheel_notches(-1200, 0) == -4.0
+
+
+def test_wheel_zoom_factor_is_exponential_not_binary():
+    assert abs(wheel_zoom_factor(120, 0) - 1.12) < 1e-9
+    assert abs(wheel_zoom_factor(-120, 0) - 1 / 1.12) < 1e-9
+    assert abs(wheel_zoom_factor(0, 4) - 1.12) < 1e-9
+    assert abs(wheel_zoom_factor(0, 5) - 1 / 1.12) < 1e-9
+    small = wheel_zoom_factor(30, 0)
+    assert 1.0 < small < 1.12
+    assert wheel_zoom_factor(0, 0) == 1.0
+
+
+class _FakeEvt:
+    def __init__(self, x=0, y=0, num=0):
+        self.x = x
+        self.y = y
+        self.num = num
+
+
+class _FakeCanvas:
+    def __init__(self, pointer, origin, size):
+        self._pointer = pointer
+        self._origin = origin
+        self._size = size
+
+    def winfo_pointerx(self):
+        return self._pointer[0]
+
+    def winfo_pointery(self):
+        return self._pointer[1]
+
+    def winfo_rootx(self):
+        return self._origin[0]
+
+    def winfo_rooty(self):
+        return self._origin[1]
+
+    def winfo_width(self):
+        return self._size[0]
+
+    def winfo_height(self):
+        return self._size[1]
+
+
+def test_event_xy_uses_pointer_for_mousewheel_on_canvas():
+    cv = _FakeCanvas((150, 220), (100, 80), (800, 600))
+    evt = _FakeEvt(x=9, y=9, num=0)
+    assert event_canvas_xy(cv, evt) == (50, 140)
+
+
+def test_event_xy_keeps_button4_widget_coords():
+    cv = _FakeCanvas((150, 220), (100, 80), (800, 600))
+    evt = _FakeEvt(x=40, y=60, num=4)
+    assert event_canvas_xy(cv, evt) == (40, 60)
+
+
+def test_event_xy_falls_back_when_pointer_off_canvas():
+    cv = _FakeCanvas((10, 20), (100, 80), (800, 600))
+    evt = _FakeEvt(x=33, y=44, num=0)
+    assert event_canvas_xy(cv, evt) == (33, 44)
+
+
+def test_button4_ignores_leftover_delta():
+    assert wheel_notches(120, 4) == 1.0
+    assert abs(wheel_zoom_factor(120, 4) - 1.12) < 1e-9

@@ -181,3 +181,127 @@ def test_indexed_hires_viewport_is_interactive():
     app.root.destroy()
     median = sorted(times)[len(times) // 2]
     assert median < 0.045, times
+
+
+def test_blit_board_does_not_force_hires_from_zoom():
+    from gerber_ocr import desktop
+
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    i = src.find("def _blit_board")
+    j = src.find("def _sync_frame")
+    body = src[i:j]
+    assert "or float(self.view_zoom)" not in body
+    assert "hires=bool(hires)" in body
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_live_zoom_blit_is_lores_not_vector():
+    from unittest.mock import patch
+
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.geometry("1280x800")
+    app.root.update()
+    _center_on_pad(app, 8.0)
+    with patch.object(app, "_raster_viewport", wraps=app._raster_viewport) as raster:
+        app._blit_board(hires=False)
+        raster.assert_not_called()
+        app._blit_board(hires=True)
+        raster.assert_called()
+    app.root.destroy()
+
+
+class _Wheel:
+    def __init__(self, x, y, delta=0, num=0, widget=None):
+        self.x = x
+        self.y = y
+        self.delta = delta
+        self.num = num
+        self.widget = widget
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_wheel_zoom_in_out_and_precision_delta():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
+    app.view_zoom = 2.0
+    app._on_wheel(_Wheel(cw // 2, ch // 2, delta=120, widget=app.canvas))
+    assert abs(app.view_zoom - 2.0 * 1.12) < 1e-9
+    app._on_wheel(_Wheel(cw // 2, ch // 2, delta=-120, widget=app.canvas))
+    assert abs(app.view_zoom - 2.0) < 1e-6
+    z = app.view_zoom
+    app._on_wheel(_Wheel(cw // 2, ch // 2, delta=30, widget=app.canvas))
+    assert z < app.view_zoom < z * 1.12
+    app.view_zoom = 2.0
+    app._on_wheel(_Wheel(cw // 2, ch // 2, delta=0, num=5, widget=app.canvas))
+    assert abs(app.view_zoom - 2.0 / 1.12) < 1e-9
+    app.view_zoom = 2.0
+    app._on_wheel(_Wheel(cw // 2, ch // 2, delta=0, num=4, widget=app.canvas))
+    assert abs(app.view_zoom - 2.0 * 1.12) < 1e-9
+    z = app.view_zoom
+    app._wheel_ts = time.perf_counter()
+    app._wheel_kind = "btn"
+    app._wheel_factor = 1.12
+    app._on_wheel(_Wheel(cw // 2, ch // 2, delta=120, widget=app.canvas))
+    assert abs(app.view_zoom - z) < 1e-12
+    app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_wheel_keeps_cursor_anchor():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.view_zoom = 2.0
+    app.pan = [80.0, 90.0]
+    x, y = 220.0, 180.0
+    app._zoom(1.12, _Wheel(x, y, delta=120, widget=app.canvas))
+    k = 1.12
+    assert abs(app.view_zoom - 2.0 * k) < 1e-9
+    assert abs(app.pan[0] - (x - (x - 80.0) * k)) < 1e-6
+    assert abs(app.pan[1] - (y - (y - 90.0) * k)) < 1e-6
+    app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_global_wheel_from_hud_zooms_without_canvas_double():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    z = app.view_zoom
+    app._on_global_wheel(_Wheel(40, 20, delta=120, widget=app.hud))
+    assert abs(app.view_zoom - z * 1.12) < 1e-9
+    z = app.view_zoom
+    app._on_global_wheel(_Wheel(40, 20, delta=120, widget=app.canvas))
+    assert abs(app.view_zoom - z) < 1e-12
+    app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_on_move_updates_crosshair_without_blit():
+    from gerber_ocr.desktop import CadApp
+
+    class _Evt:
+        def __init__(self, x, y):
+            self.x = x
+            self.y = y
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    photo = app.tk_board
+    t0 = time.perf_counter()
+    for i in range(80):
+        app._on_move(_Evt(180 + i, 210))
+    elapsed_ms = (time.perf_counter() - t0) * 1000
+    assert elapsed_ms < 40, elapsed_ms
+    assert app.tk_board is photo
+    assert abs(app.canvas.coords(app._id_h)[1] - 210) < 1.5
+    app.root.destroy()
+

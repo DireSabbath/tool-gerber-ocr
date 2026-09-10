@@ -26,6 +26,7 @@ from .packages import MOVE_STEPS, rotate_item
 from .panel import PanelSpec, extend_array
 from .viewer_tools import ViewerToolsMixin, evt_alt, evt_ctrl, evt_shift
 from .load_job import assemble_loaded_job, parse_import_path
+from .view_input import event_canvas_xy, wheel_zoom_factor
 from .view_layers import (
     COORD_KEY,
     build_view_layers,
@@ -498,8 +499,11 @@ class OcrCorrectionWindow:
             self._scale_lock = False
 
     def _on_ocr_wheel(self, evt) -> None:
-        up = getattr(evt, "delta", 0) > 0 or getattr(evt, "num", 0) == 4
-        factor = 1.12 if up else 1 / 1.12
+        from .view_input import wheel_zoom_factor
+
+        factor = wheel_zoom_factor(getattr(evt, "delta", 0), getattr(evt, "num", 0))
+        if abs(factor - 1.0) < 1e-12:
+            return "break"
         self.zoom_k = max(0.4, min(6.0, float(getattr(self, "zoom_k", 1.0) or 1.0) * factor))
         self.app._ocr_zoom = self.zoom_k
         self._sync_scale()
@@ -879,6 +883,13 @@ class CadApp(ViewerToolsMixin):
         self._job_id = 0
         self._jobs: queue.Queue = queue.Queue()
         self._zoom_job = None
+        self._hud_move_job = None
+        self._pending_hud_xy = None
+        self._live_blit_ts = 0.0
+        self._wheel_ts = 0.0
+        self._wheel_kind = ""
+        self._wheel_factor = 1.0
+        self._board_neg = None
         self._drag = None
         self._init_demo_state()
         self._parsed_layers = {}
@@ -907,9 +918,15 @@ class CadApp(ViewerToolsMixin):
         self.canvas.bind("<ButtonPress-2>", self._pan_start)
         self.canvas.bind("<B2-Motion>", self._pan_move)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
-        self.canvas.bind("<Button-4>", lambda e: self._zoom(1.12, e))
-        self.canvas.bind("<Button-5>", lambda e: self._zoom(1 / 1.12, e))
+        self.canvas.bind("<Button-4>", self._on_wheel)
+        self.canvas.bind("<Button-5>", self._on_wheel)
         self.canvas.bind("<Configure>", self._on_configure)
+        # Windows sends MouseWheel to the focused widget, not the canvas under
+        # the pointer. bind_all catches HUD / array entries; canvas bind still
+        # handles the common case and returns "break" so this does not double.
+        self.root.bind_all("<MouseWheel>", self._on_global_wheel)
+        self.root.bind_all("<Button-4>", self._on_global_wheel)
+        self.root.bind_all("<Button-5>", self._on_global_wheel)
         from .dnd import bind_file_drop
         bind_file_drop(self.root, self._on_os_drop)
         bind_file_drop(self.canvas, self._on_os_drop)
@@ -1241,9 +1258,10 @@ class CadApp(ViewerToolsMixin):
 
     def _set_polarity(self, negative: bool) -> None:
         self.negative = negative
+        self._board_neg = None
         self._sync_polarity_ui()
         if self.board_image is not None:
-            self._blit_board()
+            self._blit_board(hires=self.view_zoom > 1.05)
 
     def _sync_polarity_ui(self) -> None:
         if not hasattr(self, "pos_btn"):
@@ -1306,7 +1324,8 @@ class CadApp(ViewerToolsMixin):
                 self.silk_mask, self.paste_mask, self.pad_rgb, self.silk_rgb
             )
         self._photo_cache.clear()
-        self._blit_board()
+        self._board_neg = None
+        self._blit_board(hires=self.view_zoom > 1.05)
 
     def _toggle_markers(self) -> None:
         coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
@@ -1489,8 +1508,9 @@ class CadApp(ViewerToolsMixin):
         if coord is not None:
             self.show_markers = coord.visible
         self._photo_cache.clear()
+        self._board_neg = None
         if getattr(self, "canvas", None) is not None and self._board_item is not None:
-            self._blit_board()
+            self._blit_board(hires=self.view_zoom > 1.05)
             self._redraw_labels()
         self._sync_coord_btn()
 
@@ -1546,6 +1566,19 @@ class CadApp(ViewerToolsMixin):
         self._load_busy = False
         self._load_gen = int(getattr(self, "_load_gen", 0) or 0) + 1
         self._cancel_hud_hide()
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            try:
+                self.root.unbind_all(seq)
+            except tk.TclError:
+                pass
+        for name in ("_zoom_job", "_hud_move_job", "_hires_job"):
+            job = getattr(self, name, None)
+            if job is not None:
+                try:
+                    self.root.after_cancel(job)
+                except Exception:
+                    pass
+                setattr(self, name, None)
         job = getattr(self, "_drain_job", None)
         if job is not None:
             try:
@@ -1779,6 +1812,7 @@ class CadApp(ViewerToolsMixin):
         self._result_key = tuple(self.files)
         self._index_pad_shapes()
         self._photo_cache.clear()
+        self._board_neg = None
         self.view_zoom = 1.0
         self.pan = [90, 100]
         self._sel_i = None
@@ -1800,7 +1834,7 @@ class CadApp(ViewerToolsMixin):
         self._board_item = None
         self._frame_item = None
         self._apply_composed_board()
-        self._blit_board()
+        self._blit_board(hires=False)
         self._draw_overlay()
         refresh = getattr(self, "layer_panel", None)
         if refresh is not None:
@@ -1938,8 +1972,7 @@ class CadApp(ViewerToolsMixin):
     def _canvas_board_crop(self):
         img = self.board_image
         z = max(float(self.view_zoom), 1e-6)
-        cw = max(self.canvas.winfo_width(), 2)
-        ch = max(self.canvas.winfo_height(), 2)
+        cw, ch = self._canvas_size()
         if img is None:
             return 0, 0, 0, 0, cw, ch
         x0 = (0 - self.pan[0]) / z
@@ -2001,12 +2034,20 @@ class CadApp(ViewerToolsMixin):
                 if self.negative:
                     hi = Image.fromarray(255 - np.array(hi))
                 return hi, cx, cy
-        base = img
-        if self.negative:
-            base = Image.fromarray(255 - np.array(img))
+        base = self._board_base()
         crop = base.crop((ix0, iy0, ix1, iy1))
         filt = Image.BILINEAR if z < 0.999 else Image.NEAREST
         return crop.resize((dw, dh), filt), cx, cy
+
+    def _board_base(self):
+        img = self.board_image
+        if img is None or not self.negative:
+            return img
+        cached = getattr(self, "_board_neg", None)
+        if cached is None:
+            self._board_neg = Image.fromarray(255 - np.array(img))
+            cached = self._board_neg
+        return cached
 
     def _cancel_crisp(self) -> None:
         if self._hires_job is not None:
@@ -2048,10 +2089,19 @@ class CadApp(ViewerToolsMixin):
         self._cross_on_top = False
         if self.board_image is None:
             return
-        use = bool(hires) or float(self.view_zoom) > 1.05
-        shown, vx, vy = self._make_viewport(hires=use)
+        shown, vx, vy = self._make_viewport(hires=bool(hires))
         self._viewport_xy = (vx, vy)
-        self.tk_board = ImageTk.PhotoImage(shown, master=self.root)
+        prev = self.tk_board
+        reused = False
+        if prev is not None:
+            try:
+                if prev.width() == shown.size[0] and prev.height() == shown.size[1]:
+                    prev.paste(shown)
+                    reused = True
+            except Exception:
+                reused = False
+        if not reused:
+            self.tk_board = ImageTk.PhotoImage(shown, master=self.root)
         if self._board_item is None:
             self._board_item = self.canvas.create_image(
                 vx, vy, anchor="nw", image=self.tk_board, tags="board"
@@ -2062,11 +2112,15 @@ class CadApp(ViewerToolsMixin):
         self._sync_frame()
         self.canvas.tag_lower("frame")
         self.canvas.tag_lower("board")
-        self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
-        self.hud.lift()
-        self.side.lift()
-        if self.layer_panel is not None:
-            self.layer_panel.lift()
+        try:
+            self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
+        except tk.TclError:
+            pass
+        if hires:
+            self.hud.lift()
+            self.side.lift()
+            if self.layer_panel is not None:
+                self.layer_panel.lift()
 
     def _sync_frame(self) -> None:
         if self.board_image is None:
@@ -2083,7 +2137,7 @@ class CadApp(ViewerToolsMixin):
             self.canvas.coords(self._frame_item, x0, y0, x0 + w, y0 + h)
 
     def _blit(self) -> None:
-        self._blit_board()
+        self._blit_board(hires=self.view_zoom > 1.05)
         self._draw_overlay()
 
     def _canvas_to_mm(self, cx: float, cy: float) -> tuple[float, float]:
@@ -2100,6 +2154,18 @@ class CadApp(ViewerToolsMixin):
         px, py = mm_to_px(x, y, self.origin, self.ppm, h)
         return px * self.view_zoom + self.pan[0], py * self.view_zoom + self.pan[1]
 
+    def _canvas_size(self) -> tuple[int, int]:
+        w, h = getattr(self, "_canvas_wh", (0, 0))
+        if w < 4 or h < 4:
+            try:
+                w = max(self.canvas.winfo_width(), 2)
+                h = max(self.canvas.winfo_height(), 2)
+            except tk.TclError:
+                w, h = 2, 2
+            if w > 4 and h > 4:
+                self._canvas_wh = (w, h)
+        return max(w, 2), max(h, 2)
+
     def _ensure_chrome(self) -> None:
         if self._id_h is not None:
             return
@@ -2112,8 +2178,7 @@ class CadApp(ViewerToolsMixin):
     def _sync_cross(self) -> None:
         self._ensure_chrome()
         x, y = self.cross
-        w = max(self.canvas.winfo_width(), 2)
-        h = max(self.canvas.winfo_height(), 2)
+        w, h = self._canvas_size()
         self.canvas.coords(self._id_h, 0, y, w, y)
         self.canvas.coords(self._id_v, x, 0, x, h)
         self.canvas.coords(self._id_dot, x - 3, y - 3, x + 3, y + 3)
@@ -2124,29 +2189,54 @@ class CadApp(ViewerToolsMixin):
     def _on_configure(self, _evt=None) -> None:
         if not hasattr(self, "hud"):
             return
+        try:
+            wh = (self.canvas.winfo_width(), self.canvas.winfo_height())
+        except tk.TclError:
+            return
+        size_changed = wh != getattr(self, "_canvas_wh", (0, 0)) and min(wh) > 4
+        if min(wh) > 4:
+            self._canvas_wh = wh
         self._sync_cross()
+        if not size_changed:
+            return
         self._draw_compass()
         self.hud.lift()
         if hasattr(self, "side"):
             self.side.lift()
         if self.layer_panel is not None:
             self.layer_panel.lift()
-        wh = (self.canvas.winfo_width(), self.canvas.winfo_height())
-        if self.board_image is not None and wh != self._canvas_wh and min(wh) > 4:
-            self._canvas_wh = wh
-            self._blit_board()
+        if self.board_image is not None:
+            self._blit_board(hires=False)
+            self._schedule_crisp(40)
 
     def _on_move(self, evt) -> None:
         if not getattr(self, "_cross_frozen", False):
             self.cross = (evt.x, evt.y)
             self._sync_cross()
-        x, y = self._canvas_to_mm(evt.x, evt.y)
-        self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
         if getattr(self, "_load_busy", False):
             return
-        self._sync_rel_label(evt.x, evt.y)
+        self._pending_hud_xy = (evt.x, evt.y)
+        if getattr(self, "_hud_move_job", None) is None:
+            try:
+                self._hud_move_job = self.root.after(32, self._flush_move_hud)
+            except tk.TclError:
+                self._flush_move_hud()
         if getattr(self, "_follow_rotate", False):
+            x, y = self._canvas_to_mm(evt.x, evt.y)
             self._follow_rotate_at(x, y)
+
+    def _flush_move_hud(self) -> None:
+        self._hud_move_job = None
+        xy = getattr(self, "_pending_hud_xy", None)
+        if not xy:
+            return
+        px, py = xy
+        try:
+            x, y = self._canvas_to_mm(px, py)
+            self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
+            self._sync_rel_label(px, py)
+        except tk.TclError:
+            return
 
     def _nearest_index(self, x: float, y: float) -> int | None:
         rows = self.placements()
@@ -2335,17 +2425,19 @@ class CadApp(ViewerToolsMixin):
         x0, y0 = self._marquee
         self.canvas.coords("marquee", x0, y0, evt.x, evt.y)
         self.cross = (evt.x, evt.y)
-        mx, my = self._canvas_to_mm(evt.x, evt.y)
-        self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
         self._sync_cross()
-        self._paint_rect_invert(x0, y0, evt.x, evt.y, tag="marquee_invert", store="_marquee_invert_photo")
-        n_comp = sum(1 for p in self.placements() if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y))
-        n_pad = len(self._pads_in_rect(x0, y0, evt.x, evt.y))
-        n_gfx = len(self._prims_in_rect_mm(self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)))
-        shown = n_comp if self._active_sel_kind() != "graphic" else (n_gfx or n_pad)
-        self.coord_lbl.config(
-            text=f"({mx:.2f}, {my:.2f})  已选：{shown}（松开完成）"
-        )
+        now = time.perf_counter()
+        if now - getattr(self, "_invert_ts", 0) >= 0.03:
+            self._paint_rect_invert(x0, y0, evt.x, evt.y, tag="marquee_invert", store="_marquee_invert_photo")
+            n_comp = sum(1 for p in self.placements() if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y))
+            n_pad = len(self._pads_in_rect(x0, y0, evt.x, evt.y))
+            n_gfx = len(self._prims_in_rect_mm(self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)))
+            shown = n_comp if self._active_sel_kind() != "graphic" else (n_gfx or n_pad)
+            mx, my = self._canvas_to_mm(evt.x, evt.y)
+            self.coord_lbl.config(
+                text=f"({mx:.2f}, {my:.2f})  已选：{shown}（松开完成）"
+            )
+            self._invert_ts = now
         self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("cross")
 
@@ -2880,7 +2972,8 @@ class CadApp(ViewerToolsMixin):
             self._sync_frame()
             self._schedule_crisp(20)
             return
-        self._blit_board()
+        self._blit_board(hires=False)
+        self._schedule_crisp(20)
 
     def _nudge(self, dx: float, dy: float) -> None:
         self._shift_pan(dx, dy)
@@ -2912,40 +3005,104 @@ class CadApp(ViewerToolsMixin):
         self._drag = (evt.x, evt.y)
         self._shift_pan(dx, dy)
         self.cross = (evt.x, evt.y)
-        mx, my = self._canvas_to_mm(evt.x, evt.y)
-        self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
         self._sync_cross()
+        self._pending_hud_xy = (evt.x, evt.y)
+        if getattr(self, "_hud_move_job", None) is None:
+            try:
+                self._hud_move_job = self.root.after(32, self._flush_move_hud)
+            except tk.TclError:
+                self._flush_move_hud()
 
-    def _on_wheel(self, evt) -> None:
-        factor = 1.12 if evt.delta > 0 else 1 / 1.12
+    def _on_global_wheel(self, evt):
+        if not getattr(self, "_alive", False):
+            return
+        widget = getattr(evt, "widget", None)
+        if isinstance(widget, str):
+            try:
+                widget = self.root.nametowidget(widget)
+            except Exception:
+                widget = None
+        try:
+            if widget is self.canvas:
+                return
+            if widget is not None:
+                cls = widget.winfo_class()
+                if cls in ("Listbox", "Text"):
+                    return
+                top = widget.winfo_toplevel()
+                if str(top) != str(self.root):
+                    return
+            if not self.root.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        return self._on_wheel(evt)
+
+    def _on_wheel(self, evt) -> str:
+        factor = wheel_zoom_factor(getattr(evt, "delta", 0), getattr(evt, "num", 0))
+        if abs(factor - 1.0) < 1e-12:
+            return "break"
+        now = time.perf_counter()
+        num = int(getattr(evt, "num", 0) or 0)
+        kind = "btn" if num in (4, 5) else "wheel"
+        prev_kind = getattr(self, "_wheel_kind", "")
+        prev_factor = float(getattr(self, "_wheel_factor", 1.0) or 1.0)
+        if now - getattr(self, "_wheel_ts", 0) < 0.01 and prev_kind and prev_kind != kind:
+            same_dir = (factor > 1.0 and prev_factor > 1.0) or (factor < 1.0 and prev_factor < 1.0)
+            if same_dir:
+                return "break"
+        self._wheel_ts = now
+        self._wheel_kind = kind
+        self._wheel_factor = factor
+        x, y = event_canvas_xy(self.canvas, evt)
+        evt.x, evt.y = x, y
         self._zoom(factor, evt)
+        return "break"
 
     def _zoom_at_center(self, factor: float) -> None:
         class _E:
             pass
 
         e = _E()
-        e.x = max(self.canvas.winfo_width(), 2) // 2
-        e.y = max(self.canvas.winfo_height(), 2) // 2
+        w, h = self._canvas_size()
+        e.x = w // 2
+        e.y = h // 2
         self._zoom(factor, e)
 
     def _zoom(self, factor: float, evt) -> None:
-        old = self.view_zoom
-        self.view_zoom = max(0.2, min(64.0, self.view_zoom * factor))
-        self.pan[0] = evt.x - (evt.x - self.pan[0]) * (self.view_zoom / old)
-        self.pan[1] = evt.y - (evt.y - self.pan[1]) * (self.view_zoom / old)
-        self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
+        old = float(self.view_zoom)
+        new = max(0.2, min(64.0, old * float(factor)))
+        if abs(new - old) < 1e-12:
+            return
+        x = float(getattr(evt, "x", 0) or 0)
+        y = float(getattr(evt, "y", 0) or 0)
+        self.view_zoom = new
+        k = new / old
+        self.pan[0] = x - (x - self.pan[0]) * k
+        self.pan[1] = y - (y - self.pan[1]) * k
+        try:
+            self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
+        except tk.TclError:
+            pass
+        now = time.perf_counter()
+        if now - getattr(self, "_live_blit_ts", 0) >= 0.016:
+            self._blit_board(hires=False)
+            self._live_blit_ts = now
+            self._sync_cross()
         if self._zoom_job is not None:
             try:
                 self.root.after_cancel(self._zoom_job)
             except tk.TclError:
                 pass
-        self._zoom_job = self.root.after(16, self._apply_zoom)
+        try:
+            self._zoom_job = self.root.after(80, self._apply_zoom)
+        except tk.TclError:
+            self._apply_zoom()
 
     def _apply_zoom(self) -> None:
         self._zoom_job = None
         self._cancel_crisp()
-        self._blit_board()
+        self._blit_board(hires=self.view_zoom > 1.05)
         self._redraw_labels()
         self._redraw_boxes()
         self._draw_compass()
