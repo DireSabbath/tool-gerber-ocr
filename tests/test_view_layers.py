@@ -92,3 +92,90 @@ def test_lv46260_roles_and_rotated_pad_shapes():
         if abs(dx) > 0.2 and abs(dy) > 0.2:
             rotated += 1
     assert rotated > 40
+
+
+def test_compose_window_keeps_overlay_offset():
+    from gerber_ocr.view_layers import ViewLayer, compose_view, compose_window, layer_vector_window
+
+    mask = np.zeros((24, 32), dtype=bool)
+    mask[10:12, 4:8] = True
+    overlay = ViewLayer(
+        "ov", "silk.png", "gerber", (248, 248, 255), mask=mask, offset_x=6, selectable=False
+    )
+    assert not layer_vector_window(overlay)
+    full = np.array(compose_view([overlay]))
+    assert full[10:12, 10:14].max() > 0
+    assert full[10:12, 4:8].max() == 0
+    src_px = (8, 8, 16, 16)
+    img = compose_window([overlay], (0.0, 0.0, 8.0, 8.0), 25.4, src_px=src_px)
+    arr = np.array(img)
+    assert arr.shape[0] == 8 and arr.shape[1] == 8
+    assert arr.max() > 0
+    crop = full[8:16, 8:16]
+    assert (arr.max(axis=2) > 0).sum() == (crop.max(axis=2) > 0).sum()
+
+
+def test_compose_window_mixed_gerber_keeps_overlay():
+    from gerber_ocr.view_layers import ViewLayer, compose_view, compose_window
+
+    files = sorted(str(p) for p in LV.glob("*.gbx"))
+    layers, origin, ppm = build_view_layers(files, dpi=80)
+    gerber = next(L for L in layers if L.kind == "gerber" and L.mask is not None)
+    h, w = gerber.mask.shape
+    blob = np.zeros((h, w), dtype=bool)
+    y0, x0 = h // 2, w // 2
+    blob[y0 : y0 + 6, x0 : x0 + 6] = True
+    overlay = ViewLayer(
+        "ov", "ov.png", "gerber", (20, 255, 20), mask=blob, offset_x=8, selectable=False
+    )
+    layers.insert(1, overlay)
+    full = np.array(compose_view(layers))
+    ix0, iy0 = max(0, x0 - 4), max(0, y0 - 4)
+    ix1, iy1 = min(w, x0 + 24), min(h, y0 + 24)
+    xmin, ymin, _, _ = origin
+    bounds = (
+        xmin + ix0 / ppm,
+        ymin + (h - 1 - iy1) / ppm,
+        xmin + ix1 / ppm,
+        ymin + (h - 1 - iy0) / ppm,
+    )
+    img = compose_window(layers, bounds, ppm * 25.4, src_px=(ix0, iy0, ix1, iy1))
+    arr = np.array(img)
+    crop = full[iy0:iy1, ix0:ix1]
+    ov = np.array((20, 255, 20))
+
+    def has_ov(a):
+        if a.size == 0:
+            return False
+        return bool(np.any(np.all(np.abs(a.astype(int) - ov) < 8, axis=2)))
+
+    assert has_ov(crop)
+    assert has_ov(arr)
+
+
+def test_compose_side_keeps_gbl_off_front():
+    from gerber_ocr.view_layers import ViewLayer, compose_side, layer_side
+    h, w = 24, 24
+    front_m = np.zeros((h, w), dtype=bool)
+    front_m[2:6, 2:6] = True
+    back_m = np.zeros((h, w), dtype=bool)
+    back_m[14:20, 14:20] = True
+    outline = np.zeros((h, w), dtype=bool)
+    outline[0, :] = True
+    layers = [
+        ViewLayer("c", "\u5750\u6807\u5c42", "coord", (1, 1, 1)),
+        ViewLayer("o", "board.gko", "gerber", (80, 80, 80), mask=outline, view_kind="outline", path="board.gko"),
+        ViewLayer("t", "board.gtl", "gerber", (255, 0, 0), mask=front_m, view_kind="copper", path="board.gtl"),
+        ViewLayer("b", "board.gbl", "gerber", (0, 255, 0), mask=back_m, view_kind="copper", path="board.gbl"),
+    ]
+    assert layer_side(layers[1]) == "both"
+    assert layer_side(layers[2]) == "front"
+    assert layer_side(layers[3]) == "back"
+    front = np.array(compose_side(layers, "front"))
+    back = np.array(compose_side(layers, "back"))
+    assert tuple(int(x) for x in front[3, 3]) == (255, 0, 0)
+    assert tuple(int(x) for x in back[16, 16]) == (0, 255, 0)
+    assert not np.array_equal(front[3, 3], (0, 255, 0))
+    assert not np.array_equal(back[16, 16], (255, 0, 0))
+    bot = ViewLayer("n", "bot.dxf", "gerber", (0, 0, 255), mask=back_m, path="bot.dxf")
+    assert layer_side(bot) == "back"

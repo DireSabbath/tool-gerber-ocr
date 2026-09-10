@@ -92,9 +92,14 @@ def test_boxed_pads_use_rotated_polygons_on_111():
     xs = coords[0::2]
     ys = coords[1::2]
     assert len(set(round(x, 1) for x in xs)) >= 3 or len(set(round(y, 1) for y in ys)) >= 3
-    inv = [i for i in app.canvas.find_withtag("invert") if app.canvas.type(i) == "polygon"]
-    assert inv
-    assert app.canvas.itemcget(inv[0], "fill").lower() in ("#ffffff", "white")
+    inv = list(app.canvas.find_withtag("invert"))
+    assert inv, "selected pads must invert"
+    poly_inv = [i for i in inv if app.canvas.type(i) == "polygon"]
+    if poly_inv:
+        assert app.canvas.itemcget(poly_inv[0], "fill").lower() in ("#ffffff", "white")
+    else:
+        assert any(app.canvas.type(i) == "image" for i in inv)
+        assert app._invert_photos
     app.root.destroy()
 
 

@@ -8,8 +8,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, union_bounds
+from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, path_side, union_bounds
 from .render import _is_large_outline, rasterize_layers
+from .dxf_io import parse_dxf, rasterize_dxf
+
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".pdf"}
 
 COORD_KEY = "coord"
 COORD_NAME = "坐标层"
@@ -45,7 +48,7 @@ def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
 
 
 def view_kind_for(path: str) -> str:
-    """预览角色：铜/锡膏/阻焊只画焊盘开口，丝印和外形画笔画。"""
+    """预览角色：铜/锡膝/阻焊坪画焊盘开坣，丝坰和外形画笔画。"""
     name = Path(path).name
     low = name.lower()
     ext = _suffix(name)
@@ -60,6 +63,26 @@ def view_kind_for(path: str) -> str:
     if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in low:
         return "paste"
     return "unknown"
+
+
+def layer_side(layer: ViewLayer) -> str:
+    """front / back / both / none from filename (gtl vs gbl, 表面 vs 里面)."""
+    if getattr(layer, "kind", "") == "coord":
+        return "none"
+    if getattr(layer, "view_kind", "") == "outline":
+        return "both"
+    return path_side(getattr(layer, "path", None) or getattr(layer, "name", "") or "")
+
+
+def compose_side(layers: list[ViewLayer], side: str, *, negative: bool = False) -> Image.Image:
+    picked = []
+    for layer in layers or []:
+        s = layer_side(layer)
+        if s == "none":
+            continue
+        if s == "both" or s == side:
+            picked.append(layer)
+    return compose_view(picked, negative=negative)
 
 
 def raster_kwargs_for(kind: str) -> dict:
@@ -85,6 +108,13 @@ class ViewLayer:
     rot180: bool = False
     parsed: GerberLayer | None = None
     view_kind: str = "unknown"
+    flip_y: bool = False
+    count: int = 0
+    selectable: bool = True
+    positive: bool = True
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    angle: float = 0.0
 
     @property
     def hex_color(self) -> str:
@@ -94,23 +124,190 @@ class ViewLayer:
         m = self.mask
         if m is None:
             return None
+        key = (
+            id(m),
+            bool(self.flip_x),
+            bool(getattr(self, "flip_y", False)),
+            bool(self.rot180),
+            bool(getattr(self, "positive", True)),
+            int(round(float(getattr(self, "offset_x", 0.0) or 0.0))),
+            int(round(float(getattr(self, "offset_y", 0.0) or 0.0))),
+            round(float(getattr(self, "angle", 0.0) or 0.0), 4),
+        )
+        cached = getattr(self, "_mask_cache", None)
+        if cached is not None and getattr(self, "_mask_cache_key", None) == key:
+            return cached
         if self.flip_x:
             m = np.fliplr(m)
+        if getattr(self, "flip_y", False):
+            m = np.flipud(m)
         if self.rot180:
             m = np.rot90(m, 2)
+        m = np.asarray(m, dtype=bool)
+        if not getattr(self, "positive", True):
+            m = np.logical_not(m)
+        ox = int(round(float(getattr(self, "offset_x", 0.0) or 0.0)))
+        oy = int(round(float(getattr(self, "offset_y", 0.0) or 0.0)))
+        if ox or oy:
+            m = np.roll(m, (oy, ox), axis=(0, 1))
+        ang = float(getattr(self, "angle", 0.0) or 0.0)
+        if abs(ang) > 1e-6:
+            img = Image.fromarray((m.astype(np.uint8) * 255))
+            img = img.rotate(ang, resample=Image.NEAREST, fillcolor=0)
+            m = np.asarray(img) > 127
+        self._mask_cache_key = key
+        self._mask_cache = m
         return m
 
+
+
+def pdf_info(path: str | Path) -> dict:
+    """读取页数与 MediaBox，对应演示里的 pdfinfo / 位号图导入。"""
+    import re
+    import shutil
+    import subprocess
+
+    path = Path(path)
+    info = {"path": str(path), "pages": 1, "width_pt": 0.0, "height_pt": 0.0, "title": path.name, "error": "无"}
+    data = b""
+    try:
+        data = path.read_bytes()[: 2_000_000]
+    except OSError:
+        return info
+    pages = len(re.findall(rb"/Type\s*/Page(?![sS])", data))
+    if pages:
+        info["pages"] = pages
+    box = re.search(
+        rb"/MediaBox\s*\[\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s*\]",
+        data,
+    )
+    if box:
+        x0, y0, x1, y1 = (float(x) for x in box.groups())
+        info["width_pt"] = abs(x1 - x0)
+        info["height_pt"] = abs(y1 - y0)
+    bin_name = shutil.which("pdfinfo")
+    if bin_name:
+        try:
+            proc = subprocess.run(
+                [bin_name, str(path)], capture_output=True, text=True, timeout=8, check=False
+            )
+            text = proc.stdout or ""
+            for line in text.splitlines():
+                low = line.lower()
+                if low.startswith("pages:"):
+                    try:
+                        info["pages"] = int(line.split(":", 1)[1].strip())
+                    except ValueError:
+                        pass
+                elif low.startswith("page size:"):
+                    nums = re.findall(r"[0-9.]+", line)
+                    if len(nums) >= 2:
+                        info["width_pt"] = float(nums[0])
+                        info["height_pt"] = float(nums[1])
+                elif low.startswith("title:"):
+                    info["title"] = line.split(":", 1)[1].strip() or info["title"]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return info
+
+
+def _pdf_first_page(path: Path, page: int = 1) -> Image.Image:
+    try:
+        return Image.open(path)
+    except Exception:
+        pass
+    import shutil
+    import subprocess
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp())
+    stem = tmp / "page"
+    pdftoppm = shutil.which("pdftoppm")
+    if pdftoppm:
+        subprocess.run(
+            [pdftoppm, "-png", "-f", str(page), "-l", str(page), str(path), str(stem)],
+            check=False,
+            capture_output=True,
+        )
+        found = list(tmp.glob("*.png"))
+        if found:
+            return Image.open(found[0])
+    gs = shutil.which("gs") or shutil.which("gswin64c")
+    if gs:
+        out = tmp / "page.png"
+        subprocess.run(
+            [gs, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r150",
+             f"-sOutputFile={out}", f"-dFirstPage={page}", f"-dLastPage={page}", str(path)],
+            check=False,
+            capture_output=True,
+        )
+        if out.is_file():
+            return Image.open(out)
+    raise ValueError("PDF 请先导出为 PNG / JPG")
+
+
+def mask_from_image(path: str | Path, shape: tuple[int, int] | None = None, page: int = 1) -> np.ndarray:
+    path = Path(path)
+    if path.suffix.lower() == ".pdf":
+        img = _pdf_first_page(path, page=page)
+    else:
+        img = Image.open(path)
+    img = img.convert("L")
+    if shape is not None:
+        img = img.resize((int(shape[1]), int(shape[0])), Image.NEAREST)
+    arr = np.array(img)
+    if arr.mean() > 127:
+        return arr < 200
+    return arr > 40
+
+
+def add_image_layer(layers: list[ViewLayer], path: str | Path, color=(248, 248, 255), page: int = 1) -> ViewLayer:
+    path = Path(path)
+    shape = None
+    for layer in layers:
+        if layer.mask is not None:
+            shape = layer.mask.shape
+            break
+    mask = mask_from_image(path, shape, page=page)
+    layer = ViewLayer(
+        key=str(path),
+        name=path.name,
+        kind="gerber",
+        color=color,
+        visible=True,
+        path=str(path),
+        mask=mask,
+        view_kind="silk",
+        count=int(mask.sum()),
+        selectable=False,
+    )
+    layers.append(layer)
+    return layer
 
 def build_view_layers(
     files: list[str],
     *,
     dpi: int = 180,
     parsed: dict[str, GerberLayer] | None = None,
+    drawings: dict | None = None,
+    progress=None,
+    pick_dxf=None,
 ) -> tuple[list[ViewLayer], tuple[float, float, float, float], float]:
     files = [str(f) for f in files]
     parsed = dict(parsed or {})
+    drawings = dict(drawings or {})
     gerbers: list[tuple[str, GerberLayer]] = []
-    for path in files:
+    dxfs: list[str] = []
+    n = max(len(files), 1)
+    for i, path in enumerate(files, start=1):
+        if callable(progress):
+            progress(i, n, Path(path).name)
+        suf = Path(path).suffix.lower()
+        if suf in {".dxf", ".dwg"}:
+            dxfs.append(path)
+            continue
+        if suf in IMAGE_SUFFIXES:
+            continue
         g = parsed.get(path)
         if g is None:
             g = parse_gerber(path)
@@ -118,14 +315,17 @@ def build_view_layers(
         gerbers.append((path, g))
     layers_g = [g for _, g in gerbers]
     ppm = dpi / 25.4
-    if not layers_g:
+    if not layers_g and not dxfs:
         coord = ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False)
         return [coord], (0.0, 0.0, 0.0, 0.0), ppm
-    try:
-        bounds = content_bounds(layers_g)
-    except Exception:
-        bounds = union_bounds(layers_g)
-    origin = bounds
+    if layers_g:
+        try:
+            bounds = content_bounds(layers_g)
+        except Exception:
+            bounds = union_bounds(layers_g)
+        origin = bounds
+    else:
+        bounds = origin = (0.0, 0.0, 1.0, 1.0)
     out: list[ViewLayer] = [
         ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False),
     ]
@@ -150,8 +350,42 @@ def build_view_layers(
                 mask=np.array(img) > 20,
                 parsed=g,
                 view_kind=kind,
+                count=len(g.flashes) + len(getattr(g, "draws", ()) or ()) + len(g.regions),
             )
         )
+    if dxfs:
+        loaded = []
+        for path in dxfs:
+            try:
+                d = drawings.get(path)
+                if d is None:
+                    d = parse_dxf(path, pick_dxf=pick_dxf)
+                    drawings[path] = d
+                loaded.append((path, d))
+            except Exception:
+                continue
+        drawings_list = loaded
+        if drawings_list and not layers_g:
+            bounds = drawings_list[0][1].bounds
+            for _p, d in drawings_list[1:]:
+                b = d.bounds
+                bounds = (min(bounds[0], b[0]), min(bounds[1], b[1]), max(bounds[2], b[2]), max(bounds[3], b[3]))
+            origin = bounds
+        for i, (path, drawing) in enumerate(drawings_list):
+            img, origin, ppm, mask = rasterize_dxf(drawing, dpi=dpi, bounds=origin)
+            out.append(
+                ViewLayer(
+                    key=path,
+                    name=Path(path).name,
+                    kind="gerber",
+                    color=color_for_filename(path, i + len(gerbers)),
+                    visible=True,
+                    path=path,
+                    mask=mask > 20 if mask.ndim == 2 else mask.max(axis=2) > 20,
+                    view_kind="silk",
+                    count=len(drawing.entities) + len(drawing.texts),
+                )
+            )
     return out, origin, ppm
 
 
@@ -173,16 +407,59 @@ def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Im
     return Image.fromarray(rgb, "RGB")
 
 
+def layer_vector_window(layer: ViewLayer) -> bool:
+    """True when this gerber can be re-rasterized in a zoom window (no F9/overlay transform)."""
+    if layer.kind != "gerber" or not layer.visible:
+        return False
+    if layer.parsed is None:
+        return False
+    if layer.flip_x or getattr(layer, "flip_y", False) or layer.rot180:
+        return False
+    if not getattr(layer, "positive", True):
+        return False
+    ox = float(getattr(layer, "offset_x", 0.0) or 0.0)
+    oy = float(getattr(layer, "offset_y", 0.0) or 0.0)
+    ang = float(getattr(layer, "angle", 0.0) or 0.0)
+    return abs(ox) < 0.5 and abs(oy) < 0.5 and abs(ang) < 1e-6
+
+
+def _mask_window(
+    mask: np.ndarray,
+    src_px: tuple[int, int, int, int],
+    w: int,
+    h: int,
+) -> np.ndarray:
+    ix0, iy0, ix1, iy1 = (int(v) for v in src_px)
+    mh, mw = mask.shape[:2]
+    src_w = max(1, ix1 - ix0)
+    src_h = max(1, iy1 - iy0)
+    tile = np.zeros((src_h, src_w), dtype=bool)
+    x0 = max(ix0, 0)
+    y0 = max(iy0, 0)
+    x1 = min(ix1, mw)
+    y1 = min(iy1, mh)
+    if x1 > x0 and y1 > y0:
+        tile[y0 - iy0 : y1 - iy0, x0 - ix0 : x1 - ix0] = mask[y0:y1, x0:x1]
+    if tile.shape == (h, w):
+        return tile
+    img = Image.fromarray(tile.astype(np.uint8) * 255)
+    img = img.resize((w, h), Image.NEAREST)
+    return np.asarray(img) > 127
+
+
 def compose_window(
     layers: list[ViewLayer],
     bounds_mm: tuple[float, float, float, float],
     dpi: float,
     *,
     negative: bool = False,
+    src_px: tuple[int, int, int, int] | None = None,
 ) -> Image.Image:
-    """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。"""
-    gerbers = [L for L in layers if L.kind == "gerber" and L.visible and L.parsed is not None]
-    if not gerbers:
+    """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。F9/叠加层从 display_mask 采样以保留对齐。"""
+    visible = [L for L in layers if L.kind == "gerber" and L.visible]
+    if not visible:
+        return Image.new("RGB", (8, 8), BG)
+    if not any(L.parsed is not None or L.mask is not None for L in visible):
         return Image.new("RGB", (8, 8), BG)
     ppm = dpi / 25.4
     xmin, ymin, xmax, ymax = bounds_mm
@@ -190,26 +467,33 @@ def compose_window(
     h = max(8, int(round((ymax - ymin) * ppm)))
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
     for layer in reversed(layers):
-        if layer.kind != "gerber" or not layer.visible or layer.parsed is None:
+        if layer.kind != "gerber" or not layer.visible:
             continue
-        img, _, _ = rasterize_layers(
-            [layer.parsed],
-            dpi=int(round(dpi)),
-            pad_mm=0.0,
-            bounds=bounds_mm,
-            bg=0,
-            fg=255,
-            **raster_kwargs_for(layer.view_kind),
-        )
-        gray = np.array(img)
-        if gray.shape != (h, w):
-            img = img.resize((w, h), Image.NEAREST)
+        if layer_vector_window(layer):
+            img, _, _ = rasterize_layers(
+                [layer.parsed],
+                dpi=int(round(dpi)),
+                pad_mm=0.0,
+                bounds=bounds_mm,
+                bg=0,
+                fg=255,
+                **raster_kwargs_for(layer.view_kind),
+            )
             gray = np.array(img)
-        m = gray > 20
-        if layer.flip_x:
-            m = np.fliplr(m)
-        if layer.rot180:
-            m = np.rot90(m, 2)
+            if gray.shape != (h, w):
+                img = img.resize((w, h), Image.NEAREST)
+                gray = np.array(img)
+            m = gray > 20
+        else:
+            mask = layer.display_mask()
+            if mask is None:
+                continue
+            crop_px = src_px
+            if crop_px is None:
+                crop_px = (0, 0, int(mask.shape[1]), int(mask.shape[0]))
+            m = _mask_window(mask, crop_px, w, h)
+        if m.shape != (h, w):
+            continue
         rgb[m] = layer.color
     if negative:
         rgb = 255 - rgb
@@ -258,7 +542,7 @@ def _shapes_from_gerber(layer: GerberLayer) -> list[tuple[float, float, tuple[tu
 
 
 def collect_pad_shapes(layers: list[ViewLayer]) -> list[tuple[float, float, tuple[tuple[float, float], ...]]]:
-    """焊盘真实轮廓（旋转矩形/开口），供白框贴边。优先铜皮/锡膏，其次阻焊。"""
+    """焊盘真实轮廓（旋转矩形/开坣），供白框贴边。优先铜皮/锡膝，其次阻焊。"""
     for want in (("paste", "copper"), ("mask",)):
         acc: list[tuple[float, float, tuple[tuple[float, float], ...]]] = []
         for layer in layers:

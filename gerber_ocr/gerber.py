@@ -261,8 +261,23 @@ def _quoted_source_names(text: str) -> list[str]:
     return names
 
 
+_PARSE_CACHE: dict[tuple[str, int, int], GerberLayer] = {}
+
+
+def clear_parse_cache() -> None:
+    _PARSE_CACHE.clear()
+
+
 def parse_gerber(path: str | Path) -> GerberLayer:
     path = Path(path)
+    try:
+        st = path.stat()
+        key = (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+    except OSError:
+        key = (str(path), 0, 0)
+    hit = _PARSE_CACHE.get(key)
+    if hit is not None:
+        return hit
     text = path.read_text(encoding="latin-1", errors="replace")
     fs = re.search(r"%FS([LT])([AI])X(\d)(\d)Y(\d)(\d)\*%", text)
     if not fs:
@@ -460,7 +475,7 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     for ln in layers:
         if ln not in source_names:
             source_names.append(ln)
-    return GerberLayer(
+    layer = GerberLayer(
         path=str(path),
         unit=unit,
         decimals=decimals,
@@ -471,6 +486,10 @@ def parse_gerber(path: str | Path) -> GerberLayer:
         layers=layers,
         source_names=source_names,
     )
+    _PARSE_CACHE[key] = layer
+    if len(_PARSE_CACHE) > 512:
+        _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
+    return layer
 
 
 PASTE_HINTS = (
@@ -513,6 +532,26 @@ def _suffix(name: str) -> str:
         if ext in parts:
             return ext
     return parts[-1] if parts else ""
+
+
+def path_side(path: str) -> str:
+    """front / back / both from filename (gtl vs gbl, 表面 vs 里面)."""
+    name = Path(str(path)).name.lower()
+    ext = _suffix(name)
+    if ext in {"gko", "gm1"}:
+        return "both"
+    if ext in {"gbl", "gbo", "gbs", "gbp"}:
+        return "back"
+    if ext in {"gtl", "gto", "gts", "gtp"}:
+        return "front"
+    stem = Path(name).stem
+    if any(k in name for k in ("bottom", "backside", "反面", "里面", "背面")):
+        return "back"
+    if stem in {"bot", "back"} or stem.endswith("-bot") or stem.endswith("_bot") or stem.endswith("-back"):
+        return "back"
+    if "top" in name or "正面" in name or "表面" in name:
+        return "front"
+    return "front"
 
 
 def _embedded_exts(layer: GerberLayer) -> set[str]:

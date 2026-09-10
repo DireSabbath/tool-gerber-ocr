@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
-from .gerber import GerberLayer, guess_roles, has_stroke_silk, parse_gerber, union_bounds
+from .gerber import GerberLayer, guess_roles, has_stroke_silk, parse_gerber, path_side, union_bounds
 from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
 from .pads import (
@@ -32,6 +32,8 @@ class PipelineResult:
     paste: list[GerberLayer]
     pads: list[GerberLayer]
     notes: list[str] = field(default_factory=list)
+    all_files: list[str] = field(default_factory=list)
+    side: str = "front"
 
     def stats(self) -> dict:
         named = sum(1 for p in self.placements if p.refdes)
@@ -133,19 +135,53 @@ def list_sample_jobs(root: str | Path) -> list[tuple[str, list[str]]]:
     return jobs
 
 
+def files_for_side(files: list[str], side: str) -> list[str]:
+    """Keep outline (both) plus layers that belong to front or back."""
+    out: list[str] = []
+    for item in files:
+        s = path_side(item)
+        if s == "both" or s == side:
+            out.append(str(item))
+    return out
+
+
 def run_pipeline(
     files: list[str] | str | Path,
     *,
     do_ocr: bool = True,
     roi_ocr: bool = True,
     existing: PipelineResult | None = None,
+    side: str | None = None,
+    parsed: dict | None = None,
 ) -> PipelineResult:
     if isinstance(files, (str, Path)) and Path(files).is_dir():
         files = collect_gerbers(files)
     elif isinstance(files, (str, Path)):
         files = [str(files)]
+    files = [str(f) for f in files if Path(f).suffix.lower() not in {".dxf", ".dwg"}]
     if not files:
         raise FileNotFoundError("未找到 Gerber 文件")
+
+    parsed_map = {str(k): v for k, v in dict(parsed or {}).items()}
+
+    def _parsed_layer(path: str):
+        hit = parsed_map.get(path) or parsed_map.get(str(Path(path)))
+        if hit is not None:
+            return hit
+        return parse_gerber(path)
+
+    all_files = list(getattr(existing, "all_files", None) or files)
+    work_side = side or getattr(existing, "side", None) or "front"
+    dedicated_back = [f for f in files if path_side(f) == "back"]
+    dedicated_front = [f for f in files if path_side(f) == "front"]
+    if side in ("front", "back"):
+        picked = files_for_side(files, side)
+        if picked:
+            files = picked
+            work_side = side
+    elif dedicated_back and dedicated_front:
+        files = files_for_side(files, "front") or files
+        work_side = "front"
 
     if existing is not None and not do_ocr:
         return existing
@@ -160,10 +196,12 @@ def run_pipeline(
         coord_layers = paste or pads or silk
     else:
         roles = guess_roles(list(files))
-        silk = [parse_gerber(p) for p in roles.get("silk", [])]
-        paste = [parse_gerber(p) for p in roles.get("paste", [])]
-        pads = [parse_gerber(p) for p in roles.get("pads", [])]
+        silk = [_parsed_layer(p) for p in roles.get("silk", [])]
+        paste = [_parsed_layer(p) for p in roles.get("paste", [])]
+        pads = [_parsed_layer(p) for p in roles.get("pads", [])]
         notes = []
+        if dedicated_back and dedicated_front and work_side == "front":
+            notes.append("已按正面层抓取坐标（反面留给正反拼板独立识别）")
         coord_layers = paste or pads
         if not coord_layers and silk:
             coord_layers = silk
@@ -258,6 +296,8 @@ def run_pipeline(
         paste=paste or coord_layers,
         pads=pads,
         notes=notes,
+        all_files=all_files,
+        side=work_side,
     )
 
 

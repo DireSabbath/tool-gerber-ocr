@@ -24,6 +24,10 @@ class Placement:
     ocr_text: str = ""
     source: str = "paste"
     pads: list[tuple[float, float, float, float]] = field(default_factory=list)
+    part: str = ""
+    library: str = ""
+    material: str = ""
+    extra: dict = field(default_factory=dict)
 
     def to_row(self) -> dict:
         return {
@@ -37,6 +41,13 @@ class Placement:
             "置信度": round(self.score, 3),
             "匹配": self.match,
             "OCR原文": self.ocr_text,
+            "规格型号": self.part,
+            "库号": self.library,
+            "物料编码": self.material,
+            "供料器": str((getattr(self, "extra", None) or {}).get("feeder") or ""),
+            "吸嘴": str((getattr(self, "extra", None) or {}).get("nozzle") or ""),
+            "工作台": str((getattr(self, "extra", None) or {}).get("work_table") or (getattr(self, "extra", None) or {}).get("工作台") or ""),
+            "TYPE": str((getattr(self, "extra", None) or {}).get("nozzle_type") or (getattr(self, "extra", None) or {}).get("TYPE") or ""),
         }
 
 

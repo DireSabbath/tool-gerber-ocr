@@ -13,6 +13,8 @@ from pack.build_windows_portable import (
 def test_windows_pack_recipe_covers_runtime_and_ocr():
     req = REQ_FILE.read_text(encoding="utf-8")
     assert "rapidocr-onnxruntime" in req
+    assert "xlrd" in req
+    assert "xlrd" in WHEEL_MARKERS
     assert "opencv-python-headless" in req
     assert "numpy" in req
     assert "flask" not in req
@@ -58,6 +60,7 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "smoke.py" in smoke_cmd
     assert "not bundled python" in smoke_py
     assert "RapidOCR" in smoke_py
+    assert "import xlrd" in smoke_py
     assert "--no-ocr" in smoke_py
 
 
