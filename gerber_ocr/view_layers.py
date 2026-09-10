@@ -293,6 +293,7 @@ def build_view_layers(
     drawings: dict | None = None,
     progress=None,
     pick_dxf=None,
+    full_masks: bool = True,
 ) -> tuple[list[ViewLayer], tuple[float, float, float, float], float]:
     files = [str(f) for f in files]
     parsed = dict(parsed or {})
@@ -327,19 +328,27 @@ def build_view_layers(
         origin = bounds
     else:
         bounds = origin = (0.0, 0.0, 1.0, 1.0)
+    span = max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1e-6)
+    max_edge = 2048.0
+    if full_masks and span * (dpi / 25.4) > max_edge:
+        dpi = max(24.0, max_edge / span * 25.4)
+        ppm = dpi / 25.4
     out: list[ViewLayer] = [
         ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False),
     ]
     for i, (path, g) in enumerate(gerbers):
         kind = view_kind_for(path)
-        img, origin, ppm = rasterize_layers(
-            [g],
-            dpi=dpi,
-            bounds=bounds,
-            bg=0,
-            fg=255,
-            **raster_kwargs_for(kind),
-        )
+        mask = None
+        if full_masks:
+            img, origin, ppm = rasterize_layers(
+                [g],
+                dpi=dpi,
+                bounds=bounds,
+                bg=0,
+                fg=255,
+                **raster_kwargs_for(kind),
+            )
+            mask = np.array(img) > 20
         out.append(
             ViewLayer(
                 key=path,
@@ -348,7 +357,7 @@ def build_view_layers(
                 color=color_for_filename(path, i),
                 visible=kind != "mask",
                 path=path,
-                mask=np.array(img) > 20,
+                mask=mask,
                 parsed=g,
                 view_kind=kind,
                 count=len(g.flashes) + len(getattr(g, "draws", ()) or ()) + len(g.regions),
@@ -388,6 +397,24 @@ def build_view_layers(
                 )
             )
     return out, origin, ppm
+
+
+
+def stub_board_image(origin, ppm: float, *, max_edge: int = 2048):
+    """Coordinate-system bitmap only. Viewport redraws from parsed gerbers."""
+    from PIL import Image
+    xmin, ymin, xmax, ymax = origin
+    span_x = max(float(xmax) - float(xmin), 1e-6)
+    span_y = max(float(ymax) - float(ymin), 1e-6)
+    w = max(8, int(span_x * float(ppm)) + 1)
+    h = max(8, int(span_y * float(ppm)) + 1)
+    edge = max(w, h)
+    if edge > max_edge:
+        scale = max_edge / float(edge)
+        ppm = float(ppm) * scale
+        w = max(8, int(span_x * ppm) + 1)
+        h = max(8, int(span_y * ppm) + 1)
+    return Image.new("RGB", (w, h), BG), float(ppm)
 
 
 def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Image:

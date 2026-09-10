@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import os
 import queue
 import re
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
@@ -19,10 +21,11 @@ from .gerber import content_bounds
 from .layer_panel import LayerPanel
 from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_import_entries, list_sample_jobs, run_pipeline
 from .render import mm_to_px, rasterize_layers
-from .dxf_io import parse_dxf, placements_from_dxf, collect_drawings
+from .dxf_io import collect_drawings
 from .packages import MOVE_STEPS, rotate_item
 from .panel import PanelSpec, extend_array
 from .viewer_tools import ViewerToolsMixin, evt_alt, evt_ctrl, evt_shift
+from .load_job import assemble_loaded_job, parse_import_path
 from .view_layers import (
     COORD_KEY,
     build_view_layers,
@@ -31,6 +34,7 @@ from .view_layers import (
     compose_window,
     gerber_union_mask,
     layer_vector_window,
+    stub_board_image,
 )
 from .pad_geom import (
     collect_layer_prims,
@@ -240,31 +244,11 @@ class ImportDialog:
         self.win.wait_window()
 
     def _browse(self) -> None:
-        paths = filedialog.askopenfilenames(
-            parent=self.win,
-            title="文件导入",
+        d = filedialog.askdirectory(
             initialdir=str(self.folder),
-            filetypes=[
-                (FILE_FILTER, "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gbo *.gtp *.gbp *.gts *.gbs *.gko *.gm1 *.art *.dxf *.dwg"),
-                ("Gerber", "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gbo *.gtp *.gbp *.gts *.gbs *.gko *.pho *.art"),
-                ("DXF / DWG", "*.dxf *.dwg"),
-                ("所有文件", "*.*"),
-            ],
+            parent=self.win,
+            title="查找范围",
         )
-        if paths:
-            folder = Path(paths[0]).parent
-            self.folder = folder
-            self.path_var.set(str(folder))
-            chosen = [str(x) for x in paths]
-            if any(Path(x).suffix.lower() in {".dxf", ".dwg"} for x in chosen):
-                self.choice = chosen
-            elif len(paths) > 1:
-                self.choice = chosen
-            else:
-                self.choice = collect_job_gerbers(paths[0])
-            self.win.destroy()
-            return
-        d = filedialog.askdirectory(initialdir=str(self.folder), parent=self.win)
         if d:
             self.folder = Path(d)
             self.path_var.set(str(self.folder))
@@ -900,6 +884,11 @@ class CadApp(ViewerToolsMixin):
         self._parsed_layers = {}
         self._dxf_parsed = {}
         self._load_hud = None
+        self._load_busy = False
+        self._load_gen = 0
+        self._load_q: queue.Queue = queue.Queue()
+        self._cross_on_top = False
+        self._force_async_load = False
 
         self.root = tk.Toplevel(master) if master is not None else tk.Tk()
         self.root.bind("<Destroy>", self._on_root_destroy, add="+")
@@ -1092,6 +1081,7 @@ class CadApp(ViewerToolsMixin):
                 self.files = collect_gerbers(p)
                 self.layer_name = name
                 self._render_layers(do_ocr=False)
+                self._maybe_wait_load()
                 return
 
     def _menu_file(self) -> None:
@@ -1231,6 +1221,7 @@ class CadApp(ViewerToolsMixin):
                 self.files = gerbers
                 self.layer_name = data.get("layer_name") or Path(gerbers[0]).parent.name
                 self._render_layers(do_ocr=False)
+                self._maybe_wait_load()
             if self.result is not None:
                 self.result.placements = data.get("placements") or []
             self.origin_mm = data.get("origin_mm") or (0.0, 0.0)
@@ -1246,6 +1237,7 @@ class CadApp(ViewerToolsMixin):
         if len(files) == 1:
             self.layer_name = name or first.stem
         self._render_layers(do_ocr=False)
+        self._maybe_wait_load()
 
     def _set_polarity(self, negative: bool) -> None:
         self.negative = negative
@@ -1334,8 +1326,11 @@ class CadApp(ViewerToolsMixin):
             self.open_import()
             if not self.files:
                 return
+        if getattr(self, "_load_busy", False):
+            self._wait_load()
         if self.result is None:
             self._render_layers(do_ocr=False)
+            self._wait_load()
         self.show_markers = True
         coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
         if coord is not None:
@@ -1419,6 +1414,7 @@ class CadApp(ViewerToolsMixin):
     def _drain(self) -> None:
         if not getattr(self, "_alive", True):
             return
+        self._pump_load()
         try:
             while True:
                 kind, payload, jid = self._jobs.get_nowait()
@@ -1477,10 +1473,18 @@ class CadApp(ViewerToolsMixin):
     def _apply_composed_board(self) -> None:
         if not self.view_layers:
             return
-        self.board_image = compose_view(self.view_layers, negative=False)
-        union = gerber_union_mask(self.view_layers)
-        self.silk_mask = union
-        self.paste_mask = union
+        has_mask = any(
+            L.kind == "gerber" and L.mask is not None for L in self.view_layers
+        )
+        if has_mask:
+            self.board_image = compose_view(self.view_layers, negative=False)
+            union = gerber_union_mask(self.view_layers)
+            self.silk_mask = union
+            self.paste_mask = union
+        else:
+            self.board_image, self.ppm = stub_board_image(self.origin, self.ppm)
+            self.silk_mask = None
+            self.paste_mask = None
         coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
         if coord is not None:
             self.show_markers = coord.visible
@@ -1497,13 +1501,12 @@ class CadApp(ViewerToolsMixin):
     def _ensure_load_hud(self) -> None:
         if getattr(self, "_load_hud", None) is not None:
             return
-        from .fonts import mono_font
         self._load_hud = tk.Label(
             self.root,
             text="",
             fg="#ffe14a",
             bg="#000000",
-            font=mono_font(18),
+            font=ui_font(18),
             padx=18,
             pady=10,
         )
@@ -1523,11 +1526,12 @@ class CadApp(ViewerToolsMixin):
                     rel.config(text=msg)
                 except tk.TclError:
                     pass
-        try:
-            self.root.update_idletasks()
-            self.root.update()
-        except tk.TclError:
-            pass
+        # Do not pump Tcl here: pytest wait_load plus a worker in numpy/re can abort.
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                self.root.update_idletasks()
+            except tk.TclError:
+                pass
 
     def _set_load_progress(self, i: int, n: int, name: str) -> None:
         self._paint_load_hud(f"解析 {i}/{n}：{name}")
@@ -1539,6 +1543,8 @@ class CadApp(ViewerToolsMixin):
         if getattr(evt, "widget", None) is not self.root:
             return
         self._alive = False
+        self._load_busy = False
+        self._load_gen = int(getattr(self, "_load_gen", 0) or 0) + 1
         self._cancel_hud_hide()
         job = getattr(self, "_drain_job", None)
         if job is not None:
@@ -1663,101 +1669,203 @@ class CadApp(ViewerToolsMixin):
         if self.layer_panel is not None:
             self.layer_panel.rebuild()
 
-    def _render_layers(self, *, do_ocr: bool) -> None:
+    def _async_load(self) -> bool:
+        if getattr(self, "_force_async_load", False):
+            return True
+        return not os.environ.get("PYTEST_CURRENT_TEST")
 
-        from .view_layers import IMAGE_SUFFIXES
-        skip = {".dxf", ".dwg"} | IMAGE_SUFFIXES
-        gerber_files = [f for f in self.files if Path(f).suffix.lower() not in skip]
-        dxf_files = [f for f in self.files if Path(f).suffix.lower() in {".dxf", ".dwg"}]
-        nfiles = max(len(self.files), 1)
-        from .gerber import parse_gerber
-        parsed = {}
-        dxf_parsed = {}
-        from .dxf_io import parse_dxf
-        dxf_note = ""
-        try:
-            self._paint_load_hud("文件加载中")
-            for i, path in enumerate(self.files, start=1):
-                self._set_load_progress(i, nfiles, Path(path).name)
-                suf = Path(path).suffix.lower()
-                if suf in IMAGE_SUFFIXES:
+    def _spawn_load(self, work, name: str) -> None:
+        if self._async_load():
+            threading.Thread(target=work, daemon=True, name=name).start()
+            return
+        work()
+        self._pump_load()
+
+    def _maybe_wait_load(self) -> None:
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            self._wait_load()
+
+    def _wait_load(self, timeout: float = 180.0) -> None:
+        t0 = time.monotonic()
+        while getattr(self, "_load_busy", False):
+            if time.monotonic() - t0 > timeout:
+                raise TimeoutError("load")
+            self._pump_load()
+            time.sleep(0.02)
+
+    def _pump_load(self) -> None:
+        q = getattr(self, "_load_q", None)
+        if q is None:
+            return
+        while True:
+            try:
+                msg = q.get_nowait()
+            except queue.Empty:
+                return
+            kind = msg[0]
+            gen = msg[1]
+            if gen != getattr(self, "_load_gen", 0):
+                continue
+            if kind == "progress":
+                if os.environ.get("PYTEST_CURRENT_TEST"):
                     continue
-                if suf in {".dxf", ".dwg"}:
-                    try:
-                        dxf_parsed[path] = parse_dxf(path, pick_dxf=self._ask_saved_dxf)
-                        if Path(path).suffix.lower() == ".dwg":
-                            dxf_note = "已导入 DXF"
-                    except ValueError as exc:
-                        dxf_note = str(exc) or "DWG 需先另存为 DXF 再导入"
-                        continue
-                    except Exception as exc:
-                        dxf_note = str(exc) or "DWG 需先另存为 DXF 再导入"
-                        continue
+                self._set_load_progress(msg[2], msg[3], msg[4])
+            elif kind == "prepare":
+                if os.environ.get("PYTEST_CURRENT_TEST"):
                     continue
-                try:
-                    parsed[path] = parse_gerber(path)
-                except Exception:
-                    continue
-            self._parsed_layers = parsed
-            self._dxf_parsed = dxf_parsed
+                self._set_load_prepare()
+            elif kind == "parsed":
+                self._finish_loaded(msg[2], msg[3], msg[4], msg[5])
+            elif kind == "done":
+                self._apply_loaded(
+                    msg[2], msg[3], msg[4], msg[5], msg[6], msg[7], msg[8]
+                )
+            elif kind == "err":
+                self._load_busy = False
+                self._hide_load_progress()
+                flash = getattr(self, "_flash_hud", None)
+                if callable(flash):
+                    flash(str(msg[2]))
+
+    def _start_assemble(self, parsed, dxf_parsed, note, do_ocr, gen: int) -> None:
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
             self._set_load_prepare()
-            if gerber_files:
-                self.result = run_pipeline(
-                    gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr, parsed=parsed
+
+        def work() -> None:
+            try:
+                if gen != self._load_gen:
+                    return
+                result, layers, origin, ppm, assembled_note = assemble_loaded_job(
+                    list(self.files), parsed, dxf_parsed, do_ocr=do_ocr
                 )
-            else:
-                from .pipeline import PipelineResult
-                self.result = PipelineResult(
-                    roles={},
-                    components=[],
-                    placements=[],
-                    bounds=(0, 0, 1, 1),
-                    silk=[],
-                    paste=[],
-                    pads=[],
-                    notes=["DXF"],
+                out_note = assembled_note or note
+                if gen != self._load_gen:
+                    return
+                self._load_q.put(
+                    ("done", gen, parsed, dxf_parsed, result, layers, origin, ppm, out_note)
                 )
-            for path in dxf_files:
-                drawing = dxf_parsed.get(path)
-                if drawing is None:
-                    continue
-                extra = placements_from_dxf(drawing)
-                self.result.placements.extend(extra)
-                self.result.notes.append(f"DXF {Path(path).name} 文字 {len(extra)}")
-            self._result_key = tuple(self.files)
-            self._rebuild_view_layers(keep_settings=False, show_progress=False)
-            self._photo_cache.clear()
-            self.view_zoom = 1.0
-            self.pan = [90, 100]
-            self._sel_i = None
-            self._boxed = []
-            self._pad_sel = []
-            self._gfx_sel = []
-            self._marquee = None
-            self._marquee_drag = False
-            self._invert_photos = []
-            self._marquee_invert_photo = None
-            self._select_mm = None
-            self.hl = None
-            self.canvas.delete("board")
-            self.canvas.delete("frame")
-            self.canvas.delete("labels")
-            self.canvas.delete("boxed")
-            self.canvas.delete("marquee")
-            self.canvas.delete("hl")
-            self._board_item = None
-            self._frame_item = None
-            self._blit_board()
-            self._draw_overlay()
-            refresh = getattr(self, "layer_panel", None)
-            if refresh is not None:
-                refresh.rebuild()
-            self.refresh_status()
-            self.layer_lbl.config(text=self._layer_caption())
-        finally:
-            self._hide_load_progress()
-            if dxf_note:
-                self._flash_hud(dxf_note)
+            except Exception as exc:
+                if gen == self._load_gen:
+                    self._load_q.put(("err", gen, exc))
+
+        self._spawn_load(work, "gerber-assemble")
+
+    def _finish_loaded(self, parsed, dxf_parsed, note, do_ocr) -> None:
+        parsed = dict(parsed)
+        dxf_parsed = dict(dxf_parsed)
+        for path in list(self.files):
+            suf = Path(path).suffix.lower()
+            if suf not in {".dxf", ".dwg"}:
+                continue
+            kind, value = parse_import_path(path, pick_dxf=self._ask_saved_dxf)
+            if kind == "dxf":
+                drawing, dxf_note = value
+                dxf_parsed[path] = drawing
+                if dxf_note:
+                    note = dxf_note
+            elif kind == "error":
+                note = str(value)
+        self._start_assemble(parsed, dxf_parsed, note, do_ocr, int(self._load_gen))
+
+    def _apply_loaded(self, parsed, dxf_parsed, result, layers, origin, ppm, note) -> None:
+        if not getattr(self, "_alive", True):
+            self._load_busy = False
+            return
+        self._parsed_layers = parsed
+        self._dxf_parsed = dxf_parsed
+        self.result = result
+        self.view_layers = layers
+        self.origin, self.ppm = origin, ppm
+        self._result_key = tuple(self.files)
+        self._index_pad_shapes()
+        self._photo_cache.clear()
+        self.view_zoom = 1.0
+        self.pan = [90, 100]
+        self._sel_i = None
+        self._boxed = []
+        self._pad_sel = []
+        self._gfx_sel = []
+        self._marquee = None
+        self._marquee_drag = False
+        self._invert_photos = []
+        self._marquee_invert_photo = None
+        self._select_mm = None
+        self.hl = None
+        self.canvas.delete("board")
+        self.canvas.delete("frame")
+        self.canvas.delete("labels")
+        self.canvas.delete("boxed")
+        self.canvas.delete("marquee")
+        self.canvas.delete("hl")
+        self._board_item = None
+        self._frame_item = None
+        self._apply_composed_board()
+        self._blit_board()
+        self._draw_overlay()
+        refresh = getattr(self, "layer_panel", None)
+        if refresh is not None:
+            refresh.rebuild()
+        self.refresh_status()
+        self.layer_lbl.config(text=self._layer_caption())
+        self._load_busy = False
+        self._hide_load_progress()
+        try:
+            self.root.update_idletasks()
+        except tk.TclError:
+            pass
+        if note:
+            dxf_note = note
+            self._flash_hud(dxf_note)  # 已导入 DXF
+
+    def _render_layers(self, *, do_ocr: bool) -> None:
+        files = list(self.files)
+        self._load_gen = int(getattr(self, "_load_gen", 0) or 0) + 1
+        gen = self._load_gen
+        self._load_busy = True
+        self._paint_load_hud("文件加载中")
+
+        def work() -> None:
+            parsed = {}
+            dxf_parsed = {}
+            note = ""
+            nfiles = max(len(files), 1)
+            try:
+                for i, path in enumerate(files, start=1):
+                    if gen != self._load_gen:
+                        return
+                    self._load_q.put(("progress", gen, i, nfiles, Path(path).name))
+                    if self._async_load():
+                        time.sleep(0.002)
+                    if Path(path).suffix.lower() in {".dxf", ".dwg"}:
+                        continue
+                    kind, value = parse_import_path(path)
+                    if kind == "gerber":
+                        parsed[path] = value
+                    elif kind == "error":
+                        note = str(value)
+                if gen != self._load_gen:
+                    return
+                has_dxf = any(Path(p).suffix.lower() in {".dxf", ".dwg"} for p in files)
+                if has_dxf:
+                    self._load_q.put(("parsed", gen, parsed, dxf_parsed, note, do_ocr))
+                    return
+                self._load_q.put(("prepare", gen))
+                if self._async_load():
+                    time.sleep(0.002)
+                result, layers, origin, ppm, assembled_note = assemble_loaded_job(
+                    files, parsed, dxf_parsed, do_ocr=do_ocr
+                )
+                out_note = assembled_note or note
+                if gen != self._load_gen:
+                    return
+                self._load_q.put(
+                    ("done", gen, parsed, dxf_parsed, result, layers, origin, ppm, out_note)
+                )
+            except Exception as exc:
+                if gen == self._load_gen:
+                    self._load_q.put(("err", gen, exc))
+
+        self._spawn_load(work, "gerber-load")
 
     def _index_pad_shapes(self) -> None:
         self._pad_shapes = collect_pad_shapes(self.view_layers)
@@ -1937,6 +2045,7 @@ class CadApp(ViewerToolsMixin):
             self.canvas.tag_raise("cross")
 
     def _blit_board(self, *, hires: bool = False) -> None:
+        self._cross_on_top = False
         if self.board_image is None:
             return
         use = bool(hires) or float(self.view_zoom) > 1.05
@@ -2008,7 +2117,9 @@ class CadApp(ViewerToolsMixin):
         self.canvas.coords(self._id_h, 0, y, w, y)
         self.canvas.coords(self._id_v, x, 0, x, h)
         self.canvas.coords(self._id_dot, x - 3, y - 3, x + 3, y + 3)
-        self.canvas.tag_raise("cross")
+        if not getattr(self, "_cross_on_top", False):
+            self.canvas.tag_raise("cross")
+            self._cross_on_top = True
 
     def _on_configure(self, _evt=None) -> None:
         if not hasattr(self, "hud"):
@@ -2031,6 +2142,8 @@ class CadApp(ViewerToolsMixin):
             self._sync_cross()
         x, y = self._canvas_to_mm(evt.x, evt.y)
         self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
+        if getattr(self, "_load_busy", False):
+            return
         self._sync_rel_label(evt.x, evt.y)
         if getattr(self, "_follow_rotate", False):
             self._follow_rotate_at(x, y)
@@ -2534,6 +2647,7 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _redraw_boxes(self) -> None:
+        self._cross_on_top = False
         self.canvas.delete("boxed")
         self.canvas.delete("hl")
         rows = self.placements()
@@ -2591,6 +2705,7 @@ class CadApp(ViewerToolsMixin):
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("cross")
+        self._cross_on_top = True
 
     def _draw_overlay(self) -> None:
         self._sync_cross()
@@ -2599,6 +2714,7 @@ class CadApp(ViewerToolsMixin):
         self._redraw_boxes()
 
     def _redraw_labels(self) -> None:
+        self._cross_on_top = False
         self.canvas.delete("labels")
         auto = self.auto_label
         if self.ocr_dlg is not None:
@@ -2634,8 +2750,10 @@ class CadApp(ViewerToolsMixin):
         self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("compass")
         self.canvas.tag_raise("cross")
+        self._cross_on_top = True
 
     def _draw_compass(self) -> None:
+        self._cross_on_top = False
         self.canvas.delete("compass")
         w = max(self.canvas.winfo_width(), 2)
         h = max(self.canvas.winfo_height(), 2)
