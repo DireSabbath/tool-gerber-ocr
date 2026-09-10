@@ -1501,13 +1501,12 @@ class CadApp(ViewerToolsMixin):
     def _ensure_load_hud(self) -> None:
         if getattr(self, "_load_hud", None) is not None:
             return
-        from .fonts import mono_font
         self._load_hud = tk.Label(
             self.root,
             text="",
             fg="#ffe14a",
             bg="#000000",
-            font=mono_font(18),
+            font=ui_font(18),
             padx=18,
             pady=10,
         )
