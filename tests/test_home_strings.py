@@ -172,7 +172,7 @@ def test_home_and_new_modules_keep_product_title():
     assert "def ellipse_points" in Path(dxf_io.__file__).read_text(encoding="utf-8")
     assert "expand_insert" in Path(dxf_io.__file__).read_text(encoding="utf-8")
     desk_src = Path(desktop.__file__).read_text(encoding="utf-8")
-    i = desk_src.find("def _render_layers")
+    i = desk_src.find("def _apply_loaded")
     j = desk_src.find("def _index_pad_shapes")
     assert "showinfo" not in desk_src[i:j]
     assert "_flash_hud(dxf_note)" in desk_src[i:j]
