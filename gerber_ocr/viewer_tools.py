@@ -209,6 +209,9 @@ class ViewerToolsMixin:
         self._tile_list = None
         self._tiles = []
         self._tile_i = 0
+        self._board_entry = 0.0
+        self._board_entry_lbl = None
+        self._board_entry_win = None
 
     def _bind_demo_keys(self) -> None:
         root = self.root
@@ -935,26 +938,81 @@ class ViewerToolsMixin:
         cy = ymin + ((h - 1) - (h / 2.0)) / max(ppm, 1e-6)
         return cx, cy
 
-    def rotate_board_entry(self, angle: float = 90.0) -> None:
-        """Tutorial 11: Alt+R switches board-entry by rotating gerber layers 90 deg."""
-        layers = getattr(self, "view_layers", []) or []
-        for layer in layers:
-            if getattr(layer, "kind", "") == "gerber":
-                layer.angle = (float(getattr(layer, "angle", 0.0) or 0.0) + float(angle)) % 360
-        changed = getattr(self, "_on_view_layers_changed", None)
-        if callable(changed):
-            changed()
-        if self.result is not None and self.result.placements:
-            ox, oy = self._image_center_mm()
-            self.result.placements = transform_many(
-                self.result.placements, angle=float(angle), origin=(ox, oy)
-            )
-            self._redraw_labels()
-            self._redraw_boxes()
+    def _sync_board_entry_lbl(self) -> None:
+        lbl = getattr(self, "_board_entry_lbl", None)
+        if lbl is None:
+            return
+        deg = float(getattr(self, "_board_entry", 0.0) or 0.0) % 360.0
+        try:
+            lbl.config(text="进板 {0:g}".format(deg) + chr(176))
+        except tk.TclError:
+            pass
+
+    def set_board_entry(self, deg: float) -> None:
+        """Switch board-entry to an absolute 0/90/180/270 orientation."""
+        target = (float(deg) % 360.0 + 360.0) % 360.0
+        cur = float(getattr(self, "_board_entry", 0.0) or 0.0) % 360.0
+        delta = (target - cur) % 360.0
+        self._board_entry = target
+        if abs(delta) > 1e-9:
+            layers = getattr(self, "view_layers", []) or []
+            for layer in layers:
+                if getattr(layer, "kind", "") == "gerber":
+                    layer.angle = (float(getattr(layer, "angle", 0.0) or 0.0) + float(delta)) % 360
+            changed = getattr(self, "_on_view_layers_changed", None)
+            if callable(changed):
+                changed()
+            if self.result is not None and self.result.placements:
+                ox, oy = self._image_center_mm()
+                self.result.placements = transform_many(
+                    self.result.placements, angle=float(delta), origin=(ox, oy)
+                )
+                self._redraw_labels()
+                self._redraw_boxes()
         self.refresh_demo_status()
+        self._sync_board_entry_lbl()
         flash = getattr(self, "_flash_hud", None)
         if callable(flash):
-            flash(f"进板方式 旋转{float(angle):g}")
+            if abs(delta) > 1e-9:
+                flash(f"进板方式 旋转{float(delta):g}")
+            else:
+                flash("进板方式 {0:g}".format(target) + chr(176))
+
+    def rotate_board_entry(self, angle: float = 90.0) -> None:
+        """Tutorial 11: Alt+R steps board-entry by 90 deg (0-90-180-270)."""
+        cur = float(getattr(self, "_board_entry", 0.0) or 0.0)
+        self.set_board_entry((cur + float(angle)) % 360.0)
+
+    def open_board_entry(self) -> None:
+        prev = getattr(self, "_board_entry_win", None)
+        if prev is not None:
+            try:
+                prev.destroy()
+            except tk.TclError:
+                pass
+        win = tk.Toplevel(self.root)
+        win.title(APP_TITLE)
+        win.geometry("280x240")
+        tk.Label(win, text="进板方式", font=FONT_UI).pack(anchor="w", padx=8, pady=6)
+        cur = int(round(float(getattr(self, "_board_entry", 0.0) or 0.0)) % 360)
+        if cur not in (0, 90, 180, 270):
+            cur = 0
+        var = tk.IntVar(value=cur)
+        for deg in (0, 90, 180, 270):
+            tk.Radiobutton(
+                win, text=f"{deg}" + chr(176), variable=var, value=int(deg), font=FONT_UI
+            ).pack(anchor="w", padx=16)
+
+        def _ok() -> None:
+            self.set_board_entry(float(var.get()))
+            win.destroy()
+
+        bar = tk.Frame(win)
+        bar.pack(pady=8)
+        tk.Button(bar, text="确定", command=_ok, font=FONT_UI).pack(side=tk.LEFT, padx=6)
+        tk.Button(bar, text="取消", command=win.destroy, font=FONT_UI).pack(side=tk.LEFT, padx=6)
+        self._board_entry_win = win
+        win._entry_var = var
 
     def _mirror_under_cursor(self, axis: str = "x") -> None:
         if self.result is None:

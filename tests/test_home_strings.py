@@ -267,12 +267,15 @@ def test_ysup_lib_table_and_board_entry_hooks():
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "进板方式" in tools
     assert "def rotate_board_entry" in tools
+    assert "def set_board_entry" in tools
+    assert "def open_board_entry" in tools
     assert "def _mirror_under_cursor" in tools
     assert "ttk.Combobox" in tools
     assert "FEEDER_TYPES" in tools
     assert 'self.rotate_board_entry()' in tools
     desk = Path(desktop.__file__).read_text(encoding="utf-8")
     assert "进板方式" in desk
+    assert "open_board_entry" in desk
     assert "没有元件" in desk
     home_src = Path(home.__file__).read_text(encoding="utf-8")
     assert "pack_lib_table" in home_src

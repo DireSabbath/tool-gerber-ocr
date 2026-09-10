@@ -3865,3 +3865,58 @@ def test_lib_table_double_click_edits_feeder_kind():
         assert saved[0].kind == "\u5012\u88c5\u82af\u7247"
     finally:
         root.destroy()
+
+
+def test_board_entry_dialog_sets_absolute_angle():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    try:
+        app.root.update()
+        layers = [L for L in app.view_layers if L.kind == "gerber"]
+        assert layers
+        for layer in layers:
+            layer.angle = 0.0
+        app.set_board_entry(90)
+        app.root.update()
+        assert all(abs((float(L.angle) % 360) - 90.0) < 1e-6 for L in layers)
+        assert abs(float(app._board_entry) - 90.0) < 1e-6
+        lbl = getattr(app, "_board_entry_lbl", None)
+        assert lbl is not None
+        assert "90" in lbl.cget("text")
+        app.open_board_entry()
+        app.root.update()
+        win = getattr(app, "_board_entry_win", None)
+        assert win is not None
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
+        assert "\u8fdb\u677f\u65b9\u5f0f" in labels
+        radios = [w.cget("text") for w in walk(win) if w.winfo_class() == "Radiobutton"]
+        assert any(t.startswith("0") for t in radios)
+        assert any("180" in t for t in radios)
+        win._entry_var.set(180)
+        btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
+        btn.invoke()
+        app.root.update()
+        assert all(abs((float(L.angle) % 360) - 180.0) < 1e-6 for L in layers)
+        assert abs(float(app._board_entry) - 180.0) < 1e-6
+        hud = getattr(app, "_load_hud", None)
+        assert hud is not None
+        assert "\u8fdb\u677f\u65b9\u5f0f" in hud.cget("text")
+        assert "90" in hud.cget("text") or "180" in hud.cget("text")
+        texts = [w.cget("text") for w in walk(app.root) if w.winfo_class() in ("Button", "Label")]
+        assert "\u8fdb\u677f\u65b9\u5f0f" in texts
+        assert any(t.startswith("90") for t in texts)
+    finally:
+        win = getattr(app, "_board_entry_win", None)
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+        app.root.destroy()

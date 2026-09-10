@@ -1009,6 +1009,18 @@ class CadApp(ViewerToolsMixin):
         self._move_lbl.pack(side=tk.LEFT, padx=6)
         _btn(row4, "跟随鼠标旋转", self.toggle_follow_rotate, width=12).pack(side=tk.LEFT, padx=2)
 
+        row5 = tk.Frame(cluster, bg=HUD_BG)
+        row5.pack(anchor="w", pady=(4, 0))
+        tk.Label(row5, text="进板方式", fg=YELLOW, bg=HUD_BG, font=FONT_MONO).pack(side=tk.LEFT)
+        for deg in (0, 90, 180, 270):
+            _btn(row5, f"{deg}" + chr(176), lambda d=deg: self.set_board_entry(d), width=5).pack(
+                side=tk.LEFT, padx=1
+            )
+        self._board_entry_lbl = tk.Label(
+            row5, text="进板 0" + chr(176), fg="#7dff7d", bg=HUD_BG, font=FONT_MONO
+        )
+        self._board_entry_lbl.pack(side=tk.LEFT, padx=6)
+
         self.side = tk.Frame(self.root, bg=HUD_BG)
         self.side.place(relx=1.0, x=-10, y=10, anchor="ne")
         self.btn_open = _btn(self.side, "打开", self.open_import, width=8, pady=2)
@@ -1094,7 +1106,7 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="任意角度示教", command=self.teach_any_angle)
         menu.add_command(label="跟随鼠标旋转", command=self.toggle_follow_rotate)
         menu.add_command(label="90度R", command=lambda: self._nudge_angle(90))
-        menu.add_command(label="进板方式", command=self.rotate_board_entry)
+        menu.add_command(label="进板方式", command=self.open_board_entry)
         menu.add_command(label="编辑元件", command=self.edit_component)
         menu.add_command(label="机器控制", command=self.open_machine_control)
         menu.add_command(label="一键反选", command=self._invert_boxed)
