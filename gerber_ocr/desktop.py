@@ -283,6 +283,7 @@ class ImportDialog:
             self._refresh()
 
     def _refresh(self) -> None:
+        self.path_var.set(str(self.folder))
         self.listbox.delete(0, tk.END)
         dirs, files = list_import_entries(self.folder)
         items = [".."]
@@ -293,7 +294,7 @@ class ImportDialog:
 
     def _ok(self) -> None:
         sel = list(self.listbox.curselection())
-        folder = Path(self.path_var.get() or self.folder)
+        folder = Path(self.folder)
         if sel:
             name = self.listbox.get(sel[0])
             if name == "..":

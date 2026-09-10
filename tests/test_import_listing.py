@@ -179,4 +179,15 @@ def test_import_dialog_refresh_lists_gbo_and_scrollbar(tmp_path):
     nested_names = list(dlg.listbox.get(0, tk.END))
     assert "paste.gbp" in nested_names
     assert "bot.gbo" not in nested_names
+
+    dlg.folder = tmp_path
+    dlg._refresh()
+    dlg.path_var.set("/does/not/exist")
+    dlg.listbox.selection_clear(0, tk.END)
+    names = list(dlg.listbox.get(0, tk.END))
+    dlg.listbox.selection_set(names.index("[DIR] job"))
+    dlg._ok()
+    assert dlg.folder == nested
+    assert "paste.gbp" in list(dlg.listbox.get(0, tk.END))
+    assert dlg.path_var.get() == str(nested)
     tk_root.destroy()
