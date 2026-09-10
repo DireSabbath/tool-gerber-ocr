@@ -15,11 +15,27 @@ on:
       - "111/**"
       - ".github/workflows/windows-portable.yml"
 
+# Artifact storage quota is exhausted (recalc 6-12h). Do not upload the
+# 150MB zip. Pack and smoke on Windows in one job instead.
+
 jobs:
-  pack:
+  reclaim:
     runs-on: ubuntu-latest
-    outputs:
-      artifact: ${{ steps.upload.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Delete other artifacts and completed workflow runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python pack/purge_github_artifacts.py
+
+  pack:
+    needs: reclaim
+    if: always() && needs.reclaim.result != 'cancelled'
+    runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,41 +43,12 @@ jobs:
           python-version: "3.12"
       - name: Build portable folder
         run: python pack/build_windows_portable.py
-      - name: Delete all other artifacts
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python pack/purge_github_artifacts.py
-      - uses: actions/upload-artifact@v4
-        id: upload
-        continue-on-error: true
-        with:
-          name: GerberOCR-windows
-          path: dist/GerberOCR-windows.zip
-          if-no-files-found: error
-          retention-days: 1
       - name: Confirm zip exists
-        run: test -f dist/GerberOCR-windows.zip
-      - name: Delete leftover artifacts from other runs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python pack/purge_github_artifacts.py
-
-  smoke-windows:
-    needs: pack
-    if: needs.pack.outputs.artifact == 'success'
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: GerberOCR-windows
-      - name: Unpack zip
         shell: pwsh
         run: |
-          Expand-Archive -Path GerberOCR-windows.zip -DestinationPath .
-          Get-ChildItem GerberOCR-windows | Select-Object Name
+          if (-not (Test-Path dist/GerberOCR-windows.zip)) { throw "missing zip" }
       - name: Smoke with bundled python.exe (no system Python)
-        working-directory: GerberOCR-windows
+        working-directory: dist/GerberOCR-windows
         shell: cmd
         run: |
           set "PATH=%SystemRoot%\system32;%SystemRoot%"
