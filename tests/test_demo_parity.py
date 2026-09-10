@@ -1050,3 +1050,14 @@ def test_feeder_catalog_persists_custom_names(tmp_path: Path):
     from gerber_ocr.library import load_part_kinds as _load_k
     assert "QFN" in _load_k(tmp_path)
     assert extra in load_feeder_types(tmp_path)
+
+def test_full_ysup_lib_editor_stays_out_of_scope():
+    from gerber_ocr.library import FULL_YSUP_LIB_EDITOR
+    assert FULL_YSUP_LIB_EDITOR is False
+    from pathlib import Path
+    from gerber_ocr import library, viewer_tools
+    phrase = "\u4e0d\u9700\u8981\u5b8c\u6574 YSUP \u5143\u4ef6\u5e93\u7f16\u8f91\u5668"
+    assert phrase in Path(library.__file__).read_text(encoding="utf-8")
+    assert phrase in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    readme = Path(__file__).resolve().parents[1] / "README.md"
+    assert phrase in readme.read_text(encoding="utf-8")

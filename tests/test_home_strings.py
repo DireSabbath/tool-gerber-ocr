@@ -267,6 +267,8 @@ def test_ysup_lib_table_and_board_entry_hooks():
     assert "元件类别" in lib
     assert "R0805" in lib
     assert "R1806" in lib
+    assert "FULL_YSUP_LIB_EDITOR = False" in lib
+    assert "不需要完整 YSUP 元件库编辑器" in lib
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "进板方式" in tools
     assert "def rotate_board_entry" in tools
@@ -277,6 +279,7 @@ def test_ysup_lib_table_and_board_entry_hooks():
     assert "FEEDER_TYPES" in tools
     assert "load_feeder_types" in tools
     assert "open_feeder_catalog" in tools
+    assert "不需要完整 YSUP 元件库编辑器" in tools
     assert "供料器种类" in tools
     assert 'self.rotate_board_entry()' in tools
     desk = Path(desktop.__file__).read_text(encoding="utf-8")

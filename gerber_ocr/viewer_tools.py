@@ -3753,6 +3753,7 @@ class ViewerToolsMixin:
         win._mc_vars = vars_
 
     def open_bga_editor(self) -> None:
+        # 不需要完整 YSUP 元件库编辑器
         rows = self.placements()
         item = None
         if self._sel_i is not None and 0 <= self._sel_i < len(rows):

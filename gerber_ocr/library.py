@@ -8,6 +8,8 @@ from pathlib import Path
 
 APP_TITLE = "Gerber 位号识别"
 
+FULL_YSUP_LIB_EDITOR = False  # 不需要完整 YSUP 元件库编辑器
+
 FEEDER_TYPES = (
     "8mm带式",
     "12mm带式",
