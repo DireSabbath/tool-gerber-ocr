@@ -351,6 +351,7 @@ def test_tk_mousewheel_on_root_and_button4_os_path():
     app.root.update()
     assert abs(app.view_zoom - z * 1.12) < 1e-9
     z = float(app.view_zoom)
+    app._wheel_ts = 0.0
     generate_tk_button_wheel(app.canvas, up=True, x=x, y=y)
     app.root.update()
     assert abs(app.view_zoom - z * 1.12) < 1e-9
