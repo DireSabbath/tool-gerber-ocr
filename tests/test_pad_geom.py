@@ -1,0 +1,130 @@
+from types import SimpleNamespace
+
+from gerber_ocr.gerber import Draw, Flash, GerberLayer, Region
+from gerber_ocr.pad_geom import (
+    collect_layer_prims,
+    cluster_lamp_quads,
+    flash_poly,
+    group_same_size,
+    item_hits_marquee_mm,
+    pad_hits_rect,
+    pad_size_key,
+    pads_obb,
+    prim_hits_rect,
+)
+from gerber_ocr.pads import _component_from_pads
+
+
+def test_circle_flash_has_poly():
+    f = Flash("s", 1.0, 2.0, 0.8, 0.8, "C", 10)
+    pts = flash_poly(f)
+    assert len(pts) >= 8
+    xs = [p[0] for p in pts]
+    assert min(xs) < 1.0 < max(xs)
+
+
+def test_obb_center_not_skewed_like_centroid():
+    pads = [
+        (0.0, 0.0, 1.0, 1.0),
+        (2.0, 1.0, 1.0, 1.0),
+        (2.0, -1.0, 1.0, 1.0),
+    ]
+    cx = sum(p[0] for p in pads) / 3.0
+    cy = sum(p[1] for p in pads) / 3.0
+    ox, oy, _w, _h, _a = pads_obb(pads)
+    assert abs(ox - 1.0) < 0.2
+    assert abs(oy - 0.0) < 0.2
+    assert abs(ox - cx) > 0.2 or abs(oy - cy) > 0.01
+    comp = _component_from_pads(pads, "paste")
+    assert abs(comp.x - ox) < 1e-6
+    assert abs(comp.y - oy) < 1e-6
+
+
+def test_marquee_skips_union_aabb_gap():
+    item = SimpleNamespace(
+        x=5.0,
+        y=0.0,
+        pads=((0.0, 0.0, 1.0, 1.0), (10.0, 0.0, 1.0, 1.0)),
+    )
+    gap = (1.6, -0.4, 3.4, 0.4)
+    assert not item_hits_marquee_mm(item, gap)
+    over_center = (4.5, -0.4, 5.5, 0.4)
+    assert item_hits_marquee_mm(item, over_center)
+    over_pad = (-0.6, -0.6, 0.6, 0.6)
+    assert item_hits_marquee_mm(item, over_pad)
+
+
+def test_qfp_aabb_does_not_steal_neighbor():
+    pads = []
+    for i in range(-4, 5):
+        pads.append((float(i), 4.0, 0.35, 0.9))
+        pads.append((float(i), -4.0, 0.35, 0.9))
+    item = SimpleNamespace(x=0.0, y=0.0, pads=tuple(pads))
+    neighbor = (2.4, -0.25, 3.2, 0.25)
+    assert not item_hits_marquee_mm(item, neighbor)
+    body = (-0.4, -0.4, 0.4, 0.4)
+    assert item_hits_marquee_mm(item, body)
+
+
+def test_shape_hit_when_center_outside_rect():
+    pad = (0.0, 0.0, 2.0, 0.6)
+    rect = (0.4, -0.4, 1.1, 0.4)
+    assert pad[0] < rect[0]
+    assert pad_hits_rect(pad, *rect)
+
+
+def test_pad_size_key_is_rotation_invariant():
+    assert pad_size_key(0.8, 1.6) == pad_size_key(1.6, 0.8)
+
+
+def test_layer_prims_include_flash_poly_and_path():
+    flashes = [Flash("paste", 1.0, 1.0, 0.6, 0.6, "C", 10)]
+    regions = [
+        Region(
+            "paste",
+            "D",
+            [(4.0, 1.0), (5.2, 1.0), (5.2, 1.6), (4.0, 1.6)],
+        )
+    ]
+    draws = [Draw("paste", 8.0, 0.0, 8.4, 0.0, 0.25)]
+    layer = GerberLayer(
+        path="x.gtp",
+        unit="mm",
+        decimals=4,
+        apertures={},
+        flashes=flashes,
+        regions=regions,
+        draws=draws,
+    )
+    prims = collect_layer_prims(layer)
+    kinds = {p.kind for p in prims}
+    assert kinds == {"flash", "poly", "path"}
+    path = next(p for p in prims if p.kind == "path")
+    assert prim_hits_rect(path, 8.1, -0.2, 8.3, 0.2)
+    assert not prim_hits_rect(path, 10.0, -0.2, 11.0, 0.2)
+    flash = next(p for p in prims if p.kind == "flash")
+    assert prim_hits_rect(flash, 0.9, 0.9, 1.1, 1.1)
+
+
+def test_long_draw_is_not_a_pad_prim():
+    draws = [Draw("copper", 0.0, 0.0, 40.0, 0.0, 0.2)]
+    layer = GerberLayer("x.gtl", "mm", 4, {}, [], [], draws=draws)
+    assert collect_layer_prims(layer) == []
+
+
+def test_lamp_quads_and_same_size_groups():
+    pads = [
+        (0.0, 0.0, 0.8, 0.8),
+        (1.4, 0.0, 0.8, 0.8),
+        (0.0, 1.4, 0.8, 0.8),
+        (1.4, 1.4, 0.8, 0.8),
+        (8.0, 0.0, 0.8, 0.8),
+        (9.4, 0.0, 0.8, 0.8),
+        (8.0, 1.4, 0.8, 0.8),
+        (9.4, 1.4, 0.8, 0.8),
+    ]
+    quads = cluster_lamp_quads(pads)
+    assert len(quads) == 2
+    groups = group_same_size(pads, 4)
+    assert len(groups) == 2
+    assert all(len(g) == 4 for g in groups)

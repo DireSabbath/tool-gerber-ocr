@@ -10,6 +10,7 @@ from PIL import Image
 
 from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, path_side, union_bounds
 from .render import _is_large_outline, rasterize_layers
+from .pad_geom import collect_layer_prims, flash_poly
 from .dxf_io import parse_dxf, rasterize_dxf
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".pdf"}
@@ -526,24 +527,9 @@ def _dedupe_ring(pts: list[tuple[float, float]]) -> tuple[tuple[float, float], .
 
 def _shapes_from_gerber(layer: GerberLayer) -> list[tuple[float, float, tuple[tuple[float, float], ...]]]:
     out: list[tuple[float, float, tuple[tuple[float, float], ...]]] = []
-    for f in layer.flashes:
-        outline = getattr(f, "outline", ()) or ()
-        if len(outline) >= 3:
-            pts = _dedupe_ring([(f.x + dx, f.y + dy) for dx, dy in outline])
-            if len(pts) >= 3:
-                out.append((f.x, f.y, pts))
-    for r in layer.regions:
-        if r.polarity != "D":
-            continue
-        if _is_large_outline(r):
-            continue
-        if r.width < 0.05 or r.height < 0.05:
-            continue
-        pts = _dedupe_ring(list(r.points))
-        if len(pts) < 3:
-            continue
-        cx, cy = r.center
-        out.append((cx, cy, pts))
+    for prim in collect_layer_prims(layer):
+        if prim.kind in ("flash", "poly") and len(prim.poly) >= 3:
+            out.append((prim.x, prim.y, prim.poly))
     return out
 
 

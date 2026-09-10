@@ -134,6 +134,9 @@ class LayerPanel:
 
     def _select(self, idx: int) -> None:
         self.app._layer_sel = idx
+        index = getattr(self.app, "_index_layer_prims", None)
+        if callable(index):
+            index()
         self.rebuild()
 
     def _toggle(self, idx: int, var: tk.BooleanVar) -> None:

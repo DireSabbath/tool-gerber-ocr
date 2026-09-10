@@ -32,6 +32,14 @@ from .view_layers import (
     gerber_union_mask,
     layer_vector_window,
 )
+from .pad_geom import (
+    collect_layer_prims,
+    item_hits_marquee_mm,
+    obb_corners,
+    pad_poly,
+    pads_obb,
+    prim_hits_rect,
+)
 
 APP_TITLE = "Gerber 位号识别"
 APP_TITLE_SHORT = "Gerber 位号识别"
@@ -843,6 +851,9 @@ class CadApp(ViewerToolsMixin):
         self._canvas_wh = (0, 0)
         self._pad_shapes: list = []
         self._pad_grid: dict = {}
+        self._layer_prims: list = []
+        self._gfx_sel: list[int] = []
+        self._prims_layer_key = None
         self._id_h = None
         self._id_v = None
         self._id_dot = None
@@ -1120,6 +1131,11 @@ class CadApp(ViewerToolsMixin):
         graphic.add_command(label="光绘全选中", command=self._select_all_graphics)
         graphic.add_command(label="光绘全取消", command=self._clear_graphics)
         graphic.add_command(label="一键反选光绘", command=self._invert_graphics)
+        graphic.add_command(label="元件中心对齐焊盘", command=self._align_components_to_pad_obb)
+        graphic.add_command(label="提取选中焊盘中心", command=self._extract_selected_pads_to_components)
+        graphic.add_command(label="提取相同尺寸焊盘", command=self._extract_same_size_pads)
+        graphic.add_command(label="提取孤立焊盘", command=self._extract_isolated_pads)
+        graphic.add_command(label="一键提取灯板", command=self._extract_lamp_quads)
         menu.add_cascade(label="光绘动作", menu=graphic)
         comp = tk.Menu(menu, tearoff=0, font=FONT_UI)
         comp.add_command(label="同类元件", command=self._select_same_kind)
@@ -1465,6 +1481,7 @@ class CadApp(ViewerToolsMixin):
         self._sync_coord_btn()
 
     def _on_view_layers_changed(self) -> None:
+        self._index_layer_prims()
         self._apply_composed_board()
 
     def _ensure_load_hud(self) -> None:
@@ -1705,6 +1722,7 @@ class CadApp(ViewerToolsMixin):
             self._sel_i = None
             self._boxed = []
             self._pad_sel = []
+            self._gfx_sel = []
             self._marquee = None
             self._marquee_drag = False
             self._invert_photos = []
@@ -1738,13 +1756,60 @@ class CadApp(ViewerToolsMixin):
         for i, (x, y, _pts) in enumerate(self._pad_shapes):
             grid.setdefault((int(math.floor(x / cell)), int(math.floor(y / cell))), []).append(i)
         self._pad_grid = grid
+        self._index_layer_prims()
+
+    def _selected_view_layer(self):
+        layers = getattr(self, "view_layers", []) or []
+        i = int(getattr(self, "_layer_sel", 0) or 0)
+        if 0 <= i < len(layers):
+            return layers[i]
+        return None
+
+    def _index_layer_prims(self) -> None:
+        layer = self._selected_view_layer()
+        key = getattr(layer, "key", None) if layer is not None else None
+        prev = getattr(self, "_prims_layer_key", None)
+        old = list(getattr(self, "_gfx_sel", []) or [])
+        prims = []
+        if (
+            layer is not None
+            and getattr(layer, "kind", "") == "gerber"
+            and bool(getattr(layer, "visible", True))
+            and bool(getattr(layer, "selectable", True))
+            and getattr(layer, "parsed", None) is not None
+        ):
+            prims = collect_layer_prims(layer.parsed)
+        self._layer_prims = prims
+        self._prims_layer_key = key
+        if key != prev:
+            self._gfx_sel = []
+        else:
+            self._gfx_sel = [i for i in old if 0 <= i < len(prims)]
+
+    def _prims_in_rect_mm(self, rect_mm) -> list[int]:
+        xmin, ymin, xmax, ymax = rect_mm
+        return [
+            i
+            for i, prim in enumerate(getattr(self, "_layer_prims", []) or [])
+            if prim_hits_rect(prim, xmin, ymin, xmax, ymax)
+        ]
+
+    def _nearest_layer_prim(self, x: float, y: float):
+        best = None
+        for i, prim in enumerate(getattr(self, "_layer_prims", []) or []):
+            d = math.hypot(float(prim.x) - x, float(prim.y) - y)
+            rad = max(float(prim.w), float(prim.h), 0.4) * 0.75 + 0.18
+            if d <= rad and (best is None or d < best[0]):
+                best = (d, i)
+        return None if best is None else best[1]
 
     def _shape_near(self, x: float, y: float, maxd: float):
         cell = 2.0
         gx, gy = int(math.floor(x / cell)), int(math.floor(y / cell))
+        span = max(1, int(math.ceil(max(maxd, 0.5) / cell)))
         best = None
-        for dx in (-1, 0, 1):
-            for dy in (-1, 0, 1):
+        for dx in range(-span, span + 1):
+            for dy in range(-span, span + 1):
                 for i in self._pad_grid.get((gx + dx, gy + dy), ()):
                     sx, sy, pts = self._pad_shapes[i]
                     dist = math.hypot(sx - x, sy - y)
@@ -1984,25 +2049,24 @@ class CadApp(ViewerToolsMixin):
         box = self._mm_rect_to_canvas(_pad_union_mm(item))
         self.canvas.create_rectangle(*box, outline=outline, width=width, tags=tag)
 
-    def _paint_pad_outline(self, px: float, py: float, w: float, h: float, tag: str) -> bool:
+    def _pad_poly_mm(self, px: float, py: float, w: float, h: float):
         pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
         if pts and len(pts) >= 3:
-            coords = []
-            for x, y in pts:
-                cx, cy = self._mm_to_canvas(x, y)
-                coords.extend((cx, cy))
-            self.canvas.create_polygon(
-                coords, outline="#ffe14a", fill="", width=2, tags=tag
-            )
-            return True
-        box = self._mm_rect_to_canvas((px - w / 2, py - h / 2, px + w / 2, py + h / 2))
-        self.canvas.create_rectangle(
-            box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1,
-            outline="#ffe14a",
-            width=2,
-            tags=tag,
+            return pts
+        return pad_poly(px, py, w, h)
+
+    def _paint_pad_outline(self, px: float, py: float, w: float, h: float, tag: str) -> bool:
+        pts = self._pad_poly_mm(px, py, w, h)
+        if not pts or len(pts) < 3:
+            return False
+        coords = []
+        for x, y in pts:
+            cx, cy = self._mm_to_canvas(x, y)
+            coords.extend((cx, cy))
+        self.canvas.create_polygon(
+            coords, outline="#ffe14a", fill="", width=2, tags=tag
         )
-        return False
+        return True
 
     def _paint_item_boxes(self, item, tag: str = "boxed") -> None:
         pads = list(getattr(item, "pads", None) or ())
@@ -2012,6 +2076,17 @@ class CadApp(ViewerToolsMixin):
                 if self._paint_pad_outline(px, y, w, h, tag):
                     n_poly += 1
             if n_poly and len(pads) <= 4:
+                return
+            if len(pads) >= 2:
+                cx, cy, bw, bh, ang = pads_obb(pads)
+                coords = []
+                for x, y in obb_corners(cx, cy, bw, bh, ang):
+                    px, py = self._mm_to_canvas(x, y)
+                    coords.extend((px, py))
+                if len(coords) >= 6:
+                    self.canvas.create_polygon(
+                        coords, outline="#ffe14a", fill="", width=1, dash=(4, 2), tags=tag
+                    )
                 return
         self._draw_box(tag, item, "#ffe14a", 2)
 
@@ -2032,6 +2107,7 @@ class CadApp(ViewerToolsMixin):
     def _clear_boxed(self) -> None:
         self._boxed = []
         self._pad_sel = []
+        self._gfx_sel = []
         self._marquee = None
         self._marquee_drag = False
         self._invert_photos = []
@@ -2075,6 +2151,7 @@ class CadApp(ViewerToolsMixin):
                     self._boxed = []
                 if kind != "component":
                     self._pad_sel = []
+                    self._gfx_sel = []
                 self._invert_photos = []
                 self._select_mm = None
                 if kind != "graphic":
@@ -2141,7 +2218,8 @@ class CadApp(ViewerToolsMixin):
         self._paint_rect_invert(x0, y0, evt.x, evt.y, tag="marquee_invert", store="_marquee_invert_photo")
         n_comp = sum(1 for p in self.placements() if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y))
         n_pad = len(self._pads_in_rect(x0, y0, evt.x, evt.y))
-        shown = n_comp if self._active_sel_kind() != "graphic" else n_pad
+        n_gfx = len(self._prims_in_rect_mm(self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)))
+        shown = n_comp if self._active_sel_kind() != "graphic" else (n_gfx or n_pad)
         self.coord_lbl.config(
             text=f"({mx:.2f}, {my:.2f})  已选：{shown}（松开完成）"
         )
@@ -2149,10 +2227,8 @@ class CadApp(ViewerToolsMixin):
         self.canvas.tag_raise("cross")
 
     def _item_in_canvas_rect(self, item, x0: float, y0: float, x1: float, y1: float) -> bool:
-        left, right = (x0, x1) if x0 <= x1 else (x1, x0)
-        top, bottom = (y0, y1) if y0 <= y1 else (y1, y0)
-        bx0, by0, bx1, by1 = self._mm_rect_to_canvas(_pad_union_mm(item))
-        return not (bx1 < left or bx0 > right or by1 < top or by0 > bottom)
+        rect = self._canvas_rect_to_mm(x0, y0, x1, y1)
+        return item_hits_marquee_mm(item, rect, shape_at=self._shape_near)
 
     def _board_arr(self):
         arr = np.asarray(self.board_image)
@@ -2338,6 +2414,11 @@ class CadApp(ViewerToolsMixin):
                 pads = list(getattr(rows[i], "pads", None) or ())
                 if 0 <= j < len(pads):
                     pad_items.append(pads[j])
+        gfx = list(getattr(self, "_gfx_sel", []) or [])
+        prims = getattr(self, "_layer_prims", []) or []
+        for i in gfx:
+            if 0 <= i < len(prims) and len(prims[i].poly) >= 3:
+                polys.append(prims[i].poly)
         for px, py, w, h in pad_items:
             pts = self._shape_near(px, py, max(w, h, 0.8) * 0.9 + 0.45)
             if pts and len(pts) >= 3:
@@ -2408,11 +2489,13 @@ class CadApp(ViewerToolsMixin):
             kind = self._active_sel_kind()
             if kind == "graphic":
                 self._pad_sel = []
+                self._gfx_sel = []
             elif kind == "component":
                 self._boxed = []
             else:
                 self._boxed = []
                 self._pad_sel = []
+                self._gfx_sel = []
             self._select_mm = None
             self._drag_kind = None
             self._redraw_boxes()
@@ -2422,10 +2505,17 @@ class CadApp(ViewerToolsMixin):
             i for i, p in enumerate(rows) if self._item_in_canvas_rect(p, x0, y0, evt.x, evt.y)
         ]
         pads = self._pads_in_rect(x0, y0, evt.x, evt.y)
+        rect_mm = self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)
+        gfx = self._prims_in_rect_mm(rect_mm)
         kind = self._active_sel_kind()
         add = getattr(self, "_marquee_add", False)
         if kind != "component":
             self._pad_sel = sorted(set(self._pad_sel) | set(pads)) if add else pads
+            self._gfx_sel = sorted(set(self._gfx_sel) | set(gfx)) if add else gfx
+            if kind == "graphic" and not pads and not gfx and not add:
+                flash = getattr(self, "_flash_hud", None)
+                if callable(flash):
+                    flash("框选范围内没有焊盘（需框住焊盘中心或外形）")
         if kind != "graphic":
             self._boxed = sorted(set(self._boxed) | set(hits)) if add else hits
         self._select_mm = self._canvas_rect_to_mm(x0, y0, evt.x, evt.y)
@@ -2441,6 +2531,21 @@ class CadApp(ViewerToolsMixin):
         for i in self._boxed:
             if 0 <= i < len(rows):
                 self._paint_item_boxes(rows[i])
+        prims = getattr(self, "_layer_prims", []) or []
+        for i in getattr(self, "_gfx_sel", []) or []:
+            if not (0 <= i < len(prims)):
+                continue
+            pts = prims[i].poly
+            if len(pts) < 3:
+                continue
+            coords = []
+            for x, y in pts:
+                cx, cy = self._mm_to_canvas(x, y)
+                coords.extend((cx, cy))
+            if len(coords) >= 6:
+                self.canvas.create_polygon(
+                    coords, outline="#ffffff", fill="", width=2, tags="boxed"
+                )
         sel_item = (
             rows[self._sel_i]
             if self._sel_i is not None and 0 <= self._sel_i < len(rows)
@@ -2562,9 +2667,44 @@ class CadApp(ViewerToolsMixin):
     def _on_click(self, evt) -> None:
         if not self.selection_allowed():
             return
+        x, y = self._canvas_to_mm(evt.x, evt.y)
+        if self._active_sel_kind() == "graphic":
+            prim = self._nearest_layer_prim(x, y)
+            key = self._nearest_pad_key(x, y) if self.placements() else None
+            if prim is None and key is None:
+                self._pad_sel = []
+                self._gfx_sel = []
+                self._select_mm = None
+                self._redraw_boxes()
+                self.refresh_demo_status()
+                return
+            if prim is not None:
+                if evt_shift(evt):
+                    cur = set(self._gfx_sel)
+                    if prim in cur:
+                        cur.remove(prim)
+                    else:
+                        cur.add(prim)
+                    self._gfx_sel = sorted(cur)
+                else:
+                    self._gfx_sel = [prim]
+                    self._pad_sel = []
+            elif key is not None:
+                self._gfx_sel = []
+                if evt_shift(evt):
+                    cur = set(self._pad_sel)
+                    if key in cur:
+                        cur.remove(key)
+                    else:
+                        cur.add(key)
+                    self._pad_sel = sorted(cur)
+                else:
+                    self._pad_sel = [key]
+            self._redraw_boxes()
+            self.refresh_demo_status()
+            return
         if not self.placements():
             return
-        x, y = self._canvas_to_mm(evt.x, evt.y)
         best_i = self._nearest_index(x, y)
         if best_i is None:
             if evt_shift(evt):
@@ -2573,6 +2713,7 @@ class CadApp(ViewerToolsMixin):
             else:
                 self._boxed = []
                 self._pad_sel = []
+                self._gfx_sel = []
             self._select_mm = None
             self._sel_i = None
             self.hl = None
