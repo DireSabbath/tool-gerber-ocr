@@ -15,7 +15,7 @@ COORD_RE = re.compile(
     r"(?:Y(?P<y>-?\d+))?"
     r"(?:I(?P<i>-?\d+))?"
     r"(?:J(?P<j>-?\d+))?"
-    r"(?:D0(?P<d>[123]))?"
+    r"(?:D0?(?P<d>[123]))?"
     r"\*$"
 )
 ADD_RE = re.compile(
@@ -363,6 +363,24 @@ def clear_parse_cache() -> None:
     _PARSE_CACHE.clear()
 
 
+def _iter_gerber_records(text: str):
+    """Yield one RS-274X command per item, including X..D01* after X..D02* on the same line."""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("%"):
+            yield line
+            continue
+        if line.count("*") <= 1:
+            yield line
+            continue
+        for part in line.split("*"):
+            part = part.strip()
+            if part:
+                yield part + "*"
+
+
 def parse_gerber(path: str | Path) -> GerberLayer:
     path = Path(path)
     try:
@@ -477,8 +495,7 @@ def parse_gerber(path: str | Path) -> GerberLayer:
             px, py = nx, ny
         emit_draw(px, py, x1, y1)
 
-    for raw in text.splitlines():
-        line = raw.strip()
+    for line in _iter_gerber_records(text):
         if not line:
             continue
         if line.startswith("%LN") and line.endswith("*%"):

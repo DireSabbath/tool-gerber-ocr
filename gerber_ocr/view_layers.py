@@ -49,7 +49,7 @@ def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
 
 
 def view_kind_for(path: str) -> str:
-    """预览角色：铜/锡膝/阻焊坪画焊盘开坣，丝坰和外形画笔画。"""
+    """预览分类：铜/锡膏/阻焊画焊盘并画 D01 路径，丝印和外形画笔画。"""
     name = Path(path).name
     low = name.lower()
     ext = _suffix(name)
@@ -88,7 +88,7 @@ def compose_side(layers: list[ViewLayer], side: str, *, negative: bool = False) 
 
 def raster_kwargs_for(kind: str) -> dict:
     if kind in ("copper", "paste", "mask"):
-        return {"skip_large_outlines": True, "draw_strokes": False}
+        return {"skip_large_outlines": True, "draw_strokes": True, "max_stroke_mm": 1e9}
     return {"skip_large_outlines": False, "draw_strokes": True, "max_stroke_mm": 1e9}
 
 
