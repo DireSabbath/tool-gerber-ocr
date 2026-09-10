@@ -1,26 +1,14 @@
-# secrets
+# secrets and credentials
 .env
 .env.*
 credentials.json
-*secret*
-*token*
 *.pem
 *.key
 *.p12
+*secret*
+*token*
 
-# this project's account/log patterns
+# this project's local logs and account files
 date/log/
 date/账号密码.txt
 date/config/*.ini
-
-# deps / build
-node_modules/
-dist/
-pack/_cache/
-__pycache__/
-*.pyc
-.pytest_cache/
-out/
-.venv/
-*.egg-info/
-.DS_Store
