@@ -415,8 +415,6 @@ def layer_vector_window(layer: ViewLayer) -> bool:
         return False
     if layer.flip_x or getattr(layer, "flip_y", False) or layer.rot180:
         return False
-    if not getattr(layer, "positive", True):
-        return False
     ox = float(getattr(layer, "offset_x", 0.0) or 0.0)
     oy = float(getattr(layer, "offset_y", 0.0) or 0.0)
     ang = float(getattr(layer, "angle", 0.0) or 0.0)
@@ -454,6 +452,7 @@ def compose_window(
     *,
     negative: bool = False,
     src_px: tuple[int, int, int, int] | None = None,
+    size: tuple[int, int] | None = None,
 ) -> Image.Image:
     """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。F9/叠加层从 display_mask 采样以保留对齐。"""
     visible = [L for L in layers if L.kind == "gerber" and L.visible]
@@ -461,10 +460,14 @@ def compose_window(
         return Image.new("RGB", (8, 8), BG)
     if not any(L.parsed is not None or L.mask is not None for L in visible):
         return Image.new("RGB", (8, 8), BG)
-    ppm = dpi / 25.4
+    ppm = float(dpi) / 25.4
     xmin, ymin, xmax, ymax = bounds_mm
-    w = max(8, int(round((xmax - xmin) * ppm)))
-    h = max(8, int(round((ymax - ymin) * ppm)))
+    if size is not None:
+        w = max(1, int(size[0]))
+        h = max(1, int(size[1]))
+    else:
+        w = max(8, int(round((xmax - xmin) * ppm)))
+        h = max(8, int(round((ymax - ymin) * ppm)))
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
     for layer in reversed(layers):
         if layer.kind != "gerber" or not layer.visible:
@@ -472,11 +475,12 @@ def compose_window(
         if layer_vector_window(layer):
             img, _, _ = rasterize_layers(
                 [layer.parsed],
-                dpi=int(round(dpi)),
+                dpi=float(dpi),
                 pad_mm=0.0,
                 bounds=bounds_mm,
                 bg=0,
                 fg=255,
+                size=(w, h),
                 **raster_kwargs_for(layer.view_kind),
             )
             gray = np.array(img)
@@ -484,6 +488,8 @@ def compose_window(
                 img = img.resize((w, h), Image.NEAREST)
                 gray = np.array(img)
             m = gray > 20
+            if not getattr(layer, "positive", True):
+                m = np.logical_not(m)
         else:
             mask = layer.display_mask()
             if mask is None:
