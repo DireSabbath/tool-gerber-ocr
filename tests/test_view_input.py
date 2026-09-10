@@ -1,4 +1,11 @@
-from gerber_ocr.view_input import event_canvas_xy, wheel_notches, wheel_zoom_factor
+from gerber_ocr.view_input import (
+    decode_wm_mousewheel_wparam,
+    event_canvas_xy,
+    event_wheel_parts,
+    field_int,
+    wheel_notches,
+    wheel_zoom_factor,
+)
 
 
 def test_wheel_notches_windows_and_x11():
@@ -75,3 +82,29 @@ def test_event_xy_falls_back_when_pointer_off_canvas():
 def test_button4_ignores_leftover_delta():
     assert wheel_notches(120, 4) == 1.0
     assert abs(wheel_zoom_factor(120, 4) - 1.12) < 1e-9
+
+
+def test_tk_mousewheel_num_qq_is_not_a_crash():
+    """Real <MouseWheel> sets num to the string '??' (Tk 8.4.2+)."""
+    assert field_int("??") == 0
+    assert field_int(None) == 0
+    assert event_wheel_parts(_FakeEvt(x=1, y=2, num="??")) == (0, 0)
+
+    class _Wheel:
+        delta = 120
+        num = "??"
+
+    assert event_wheel_parts(_Wheel()) == (120, 0)
+    assert wheel_notches(120, "??") == 1.0
+    assert abs(wheel_zoom_factor(120, "??") - 1.12) < 1e-9
+    assert abs(wheel_zoom_factor(-120, "??") - 1 / 1.12) < 1e-9
+    cv = _FakeCanvas((150, 220), (100, 80), (800, 600))
+    assert event_canvas_xy(cv, _FakeEvt(x=9, y=9, num="??")) == (50, 140)
+
+
+def test_wm_mousewheel_wparam_matches_sendinput():
+    # mouseData 120 → wParam hiword 120; -120 is signed 16-bit 0xFF88
+    assert decode_wm_mousewheel_wparam(120 << 16) == 120
+    assert decode_wm_mousewheel_wparam(((-120) & 0xFFFF) << 16) == -120
+    assert decode_wm_mousewheel_wparam(0xFF880000) == -120
+    assert decode_wm_mousewheel_wparam(0) == 0

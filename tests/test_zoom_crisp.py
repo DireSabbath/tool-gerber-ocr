@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from gerber_ocr.gerber import parse_gerber, query_geom_ids
+from gerber_ocr.view_input import generate_tk_button_wheel, generate_tk_mousewheel
 from gerber_ocr.render import rasterize_layers
 from gerber_ocr.view_layers import layer_vector_window
 
@@ -278,10 +279,110 @@ def test_global_wheel_from_hud_zooms_without_canvas_double():
     z = app.view_zoom
     app._on_global_wheel(_Wheel(40, 20, delta=120, widget=app.hud))
     assert abs(app.view_zoom - z * 1.12) < 1e-9
+    # bind_all must still zoom when Tk tags the canvas but the widget bind
+    # did not run (Windows without canvas focus). One notch, not a no-op.
     z = app.view_zoom
-    app._on_global_wheel(_Wheel(40, 20, delta=120, widget=app.canvas))
-    assert abs(app.view_zoom - z) < 1e-12
+    app._on_global_wheel(_Wheel(40, 20, delta=120, num="??", widget=app.canvas))
+    assert abs(app.view_zoom - z * 1.12) < 1e-9
     app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_tk_mousewheel_event_generate_changes_zoom_and_hud():
+    """Closest portable stand-in for WM_MOUSEWHEEL / SendInput.
+
+    Tk type=38 MouseWheel with delta=±120 and num='??' — the same Event
+    payload Windows builds from a system wheel. Linux CI cannot inject a
+    real SendInput packet; that path is the Win32 mouse stream, not Tk.
+    """
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.geometry("1280x800")
+    app.root.update()
+    assert app.board_image is not None
+    assert app.zoom_lbl.cget("text") == "160:1"
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
+    x, y = cw // 2, ch // 2
+    z0 = float(app.view_zoom)
+
+    generate_tk_mousewheel(app.canvas, delta=120, x=x, y=y)
+    app.root.update()
+    assert abs(app.view_zoom - z0 * 1.12) < 1e-9
+    hud = app.zoom_lbl.cget("text")
+    assert hud != "160:1"
+    assert hud == f"{int(app.view_zoom * 160)}:1"
+
+    generate_tk_mousewheel(app.canvas, delta=-120, x=x, y=y)
+    app.root.update()
+    assert abs(app.view_zoom - z0) < 1e-6
+    app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_tk_mousewheel_without_canvas_widget_bind():
+    """Windows often delivers MouseWheel only through bind_all."""
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.canvas.unbind("<MouseWheel>")
+    z = float(app.view_zoom)
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
+    generate_tk_mousewheel(app.canvas, delta=120, x=cw // 2, y=ch // 2)
+    app.root.update()
+    assert abs(app.view_zoom - z * 1.12) < 1e-9
+    app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_tk_mousewheel_on_root_and_button4_os_path():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
+    x, y = cw // 2, ch // 2
+    z = float(app.view_zoom)
+    generate_tk_mousewheel(app.root, delta=120, x=x, y=y)
+    app.root.update()
+    assert abs(app.view_zoom - z * 1.12) < 1e-9
+    z = float(app.view_zoom)
+    app._wheel_ts = 0.0
+    generate_tk_button_wheel(app.canvas, up=True, x=x, y=y)
+    app.root.update()
+    assert abs(app.view_zoom - z * 1.12) < 1e-9
+    app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_tk_mousewheel_from_withdrawn_home_master():
+    """Portable build starts Home then CadApp Toplevel; Home may keep focus."""
+    import tkinter as tk
+
+    from gerber_ocr.desktop import CadApp
+
+    home = tk.Tk()
+    home.title("Gerber 位号识别")
+    app = CadApp(SAMPLES, master=home)
+    home.withdraw()
+    app.root.update()
+    try:
+        home.focus_force()
+    except tk.TclError:
+        pass
+    app.root.update()
+    z = float(app.view_zoom)
+    cw = max(app.canvas.winfo_width(), 2)
+    ch = max(app.canvas.winfo_height(), 2)
+    generate_tk_mousewheel(app.canvas, delta=120, x=cw // 2, y=ch // 2)
+    app.root.update()
+    assert abs(app.view_zoom - z * 1.12) < 1e-9
+    app.root.destroy()
+    home.destroy()
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")

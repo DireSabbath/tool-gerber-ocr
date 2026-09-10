@@ -2967,9 +2967,10 @@ class ViewerToolsMixin:
             st["drag"] = None
 
         def _wheel(evt, st) -> str:
-            from gerber_ocr.view_input import event_canvas_xy, wheel_zoom_factor
+            from gerber_ocr.view_input import event_canvas_xy, event_wheel_parts, wheel_zoom_factor
 
-            factor = wheel_zoom_factor(getattr(evt, "delta", 0), getattr(evt, "num", 0))
+            delta, num = event_wheel_parts(evt)
+            factor = wheel_zoom_factor(delta, num)
             if abs(factor - 1.0) < 1e-12:
                 return "break"
             old = max(float(st["zoom"]), 1e-6)
