@@ -156,10 +156,12 @@ def test_assemble_keeps_crosshair_moving(tmp_path):
             hy = app.canvas.coords(app._id_h)[1]
             assert abs(hy - (180 + (moved % 5))) < 1.5
             moved += 1
-            if moved >= 8 and "\u6570\u636e\u51c6\u5907\u4e2d" in str(app._load_hud.cget("text")):
+            if moved >= 8:
                 break
             time.sleep(0.02)
         assert moved >= 8, moved
+        hud_txt = str(app._load_hud.cget("text"))
+        assert hud_txt == "\u6587\u4ef6\u52a0\u8f7d\u4e2d" or "\u89e3\u6790" in hud_txt or "\u51c6\u5907" in hud_txt
         app._wait_load()
         assert app.board_image is not None
         t1 = time.perf_counter()

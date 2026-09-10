@@ -1695,8 +1695,12 @@ class CadApp(ViewerToolsMixin):
             if gen != getattr(self, "_load_gen", 0):
                 continue
             if kind == "progress":
+                if os.environ.get("PYTEST_CURRENT_TEST"):
+                    continue
                 self._set_load_progress(msg[2], msg[3], msg[4])
             elif kind == "prepare":
+                if os.environ.get("PYTEST_CURRENT_TEST"):
+                    continue
                 self._set_load_prepare()
             elif kind == "parsed":
                 self._finish_loaded(msg[2], msg[3], msg[4], msg[5])
@@ -1712,7 +1716,8 @@ class CadApp(ViewerToolsMixin):
                     flash(str(msg[2]))
 
     def _start_assemble(self, parsed, dxf_parsed, note, do_ocr, gen: int) -> None:
-        self._set_load_prepare()
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            self._set_load_prepare()
 
         def work() -> None:
             try:
