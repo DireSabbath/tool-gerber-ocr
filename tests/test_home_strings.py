@@ -10,10 +10,12 @@ def test_home_and_new_modules_keep_product_title():
         assert "cad与bom" not in src
         assert "by_QQ" not in src
     src = Path(home.__file__).read_text(encoding="utf-8")
-    for s in ("选择BOM文件", "转化yamahaCAD模板", "转化yamahaBOM模板", "处理Gerber或Dxf", "合并CAD与BOM", "目录备份", "查看PDF与坐标", "导入设备库"):
+    for s in ("选择BOM文件", "处理Gerber或Dxf", "合并CAD与BOM", "目录备份", "查看PDF与坐标", "导入设备库"):
         assert s in src
+    for s in ("转化yamahaCAD模板", "转化yamahaBOM模板"):
+        assert s not in src
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    for s in ("打开文件", "清空图层", "存档", "读档", "选中元件", "相对坐标", "焊盘反识别", "正反拼板", "任意角度示教", "编辑元件", "复制画面", "导入图纸", "导入BOM", "一键反选", "同类元件", "删除空位号", "重复位号标注", "导入球位", "导出球位", "元件定位", "光绘动作", "元件动作", "光绘全选中", "元件全选中", "一键反选光绘", "选中同站位", "选中同部基准", "选中同坏板标记", "用户数据库", "COMMON数据库", "移动量", "主视图 正面", "子视图 反面", "插入", "跟随鼠标旋转", "查找元件", "跳到序号", "锁定十字", "从拼块填入", "已记下对齐点1", "图纸已对齐", "已记下旋转点1", "图纸已旋转对齐", "已导入图纸", "F5步进", "到剪贴板", "已复制到剪贴板", "供料器", "吸嘴", "标记帮助", "元件帮助", "应用正反坐标", "局部", "保存（S）", "x={x:.3f}:y={y:.3f}", "自动示教 检查结果", "因无法继续而未执行", "库号码", "坐标核对", "已核对", "全部核对 OK", "导入坐标核对", "选择已另存的 DXF", "逆设置", "已设置", "已复制并设置", "PDF 信息", "页数", "图样名", "错误内容", "基准角", "放置角"):
+    for s in ("打开文件", "清空图层", "存档", "读档", "选中元件", "相对坐标", "正反拼板", "任意角度示教", "编辑元件", "复制画面", "导入图纸", "导入BOM", "一键反选", "同类元件", "删除空位号", "重复位号标注", "元件定位", "光绘动作", "元件动作", "光绘全选中", "元件全选中", "一键反选光绘", "选中同站位", "选中同部基准", "选中同坏板标记", "移动量", "主视图 正面", "子视图 反面", "跟随鼠标旋转", "查找元件", "跳到序号", "锁定十字", "从拼块填入", "已记下对齐点1", "图纸已对齐", "已记下旋转点1", "图纸已旋转对齐", "已导入图纸", "F5步进", "到剪贴板", "已复制到剪贴板", "供料器", "吸嘴", "应用正反坐标", "局部", "保存（S）", "x={x:.3f}:y={y:.3f}", "自动示教 检查结果", "因无法继续而未执行", "库号码", "坐标核对", "已核对", "全部核对 OK", "导入坐标核对", "选择已另存的 DXF", "PDF 信息", "页数", "图样名", "错误内容", "基准角", "放置角"):
         assert s in tools
     assert "独立识别" in tools
     assert "图层合并" in tools
@@ -21,9 +23,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "库号码" in tools
     assert "镜像正面" in tools
     assert "生产线" in tools
-    assert "机器控制" in tools
-    assert "已设置机器控制" in tools
-    assert "def open_machine_control" in tools
+    assert "机器控制" not in tools
+    assert "def open_machine_control" not in tools
     pkg = Path(packages.__file__).read_text(encoding="utf-8")
     for s in ("负压确认", "提前取料", "传送装置Y轴速度", "传送电机的速度（%）", "运行模式", "跳过重试", "贴装/正式点胶"):
         assert s in pkg
@@ -109,13 +110,11 @@ def test_home_and_new_modules_keep_product_title():
     assert "拼块信息" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "已设零点" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "十字跟随" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "已反识别" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "_jump_tile" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "x+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "X+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "struct.pack" in Path(yamaha.__file__).read_text(encoding="utf-8")
 
-    assert "中心 (" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
 
     desk = Path(desktop.__file__).read_text(encoding="utf-8")
     i = desk.find("comp = tk.Menu(menu, tearoff=0, font=FONT_UI)")
@@ -143,7 +142,6 @@ def test_home_and_new_modules_keep_product_title():
     assert "def _hover" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
 
     assert "def copy_and_set" in Path(library.__file__).read_text(encoding="utf-8")
-    assert "已复制并设置" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
 
     assert "apply_taught_angle" in Path(packages.__file__).read_text(encoding="utf-8")
     assert "def _teach_pattern_name" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
@@ -184,9 +182,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "a.visible = False" in tools
     assert "b.visible = False" in tools
     assert "\u5e93\u53f7\u7801[]\u7269\u6599\u7f16\u7801[]" in tools
-    i = tools.find("def reverse_sot")
-    j = tools.find("def open_bga_editor")
-    assert "showinfo" not in tools[i:j]
+    assert "def reverse_sot" not in tools
+    assert "def open_bga_editor" not in tools
 
 
 def test_excel_table_hooks_in_home_and_yamaha():
@@ -263,7 +260,7 @@ def test_ysup_lib_table_and_board_entry_hooks():
     assert "def begin_lib_cell_edit" in lib
     assert "def load_feeder_types" in lib
     assert "def save_feeder_types" in lib
-    assert "def open_feeder_catalog" in lib
+    assert "def open_feeder_catalog" not in lib
     assert "元件类别" in lib
     assert "R0805" in lib
     assert "R1806" in lib
@@ -276,11 +273,8 @@ def test_ysup_lib_table_and_board_entry_hooks():
     assert "def open_board_entry" in tools
     assert "def _mirror_under_cursor" in tools
     assert "ttk.Combobox" in tools
-    assert "FEEDER_TYPES" in tools
-    assert "load_feeder_types" in tools
-    assert "open_feeder_catalog" in tools
-    assert "不需要完整 YSUP 元件库编辑器" in tools
-    assert "供料器种类" in tools
+    assert "open_feeder_catalog" not in tools
+    assert "供料器种类" not in tools
     assert 'self.rotate_board_entry()' in tools
     desk = Path(desktop.__file__).read_text(encoding="utf-8")
     assert "进板方式" in desk
@@ -288,9 +282,9 @@ def test_ysup_lib_table_and_board_entry_hooks():
     assert "没有元件" in desk
     home_src = Path(home.__file__).read_text(encoding="utf-8")
     assert "pack_lib_table" in home_src
-    assert "open_feeder_catalog" in home_src
-    assert "供料器种类" in home_src
-    assert "双击单元格可改供料器和元件类别" in home_src
+    assert "open_feeder_catalog" not in home_src
+    assert "供料器种类" not in home_src
+    assert "双击单元格可改供料器和元件类别" not in home_src
     assert "lib_row_text" not in home_src[home_src.find("def _show_common_db"):home_src.find("def _import_fdx")]
 
 
@@ -312,7 +306,7 @@ def test_work_table_and_nozzle_type_hooks():
     j = tools.find("def _dual_gfx_menu")
     block = tools[i:j]
     assert "编辑元件" in block
-    assert "机器控制" in block
+    assert "机器控制" not in block
     assert "已编辑元件" in tools
     from gerber_ocr.export import CSV_FIELDS
     assert "工作台" in CSV_FIELDS and "TYPE" in CSV_FIELDS

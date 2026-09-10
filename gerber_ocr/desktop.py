@@ -1100,8 +1100,6 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="十字光标抓坐标", command=lambda: None)
         menu.add_command(label="位号OCR实时校正", command=self.recognize)
         menu.add_command(label="正反拼板", command=self.open_front_back)
-        menu.add_command(label="焊盘反识别", command=self.reverse_sot)
-        menu.add_command(label="随机球栅编辑", command=self.open_bga_editor)
         menu.add_command(label="导入坐标核对", command=self.import_coords)
         menu.add_command(label="自动示教检查", command=self.teach_inspect)
         menu.add_command(label="设基准", command=self._set_origin_at_cross)
@@ -1110,7 +1108,6 @@ class CadApp(ViewerToolsMixin):
         menu.add_command(label="90度R", command=lambda: self._nudge_angle(90))
         menu.add_command(label="进板方式", command=self.open_board_entry)
         menu.add_command(label="编辑元件", command=self.edit_component)
-        menu.add_command(label="机器控制", command=self.open_machine_control)
         menu.add_command(label="一键反选", command=self._invert_boxed)
         menu.add_command(label="同类元件", command=self._select_same_kind)
         menu.add_command(label="重复位号标注", command=self._mark_duplicate_refdes)
@@ -1924,6 +1921,7 @@ class CadApp(ViewerToolsMixin):
         self.canvas.coords(self._id_v, x, 0, x, h)
         self.canvas.coords(self._id_dot, x - 3, y - 3, x + 3, y + 3)
         self.canvas.tag_raise("cross")
+        self._draw_compass()
 
     def _on_configure(self, _evt=None) -> None:
         if not hasattr(self, "hud"):
@@ -2279,6 +2277,7 @@ class CadApp(ViewerToolsMixin):
         if photo is None:
             return
         self.canvas.create_image(pos[0], pos[1], anchor="nw", image=photo, tags=tag)
+        self.canvas.tag_raise("coordbox")
         self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
@@ -2412,9 +2411,18 @@ class CadApp(ViewerToolsMixin):
 
     def _redraw_boxes(self) -> None:
         self.canvas.delete("boxed")
+        self.canvas.delete("coordbox")
         self.canvas.delete("hl")
         rows = self.placements()
         self._paint_boxed_invert()
+        if self.show_markers:
+            boxed = set(self._boxed or ())
+            for i, item in enumerate(rows):
+                if i in boxed:
+                    continue
+                if not self._on_screen(item):
+                    continue
+                self._draw_box("coordbox", item, "#ff4040", 1)
         for i in self._boxed:
             if 0 <= i < len(rows):
                 self._paint_item_boxes(rows[i])
@@ -2449,6 +2457,7 @@ class CadApp(ViewerToolsMixin):
                 hx - 12, hy - 12, hx + 12, hy + 12, outline="#ff4040", width=2, tags="hl"
             )
         self.canvas.tag_raise("invert")
+        self.canvas.tag_raise("coordbox")
         self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
@@ -2491,6 +2500,7 @@ class CadApp(ViewerToolsMixin):
                     tags="labels",
                 )
         self.canvas.tag_raise("invert")
+        self.canvas.tag_raise("coordbox")
         self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
@@ -2499,15 +2509,14 @@ class CadApp(ViewerToolsMixin):
 
     def _draw_compass(self) -> None:
         self.canvas.delete("compass")
-        w = max(self.canvas.winfo_width(), 2)
-        h = max(self.canvas.winfo_height(), 2)
-        cx, cy = w // 2, h - 48
+        cx, cy = getattr(self, "cross", (0, 0))
         self.canvas.create_line(cx - 36, cy, cx + 36, cy, fill="#ffffff", tags="compass")
         self.canvas.create_line(cx, cy - 28, cx, cy + 28, fill="#ffffff", tags="compass")
-        self.canvas.create_text(cx + 44, cy, text="x+", fill="#ffffff", font=FONT_MONO, tags="compass")
-        self.canvas.create_text(cx - 44, cy, text="x-", fill="#ffffff", font=FONT_MONO, tags="compass")
+        self.canvas.create_text(cx + 44, cy, text="X+", fill="#ffffff", font=FONT_MONO, tags="compass")
+        self.canvas.create_text(cx - 44, cy, text="X-", fill="#ffffff", font=FONT_MONO, tags="compass")
         self.canvas.create_text(cx, cy - 36, text="y+", fill="#ffffff", font=FONT_MONO, tags="compass")
         self.canvas.create_text(cx, cy + 36, text="y-", fill="#ffffff", font=FONT_MONO, tags="compass")
+        self.canvas.create_text(cx + 10, cy + 16, text="p1", fill="#ffffff", font=FONT_MONO, tags="compass")
         self._compass_pts = (
             (cx + 44, cy, 1, 0),
             (cx - 44, cy, -1, 0),

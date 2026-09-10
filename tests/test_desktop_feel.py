@@ -1121,55 +1121,6 @@ def test_dwg_without_sidecar_picks_dxf(tmp_path):
     app.root.destroy()
 
 
-def test_bga_editor_speed_presets_and_reverse_set():
-    from gerber_ocr.desktop import CadApp
-    from gerber_ocr.packages import BGA_KINDS
-
-    assert "\u7b80\u6613\u5012\u88c5\u7247" in BGA_KINDS
-    app = CadApp(SAMPLES)
-    app.root.update()
-    rows = app.placements()
-    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
-    app._sel_i = idx
-    app.open_bga_editor()
-    win = getattr(app, "_bga_win", None)
-    assert win is not None
-
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-
-    texts = [w.cget("text") for w in walk(win) if w.winfo_class() == "Button"]
-    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
-    assert "\u9006\u8bbe\u7f6e" in texts
-    assert "\u751f\u4ea7\u7ebf" in labels
-    for n in ("20", "40", "60", "80"):
-        assert n in texts
-    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "40")
-    btn.invoke()
-    app.root.update()
-    entries = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
-    assert "40" in entries
-    assert any("YSUPLine3-555" in (txt or "") for txt in labels + entries)
-    from gerber_ocr.packages import invert_pick_angle
-    rev = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u9006\u8bbe\u7f6e")
-    before = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
-    rev.invoke()
-    app.root.update()
-    after = [w.get() for w in walk(win) if w.winfo_class() == "Entry"]
-    flipped = False
-    for old, new in zip(before, after):
-        try:
-            if old != new and abs(float(new) - invert_pick_angle(old)) < 1e-6:
-                flipped = True
-        except ValueError:
-            pass
-    assert flipped
-    win.destroy()
-    app.root.destroy()
-
-
 def test_dual_back_src_uses_gbl_layer():
     from gerber_ocr.desktop import CadApp
     from gerber_ocr.view_layers import ViewLayer
@@ -2023,7 +1974,6 @@ def test_dual_gfx_action_selects_all_pads():
         "\u5143\u4ef6\u5168\u9009\u4e2d",
         "\u5143\u4ef6\u5168\u53d6\u6d88",
         "\u7f16\u8f91\u5143\u4ef6",
-        "\u673a\u5668\u63a7\u5236",
     ):
         assert s in clabels, s
     win.destroy()
@@ -2346,24 +2296,6 @@ def test_space_toggles_cross_lock_status():
     app.root.event_generate("<space>")
     app.root.update()
     assert app._cross_frozen is False
-    app.root.destroy()
-
-
-def test_reverse_sot_updates_three_pad_pose():
-    from gerber_ocr.desktop import CadApp
-    from gerber_ocr.match import Placement
-
-    app = CadApp(SAMPLES)
-    app.root.update()
-    pads = [(0.0, 0.0, 0.8, 0.6), (1.9, 0.0, 0.8, 0.6), (0.95, 1.6, 0.8, 0.6)]
-    row = Placement("Q1", 0.0, 0.0, 0, 3, 1, 1, 1, "geom", pads=pads)
-    app.result.placements = [row]
-    app._sel_i = 0
-    app._boxed = [0]
-    app.reverse_sot()
-    assert abs(row.x - 0.95) < 0.05
-    assert row.part.startswith("SOT")
-    assert "\u5df2\u53cd\u8bc6\u522b" in app._load_hud.cget("text")
     app.root.destroy()
 
 
@@ -2705,45 +2637,6 @@ def test_coord_mode_and_front_back_flash_hud():
     app.root.destroy()
 
 
-def test_bga_missing_and_export_flash_hud(tmp_path):
-    from gerber_ocr.desktop import CadApp
-    from gerber_ocr import viewer_tools
-
-    app = CadApp(SAMPLES)
-    app.root.update()
-    saved = list(app.result.placements)
-    app.result.placements = []
-    with patch("gerber_ocr.viewer_tools.messagebox.showinfo") as info:
-        app.open_bga_editor()
-    info.assert_not_called()
-    assert getattr(app, "_bga_win", None) is None
-    assert "\u8bf7\u5148\u9009\u4e2d\u7403\u6805\u5143\u4ef6" in app._load_hud.cget("text")
-    app.result.placements = saved
-    idx = max(range(len(saved)), key=lambda i: len(list(getattr(saved[i], "pads", None) or ())))
-    app._sel_i = idx
-    app.open_bga_editor()
-    win = app._bga_win
-    assert win is not None
-    path = tmp_path / "BGA_88.pos"
-
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-
-    with patch.object(viewer_tools.filedialog, "asksaveasfilename", return_value=str(path)), patch(
-        "gerber_ocr.viewer_tools.messagebox.showinfo"
-    ) as info:
-        btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u5bfc\u51fa\u7403\u4f4d")
-        btn.invoke()
-    info.assert_not_called()
-    assert path.is_file()
-    assert "\u5df2\u5bfc\u51fa" in app._load_hud.cget("text")
-    assert "\u7403\u4f4d" in app._load_hud.cget("text")
-    win.destroy()
-    app.root.destroy()
-
-
 def test_dual_cursor_coord_and_pad_polygons():
     from gerber_ocr.desktop import CadApp
 
@@ -2811,114 +2704,6 @@ def test_dual_local_zoom_fits_selection():
     assert "\u5408\u8ba1\u70b9\u6570" in ctxt
     assert "1-yg200" in ctxt
     app._dual_win.destroy()
-    app.root.destroy()
-
-
-def test_bga_set_applies_library_copy_and_set_writes_back(tmp_path):
-    from gerber_ocr.desktop import CadApp
-    from gerber_ocr.library import LibPart, load_db, upsert_part
-
-    app = CadApp(SAMPLES)
-    app.root.update()
-    app._lib_root = tmp_path
-    upsert_part(
-        LibPart(
-            name="BGA",
-            kind="\u5012\u88c5\u82af\u7247",
-            feeder="\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668",
-            width=3.5,
-            height=3.5,
-            library="255",
-            material="BGA",
-        ),
-        "common",
-        tmp_path,
-    )
-    rows = app.placements()
-    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
-    item = rows[idx]
-    item.width = 4.25
-    item.height = 4.25
-    app._sel_i = idx
-    app.open_bga_editor()
-    win = app._bga_win
-    assert win is not None
-
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-
-    common_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "COMMON\u6570\u636e\u5e93")
-    common_btn.invoke()
-    app.root.update()
-    dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
-    tree = next(w for w in walk(dlg) if w.winfo_class() == "Treeview")
-    kids = tree.get_children()
-    assert len(kids) >= 1
-    tree.selection_set(kids[0])
-    copy_btn = next(
-        w for w in walk(dlg) if w.winfo_class() == "Button" and w.cget("text") == "\u590d\u5236&\u8bbe\u7f6e"
-    )
-    copy_btn.invoke()
-    app.root.update()
-    hit = next(r for r in load_db("common", tmp_path) if r.name == "BGA")
-    assert abs(hit.width - 4.25) < 1e-6
-    assert "\u5df2\u590d\u5236\u5e76\u8bbe\u7f6e" in app._load_hud.cget("text")
-
-    upsert_part(
-        LibPart(
-            name="CHIP",
-            kind="\u6807\u51c6\u7247\u5f0f\u5143\u4ef6",
-            feeder="8mm\u5e26\u5f0f",
-            width=9.91,
-            height=1.60,
-            library="1002",
-            material="CHIP",
-        ),
-        "common",
-        tmp_path,
-    )
-    common_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "COMMON\u6570\u636e\u5e93")
-    common_btn.invoke()
-    app.root.update()
-    dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
-    tree = next(w for w in walk(dlg) if w.winfo_class() == "Treeview")
-    kids = tree.get_children()
-    names = [" ".join(str(v) for v in tree.item(i)["values"]) for i in kids]
-    chip_i = next(i for i, n in enumerate(names) if "CHIP" in n or "1002" in n)
-    tree.selection_set(kids[chip_i])
-    set_btn = next(w for w in walk(dlg) if w.winfo_class() == "Button" and w.cget("text") == "\u8bbe\u7f6e")
-    set_btn.invoke()
-    app.root.update()
-    assert abs(float(item.width) - 9.91) < 1e-6
-    assert item.library == "1002"
-    assert "\u5df2\u8bbe\u7f6e" in app._load_hud.cget("text")
-    win.destroy()
-    app.root.destroy()
-
-
-def test_bga_footer_set_flashes_hud():
-    from gerber_ocr.desktop import CadApp
-
-    app = CadApp(SAMPLES)
-    app.root.update()
-    rows = app.placements()
-    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
-    app._sel_i = idx
-    app.open_bga_editor()
-    win = app._bga_win
-
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-
-    set_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u8bbe\u7f6e")
-    set_btn.invoke()
-    app.root.update()
-    assert "\u5df2\u8bbe\u7f6e" in app._load_hud.cget("text")
-    win.destroy()
     app.root.destroy()
 
 
@@ -3073,37 +2858,6 @@ def test_dual_list_follows_active_side():
     assert "主视图 正面" in app._dual_list_lbl.cget("text")
     app._dual_win.destroy()
     app.root.destroy()
-
-def test_home_yamaha_cad_shows_export_list(tmp_path):
-    from unittest.mock import patch
-    from gerber_ocr import home
-    from gerber_ocr.home import HomeWindow
-    from gerber_ocr.yamaha import TableRow, YSFD_MAGIC
-
-    win = HomeWindow(tmp_path)
-    win._cad_rows = [TableRow(refdes="R1", x=97.75, y=125.17, rotation=180, part="10k")]
-    win.save_name.set("demo")
-    shown = []
-    with patch.object(home.messagebox, "showinfo", lambda *a, **k: shown.append(1)):
-        win._yamaha_cad()
-    assert not shown
-    ew = getattr(win, "_export_win", None)
-    assert ew is not None
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-    labels = "\n".join(w.cget("text") for w in walk(ew) if w.winfo_class() == "Label")
-    assert "Yamaha CAD" in labels
-    lb = next(w for w in walk(ew) if w.winfo_class() == "Listbox")
-    lines = [lb.get(i) for i in range(lb.size())]
-    assert any("P,R1,97.7500,125.1700,180.000,10k" in s for s in lines)
-    fdx = tmp_path / "demo_yamaha.fdx"
-    assert fdx.is_file()
-    assert fdx.read_bytes().startswith(YSFD_MAGIC)
-    ew.destroy()
-    win.root.destroy()
-
 
 def test_dwg_cancel_pick_flashes_hud(tmp_path):
     from gerber_ocr.desktop import CadApp
@@ -3385,76 +3139,6 @@ def test_ocr_scale_and_click_assigns_nearby_silk():
     app.root.destroy()
 
 
-def test_machine_control_dialog_saves_extra():
-    from gerber_ocr.desktop import CadApp
-    from gerber_ocr.packages import MACHINE_CONTROL_FIELDS
-
-    app = CadApp(SAMPLES)
-    app.root.update()
-    rows = app.placements()
-    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
-    app._sel_i = idx
-    app.open_machine_control()
-    app.root.update()
-    win = getattr(app, "_mc_win", None)
-    assert win is not None
-
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-
-    labels = [w.cget("text") for w in walk(win) if w.winfo_class() == "Label"]
-    for _key, lab, _choices, _default in MACHINE_CONTROL_FIELDS:
-        assert lab in labels
-    vars_ = win._mc_vars
-    vars_["vacuum_confirm"].set("\u4e0d\u6267\u884c")
-    vars_["pre_pick"].set("\u6267\u884c")
-    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
-    btn.invoke()
-    app.root.update()
-    extra = dict(getattr(app.placements()[idx], "extra", None) or {})
-    assert extra["vacuum_confirm"] == "\u4e0d\u6267\u884c"
-    assert extra["pre_pick"] == "\u6267\u884c"
-    assert extra["run_mode"] == "\u8d34\u88c5/\u6b63\u5f0f\u70b9\u80f6"
-    hud = getattr(app, "_load_hud", None)
-    assert hud is not None
-    assert "\u673a\u5668\u63a7\u5236" in hud.cget("text")
-    app.root.destroy()
-
-
-def test_bga_machine_control_tab_persists():
-    from gerber_ocr.desktop import CadApp
-
-    app = CadApp(SAMPLES)
-    app.root.update()
-    rows = app.placements()
-    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
-    app._sel_i = idx
-    app.open_bga_editor()
-    app.root.update()
-    win = getattr(app, "_bga_win", None)
-    assert win is not None
-    vars_ = getattr(win, "_mc_vars", None)
-    assert vars_ is not None
-    vars_["conveyor_y_speed"].set("\u6807\u51c6")
-    vars_["skip_retry"].set("\u4f7f\u7528")
-
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-
-    btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u8bbe\u7f6e")
-    btn.invoke()
-    app.root.update()
-    extra = dict(getattr(app.placements()[idx], "extra", None) or {})
-    assert extra["conveyor_y_speed"] == "\u6807\u51c6"
-    assert extra["skip_retry"] == "\u4f7f\u7528"
-    win.destroy()
-    app.root.destroy()
-
-
 def test_teach_inspect_columns_put_machine_under_header():
     from gerber_ocr.desktop import CadApp
     from gerber_ocr.match import Placement
@@ -3600,51 +3284,6 @@ def test_ocr_delete_drops_one_selected_glyph():
 
 
 
-def test_bga_feeder_combobox_and_lib_table_columns():
-    from gerber_ocr.desktop import CadApp
-    from gerber_ocr.library import FEEDER_TYPES, LIB_TABLE_COLUMNS, default_common_parts, lib_table_values
-
-    assert "8mm\u5e26\u5f0f" in FEEDER_TYPES
-    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in FEEDER_TYPES
-    assert "\u5143\u4ef6\u7c7b\u522b" in LIB_TABLE_COLUMNS
-    parts = default_common_parts()
-    assert any(p.library == "502" and p.name == "R0805" for p in parts)
-    row = lib_table_values(next(p for p in parts if p.library == "255" and p.name == "BGA"), 0)
-    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in row
-    assert "\u5012\u88c5\u82af\u7247" in row
-    app = CadApp(SAMPLES)
-    app.root.update()
-    app._lib_root = Path("/tmp/gerber-lib-table-test")
-    Path("/tmp/gerber-lib-table-test").mkdir(parents=True, exist_ok=True)
-    rows = app.placements()
-    idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
-    app._sel_i = idx
-    app.open_bga_editor()
-    win = app._bga_win
-
-    def walk(w):
-        yield w
-        for c in w.winfo_children():
-            yield from walk(c)
-
-    boxes = [w for w in walk(win) if w.winfo_class() == "TCombobox"]
-    assert boxes
-    vals = list(boxes[0].cget("values"))
-    assert "8mm\u5e26\u5f0f" in vals
-    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in vals
-    common_btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "COMMON\u6570\u636e\u5e93")
-    common_btn.invoke()
-    app.root.update()
-    dlg = next(w for w in win.winfo_children() if w.winfo_class() == "Toplevel")
-    tree = next(w for w in walk(dlg) if w.winfo_class() == "Treeview")
-    heads = [tree.heading(c)["text"] for c in tree["columns"]]
-    assert heads == list(LIB_TABLE_COLUMNS)
-    texts = [" ".join(str(v) for v in tree.item(i)["values"]) for i in tree.get_children()]
-    assert any("8mm\u5e26\u5f0f" in r and "\u6807\u51c6\u7247\u5f0f\u5143\u4ef6" in r for r in texts)
-    win.destroy()
-    app.root.destroy()
-
-
 def test_rotate_board_entry_turns_gerber_layer():
     from gerber_ocr.desktop import CadApp
 
@@ -3736,62 +3375,6 @@ def test_dual_edit_component_keeps_main_until_apply():
         app.root.destroy()
 
 
-def test_dual_machine_control_keeps_main_until_apply():
-    from gerber_ocr.desktop import CadApp
-
-    app = CadApp(SAMPLES)
-    try:
-        app.root.update()
-        app.open_front_back()
-        app.root.update()
-        st = app._dual_views[0]
-        app._dual_active = st
-        app._sel_i = 0
-        app._boxed = [0]
-        main = app.placements()[0]
-        view = st["items"][0]
-        main_extra = dict(getattr(main, "extra", None) or {})
-        app.open_machine_control()
-        app.root.update()
-        win = getattr(app, "_mc_win", None)
-        assert win is not None
-
-        def walk(w):
-            yield w
-            for c in w.winfo_children():
-                yield from walk(c)
-
-        vars_ = win._mc_vars
-        vars_["vacuum_confirm"].set("\u4e0d\u6267\u884c")
-        vars_["pre_pick"].set("\u6267\u884c")
-        btn = next(w for w in walk(win) if w.winfo_class() == "Button" and w.cget("text") == "\u786e\u5b9a")
-        btn.invoke()
-        app.root.update()
-        view_ex = dict(getattr(st["items"][0], "extra", None) or {})
-        main_ex = dict(getattr(app.placements()[0], "extra", None) or {})
-        assert view_ex.get("vacuum_confirm") == "\u4e0d\u6267\u884c"
-        assert view_ex.get("pre_pick") == "\u6267\u884c"
-        assert main_ex.get("vacuum_confirm") != "\u4e0d\u6267\u884c"
-        assert (getattr(app.placements()[0], "extra", None) or {}).get("vacuum_confirm") != "\u4e0d\u6267\u884c"
-        hud = getattr(app, "_load_hud", None)
-        assert hud is not None
-        assert "\u673a\u5668\u63a7\u5236" in hud.cget("text")
-        app.apply_front_back()
-        app.root.update()
-        saved = dict(getattr(app.placements()[0], "extra", None) or {})
-        assert saved.get("vacuum_confirm") == "\u4e0d\u6267\u884c"
-        assert saved.get("pre_pick") == "\u6267\u884c"
-    finally:
-        for name in ("_mc_win", "_dual_win"):
-            win = getattr(app, name, None)
-            if win is not None:
-                try:
-                    win.destroy()
-                except Exception:
-                    pass
-        app.root.destroy()
-
-
 def test_dual_same_kind_and_copy_size_flash_hud():
     from gerber_ocr.desktop import CadApp
 
@@ -3821,50 +3404,6 @@ def test_dual_same_kind_and_copy_size_flash_hud():
             except Exception:
                 pass
         app.root.destroy()
-
-
-def test_lib_table_double_click_edits_feeder_kind():
-    import tkinter as tk
-    from gerber_ocr.library import (
-        begin_lib_cell_edit,
-        default_common_parts,
-        load_db,
-        pack_lib_table,
-        save_db,
-    )
-
-    root = tk.Tk()
-    tmp = Path("/tmp/gerber-lib-cell-edit")
-    tmp.mkdir(parents=True, exist_ok=True)
-    try:
-        root.geometry("920x420+40+40")
-        parts = default_common_parts()
-        tree = pack_lib_table(root, parts, on_commit=lambda *a: save_db(parts, "common", tmp))
-        root.update()
-        wdg = begin_lib_cell_edit(tree, "0", "feeder")
-        assert wdg is not None
-        assert wdg.winfo_class() == "TCombobox"
-        vals = list(wdg.cget("values"))
-        assert "8mm\u5e26\u5f0f" in vals
-        assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in vals
-        wdg.set("\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668")
-        wdg.event_generate("<<ComboboxSelected>>")
-        root.update()
-        assert parts[0].feeder == "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668"
-        row = [str(v) for v in tree.item("0")["values"]]
-        assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in row
-        wdg = begin_lib_cell_edit(tree, "0", "kind")
-        assert wdg is not None
-        assert wdg.winfo_class() == "TCombobox"
-        wdg.set("\u5012\u88c5\u82af\u7247")
-        wdg.event_generate("<<ComboboxSelected>>")
-        root.update()
-        assert parts[0].kind == "\u5012\u88c5\u82af\u7247"
-        saved = load_db("common", tmp)
-        assert saved[0].feeder == "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668"
-        assert saved[0].kind == "\u5012\u88c5\u82af\u7247"
-    finally:
-        root.destroy()
 
 
 def test_board_entry_dialog_sets_absolute_angle():
@@ -3920,154 +3459,6 @@ def test_board_entry_dialog_sets_absolute_angle():
             except Exception:
                 pass
         app.root.destroy()
-
-
-def test_feeder_catalog_updates_bga_combobox_and_table():
-    import tkinter as tk
-    from gerber_ocr.desktop import CadApp
-    from gerber_ocr.library import (
-        begin_lib_cell_edit,
-        default_common_parts,
-        load_feeder_types,
-        open_feeder_catalog,
-        pack_lib_table,
-    )
-
-    import shutil
-    tmp = Path("/tmp/gerber-feeder-cat-ui")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir(parents=True, exist_ok=True)
-    extra = "44mm" + "\u5e26\u5f0f"
-    tape = "8mm" + "\u5e26\u5f0f"
-    app = CadApp(SAMPLES)
-    try:
-        app.root.update()
-        app._lib_root = tmp
-        rows = app.placements()
-        idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
-        app._sel_i = idx
-        app.open_bga_editor()
-        win = app._bga_win
-        assert win is not None
-
-        def walk(w):
-            yield w
-            for c in w.winfo_children():
-                yield from walk(c)
-
-        btn = next(
-            w
-            for w in walk(win)
-            if w.winfo_class() == "Button" and w.cget("text") == "\u4f9b\u6599\u5668\u79cd\u7c7b"
-        )
-        btn.invoke()
-        app.root.update()
-        cat = getattr(win, "_feeder_cat_win", None)
-        assert cat is not None
-        assert cat.title() == app.root.title()
-        labels = [w.cget("text") for w in walk(cat) if w.winfo_class() == "Label"]
-        assert "\u4f9b\u6599\u5668\u79cd\u7c7b" in labels
-        lbs = [w for w in walk(cat) if w.winfo_class() == "Listbox"]
-        assert lbs
-        names = list(lbs[0].get(0, "end"))
-        assert tape in names
-        ent = next(w for w in walk(cat) if w.winfo_class() == "Entry")
-        ent.delete(0, "end")
-        ent.insert(0, extra)
-        add_btn = next(
-            w for w in walk(cat) if w.winfo_class() == "Button" and w.cget("text") == "\u6dfb\u52a0"
-        )
-        add_btn.invoke()
-        app.root.update()
-        names = list(lbs[0].get(0, "end"))
-        assert extra in names
-        boxes = [w for w in walk(win) if w.winfo_class() == "TCombobox"]
-        assert boxes
-        assert extra in list(boxes[0].cget("values"))
-        assert extra in load_feeder_types(tmp)
-        for i, n in enumerate(lbs[0].get(0, "end")):
-            if n == tape:
-                lbs[0].selection_clear(0, "end")
-                lbs[0].selection_set(i)
-                lbs[0].see(i)
-                break
-        del_btn = next(
-            w for w in walk(cat) if w.winfo_class() == "Button" and w.cget("text") == "\u5220\u9664"
-        )
-        del_btn.invoke()
-        app.root.update()
-        assert tape not in list(lbs[0].get(0, "end"))
-        assert extra in list(boxes[0].cget("values"))
-        assert tape not in load_feeder_types(tmp)
-        dlg = tk.Toplevel(app.root)
-        dlg.geometry("920x420+40+40")
-        parts = default_common_parts()
-        tree = pack_lib_table(dlg, parts, lib_root=tmp)
-        dlg.update()
-        wdg = begin_lib_cell_edit(tree, "0", "feeder")
-        assert wdg is not None
-        vals = list(wdg.cget("values"))
-        assert extra in vals
-        assert tape not in vals
-        dlg.destroy()
-    finally:
-        for name in ("_bga_win",):
-            w = getattr(app, name, None)
-            if w is not None:
-                try:
-                    w.destroy()
-                except Exception:
-                    pass
-        try:
-            app.root.destroy()
-        except Exception:
-            pass
-
-
-def test_open_feeder_catalog_standalone_dialog():
-    import tkinter as tk
-    from gerber_ocr.library import APP_TITLE, FEEDER_TYPES, load_feeder_types, open_feeder_catalog
-
-    import shutil
-    tmp = Path("/tmp/gerber-feeder-cat-standalone")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir(parents=True, exist_ok=True)
-    extra = "56mm" + "\u5e26\u5f0f"
-    seen = []
-    root = tk.Tk()
-    try:
-        root.geometry("200x80+20+20")
-        cat = open_feeder_catalog(root, tmp, on_change=lambda v: seen.append(tuple(v)))
-        root.update()
-        assert cat.title() == APP_TITLE
-
-        def walk(w):
-            yield w
-            for c in w.winfo_children():
-                yield from walk(c)
-
-        labels = [w.cget("text") for w in walk(cat) if w.winfo_class() == "Label"]
-        assert "\u4f9b\u6599\u5668\u79cd\u7c7b" in labels
-        ent = next(w for w in walk(cat) if w.winfo_class() == "Entry")
-        ent.delete(0, "end")
-        ent.insert(0, extra)
-        add_btn = next(
-            w for w in walk(cat) if w.winfo_class() == "Button" and w.cget("text") == "\u6dfb\u52a0"
-        )
-        add_btn.invoke()
-        root.update()
-        assert seen
-        assert extra in seen[-1]
-        assert extra in load_feeder_types(tmp)
-        for d in FEEDER_TYPES:
-            assert d in load_feeder_types(tmp)
-    finally:
-        try:
-            root.destroy()
-        except Exception:
-            pass
 
 
 def test_board_entry_cycles_0_90_180_270_wraps_to_0():
@@ -4147,3 +3538,63 @@ def test_f9_flash_keeps_align_and_rotate_phrases():
         assert hud.cget("text") == rotated
     finally:
         app.root.destroy()
+
+
+def test_out_of_scope_ui_removed_from_home_and_menus():
+    from pathlib import Path
+    from gerber_ocr import desktop, home, library, viewer_tools
+
+    home_src = Path(home.__file__).read_text(encoding="utf-8")
+    desk = Path(desktop.__file__).read_text(encoding="utf-8")
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    lib = Path(library.__file__).read_text(encoding="utf-8")
+    for s in ("转化yamahaCAD模板", "转化yamahaBOM模板", "供料器种类"):
+        assert s not in home_src
+    for s in ("焊盘反识别", "随机球栅编辑", "机器控制"):
+        assert s not in desk
+        assert s not in tools
+    assert "def open_bga_editor" not in tools
+    assert "def reverse_sot" not in tools
+    assert "def open_machine_control" not in tools
+    assert "def open_feeder_catalog" not in lib
+
+
+def test_coord_layer_outlines_unselected_footprints():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    if not app.placements():
+        app.grab_coords()
+        app.root.update()
+    app.show_markers = True
+    app._boxed = []
+    app._sel_i = None
+    app._redraw_boxes()
+    app.root.update()
+    ids = app.canvas.find_withtag("coordbox")
+    assert ids
+    app.root.destroy()
+
+
+def test_layer_panel_count_uses_video_e_suffix():
+    from pathlib import Path
+    src = Path("/workspace/gerber_ocr/layer_panel.py").read_text(encoding="utf-8")
+    assert 'f"{n} [e]"' in src
+
+
+def test_compass_sits_on_crosshair_with_p1():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    app.cross = (220, 180)
+    app._draw_compass()
+    texts = []
+    for iid in app.canvas.find_withtag("compass"):
+        if app.canvas.type(iid) == "text":
+            texts.append(app.canvas.itemcget(iid, "text"))
+    assert "X+" in texts and "y+" in texts and "p1" in texts
+    hit = app._compass_dir(*app._compass_pts[0][:2])
+    assert hit == (1, 0)
+    app.root.destroy()

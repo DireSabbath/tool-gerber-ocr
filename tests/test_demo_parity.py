@@ -1019,45 +1019,12 @@ def test_set_lib_cell_changes_feeder_and_kind():
     assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in vals
     assert "\u5012\u88c5\u82af\u7247" in vals
 
-
-def test_feeder_catalog_persists_custom_names(tmp_path: Path):
-    from gerber_ocr.library import (
-        FEEDER_TYPES,
-        add_feeder_type,
-        catalog_path,
-        load_feeder_types,
-        load_part_kinds,
-        remove_feeder_type,
-        save_part_kinds,
-    )
-
-    assert load_feeder_types(tmp_path) == tuple(FEEDER_TYPES)
-    extra = "44mm" + "\u5e26\u5f0f"
-    names = add_feeder_type(extra, tmp_path)
-    assert extra in names
-    for d in FEEDER_TYPES:
-        assert d in names
-    assert catalog_path(tmp_path).is_file()
-    assert extra in load_feeder_types(tmp_path)
-    leftover = remove_feeder_type(FEEDER_TYPES[0], tmp_path)
-    assert FEEDER_TYPES[0] not in leftover
-    assert extra in leftover
-    again = load_feeder_types(tmp_path)
-    assert FEEDER_TYPES[0] not in again
-    assert extra in again
-    kinds = save_part_kinds(list(load_part_kinds(tmp_path)) + ["QFN"], tmp_path)
-    assert catalog_path(tmp_path).is_file()
-    from gerber_ocr.library import load_part_kinds as _load_k
-    assert "QFN" in _load_k(tmp_path)
-    assert extra in load_feeder_types(tmp_path)
-
 def test_full_ysup_lib_editor_stays_out_of_scope():
     from gerber_ocr.library import FULL_YSUP_LIB_EDITOR
     assert FULL_YSUP_LIB_EDITOR is False
     from pathlib import Path
-    from gerber_ocr import library, viewer_tools
+    from gerber_ocr import library
     phrase = "\u4e0d\u9700\u8981\u5b8c\u6574 YSUP \u5143\u4ef6\u5e93\u7f16\u8f91\u5668"
     assert phrase in Path(library.__file__).read_text(encoding="utf-8")
-    assert phrase in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     readme = Path(__file__).resolve().parents[1] / "README.md"
     assert phrase in readme.read_text(encoding="utf-8")

@@ -1,4 +1,4 @@
-"""启动台：BOM / Yamaha 模板 / Gerber·DXF 处理 / PDF 参数。窗口标题必须是 Gerber 位号识别。"""
+"""启动台：BOM / CAD 合并、Gerber·DXF 处理 / PDF 参数。窗口标题必须是 Gerber 位号识别。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from .yamaha import (
     show_merge_result,
     show_export_list,
     yamaha_bom_lines,
-    yamaha_cad_lines,
     parse_table,
     parse_yamaha_fdx,
     ask_cad_bom_continue,
@@ -22,8 +21,6 @@ from .yamaha import (
     simplify_bom,
     write_merged_csv,
     write_yamaha_bom,
-    write_yamaha_cad,
-    write_yamaha_fdx,
 )
 
 APP_TITLE = "Gerber 位号识别"
@@ -87,8 +84,6 @@ class HomeWindow:
 
         row = tk.Frame(self.root)
         row.pack(fill=tk.X, **pad)
-        _btn(row, "转化yamahaCAD模板", self._yamaha_cad).pack(side=tk.LEFT, padx=2)
-        _btn(row, "转化yamahaBOM模板", self._yamaha_bom).pack(side=tk.LEFT, padx=2)
         _btn(row, "处理Gerber或Dxf", self._open_drawings).pack(side=tk.LEFT, padx=2)
 
         grid = tk.Frame(self.root)
@@ -220,36 +215,7 @@ class HomeWindow:
             extra=f"已简化 BOM\n{out}",
         )
 
-    def _yamaha_cad(self) -> None:
-        rows = self._cad_rows
-        if not rows:
-            self._pick_csv()
-            rows = self._cad_rows
-        if not rows:
-            return
-        out = write_yamaha_cad(rows, self._out_dir() / f"{self._stem()}_yamahaCAD.csv")
-        fdx = write_yamaha_fdx(rows, self._out_dir() / f"{self._stem()}_yamaha.fdx")
-        self._export_win = show_export_list(
-            self.root,
-            "已写出 Yamaha CAD",
-            yamaha_cad_lines(rows),
-            extra=f"{out}\n{fdx}",
-        )
 
-    def _yamaha_bom(self) -> None:
-        rows = self._bom_rows or self._cad_rows
-        if not rows:
-            self._pick_bom()
-            rows = self._bom_rows
-        if not rows:
-            return
-        out = write_yamaha_bom(rows, self._out_dir() / f"{self._stem()}_yamahaBOM.csv", sep=self.sep.get() or ",")
-        self._export_win = show_export_list(
-            self.root,
-            "已写出 Yamaha BOM",
-            yamaha_bom_lines(rows, sep=self.sep.get() or ","),
-            extra=str(out),
-        )
 
     def _merge(self) -> None:
         if not self._cad_rows:
@@ -313,23 +279,18 @@ class HomeWindow:
                 prev.destroy()
             except tk.TclError:
                 pass
-        from .library import open_feeder_catalog, pack_lib_table, save_db
+        from .library import pack_lib_table
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
         win.geometry("920x420")
         tk.Label(win, text="COMMON数据库", font=FONT).pack(anchor="w", padx=8, pady=4)
         tk.Label(win, text=f"已写入 COMMON数据库 {len(parts)} 条", font=FONT).pack(anchor="w", padx=8)
-        tk.Label(win, text="双击单元格可改供料器和元件类别", font=FONT).pack(anchor="w", padx=8)
-
-        def _persist(*_a) -> None:
-            save_db(list(parts), "common", getattr(self, "_lib_root", None))
 
         lib_root = getattr(self, "_lib_root", None)
-        tree = pack_lib_table(win, parts, on_commit=_persist, lib_root=lib_root)
+        tree = pack_lib_table(win, parts, lib_root=lib_root)
         win._lib_tree = tree
         bar = tk.Frame(win)
         bar.pack(pady=6)
-        tk.Button(bar, text="供料器种类", font=FONT, command=lambda: open_feeder_catalog(win, lib_root)).pack(side=tk.LEFT, padx=4)
         tk.Button(bar, text="关闭", font=FONT, command=win.destroy).pack(side=tk.LEFT, padx=4)
         self._lib_win = win
 

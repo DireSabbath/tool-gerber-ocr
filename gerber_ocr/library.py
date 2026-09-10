@@ -179,81 +179,6 @@ def remove_feeder_type(name: str, root: str | Path | None = None) -> tuple[str, 
     return load_feeder_types(root)
 
 
-def open_feeder_catalog(parent, root: str | Path | None = None, *, on_change=None):
-    """Add/remove feeder names; Combobox and table editors reread the saved list."""
-    import tkinter as tk
-
-    prev = getattr(parent, "_feeder_cat_win", None)
-    if prev is not None:
-        try:
-            if prev.winfo_exists():
-                prev.lift()
-                prev.focus_force()
-                return prev
-        except tk.TclError:
-            pass
-    win = tk.Toplevel(parent)
-    win.title(APP_TITLE)
-    win.geometry("440x380")
-    lab = "\u4f9b\u6599\u5668\u79cd\u7c7b"
-    tk.Label(win, text=lab, font=("TkDefaultFont", 10)).pack(anchor="w", padx=8, pady=4)
-    items = list(load_feeder_types(root))
-    lb = tk.Listbox(win, height=10, font=("TkFixedFont", 10))
-    lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
-    for name in items:
-        lb.insert(tk.END, name)
-    row = tk.Frame(win)
-    row.pack(fill=tk.X, padx=8, pady=2)
-    var = tk.StringVar()
-    ent = tk.Entry(row, textvariable=var, font=("TkDefaultFont", 10))
-    ent.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-    def _notify() -> None:
-        if callable(on_change):
-            on_change(tuple(items))
-
-    def _refresh_lb() -> None:
-        lb.delete(0, tk.END)
-        for name in items:
-            lb.insert(tk.END, name)
-
-    def _add(_evt=None) -> None:
-        name = (var.get() or "").strip()
-        if not name:
-            return
-        if name not in items:
-            items.append(name)
-            save_feeder_types(items, root)
-            _refresh_lb()
-            _notify()
-        var.set("")
-
-    def _delete() -> None:
-        sel = lb.curselection()
-        if not sel or len(items) <= 1:
-            return
-        items.pop(int(sel[0]))
-        save_feeder_types(items, root)
-        _refresh_lb()
-        _notify()
-
-    def _ok() -> None:
-        save_feeder_types(items, root)
-        _notify()
-        win.destroy()
-
-    tk.Button(row, text="\u6dfb\u52a0", command=_add).pack(side=tk.LEFT, padx=2)
-    tk.Button(row, text="\u5220\u9664", command=_delete).pack(side=tk.LEFT, padx=2)
-    bot = tk.Frame(win)
-    bot.pack(pady=6)
-    tk.Button(bot, text="\u786e\u5b9a", command=_ok).pack(side=tk.LEFT, padx=4)
-    tk.Button(bot, text="\u5173\u95ed", command=win.destroy).pack(side=tk.LEFT, padx=4)
-    ent.bind("<Return>", _add)
-    win._feeder_list = lb
-    win._feeder_entry = ent
-    win._feeder_items = items
-    parent._feeder_cat_win = win
-    return win
 
 
 def upsert_part(part: LibPart, which: str = "user", root: str | Path | None = None) -> list[LibPart]:
@@ -506,7 +431,8 @@ def pack_lib_table(parent, parts, *, height: int = 14, on_commit=None, lib_root=
     if lib_root is None:
         lib_root = getattr(parent, "_lib_root", None)
     tree._lib_root = lib_root
-    bind_lib_table_edit(tree, parts, on_commit=on_commit)
+    if on_commit is not None:
+        bind_lib_table_edit(tree, parts, on_commit=on_commit)
     return tree
 
 

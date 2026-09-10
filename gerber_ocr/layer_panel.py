@@ -108,7 +108,7 @@ class LayerPanel:
             n = int(getattr(layer, "count", 0) or 0)
             cnt = tk.Label(
                 row,
-                text=(f"{n}[e]" if n else ""),
+                text=(f"{n} [e]" if n else ""),
                 bg=bg,
                 fg=fg,
                 font=FONT,
