@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+import time
 import tkinter as tk
 from dataclasses import replace
 from pathlib import Path
@@ -2957,19 +2958,46 @@ class ViewerToolsMixin:
             st["drag"] = (evt.x, evt.y)
             st["pan"][0] += dx
             st["pan"][1] += dy
-            _redraw(st)
+            cv = st["canvas"]
+            for tag in ("board", "dot", "pad", "mq"):
+                cv.move(tag, dx, dy)
             _hover(evt, st)
 
         def _release(_evt, st) -> None:
             st["drag"] = None
 
-        def _wheel(evt, st) -> None:
-            factor = 1.12 if getattr(evt, "delta", 0) > 0 or getattr(evt, "num", 0) == 4 else 1 / 1.12
-            old = st["zoom"]
+        def _wheel(evt, st) -> str:
+            from gerber_ocr.view_input import event_canvas_xy, wheel_zoom_factor
+
+            factor = wheel_zoom_factor(getattr(evt, "delta", 0), getattr(evt, "num", 0))
+            if abs(factor - 1.0) < 1e-12:
+                return "break"
+            old = max(float(st["zoom"]), 1e-6)
             st["zoom"] = max(0.15, min(12.0, old * factor))
-            st["pan"][0] = evt.x - (evt.x - st["pan"][0]) * (st["zoom"] / old)
-            st["pan"][1] = evt.y - (evt.y - st["pan"][1]) * (st["zoom"] / old)
-            _redraw(st)
+            x, y = event_canvas_xy(st["canvas"], evt)
+            k = st["zoom"] / old
+            st["pan"][0] = x - (x - st["pan"][0]) * k
+            st["pan"][1] = y - (y - st["pan"][1]) * k
+            now = time.perf_counter()
+            if now - float(st.get("_live", 0) or 0) >= 0.016:
+                _ensure_board(st)
+                st["_live"] = now
+            job = st.get("_zoom_job")
+            if job is not None:
+                try:
+                    win.after_cancel(job)
+                except tk.TclError:
+                    pass
+
+            def _idle(s=st) -> None:
+                s["_zoom_job"] = None
+                _redraw(s)
+
+            try:
+                st["_zoom_job"] = win.after(80, _idle)
+            except tk.TclError:
+                _redraw(st)
+            return "break"
 
         def _mm_xy(st, x, y):
             z = max(float(st["zoom"]), 0.05)
@@ -3032,13 +3060,25 @@ class ViewerToolsMixin:
 
         def _draw_cross(st) -> None:
             cv = st["canvas"]
-            cv.delete("cross")
             pos = st.get("cross")
             if not pos:
+                cv.delete("cross")
                 return
             x, y = pos
-            w = max(cv.winfo_width(), 2)
-            h = max(cv.winfo_height(), 2)
+            wh = st.get("wh") or (0, 0)
+            w, h = int(wh[0]), int(wh[1])
+            if w < 2 or h < 2:
+                w = max(cv.winfo_width(), 2)
+                h = max(cv.winfo_height(), 2)
+                st["wh"] = (w, h)
+            ids = cv.find_withtag("cross")
+            if len(ids) >= 3:
+                cv.coords(ids[0], 0, y, w, y)
+                cv.coords(ids[1], x, 0, x, h)
+                cv.coords(ids[2], x - 3, y - 3, x + 3, y + 3)
+                cv.tag_raise("cross")
+                return
+            cv.delete("cross")
             cv.create_line(0, y, w, y, fill="#ffffff", tags="cross")
             cv.create_line(x, 0, x, h, fill="#ffffff", tags="cross")
             cv.create_oval(x - 3, y - 3, x + 3, y + 3, outline="#ffe14a", fill="#ffe14a", tags="cross")
@@ -3056,10 +3096,15 @@ class ViewerToolsMixin:
             if not getattr(self, "_cross_frozen", False):
                 st["cross"] = (evt.x, evt.y)
             _draw_cross(st)
-            x, y = _xy_mm(st, evt.x, evt.y)
             lbl = getattr(self, "_dual_coord_lbl", None)
-            if lbl is not None:
-                lbl.config(text=f"x={x:.3f}:y={y:.3f}")
+            if lbl is None:
+                return
+            now = time.perf_counter()
+            if now - float(st.get("_hud_ts", 0) or 0) < 0.032:
+                return
+            st["_hud_ts"] = now
+            x, y = _xy_mm(st, evt.x, evt.y)
+            lbl.config(text=f"x={x:.3f}:y={y:.3f}")
 
         def _rect_mm(st, x0, y0, x1, y1):
             pts = (
@@ -3435,10 +3480,24 @@ class ViewerToolsMixin:
 
         def _first_draw(_evt=None) -> None:
             for st in views:
-                _fit(st)
+                cv = st["canvas"]
+                try:
+                    w, h = cv.winfo_width(), cv.winfo_height()
+                except tk.TclError:
+                    continue
+                if w < 20 or h < 20:
+                    continue
+                key = (w, h)
+                if st.get("ready") and st.get("wh") == key:
+                    continue
+                st["wh"] = key
+                if not st.get("ready"):
+                    _fit(st)
+                    st["ready"] = True
                 _redraw(st)
 
         left_c.bind("<Configure>", lambda e: _first_draw())
+        right_c.bind("<Configure>", lambda e: _first_draw())
         list_fr = tk.Frame(win)
         list_fr.pack(fill=tk.X, padx=8, pady=2)
         self._dual_list_lbl = tk.Label(

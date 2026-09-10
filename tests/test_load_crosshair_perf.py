@@ -226,7 +226,7 @@ def test_crosshair_after_ds2_load_is_cheap():
     for i in range(50):
         app._on_move(_Evt(220 + i, 200))
     move_ms = (time.perf_counter() - t0) * 1000
-    assert move_ms < 120, move_ms
+    assert move_ms < 40, move_ms
     assert abs(app.canvas.coords(app._id_h)[1] - 200) < 1.5
     app.root.destroy()
 

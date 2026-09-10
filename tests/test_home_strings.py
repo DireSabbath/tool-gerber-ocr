@@ -1,11 +1,11 @@
 from pathlib import Path
 
 def test_home_and_new_modules_keep_product_title():
-    from gerber_ocr import archive, bench, desktop, dnd, dxf_io, home, layer_ops, layer_panel, library, packages, panel, viewer_tools, yamaha
+    from gerber_ocr import archive, bench, desktop, dnd, dxf_io, home, layer_ops, layer_panel, library, packages, panel, viewer_tools, view_input, yamaha
     assert home.APP_TITLE == "Gerber 位号识别"
     assert desktop.APP_TITLE == "Gerber 位号识别"
     assert viewer_tools.APP_TITLE == "Gerber 位号识别"
-    for mod in (home, yamaha, dxf_io, panel, desktop, archive, packages, layer_ops, viewer_tools, library, layer_panel, bench, dnd):
+    for mod in (home, yamaha, dxf_io, panel, desktop, archive, packages, layer_ops, viewer_tools, library, layer_panel, bench, dnd, view_input):
         src = Path(mod.__file__).read_text(encoding="utf-8")
         assert "cad与bom" not in src
         assert "by_QQ" not in src
