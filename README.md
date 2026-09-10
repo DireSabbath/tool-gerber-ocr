@@ -101,4 +101,4 @@ python pack/build_windows_portable.py
 
 Windows 上解压后双击 `GerberOCR.bat`。不要拆散 `runtime` 目录。不需要预装 Python、pip 或 Tesseract。
 
-GitHub Actions 工作流 `.github/workflows/windows-portable.yml` 会构建 zip，并在 `windows-latest` 上用**文件夹内的** `runtime\python.exe` 做导入 / OCR 引擎 / `--no-ocr` 导出自检（刻意不走 runner 自带的 Python）。Artifact 名：`GerberOCR-windows`。
+GitHub Actions 工作流 `.github/workflows/windows-portable.yml` 会构建 zip，并在 `windows-latest` 上用**文件夹内的** `runtime\python.exe` 做导入 / OCR 引擎 / `--no-ocr` 导出自检（刻意不走 runner 自带的 Python）。打包成功后不上传 Actions 构件（该额度已满），改发到滚动预发布 [windows-portable](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/windows-portable)：页面上下载 `GerberOCR-windows.zip` 即可。每次成功打包会覆盖同一个文件。
