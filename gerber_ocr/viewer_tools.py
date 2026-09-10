@@ -3904,8 +3904,12 @@ class ViewerToolsMixin:
                 anchor="w", padx=8, pady=4
             )
             dlg.geometry("920x420")
-            from .library import pack_lib_table, selected_lib_index
-            tree = pack_lib_table(dlg, parts)
+            from .library import pack_lib_table, save_db, selected_lib_index
+
+            def _persist(*_a) -> None:
+                save_db(parts, which, getattr(self, "_lib_root", None))
+
+            tree = pack_lib_table(dlg, parts, on_commit=_persist)
             dlg._lib_tree = tree
 
             def _apply_selected():

@@ -258,6 +258,9 @@ def test_ysup_lib_table_and_board_entry_hooks():
     lib = Path(library.__file__).read_text(encoding="utf-8")
     assert "pack_lib_table" in lib
     assert "FEEDER_TYPES" in lib
+    assert "def set_lib_cell" in lib
+    assert "def bind_lib_table_edit" in lib
+    assert "def begin_lib_cell_edit" in lib
     assert "元件类别" in lib
     assert "R0805" in lib
     assert "R1806" in lib
@@ -273,6 +276,7 @@ def test_ysup_lib_table_and_board_entry_hooks():
     assert "没有元件" in desk
     home_src = Path(home.__file__).read_text(encoding="utf-8")
     assert "pack_lib_table" in home_src
+    assert "双击单元格可改供料器和元件类别" in home_src
     assert "lib_row_text" not in home_src[home_src.find("def _show_common_db"):home_src.find("def _import_fdx")]
 
 

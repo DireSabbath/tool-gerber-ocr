@@ -313,13 +313,18 @@ class HomeWindow:
                 prev.destroy()
             except tk.TclError:
                 pass
-        from .library import pack_lib_table
+        from .library import pack_lib_table, save_db
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
         win.geometry("920x420")
         tk.Label(win, text="COMMON数据库", font=FONT).pack(anchor="w", padx=8, pady=4)
         tk.Label(win, text=f"已写入 COMMON数据库 {len(parts)} 条", font=FONT).pack(anchor="w", padx=8)
-        tree = pack_lib_table(win, parts)
+        tk.Label(win, text="双击单元格可改供料器和元件类别", font=FONT).pack(anchor="w", padx=8)
+
+        def _persist(*_a) -> None:
+            save_db(list(parts), "common", getattr(self, "_lib_root", None))
+
+        tree = pack_lib_table(win, parts, on_commit=_persist)
         win._lib_tree = tree
         tk.Button(win, text="关闭", font=FONT, command=win.destroy).pack(pady=6)
         self._lib_win = win

@@ -1001,3 +1001,20 @@ def test_lib_table_values_and_default_chip_feeders():
     assert vals[4] == "\u5012\u88c5\u82af\u7247"
     assert vals[5] == "3.500"
     assert vals[6] == "3.500"
+
+
+def test_set_lib_cell_changes_feeder_and_kind():
+    from gerber_ocr.library import default_common_parts, lib_table_values, set_lib_cell
+    parts = default_common_parts()
+    p = parts[0]
+    set_lib_cell(p, "feeder", "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668")
+    set_lib_cell(p, "kind", "\u5012\u88c5\u82af\u7247")
+    set_lib_cell(p, "library", "999")
+    set_lib_cell(p, "w", "1.25")
+    assert p.feeder == "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668"
+    assert p.kind == "\u5012\u88c5\u82af\u7247"
+    assert p.library == "999"
+    assert abs(p.width - 1.25) < 1e-6
+    vals = lib_table_values(p, 0)
+    assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in vals
+    assert "\u5012\u88c5\u82af\u7247" in vals

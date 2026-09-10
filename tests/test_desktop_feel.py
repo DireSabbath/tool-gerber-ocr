@@ -3821,3 +3821,47 @@ def test_dual_same_kind_and_copy_size_flash_hud():
             except Exception:
                 pass
         app.root.destroy()
+
+
+def test_lib_table_double_click_edits_feeder_kind():
+    import tkinter as tk
+    from gerber_ocr.library import (
+        begin_lib_cell_edit,
+        default_common_parts,
+        load_db,
+        pack_lib_table,
+        save_db,
+    )
+
+    root = tk.Tk()
+    tmp = Path("/tmp/gerber-lib-cell-edit")
+    tmp.mkdir(parents=True, exist_ok=True)
+    try:
+        root.geometry("920x420+40+40")
+        parts = default_common_parts()
+        tree = pack_lib_table(root, parts, on_commit=lambda *a: save_db(parts, "common", tmp))
+        root.update()
+        wdg = begin_lib_cell_edit(tree, "0", "feeder")
+        assert wdg is not None
+        assert wdg.winfo_class() == "TCombobox"
+        vals = list(wdg.cget("values"))
+        assert "8mm\u5e26\u5f0f" in vals
+        assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in vals
+        wdg.set("\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668")
+        wdg.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert parts[0].feeder == "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668"
+        row = [str(v) for v in tree.item("0")["values"]]
+        assert "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668" in row
+        wdg = begin_lib_cell_edit(tree, "0", "kind")
+        assert wdg is not None
+        assert wdg.winfo_class() == "TCombobox"
+        wdg.set("\u5012\u88c5\u82af\u7247")
+        wdg.event_generate("<<ComboboxSelected>>")
+        root.update()
+        assert parts[0].kind == "\u5012\u88c5\u82af\u7247"
+        saved = load_db("common", tmp)
+        assert saved[0].feeder == "\u81ea\u52a8\u6258\u76d8\u4ea4\u6362\u5668"
+        assert saved[0].kind == "\u5012\u88c5\u82af\u7247"
+    finally:
+        root.destroy()

@@ -27,6 +27,7 @@ PART_KINDS = (
     "简易倒装片",
 )
 LIB_TABLE_COLUMNS = ("序号", "库号码", "名称", "供料器", "元件类别", "W", "H")
+LIB_TABLE_KEYS = ("seq", "library", "name", "feeder", "kind", "w", "h")
 
 
 @dataclass
@@ -171,14 +172,163 @@ def selected_lib_index(tree) -> int | None:
         return kids.index(iid) if iid in kids else None
 
 
-def pack_lib_table(parent, parts, *, height: int = 14):
+def set_lib_cell(part: LibPart, column: str, value: str) -> None:
+    """Write one YSUP table cell back onto a library part."""
+    raw = str(value or "").strip()
+    if column == "library":
+        part.library = raw
+    elif column == "name":
+        part.name = raw
+    elif column == "feeder":
+        part.feeder = raw or FEEDER_TYPES[0]
+    elif column == "kind":
+        part.kind = raw or PART_KINDS[0]
+    elif column == "w":
+        try:
+            part.width = float(raw)
+        except ValueError:
+            pass
+    elif column == "h":
+        try:
+            part.height = float(raw)
+        except ValueError:
+            pass
+
+
+def _lib_editor_commit(tree) -> None:
+    import tkinter as tk
+
+    wdg = getattr(tree, "_lib_editor", None)
+    if wdg is None:
+        return
+    iid = getattr(tree, "_lib_edit_iid", None)
+    col = getattr(tree, "_lib_edit_col", None)
+    try:
+        val = wdg.get()
+    except tk.TclError:
+        val = ""
+    try:
+        wdg.destroy()
+    except tk.TclError:
+        pass
+    tree._lib_editor = None
+    tree._lib_edit_iid = None
+    tree._lib_edit_col = None
+    parts = list(getattr(tree, "_lib_parts", None) or [])
+    if iid is None or col is None:
+        return
+    try:
+        i = int(iid)
+    except (TypeError, ValueError):
+        return
+    if not (0 <= i < len(parts)):
+        return
+    set_lib_cell(parts[i], col, val)
+    try:
+        tree.item(iid, values=lib_table_values(parts[i], i))
+    except tk.TclError:
+        pass
+    cb = getattr(tree, "_lib_on_commit", None)
+    if callable(cb):
+        cb(parts[i], i, col)
+
+
+def begin_lib_cell_edit(tree, iid, column: str):
+    """Place an Entry or Combobox over one library-table cell."""
+    import tkinter as tk
+    from tkinter import ttk
+
+    if column in ("seq",):
+        return None
+    if getattr(tree, "_lib_editor", None) is not None:
+        _lib_editor_commit(tree)
+    tree.update_idletasks()
+    bbox = tree.bbox(iid, column)
+    if not bbox:
+        try:
+            tree.see(iid)
+            tree.update_idletasks()
+        except tk.TclError:
+            pass
+        bbox = tree.bbox(iid, column)
+    if not bbox:
+        return None
+    x, y, bw, bh = bbox
+    cur = ""
+    try:
+        cur = str(tree.set(iid, column) or "")
+    except tk.TclError:
+        pass
+    var = tk.StringVar(value=cur)
+    combo = {"feeder": FEEDER_TYPES, "kind": PART_KINDS}
+    if column in combo:
+        wdg = ttk.Combobox(tree, textvariable=var, values=combo[column], font=("TkFixedFont", 9))
+        wdg.bind("<<ComboboxSelected>>", lambda e: _lib_editor_commit(tree))
+    else:
+        wdg = tk.Entry(tree, textvariable=var, font=("TkFixedFont", 9))
+        wdg.bind("<FocusOut>", lambda e: _lib_editor_commit(tree))
+    wdg.place(x=x, y=y, width=max(int(bw), 72), height=max(int(bh), 20))
+    wdg.bind("<Return>", lambda e: _lib_editor_commit(tree))
+    wdg.bind("<Escape>", lambda e: (_lib_cancel(tree)))
+    try:
+        wdg.focus_set()
+    except tk.TclError:
+        pass
+    tree._lib_editor = wdg
+    tree._lib_edit_iid = str(iid)
+    tree._lib_edit_col = column
+    return wdg
+
+
+def _lib_cancel(tree) -> None:
+    import tkinter as tk
+
+    wdg = getattr(tree, "_lib_editor", None)
+    tree._lib_editor = None
+    tree._lib_edit_iid = None
+    tree._lib_edit_col = None
+    if wdg is not None:
+        try:
+            wdg.destroy()
+        except tk.TclError:
+            pass
+
+
+def bind_lib_table_edit(tree, parts, *, on_commit=None):
+    """Double-click a cell to edit feeder/kind (Combobox) or other fields."""
+    import tkinter as tk
+
+    tree._lib_parts = parts
+    tree._lib_on_commit = on_commit
+
+    def _dbl(evt):
+        region = tree.identify("region", evt.x, evt.y)
+        if region != "cell":
+            return
+        iid = tree.identify_row(evt.y)
+        col_id = tree.identify_column(evt.x)
+        if not iid or not col_id:
+            return
+        try:
+            idx = int(str(col_id).lstrip("#")) - 1
+        except ValueError:
+            return
+        if not (0 <= idx < len(LIB_TABLE_KEYS)):
+            return
+        begin_lib_cell_edit(tree, iid, LIB_TABLE_KEYS[idx])
+
+    tree.bind("<Double-1>", _dbl)
+    return tree
+
+
+def pack_lib_table(parent, parts, *, height: int = 14, on_commit=None):
     """COMMON/user database as a column table, not a one-line Listbox."""
     import tkinter as tk
     from tkinter import ttk
 
     wrap = tk.Frame(parent)
     wrap.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
-    cols = ("seq", "library", "name", "feeder", "kind", "w", "h")
+    cols = LIB_TABLE_KEYS
     tree = ttk.Treeview(wrap, columns=cols, show="headings", height=height)
     widths = (52, 100, 180, 120, 110, 70, 70)
     for col, head, w in zip(cols, LIB_TABLE_COLUMNS, widths):
@@ -191,6 +341,7 @@ def pack_lib_table(parent, parts, *, height: int = 14):
     for i, part in enumerate(parts):
         tree.insert("", "end", iid=str(i), values=lib_table_values(part, i))
     parent._lib_tree = tree
+    bind_lib_table_edit(tree, parts, on_commit=on_commit)
     return tree
 
 
