@@ -87,7 +87,11 @@ def generate_tk_mousewheel(widget, delta: int = 120, x: int = 0, y: int = 0) -> 
 
 
 def generate_tk_button_wheel(widget, *, up: bool, x: int = 0, y: int = 0) -> None:
-    """X11 wheel: Button-4 = up / zoom in, Button-5 = down / zoom out."""
+    """X11 wheel: Button-4 = up / zoom in, Button-5 = down / zoom out.
+
+    Linux also synthesizes MouseWheel; CadApp drops same-direction Button-4/5
+    within 10ms of a MouseWheel, so tests must not fire both back-to-back.
+    """
     seq = "<Button-4>" if up else "<Button-5>"
     widget.event_generate(seq, x=int(x), y=int(y), when="now")
 
