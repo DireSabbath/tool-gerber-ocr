@@ -63,6 +63,7 @@ def test_load_keeps_crosshair_moving(tmp_path):
         app.root.update_idletasks()
         app.files = [str(gbr)]
         app.layer_name = "slow"
+        app._force_async_load = True
         app._render_layers(do_ocr=False)
         assert app._load_busy
         hud = app._load_hud
@@ -145,6 +146,7 @@ def test_assemble_keeps_crosshair_moving(tmp_path):
         app.root.update_idletasks()
         app.files = [str(gbr)]
         app.layer_name = "slow"
+        app._force_async_load = True
         app._render_layers(do_ocr=False)
         assert app._load_busy
         t0 = time.monotonic()

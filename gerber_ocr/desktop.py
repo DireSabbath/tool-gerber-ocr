@@ -888,6 +888,7 @@ class CadApp(ViewerToolsMixin):
         self._load_gen = 0
         self._load_q: queue.Queue = queue.Queue()
         self._cross_on_top = False
+        self._force_async_load = False
 
         self.root = tk.Toplevel(master) if master is not None else tk.Tk()
         self.root.bind("<Destroy>", self._on_root_destroy, add="+")
@@ -1669,6 +1670,18 @@ class CadApp(ViewerToolsMixin):
         if self.layer_panel is not None:
             self.layer_panel.rebuild()
 
+    def _async_load(self) -> bool:
+        if getattr(self, "_force_async_load", False):
+            return True
+        return not os.environ.get("PYTEST_CURRENT_TEST")
+
+    def _spawn_load(self, work, name: str) -> None:
+        if self._async_load():
+            threading.Thread(target=work, daemon=True, name=name).start()
+            return
+        work()
+        self._pump_load()
+
     def _maybe_wait_load(self) -> None:
         if os.environ.get("PYTEST_CURRENT_TEST"):
             self._wait_load()
@@ -1736,7 +1749,7 @@ class CadApp(ViewerToolsMixin):
                 if gen == self._load_gen:
                     self._load_q.put(("err", gen, exc))
 
-        threading.Thread(target=work, daemon=True, name="gerber-assemble").start()
+        self._spawn_load(work, "gerber-assemble")
 
     def _finish_loaded(self, parsed, dxf_parsed, note, do_ocr) -> None:
         parsed = dict(parsed)
@@ -1822,7 +1835,8 @@ class CadApp(ViewerToolsMixin):
                     if gen != self._load_gen:
                         return
                     self._load_q.put(("progress", gen, i, nfiles, Path(path).name))
-                    time.sleep(0.002)
+                    if self._async_load():
+                        time.sleep(0.002)
                     if Path(path).suffix.lower() in {".dxf", ".dwg"}:
                         continue
                     kind, value = parse_import_path(path)
@@ -1837,7 +1851,8 @@ class CadApp(ViewerToolsMixin):
                     self._load_q.put(("parsed", gen, parsed, dxf_parsed, note, do_ocr))
                     return
                 self._load_q.put(("prepare", gen))
-                time.sleep(0.002)
+                if self._async_load():
+                    time.sleep(0.002)
                 result, layers, origin, ppm, assembled_note = assemble_loaded_job(
                     files, parsed, dxf_parsed, do_ocr=do_ocr
                 )
@@ -1851,7 +1866,7 @@ class CadApp(ViewerToolsMixin):
                 if gen == self._load_gen:
                     self._load_q.put(("err", gen, exc))
 
-        threading.Thread(target=work, daemon=True, name="gerber-load").start()
+        self._spawn_load(work, "gerber-load")
 
     def _index_pad_shapes(self) -> None:
         self._pad_shapes = collect_pad_shapes(self.view_layers)
