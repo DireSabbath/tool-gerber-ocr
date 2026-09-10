@@ -1,7 +1,7 @@
 name: windows-portable
 
 permissions:
-  contents: read
+  contents: write
   actions: write
 
 on:
@@ -15,8 +15,8 @@ on:
       - "111/**"
       - ".github/workflows/windows-portable.yml"
 
-# Artifact storage quota is exhausted (recalc 6-12h). Do not upload the
-# 150MB zip. Pack and smoke on Windows in one job instead.
+# Do not use Actions artifacts (quota). Publish the zip as a rolling
+# GitHub Release asset instead: tag windows-portable.
 
 jobs:
   reclaim:
@@ -56,3 +56,7 @@ jobs:
           set "PYTHONPATH="
           where python 2>nul || echo no-system-python
           GerberOCR-smoke.cmd
+      - name: Publish zip to rolling GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python pack/publish_github_release.py dist/GerberOCR-windows.zip
