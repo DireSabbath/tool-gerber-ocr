@@ -313,7 +313,7 @@ class HomeWindow:
                 prev.destroy()
             except tk.TclError:
                 pass
-        from .library import pack_lib_table, save_db
+        from .library import open_feeder_catalog, pack_lib_table, save_db
         win = tk.Toplevel(self.root)
         win.title(APP_TITLE)
         win.geometry("920x420")
@@ -324,9 +324,13 @@ class HomeWindow:
         def _persist(*_a) -> None:
             save_db(list(parts), "common", getattr(self, "_lib_root", None))
 
-        tree = pack_lib_table(win, parts, on_commit=_persist)
+        lib_root = getattr(self, "_lib_root", None)
+        tree = pack_lib_table(win, parts, on_commit=_persist, lib_root=lib_root)
         win._lib_tree = tree
-        tk.Button(win, text="关闭", font=FONT, command=win.destroy).pack(pady=6)
+        bar = tk.Frame(win)
+        bar.pack(pady=6)
+        tk.Button(bar, text="供料器种类", font=FONT, command=lambda: open_feeder_catalog(win, lib_root)).pack(side=tk.LEFT, padx=4)
+        tk.Button(bar, text="关闭", font=FONT, command=win.destroy).pack(side=tk.LEFT, padx=4)
         self._lib_win = win
 
     def _import_fdx(self) -> None:

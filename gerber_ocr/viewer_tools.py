@@ -3962,12 +3962,12 @@ class ViewerToolsMixin:
                 anchor="w", padx=8, pady=4
             )
             dlg.geometry("920x420")
-            from .library import pack_lib_table, save_db, selected_lib_index
+            from .library import open_feeder_catalog, pack_lib_table, save_db, selected_lib_index
 
             def _persist(*_a) -> None:
                 save_db(parts, which, getattr(self, "_lib_root", None))
 
-            tree = pack_lib_table(dlg, parts, on_commit=_persist)
+            tree = pack_lib_table(dlg, parts, on_commit=_persist, lib_root=getattr(self, "_lib_root", None))
             dlg._lib_tree = tree
 
             def _apply_selected():
@@ -4024,6 +4024,7 @@ class ViewerToolsMixin:
             tk.Button(row, text="逆设置", font=FONT_UI, command=_reverse_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="设置", font=FONT_UI, command=_pick).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="复制&设置", font=FONT_UI, command=_copy_set).pack(side=tk.LEFT, padx=2)
+            tk.Button(row, text="供料器种类", font=FONT_UI, command=lambda: open_feeder_catalog(dlg, getattr(self, "_lib_root", None), on_change=_refresh_feeders)).pack(side=tk.LEFT, padx=2)
             tk.Button(row, text="关闭", font=FONT_UI, command=dlg.destroy).pack(side=tk.LEFT, padx=2)
 
         def _reverse_set() -> None:
@@ -4058,12 +4059,23 @@ class ViewerToolsMixin:
         line_var = tk.StringVar(
             value=str(ex.get("line_path") or ysup_line_path(ex.get("line") or "生产线3"))
         )
-        from .library import FEEDER_TYPES
+        from .library import FEEDER_TYPES, load_feeder_types, open_feeder_catalog
+        lib_root = getattr(self, "_lib_root", None)
         tk.Label(frm_mc, text="供料器", font=FONT_UI).grid(row=0, column=0, sticky="e", padx=6, pady=2)
         feeder_cb = ttk.Combobox(
-            frm_mc, textvariable=feeder_var, values=FEEDER_TYPES, width=20, font=FONT_MONO
+            frm_mc, textvariable=feeder_var, values=load_feeder_types(lib_root) or FEEDER_TYPES, width=20, font=FONT_MONO
         )
         feeder_cb.grid(row=0, column=1, padx=6, pady=2)
+        win._feeder_cb = feeder_cb
+
+        def _refresh_feeders(*_a) -> None:
+            try:
+                feeder_cb.configure(values=load_feeder_types(lib_root) or FEEDER_TYPES)
+            except tk.TclError:
+                pass
+
+        def _open_feeders() -> None:
+            open_feeder_catalog(win, lib_root, on_change=_refresh_feeders)
         for r, lab, var in (
             (1, "吸嘴", nozzle_var),
             (2, "拾取角度", pick_var),
@@ -4163,6 +4175,7 @@ class ViewerToolsMixin:
         for lab, cmd in (
             ("用户数据库", lambda: _open_db("user")),
             ("COMMON数据库", lambda: _open_db("common")),
+            ("供料器种类", _open_feeders),
             ("逆设置", _reverse_set),
             ("设置", _footer_set),
             ("复制&设置", _footer_copy_set),

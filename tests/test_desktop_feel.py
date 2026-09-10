@@ -3920,3 +3920,151 @@ def test_board_entry_dialog_sets_absolute_angle():
             except Exception:
                 pass
         app.root.destroy()
+
+
+def test_feeder_catalog_updates_bga_combobox_and_table():
+    import tkinter as tk
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.library import (
+        begin_lib_cell_edit,
+        default_common_parts,
+        load_feeder_types,
+        open_feeder_catalog,
+        pack_lib_table,
+    )
+
+    import shutil
+    tmp = Path("/tmp/gerber-feeder-cat-ui")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+    extra = "44mm" + "\u5e26\u5f0f"
+    tape = "8mm" + "\u5e26\u5f0f"
+    app = CadApp(SAMPLES)
+    try:
+        app.root.update()
+        app._lib_root = tmp
+        rows = app.placements()
+        idx = max(range(len(rows)), key=lambda i: len(list(getattr(rows[i], "pads", None) or ())))
+        app._sel_i = idx
+        app.open_bga_editor()
+        win = app._bga_win
+        assert win is not None
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        btn = next(
+            w
+            for w in walk(win)
+            if w.winfo_class() == "Button" and w.cget("text") == "\u4f9b\u6599\u5668\u79cd\u7c7b"
+        )
+        btn.invoke()
+        app.root.update()
+        cat = getattr(win, "_feeder_cat_win", None)
+        assert cat is not None
+        assert cat.title() == app.root.title()
+        labels = [w.cget("text") for w in walk(cat) if w.winfo_class() == "Label"]
+        assert "\u4f9b\u6599\u5668\u79cd\u7c7b" in labels
+        lbs = [w for w in walk(cat) if w.winfo_class() == "Listbox"]
+        assert lbs
+        names = list(lbs[0].get(0, "end"))
+        assert tape in names
+        ent = next(w for w in walk(cat) if w.winfo_class() == "Entry")
+        ent.delete(0, "end")
+        ent.insert(0, extra)
+        add_btn = next(
+            w for w in walk(cat) if w.winfo_class() == "Button" and w.cget("text") == "\u6dfb\u52a0"
+        )
+        add_btn.invoke()
+        app.root.update()
+        names = list(lbs[0].get(0, "end"))
+        assert extra in names
+        boxes = [w for w in walk(win) if w.winfo_class() == "TCombobox"]
+        assert boxes
+        assert extra in list(boxes[0].cget("values"))
+        assert extra in load_feeder_types(tmp)
+        for i, n in enumerate(lbs[0].get(0, "end")):
+            if n == tape:
+                lbs[0].selection_clear(0, "end")
+                lbs[0].selection_set(i)
+                lbs[0].see(i)
+                break
+        del_btn = next(
+            w for w in walk(cat) if w.winfo_class() == "Button" and w.cget("text") == "\u5220\u9664"
+        )
+        del_btn.invoke()
+        app.root.update()
+        assert tape not in list(lbs[0].get(0, "end"))
+        assert extra in list(boxes[0].cget("values"))
+        assert tape not in load_feeder_types(tmp)
+        dlg = tk.Toplevel(app.root)
+        dlg.geometry("920x420+40+40")
+        parts = default_common_parts()
+        tree = pack_lib_table(dlg, parts, lib_root=tmp)
+        dlg.update()
+        wdg = begin_lib_cell_edit(tree, "0", "feeder")
+        assert wdg is not None
+        vals = list(wdg.cget("values"))
+        assert extra in vals
+        assert tape not in vals
+        dlg.destroy()
+    finally:
+        for name in ("_bga_win",):
+            w = getattr(app, name, None)
+            if w is not None:
+                try:
+                    w.destroy()
+                except Exception:
+                    pass
+        try:
+            app.root.destroy()
+        except Exception:
+            pass
+
+
+def test_open_feeder_catalog_standalone_dialog():
+    import tkinter as tk
+    from gerber_ocr.library import APP_TITLE, FEEDER_TYPES, load_feeder_types, open_feeder_catalog
+
+    import shutil
+    tmp = Path("/tmp/gerber-feeder-cat-standalone")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+    extra = "56mm" + "\u5e26\u5f0f"
+    seen = []
+    root = tk.Tk()
+    try:
+        root.geometry("200x80+20+20")
+        cat = open_feeder_catalog(root, tmp, on_change=lambda v: seen.append(tuple(v)))
+        root.update()
+        assert cat.title() == APP_TITLE
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        labels = [w.cget("text") for w in walk(cat) if w.winfo_class() == "Label"]
+        assert "\u4f9b\u6599\u5668\u79cd\u7c7b" in labels
+        ent = next(w for w in walk(cat) if w.winfo_class() == "Entry")
+        ent.delete(0, "end")
+        ent.insert(0, extra)
+        add_btn = next(
+            w for w in walk(cat) if w.winfo_class() == "Button" and w.cget("text") == "\u6dfb\u52a0"
+        )
+        add_btn.invoke()
+        root.update()
+        assert seen
+        assert extra in seen[-1]
+        assert extra in load_feeder_types(tmp)
+        for d in FEEDER_TYPES:
+            assert d in load_feeder_types(tmp)
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
