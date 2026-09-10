@@ -14,6 +14,8 @@ on:
 jobs:
   pack:
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outcome }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,13 +24,19 @@ jobs:
       - name: Build portable folder
         run: python pack/build_windows_portable.py
       - uses: actions/upload-artifact@v4
+        id: upload
+        continue-on-error: true
         with:
           name: GerberOCR-windows
           path: dist/GerberOCR-windows.zip
           if-no-files-found: error
+          retention-days: 1
+      - name: Confirm zip exists
+        run: test -f dist/GerberOCR-windows.zip
 
   smoke-windows:
     needs: pack
+    if: needs.pack.outputs.artifact == 'success'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

@@ -17,7 +17,7 @@ from .export import write_csv, write_pdf_map, write_xlsx
 from .fonts import mono_font, ui_font
 from .gerber import content_bounds
 from .layer_panel import LayerPanel
-from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_sample_jobs, run_pipeline
+from .pipeline import PipelineResult, collect_gerbers, collect_job_gerbers, list_import_entries, list_sample_jobs, run_pipeline
 from .render import mm_to_px, rasterize_layers
 from .dxf_io import parse_dxf, placements_from_dxf, collect_drawings
 from .packages import MOVE_STEPS, rotate_item
@@ -189,14 +189,30 @@ class ImportDialog:
         top.pack(fill=tk.X)
         tk.Label(top, text="查找范围:", font=FONT_UI).pack(side=tk.LEFT)
         self.path_var = tk.StringVar(value=str(self.folder))
-        tk.Entry(top, textvariable=self.path_var, font=FONT_MONO).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=4
-        )
+        self.path_entry = tk.Entry(top, textvariable=self.path_var, font=FONT_MONO)
+        self.path_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+        self.path_entry.bind("<Return>", lambda e: self._go_typed_path())
         _btn(top, "浏览", self._browse).pack(side=tk.LEFT)
 
-        self.listbox = tk.Listbox(left, font=FONT_MONO, selectmode=tk.EXTENDED)
-        self.listbox.pack(fill=tk.BOTH, expand=True, pady=6)
+        list_fr = tk.Frame(left)
+        list_fr.pack(fill=tk.BOTH, expand=True, pady=6)
+        self.scroll_y = tk.Scrollbar(list_fr, orient=tk.VERTICAL)
+        self.listbox = tk.Listbox(
+            list_fr,
+            font=FONT_MONO,
+            selectmode=tk.EXTENDED,
+            yscrollcommand=self.scroll_y.set,
+        )
+        self.scroll_y.config(command=self.listbox.yview)
+        self.listbox.grid(row=0, column=0, sticky="nsew")
+        self.scroll_y.grid(row=0, column=1, sticky="ns")
+        self.scroll_x = tk.Scrollbar(list_fr, orient=tk.HORIZONTAL, command=lambda *a: self.listbox.xview(*a))
+        self.listbox.configure(xscrollcommand=self.scroll_x.set)
+        self.scroll_x.grid(row=1, column=0, sticky="ew")
+        list_fr.grid_rowconfigure(0, weight=1)
+        list_fr.grid_columnconfigure(0, weight=1)
         self.listbox.bind("<Double-Button-1>", lambda e: self._ok())
+        self.listbox.bind("<Return>", lambda e: self._ok())
 
         right = tk.Frame(body, width=210, bg="#f3f3f3")
         right.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
@@ -219,6 +235,7 @@ class ImportDialog:
         _btn(bot, "打开(O)", self._ok, width=10).pack(side=tk.RIGHT, padx=4)
         _btn(bot, "取消", self.win.destroy, width=8).pack(side=tk.RIGHT)
 
+        self.win.update_idletasks()
         self._refresh()
         self.win.wait_window()
 
@@ -228,8 +245,8 @@ class ImportDialog:
             title="文件导入",
             initialdir=str(self.folder),
             filetypes=[
-                (FILE_FILTER, "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gtp *.gts *.gko *.dxf *.dwg *.*"),
-                ("Gerber", "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gtp *.gts *.gko"),
+                (FILE_FILTER, "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gbo *.gtp *.gbp *.gts *.gbs *.gko *.gm1 *.art *.dxf *.dwg"),
+                ("Gerber", "*.gbr *.ger *.gbx *.gtl *.gbl *.gto *.gbo *.gtp *.gbp *.gts *.gbs *.gko *.pho *.art"),
                 ("DXF / DWG", "*.dxf *.dwg"),
                 ("所有文件", "*.*"),
             ],
@@ -253,38 +270,31 @@ class ImportDialog:
             self.path_var.set(str(self.folder))
             self._refresh()
 
-    def _refresh(self) -> None:
-        self.listbox.delete(0, tk.END)
-        self.listbox.insert(tk.END, "..")
-        try:
-            entries = sorted(self.folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
-        except OSError:
+    def _go_typed_path(self) -> None:
+        raw = (self.path_var.get() or "").strip()
+        if not raw:
             return
-        for p in entries:
-            if p.is_dir():
-                self.listbox.insert(tk.END, f"[DIR] {p.name}")
-            elif p.suffix.lower() in {
-                ".gbr",
-                ".gbx",
-                ".gto",
-                ".gtl",
-                ".gts",
-                ".gko",
-                ".gtp",
-                ".gbl",
-                ".gbs",
-                ".pho",
-                ".ger",
-                ".dxf",
-                ".dwg",
-                ".kcjson",
-                ".kc",
-            } or p.suffix == "":
-                self.listbox.insert(tk.END, p.name)
+        folder = Path(raw)
+        if folder.is_file():
+            folder = folder.parent
+        if folder.is_dir():
+            self.folder = folder
+            self.path_var.set(str(folder))
+            self._refresh()
+
+    def _refresh(self) -> None:
+        self.path_var.set(str(self.folder))
+        self.listbox.delete(0, tk.END)
+        dirs, files = list_import_entries(self.folder)
+        items = [".."]
+        items.extend("[DIR] " + d for d in dirs)
+        items.extend(files)
+        for i in range(0, len(items), 256):
+            self.listbox.insert(tk.END, *items[i : i + 256])
 
     def _ok(self) -> None:
         sel = list(self.listbox.curselection())
-        folder = Path(self.path_var.get() or self.folder)
+        folder = Path(self.folder)
         if sel:
             name = self.listbox.get(sel[0])
             if name == "..":
