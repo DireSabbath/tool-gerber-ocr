@@ -106,6 +106,11 @@ class LayerPanel:
             if not bool(getattr(layer, "selectable", True)):
                 tk.Label(row, text="锁", bg=bg, fg="#ff9a3a", font=FONT).pack(side=tk.RIGHT, padx=2)
             n = int(getattr(layer, "count", 0) or 0)
+            if layer.kind == "coord":
+                try:
+                    n = len(self.app.placements())
+                except Exception:
+                    pass
             cnt = tk.Label(
                 row,
                 text=(f"{n} [e]" if n else ""),
@@ -120,7 +125,7 @@ class LayerPanel:
                 pos = bool(getattr(layer, "positive", True))
                 pol = tk.Label(
                     row,
-                    text="正片（暗层）" if pos else "负片",
+                    text="正片（极性）" if pos else "负片（极性）",
                     bg=bg,
                     fg="#9ad0ff" if pos else "#ffb070",
                     font=FONT,

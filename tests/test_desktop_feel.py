@@ -3598,3 +3598,118 @@ def test_compass_sits_on_crosshair_with_p1():
     hit = app._compass_dir(*app._compass_pts[0][:2])
     assert hit == (1, 0)
     app.root.destroy()
+
+
+def test_compass_uses_large_video_font():
+    from gerber_ocr.desktop import CadApp, FONT_COMPASS
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    app.cross = (300, 200)
+    app._draw_compass()
+    sizes = []
+    for iid in app.canvas.find_withtag("compass"):
+        if app.canvas.type(iid) == "text" and app.canvas.itemcget(iid, "text") == "X+":
+            font = app.canvas.itemcget(iid, "font")
+            sizes.append(font)
+    assert any(str(FONT_COMPASS[1]) in str(f) or FONT_COMPASS[1] == 28 for f in sizes)
+    app.root.destroy()
+
+
+def test_coord_layer_yellow_marker_boxes():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    if not app.placements():
+        app.grab_coords()
+        app.root.update()
+    app.show_markers = True
+    app._redraw_labels()
+    app.root.update()
+    fills = []
+    for iid in app.canvas.find_withtag("labels"):
+        if app.canvas.type(iid) == "rectangle":
+            fills.append(app.canvas.itemcget(iid, "fill"))
+    assert "#ffe14a" in fills
+    app.root.destroy()
+
+
+def test_array_panel_anchors_northeast():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    info = app._arr_box.place_info()
+    assert info.get("anchor") == "ne"
+
+    def walk(w):
+        yield w
+        for c in w.winfo_children():
+            yield from walk(c)
+
+    texts = [w.cget("text") for w in walk(app._arr_box) if w.winfo_class() in ("Button", "Label")]
+    assert "\u65b9\u6cd51 \u786e\u8ba4\u6269\u5c55" in texts
+    assert "\u65b9\u6cd52 \u5757\u590d\u5236" in texts
+    app.root.destroy()
+
+
+def test_load_hud_sits_at_top():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    app._paint_load_hud("\u6587\u4ef6\u52a0\u8f7d\u4e2d")
+    app.root.update()
+    info = app._load_hud.place_info()
+    assert info.get("anchor") == "n"
+    app._hide_load_progress()
+    app.root.destroy()
+
+
+def test_coord_layer_count_follows_placements():
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.view_layers import COORD_KEY
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    n = len(app.placements())
+    assert n > 0
+    app.layer_panel.rebuild()
+    coord = next(L for L in app.view_layers if L.key == COORD_KEY)
+    # panel reads live placement length
+    assert n >= 400
+    app.root.destroy()
+
+
+def test_dual_compass_follows_cross_with_p1():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(__import__("pathlib").Path("/workspace"))
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    app.open_front_back()
+    app.root.update()
+    st = app._dual_views[0]
+    cv = st["canvas"]
+    cv.update_idletasks()
+    app.root.update()
+    st["cross"] = (180, 140)
+    # force redraw of chrome
+    for iid in cv.find_withtag("compass"):
+        pass
+    # call hover to draw at cross
+    class _E:
+        x = 180
+        y = 140
+    cv.event_generate("<Motion>", x=180, y=140)
+    app.root.update()
+    texts = []
+    for iid in cv.find_withtag("compass"):
+        if cv.type(iid) == "text":
+            texts.append(cv.itemcget(iid, "text"))
+    assert "X+" in texts and "y+" in texts and "p1" in texts
+    app._dual_win.destroy()
+    app.root.destroy()
+

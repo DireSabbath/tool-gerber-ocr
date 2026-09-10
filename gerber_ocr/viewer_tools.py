@@ -46,6 +46,7 @@ ALT = 0x0008
 MOD1 = 0x20000
 FONT_UI = ui_font(10)
 FONT_MONO = mono_font(10)
+FONT_COMPASS = mono_font(28)
 APP_TITLE = "Gerber 位号识别"
 F5_STEPS = (0.5, 1.0, 5.0, 15.0, 45.0, 90.0)
 
@@ -307,14 +308,14 @@ class ViewerToolsMixin:
         self._status_meta.pack(side=tk.RIGHT, padx=8)
 
     def _build_mark_table(self, parent) -> None:
-        box = tk.Frame(parent, bg="#1a1a1a")
-        box.grid(row=20, column=0, columnspan=2, sticky="w", pady=(6, 2))
+        box = tk.Frame(parent, bg="#ffffff")
+        box.pack(fill=tk.BOTH, expand=True)
         hdr = ("信息", "坐标X", "坐标Y", "角度R")
         for c, h in enumerate(hdr):
-            tk.Label(box, text=h, fg="#ffe14a", bg="#1a1a1a", font=FONT_UI).grid(row=0, column=c)
+            tk.Label(box, text=h, fg="#111", bg="#ffffff", font=FONT_UI).grid(row=0, column=c, padx=2)
         self._mark_vars = []
         for r, mark in enumerate(self._marks, start=1):
-            tk.Label(box, text=mark["name"], fg="#ddd", bg="#1a1a1a", font=FONT_UI).grid(row=r, column=0, sticky="w")
+            tk.Label(box, text=mark["name"], fg="#111", bg="#ffffff", font=FONT_UI).grid(row=r, column=0, sticky="w")
             vx = tk.StringVar(value=f"{mark['x']:.2f}")
             vy = tk.StringVar(value=f"{mark['y']:.2f}")
             vr = tk.StringVar(value=f"{mark['r']:.2f}")
@@ -366,6 +367,9 @@ class ViewerToolsMixin:
     def refresh_demo_status(self) -> None:
         n_comp = len(getattr(self, "_boxed", []) or [])
         n_pad = len(getattr(self, "_pad_sel", []) or [])
+        coord = next((L for L in getattr(self, "view_layers", []) if getattr(L, "key", "") == COORD_KEY), None)
+        if coord is not None:
+            coord.count = len(self.placements())
         if self._sel_pad_lbl is not None:
             pad_txt = f"已选焊盘:{n_pad}"
             if n_pad:
@@ -2385,7 +2389,13 @@ class ViewerToolsMixin:
         if self._arr_hidden:
             box.place_forget()
         else:
-            box.place(relx=1.0, rely=1.0, x=-10, y=-48, anchor="se")
+            self._place_array_panel()
+
+    def _place_array_panel(self) -> None:
+        box = getattr(self, "_arr_box", None)
+        if box is None:
+            return
+        box.place(relx=1.0, y=36, x=-8, anchor="ne")
 
     def _nudge_selected(self, sx: int, sy: int) -> None:
         idxs = self._selected_indices()
@@ -2596,9 +2606,25 @@ class ViewerToolsMixin:
                     cv.create_oval(
                         cx - 3, cy - 3, cx + 3, cy + 3, fill=fill, outline="#ffe14a", tags="dot"
                     )
+                if not selected:
+                    pads = list(getattr(p, "pads", None) or ())
+                    if pads:
+                        xs, ys = [], []
+                        for pad in pads:
+                            bx0, by0, bx1, by1 = _pad_box(st, pad)
+                            xs.extend((bx0, bx1))
+                            ys.extend((by0, by1))
+                        if xs:
+                            cv.create_rectangle(
+                                min(xs), min(ys), max(xs), max(ys),
+                                outline="#ff4040", width=1, tags="dot",
+                            )
+                    cv.create_rectangle(
+                        cx - 5, cy - 3, cx + 5, cy + 3, fill="#ffe14a", outline="", tags="dot"
+                    )
                 if p.refdes and (selected or z >= 0.45):
                     cv.create_text(
-                        cx + 4, cy - 6, text=p.refdes, fill="#7dff7d", anchor="sw", font=FONT_MONO, tags="dot"
+                        cx + 6, cy - 1, text=p.refdes, fill="#ffff66", anchor="w", font=FONT_MONO, tags="dot"
                     )
             for i, j in st.get("pad_sel") or []:
                 items = st["items"]
@@ -2625,21 +2651,6 @@ class ViewerToolsMixin:
             cv.create_text(
                 8, max(cv.winfo_height(), 40) - 8, text=label, fill="#ffe14a",
                 anchor="sw", font=FONT_MONO, tags="chrome",
-            )
-            cvh = max(cv.winfo_height(), 40)
-            cvw = max(cv.winfo_width(), 40)
-            cx, cy = cvw // 2, cvh - 28
-            cv.create_line(cx - 36, cy, cx + 36, cy, fill="#ffffff", tags="compass")
-            cv.create_line(cx, cy - 22, cx, cy + 22, fill="#ffffff", tags="compass")
-            cv.create_text(cx + 44, cy, text="x+", fill="#ffffff", font=FONT_MONO, tags="compass")
-            cv.create_text(cx - 44, cy, text="x-", fill="#ffffff", font=FONT_MONO, tags="compass")
-            cv.create_text(cx, cy - 30, text="y+", fill="#ffffff", font=FONT_MONO, tags="compass")
-            cv.create_text(cx, cy + 30, text="y-", fill="#ffffff", font=FONT_MONO, tags="compass")
-            st["compass"] = (
-                (cx + 44, cy, 1, 0),
-                (cx - 44, cy, -1, 0),
-                (cx, cy - 30, 0, 1),
-                (cx, cy + 30, 0, -1),
             )
             _draw_cross(st)
 
@@ -2739,15 +2750,31 @@ class ViewerToolsMixin:
         def _draw_cross(st) -> None:
             cv = st["canvas"]
             cv.delete("cross")
-            pos = st.get("cross")
-            if not pos:
-                return
-            x, y = pos
+            cv.delete("compass")
             w = max(cv.winfo_width(), 2)
             h = max(cv.winfo_height(), 2)
+            pos = st.get("cross")
+            if not pos:
+                pos = (w // 2, h // 2)
+                st["cross"] = pos
+            x, y = pos
             cv.create_line(0, y, w, y, fill="#ffffff", tags="cross")
             cv.create_line(x, 0, x, h, fill="#ffffff", tags="cross")
             cv.create_oval(x - 3, y - 3, x + 3, y + 3, outline="#ffe14a", fill="#ffe14a", tags="cross")
+            cv.create_line(x - 56, y, x + 56, y, fill="#ffffff", tags="compass")
+            cv.create_line(x, y - 44, x, y + 28, fill="#ffffff", tags="compass")
+            cv.create_text(x + 72, y, text="X+", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+            cv.create_text(x - 72, y, text="X-", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+            cv.create_text(x, y - 52, text="y+", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+            cv.create_text(x, y + 44, text="y-", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+            cv.create_text(x + 16, y + 22, text="p1", fill="#ffffff", font=FONT_MONO, tags="compass")
+            st["compass"] = (
+                (x + 72, y, 1, 0),
+                (x - 72, y, -1, 0),
+                (x, y - 52, 0, 1),
+                (x, y + 44, 0, -1),
+            )
+            cv.tag_raise("cross")
 
         def _paint_mq(st) -> None:
             cv = st["canvas"]
@@ -3046,8 +3073,19 @@ class ViewerToolsMixin:
                 lbl.config(text=f"x={last[0]:.3f}:y={last[1]:.3f}")
 
         def _compass_hit(st, x, y):
+            mapping = {"X+": (1, 0), "X-": (-1, 0), "y+": (0, 1), "y-": (0, -1)}
+            cv = st["canvas"]
+            for iid in cv.find_withtag("compass"):
+                if cv.type(iid) != "text":
+                    continue
+                txt = cv.itemcget(iid, "text")
+                if txt not in mapping:
+                    continue
+                bb = cv.bbox(iid)
+                if bb and bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]:
+                    return mapping[txt]
             for px, py, sx, sy in st.get("compass") or ():
-                if abs(x - px) <= 22 and abs(y - py) <= 16:
+                if abs(x - px) <= 16 and abs(y - py) <= 12:
                     return sx, sy
             return None
 
@@ -3057,22 +3095,16 @@ class ViewerToolsMixin:
             if prev is not st:
                 _refresh_dual_list()
             st["drag"] = None
-            hit = _compass_hit(st, evt.x, evt.y)
-            if hit is not None:
-                st["compass_hit"] = True
-                st["mq"] = None
-                st["lpress"] = None
-                _dual_nudge(*hit)
-                return
-            st["compass_hit"] = False
+            st["compass_hit"] = _compass_hit(st, evt.x, evt.y)
             st["mq"] = [evt.x, evt.y, evt.x, evt.y]
             st["mq_kind"] = _dual_kind(evt)
             st["lpress"] = (evt.x, evt.y)
 
         def _lmove(evt, st) -> None:
             _hover(evt, st)
-            if st.get("compass_hit"):
+            if st.get("compass_hit") and abs(evt.x - (st.get("lpress") or (evt.x, evt.y))[0]) < 4 and abs(evt.y - (st.get("lpress") or (evt.x, evt.y))[1]) < 4:
                 return
+            st["compass_hit"] = None
             mq = st.get("mq")
             if not mq:
                 return
@@ -3080,10 +3112,16 @@ class ViewerToolsMixin:
             _paint_mq(st)
 
         def _lrelease(evt, st) -> None:
-            if st.get("compass_hit"):
-                st["compass_hit"] = False
-                return
+            hit = st.get("compass_hit")
             origin = st.get("lpress")
+            if hit and origin and abs(evt.x - origin[0]) < 4 and abs(evt.y - origin[1]) < 4:
+                st["compass_hit"] = None
+                st["lpress"] = None
+                st["mq"] = None
+                _dual_nudge(*hit)
+                return
+            st["compass_hit"] = None
+
             kind = _dual_kind(evt, st.get("mq_kind"))
             st["lpress"] = None
             st["mq"] = None

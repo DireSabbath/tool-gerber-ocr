@@ -56,7 +56,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "已选" in desk
     assert "松开完成" in desk
     assert "测距" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "正片（暗层）" in Path(layer_panel.__file__).read_text(encoding="utf-8")
+    assert "正片（极性）" in Path(layer_panel.__file__).read_text(encoding="utf-8")
+    assert "负片（极性）" in Path(layer_panel.__file__).read_text(encoding="utf-8")
     assert "用户数据库" in Path(library.__file__).read_text(encoding="utf-8")
     assert "COMMON数据库" in Path(library.__file__).read_text(encoding="utf-8")
     assert "Ball元件" in Path(packages.__file__).read_text(encoding="utf-8")
@@ -111,8 +112,9 @@ def test_home_and_new_modules_keep_product_title():
     assert "已设零点" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "十字跟随" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "_jump_tile" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "x+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "X+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "y+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    assert "p1" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "struct.pack" in Path(yamaha.__file__).read_text(encoding="utf-8")
 
 

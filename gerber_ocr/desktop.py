@@ -44,6 +44,7 @@ BTN_FG = "#111111"
 YELLOW = "#f2e14a"
 FONT_UI = ui_font(10)
 FONT_MONO = mono_font(10)
+FONT_COMPASS = mono_font(28)
 FONT_BTN = ui_font(10)
 FILE_FILTER = "RS274X 或 DXF 文件"
 
@@ -373,7 +374,7 @@ class OcrCorrectionWindow:
         self.app = app
         self.win = tk.Toplevel(app.root)
         self.win.title("位号OCR实时校正")
-        self.win.geometry("920x560")
+        self.win.geometry("1100x640")
         self.win.configure(bg="#f0f0f0")
         self.win.transient(app.root)
         self.win.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -391,10 +392,10 @@ class OcrCorrectionWindow:
         body = tk.Frame(self.win, bg="#f0f0f0")
         body.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
 
-        right = tk.Frame(body, bg="#f0f0f0", width=220)
+        right = tk.Frame(body, bg="#f0f0f0", width=200)
         right.pack(side=tk.RIGHT, fill=tk.Y)
         right.pack_propagate(False)
-        self.listbox = tk.Listbox(right, font=("Consolas", 11), width=18, bg="white")
+        self.listbox = tk.Listbox(right, font=("Consolas", 12), width=16, bg="white")
         self.listbox.pack(fill=tk.BOTH, expand=True)
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
 
@@ -414,7 +415,7 @@ class OcrCorrectionWindow:
         self.size_scale.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 2))
         self._scale_lock = False
 
-        self.view = tk.Canvas(body, bg="black", width=640, height=420, highlightthickness=1, cursor="none")
+        self.view = tk.Canvas(body, bg="black", width=820, height=500, highlightthickness=1, cursor="none")
         self.view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         bar = tk.Frame(self.win, bg="#f0f0f0")
@@ -435,11 +436,8 @@ class OcrCorrectionWindow:
         ).pack(side=tk.LEFT, padx=8)
         self.idx_lbl = tk.Label(bar, text="0:0", bg="#f0f0f0", font=FONT_MONO)
         self.idx_lbl.pack(side=tk.RIGHT, padx=8)
-
-        nav = tk.Frame(self.win, bg="#f0f0f0")
-        nav.pack(fill=tk.X, padx=8, pady=(0, 8))
-        _btn(nav, "上一个（F1）", self.prev, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
-        _btn(nav, "下一个（F2）", self.next, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
+        _btn(bar, "下一个（F2）", self.next, width=12).pack(side=tk.RIGHT, padx=4)
+        _btn(bar, "上一个（F1）", self.prev, width=12).pack(side=tk.RIGHT, padx=4)
 
         self.win.bind("<F1>", lambda e: self.prev())
         self.win.bind("<F2>", lambda e: self.next())
@@ -564,19 +562,21 @@ class OcrCorrectionWindow:
             return
         h = img.height
         cx, cy = mm_to_px(item.x, item.y, origin, ppm, h)
-        r = max(40, int(8.0 * ppm / max(float(getattr(self, "zoom_k", 1.0) or 1.0), 0.4)))
+        r = max(90, int(22.0 * ppm / max(float(getattr(self, "zoom_k", 1.0) or 1.0), 0.4)))
         x0, y0 = int(cx - r), int(cy - r)
         x1, y1 = int(cx + r), int(cy + r)
-        crop = img.crop((x0, y0, x1, y1)).resize((640, 420), Image.NEAREST)
+        vw = max(int(self.view.winfo_width() or 820), 320)
+        vh = max(int(self.view.winfo_height() or 500), 240)
+        crop = img.crop((x0, y0, x1, y1)).resize((vw, vh), Image.NEAREST)
         self.photo = ImageTk.PhotoImage(crop, master=self.win)
         self.view.delete("all")
         self.view.create_image(0, 0, anchor="nw", image=self.photo)
-        self.view.create_line(0, 210, 640, 210, fill="#ffffff")
-        self.view.create_line(320, 0, 320, 420, fill="#ffffff")
+        self.view.create_line(0, vh / 2, vw, vh / 2, fill="#ffffff")
+        self.view.create_line(vw / 2, 0, vw / 2, vh, fill="#ffffff")
         cw, crop_h = max(x1 - x0, 1), max(y1 - y0, 1)
 
         def to_view(px: float, py: float) -> tuple[float, float]:
-            return (px - x0) * 640.0 / cw, (py - y0) * 420.0 / crop_h
+            return (px - x0) * vw / cw, (py - y0) * vh / crop_h
 
         def view_union(pitem):
             ux0, uy0, ux1, uy1 = _pad_union_mm(pitem)
@@ -641,7 +641,7 @@ class OcrCorrectionWindow:
                 def dist(hit):
                     mx = (hit[0] + hit[2]) / 2
                     my = (hit[1] + hit[3]) / 2
-                    return (mx - 320) ** 2 + (my - 210) ** 2
+                    return (mx - vw / 2) ** 2 + (my - vh / 2) ** 2
                 best = min(others, key=dist)
                 self._silk_sel = (best[4], best[5])
 
@@ -656,15 +656,16 @@ class OcrCorrectionWindow:
                 if (text, pi) == sel or pi == sel[1]:
                     self.view.create_rectangle(hx0, hy0, hx1, hy1, outline="#ffe14a", width=2)
 
-        paint_outline(item, "#ffffff", 2)
-        paint_outline(item, "#ff4040", 1)
+        box = view_union(item)
+        self.view.create_rectangle(*box, outline="#ffffff", width=3)
+        paint_outline(item, "#ff4040", 2)
         self.view.create_text(
-            628,
-            408,
+            vw - 12,
+            vh - 12,
             text=self.index_caption(),
             fill="white",
             anchor="se",
-            font=FONT_MONO,
+            font=mono_font(18),
         )
 
     def _hit_at(self, x: float, y: float):
@@ -1309,9 +1310,10 @@ class CadApp(ViewerToolsMixin):
             self._render_layers(do_ocr=False)
         self.show_markers = True
         coord = next((L for L in self.view_layers if L.key == COORD_KEY), None)
+        n = len(self.placements())
         if coord is not None:
             coord.visible = True
-        n = len(self.placements())
+            coord.count = n
         self.count_lbl.config(text=f" {n} ")
         self._flash_hud(f"已提取元件 {n}")
         self._redraw_labels()
@@ -1472,17 +1474,17 @@ class CadApp(ViewerToolsMixin):
             self.root,
             text="",
             fg="#ffe14a",
-            bg="#000000",
-            font=mono_font(18),
-            padx=18,
-            pady=10,
+            bg="#1a1a1a",
+            font=mono_font(16),
+            padx=16,
+            pady=4,
         )
 
     def _paint_load_hud(self, msg: str, *, touch_layer: bool = True) -> None:
         self._cancel_hud_hide()
         self._ensure_load_hud()
         self._load_hud.config(text=msg)
-        self._load_hud.place(relx=0.5, rely=0.45, anchor="center")
+        self._load_hud.place(relx=0.5, y=8, anchor="n")
         self._load_hud.lift()
         if touch_layer and hasattr(self, "layer_lbl") and self.layer_lbl is not None:
             self.layer_lbl.config(text=msg)
@@ -2032,13 +2034,7 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _pointer_press(self, evt) -> None:
-        hit = self._compass_dir(evt.x, evt.y)
-        if hit is not None:
-            self._marquee = None
-            self._press_mode = "compass"
-            sx, sy = hit
-            self._on_arrow(-40 * sx, 40 * sy, sx, sy)
-            return
+        self._compass_pending = self._compass_dir(evt.x, evt.y)
         self._marquee = (evt.x, evt.y)
         self._marquee_drag = False
         self._press_mode = ""
@@ -2057,6 +2053,7 @@ class CadApp(ViewerToolsMixin):
                 return
             self._cancel_long_pan()
             self._marquee_drag = True
+            self._compass_pending = None
             if not getattr(self, "_marquee_add", False):
                 kind = self._active_sel_kind()
                 if kind != "graphic":
@@ -2076,8 +2073,12 @@ class CadApp(ViewerToolsMixin):
 
     def _pointer_release(self, evt) -> None:
         self._cancel_long_pan()
-        if self._press_mode == "compass":
-            self._press_mode = ""
+        pending = getattr(self, "_compass_pending", None)
+        self._compass_pending = None
+        if pending and not self._marquee_drag:
+            self._marquee = None
+            sx, sy = pending
+            self._on_arrow(-40 * sx, 40 * sy, sx, sy)
             return
         if self._press_mode == "pan":
             self._press_mode = ""
@@ -2485,22 +2486,25 @@ class CadApp(ViewerToolsMixin):
         for i, p in enumerate(self.placements()):
             if extracted is not None and i not in extracted:
                 continue
+            if not self._on_screen(p):
+                continue
             mx, my = self._mm_to_canvas(p.x, p.y)
             self.canvas.create_rectangle(
-                mx - 2, my - 2, mx + 2, my + 2, fill=self.marker_color, outline="", tags="labels"
+                mx - 5, my - 3, mx + 5, my + 3, fill="#ffe14a", outline="", tags="labels"
             )
             if auto and p.refdes:
                 self.canvas.create_text(
-                    mx + 6,
-                    my - 8,
+                    mx + 7,
+                    my - 1,
                     text=p.refdes,
-                    fill="#ffff88",
-                    anchor="sw",
+                    fill="#ffff66",
+                    anchor="w",
                     font=font,
                     tags="labels",
                 )
         self.canvas.tag_raise("invert")
         self.canvas.tag_raise("coordbox")
+        self.canvas.tag_raise("labels")
         self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
@@ -2510,24 +2514,36 @@ class CadApp(ViewerToolsMixin):
     def _draw_compass(self) -> None:
         self.canvas.delete("compass")
         cx, cy = getattr(self, "cross", (0, 0))
-        self.canvas.create_line(cx - 36, cy, cx + 36, cy, fill="#ffffff", tags="compass")
-        self.canvas.create_line(cx, cy - 28, cx, cy + 28, fill="#ffffff", tags="compass")
-        self.canvas.create_text(cx + 44, cy, text="X+", fill="#ffffff", font=FONT_MONO, tags="compass")
-        self.canvas.create_text(cx - 44, cy, text="X-", fill="#ffffff", font=FONT_MONO, tags="compass")
-        self.canvas.create_text(cx, cy - 36, text="y+", fill="#ffffff", font=FONT_MONO, tags="compass")
-        self.canvas.create_text(cx, cy + 36, text="y-", fill="#ffffff", font=FONT_MONO, tags="compass")
-        self.canvas.create_text(cx + 10, cy + 16, text="p1", fill="#ffffff", font=FONT_MONO, tags="compass")
+        self.canvas.create_line(cx - 56, cy, cx + 56, cy, fill="#ffffff", width=1, tags="compass")
+        self.canvas.create_line(cx, cy - 44, cx, cy + 28, fill="#ffffff", width=1, tags="compass")
+        self.canvas.create_text(cx + 72, cy, text="X+", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+        self.canvas.create_text(cx - 72, cy, text="X-", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+        self.canvas.create_text(cx, cy - 52, text="y+", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+        self.canvas.create_text(cx, cy + 44, text="y-", fill="#ffffff", font=FONT_COMPASS, tags="compass")
+        self.canvas.create_text(cx + 16, cy + 22, text="p1", fill="#ffffff", font=FONT_MONO, tags="compass")
         self._compass_pts = (
-            (cx + 44, cy, 1, 0),
-            (cx - 44, cy, -1, 0),
-            (cx, cy - 36, 0, 1),
-            (cx, cy + 36, 0, -1),
+            (cx + 72, cy, 1, 0),
+            (cx - 72, cy, -1, 0),
+            (cx, cy - 52, 0, 1),
+            (cx, cy + 44, 0, -1),
         )
         self.canvas.tag_raise("cross")
 
     def _compass_dir(self, x: float, y: float):
+        mapping = {"X+": (1, 0), "X-": (-1, 0), "y+": (0, 1), "y-": (0, -1)}
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            for iid in canvas.find_withtag("compass"):
+                if canvas.type(iid) != "text":
+                    continue
+                txt = canvas.itemcget(iid, "text")
+                if txt not in mapping:
+                    continue
+                bb = canvas.bbox(iid)
+                if bb and bb[0] <= x <= bb[2] and bb[1] <= y <= bb[3]:
+                    return mapping[txt]
         for px, py, sx, sy in getattr(self, "_compass_pts", ()) or ():
-            if abs(x - px) <= 22 and abs(y - py) <= 16:
+            if abs(x - px) <= 16 and abs(y - py) <= 12:
                 return sx, sy
         return None
 
@@ -2708,37 +2724,38 @@ class CadApp(ViewerToolsMixin):
         self._arr_py = tk.StringVar(value="0")
         self._arr_nx = tk.StringVar(value="1")
         self._arr_ny = tk.StringVar(value="1")
-        box = tk.Frame(self.root, bg="#1a1a1a", bd=1, relief=tk.GROOVE)
+        box = tk.Frame(self.root, bg="#f3f3f3", bd=1, relief=tk.GROOVE)
         self._arr_box = box
-        box.place(relx=1.0, rely=1.0, x=-10, y=-48, anchor="se")
-        tk.Label(box, text="拼板阵列", fg="#ffe14a", bg="#1a1a1a", font=FONT_UI).grid(
-            row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2
+        self._place_array_panel()
+        left = tk.Frame(box, bg="#ffffff", bd=1, relief=tk.SUNKEN)
+        left.pack(side=tk.LEFT, padx=4, pady=4)
+        right = tk.Frame(box, bg="#f3f3f3")
+        right.pack(side=tk.LEFT, padx=4, pady=4, fill=tk.Y)
+        self._build_mark_table(left)
+        grid = (
+            ("偏移X", self._arr_ox, "偏移Y", self._arr_oy),
+            ("间距X", self._arr_px, "间距Y", self._arr_py),
+            ("数量X", self._arr_nx, "数量Y", self._arr_ny),
+            ("角度R", self._arr_r, None, None),
         )
-        rows = (
-            ("偏移X", self._arr_ox),
-            ("偏移Y", self._arr_oy),
-            ("角度R", self._arr_r),
-            ("间距X", self._arr_px),
-            ("间距Y", self._arr_py),
-            ("数量X", self._arr_nx),
-            ("数量Y", self._arr_ny),
+        for i, (l1, v1, l2, v2) in enumerate(grid):
+            tk.Label(right, text=l1, bg="#f3f3f3", font=FONT_UI).grid(row=i, column=0, sticky="e")
+            tk.Entry(right, textvariable=v1, width=7, font=FONT_MONO).grid(row=i, column=1, padx=2, pady=1)
+            if l2:
+                tk.Label(right, text=l2, bg="#f3f3f3", font=FONT_UI).grid(row=i, column=2, sticky="e")
+                tk.Entry(right, textvariable=v2, width=7, font=FONT_MONO).grid(row=i, column=3, padx=2, pady=1)
+        tk.Button(right, text="方法1 确认扩展", font=FONT_UI, command=self._confirm_extend).grid(
+            row=4, column=0, columnspan=2, pady=4, sticky="ew"
         )
-        for i, (lab, var) in enumerate(rows, start=1):
-            tk.Label(box, text=lab, fg="#ddd", bg="#1a1a1a", font=FONT_UI).grid(row=i, column=0, sticky="e")
-            tk.Entry(box, textvariable=var, width=8, font=FONT_MONO).grid(row=i, column=1, padx=4, pady=1)
-        tk.Button(box, text="方法1 确认扩展", font=FONT_UI, command=self._confirm_extend).grid(
-            row=len(rows) + 1, column=0, pady=4
+        tk.Button(right, text="方法2 块复制", font=FONT_UI, command=self._confirm_block_copy).grid(
+            row=4, column=2, columnspan=2, pady=4, sticky="ew"
         )
-        tk.Button(box, text="方法2 块复制", font=FONT_UI, command=self._confirm_block_copy).grid(
-            row=len(rows) + 1, column=1, pady=4
+        tk.Button(right, text="从拼块填入", font=FONT_UI, command=self.fill_array_from_tiles).grid(
+            row=5, column=0, columnspan=2, pady=2, sticky="ew"
         )
-        tk.Button(box, text='隐藏阵列', font=FONT_UI, command=self.toggle_array_panel).grid(
-            row=len(rows) + 2, column=0, columnspan=2, pady=2
+        tk.Button(right, text="隐藏阵列", font=FONT_UI, command=self.toggle_array_panel).grid(
+            row=5, column=2, columnspan=2, pady=2, sticky="ew"
         )
-        tk.Button(box, text="从拼块填入", font=FONT_UI, command=self.fill_array_from_tiles).grid(
-            row=len(rows) + 3, column=0, columnspan=2, pady=2
-        )
-        self._build_mark_table(box)
 
     def _confirm_extend(self) -> None:
         if self.result is None or not self.result.placements:
