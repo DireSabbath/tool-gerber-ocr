@@ -176,9 +176,10 @@ class ImportDialog:
         self.win.title("文件导入")
         self.win.geometry("760x480")
         self.win.transient(app.root)
-        self.win.grab_set()
         self.folder = Path(app.samples_root)
         self.choice: list[str] | None = None
+        app._import_win = self.win
+        self.win.protocol("WM_DELETE_WINDOW", self.win.destroy)
 
         body = tk.Frame(self.win)
         body.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
@@ -220,7 +221,20 @@ class ImportDialog:
         _btn(bot, "取消", self.win.destroy, width=8).pack(side=tk.RIGHT)
 
         self._refresh()
-        self.win.wait_window()
+
+    def _apply_choice(self, files: list[str]) -> None:
+        self.choice = files
+        try:
+            self.win.destroy()
+        except tk.TclError:
+            pass
+        if not files:
+            return
+        first = Path(files[0])
+        name = first.stem if len(files) == 1 else first.parent.name
+        load = getattr(self.app, "_load_files", None)
+        if callable(load):
+            load(files, name)
 
     def _browse(self) -> None:
         paths = filedialog.askopenfilenames(
@@ -240,12 +254,12 @@ class ImportDialog:
             self.path_var.set(str(folder))
             chosen = [str(x) for x in paths]
             if any(Path(x).suffix.lower() in {".dxf", ".dwg"} for x in chosen):
-                self.choice = chosen
+                files = chosen
             elif len(paths) > 1:
-                self.choice = chosen
+                files = chosen
             else:
-                self.choice = collect_job_gerbers(paths[0])
-            self.win.destroy()
+                files = collect_job_gerbers(paths[0])
+            self._apply_choice(files)
             return
         d = filedialog.askdirectory(initialdir=str(self.folder), parent=self.win)
         if d:
@@ -304,13 +318,12 @@ class ImportDialog:
             ]
             if files:
                 # 选中一个 Gerber 时加载同工程其它层；合并单文件只开它自己
-                self.choice = collect_job_gerbers(files[0]) if len(files) == 1 else files
-                self.win.destroy()
+                picked = collect_job_gerbers(files[0]) if len(files) == 1 else files
+                self._apply_choice(picked)
                 return
         files = collect_gerbers(folder)
         if files:
-            self.choice = files
-            self.win.destroy()
+            self._apply_choice(files)
 
 
 class ExportDialog:
@@ -833,7 +846,7 @@ class OcrCorrectionWindow:
 
 
 class CadApp(ViewerToolsMixin):
-    def __init__(self, samples_root: Path, master=None):
+    def __init__(self, samples_root: Path, master=None, *, autoload: bool = True):
         self.samples_root = Path(samples_root)
         self._home = master
         self.result: PipelineResult | None = None
@@ -938,7 +951,16 @@ class CadApp(ViewerToolsMixin):
         self.layer_panel = LayerPanel(self)
         self._alive = True
         self._drain_job = self.root.after(40, self._drain)
-        self._try_autoload()
+        self._sync_cross()
+        self._draw_compass()
+        if autoload:
+            self._try_autoload()
+        else:
+            try:
+                self.root.after_idle(self._sync_cross)
+                self.root.after_idle(self._draw_compass)
+            except tk.TclError:
+                pass
 
     def _build_hud(self) -> None:
         self.hud = tk.Frame(self.root, bg=HUD_BG)
@@ -1168,11 +1190,16 @@ class CadApp(ViewerToolsMixin):
         menu.tk_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
 
     def open_import(self) -> None:
-        dlg = ImportDialog(self)
-        if dlg.choice:
-            first = Path(dlg.choice[0])
-            name = first.stem if len(dlg.choice) == 1 else first.parent.name
-            self._load_files(dlg.choice, name)
+        win = getattr(self, "_import_win", None)
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    win.lift()
+                    win.focus_force()
+                    return
+            except tk.TclError:
+                pass
+        ImportDialog(self)
 
     def open_folder(self) -> None:
         d = filedialog.askdirectory(
@@ -2003,14 +2030,16 @@ class CadApp(ViewerToolsMixin):
     def _on_configure(self, _evt=None) -> None:
         if not hasattr(self, "hud"):
             return
+        wh = (self.canvas.winfo_width(), self.canvas.winfo_height())
         self._sync_cross()
-        self._draw_compass()
+        if wh != getattr(self, "_chrome_wh", None):
+            self._chrome_wh = wh
+            self._draw_compass()
         self.hud.lift()
         if hasattr(self, "side"):
             self.side.lift()
         if self.layer_panel is not None:
             self.layer_panel.lift()
-        wh = (self.canvas.winfo_width(), self.canvas.winfo_height())
         if self.board_image is not None and wh != self._canvas_wh and min(wh) > 4:
             self._canvas_wh = wh
             self._blit_board()
@@ -2020,8 +2049,14 @@ class CadApp(ViewerToolsMixin):
             self.cross = (evt.x, evt.y)
             self._sync_cross()
         x, y = self._canvas_to_mm(evt.x, evt.y)
-        self.coord_lbl.config(text=f"({x:.2f}, {y:.2f})")
-        self._sync_rel_label(evt.x, evt.y)
+        text = f"({x:.2f}, {y:.2f})"
+        if text != getattr(self, "_coord_txt", None):
+            self._coord_txt = text
+            self.coord_lbl.config(text=text)
+        xy = (evt.x, evt.y)
+        if xy != getattr(self, "_rel_xy", None):
+            self._rel_xy = xy
+            self._sync_rel_label(evt.x, evt.y)
         if getattr(self, "_follow_rotate", False):
             self._follow_rotate_at(x, y)
 
@@ -3015,4 +3050,4 @@ def launch(samples_root: str | Path = ".", *, home: bool = True) -> None:
         from .home import launch_home
         launch_home(Path(samples_root))
         return
-    CadApp(Path(samples_root)).run()
+    CadApp(Path(samples_root), autoload=False).run()

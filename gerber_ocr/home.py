@@ -288,7 +288,7 @@ class HomeWindow:
                     prev.root.destroy()
             except tk.TclError:
                 pass
-        app = CadApp(self.samples_root, master=self.root)
+        app = CadApp(self.samples_root, master=self.root, autoload=False)
         self._cad_app = app
         self.root.withdraw()
         try:
