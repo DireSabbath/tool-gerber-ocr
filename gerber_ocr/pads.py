@@ -7,6 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .gerber import GerberLayer, pad_features
+from .pad_geom import pads_obb
 
 
 @dataclass
@@ -238,19 +239,14 @@ def _split_round_discretes(
 def _component_from_pads(
     group: list[tuple[float, float, float, float]], source: str
 ) -> Component:
-    cx = sum(p[0] for p in group) / len(group)
-    cy = sum(p[1] for p in group) / len(group)
-    x0 = min(p[0] - p[2] / 2 for p in group)
-    y0 = min(p[1] - p[3] / 2 for p in group)
-    x1 = max(p[0] + p[2] / 2 for p in group)
-    y1 = max(p[1] + p[3] / 2 for p in group)
+    cx, cy, bw, bh, _ang = pads_obb(group)
     return Component(
         x=round(cx, 4),
         y=round(cy, 4),
         rotation=_rotation_deg(group),
         pad_count=len(group),
-        width=round(x1 - x0, 4),
-        height=round(y1 - y0, 4),
+        width=round(bw, 4),
+        height=round(bh, 4),
         pads=group,
         source=source,
     )

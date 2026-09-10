@@ -15,6 +15,15 @@ from .archive import apply_layer_snapshot, dump_archive, layer_snapshot, load_ar
 from .fonts import mono_font, ui_font
 from .layer_ops import transform_many, xor_masks
 from .match import Placement
+from .pad_geom import (
+    cluster_lamp_quads,
+    group_same_size,
+    isolated_pad_indices,
+    pad_hits_rect,
+    pad_poly,
+    pad_size_key,
+    pads_obb,
+)
 from .packages import (
     BGA_KINDS,
     MOVE_STEPS,
@@ -167,6 +176,8 @@ class ViewerToolsMixin:
     def _init_demo_state(self) -> None:
         self.origin_mm = (0.0, 0.0)
         self._pad_sel: list[tuple[int, int]] = []
+        self._gfx_sel: list[int] = []
+        self._layer_prims: list = []
         self._pad_undo: list[list[Placement]] = []
         self._press_mode = ""
         self._long_job = None
@@ -383,12 +394,15 @@ class ViewerToolsMixin:
 
     def refresh_demo_status(self) -> None:
         n_comp = len(getattr(self, "_boxed", []) or [])
-        n_pad = len(getattr(self, "_pad_sel", []) or [])
+        n_pad = len(getattr(self, "_pad_sel", []) or []) + len(getattr(self, "_gfx_sel", []) or [])
         if self._sel_pad_lbl is not None:
             pad_txt = f"已选焊盘:{n_pad}"
             if n_pad:
                 all_keys = self._all_pad_keys()
-                if all_keys and n_pad >= len(all_keys):
+                n_prims = len(getattr(self, "_layer_prims", []) or [])
+                if (all_keys and len(self._pad_sel) >= len(all_keys)) or (
+                    n_prims and len(getattr(self, "_gfx_sel", []) or []) >= n_prims
+                ):
                     pad_txt = f"已全选 已选焊盘:{n_pad}"
             self._sel_pad_lbl.config(text=pad_txt)
         if self._sel_comp_lbl is not None:
@@ -495,19 +509,32 @@ class ViewerToolsMixin:
 
     def _select_all_graphics(self) -> None:
         self._sel_kind = "graphic"
-        self._pad_sel = self._all_pad_keys()
+        prims = getattr(self, "_layer_prims", []) or []
+        if prims:
+            self._gfx_sel = list(range(len(prims)))
+            self._pad_sel = []
+        else:
+            self._pad_sel = self._all_pad_keys()
+            self._gfx_sel = []
         self._select_mm = None
         self._redraw_boxes()
         self.refresh_demo_status()
 
     def _clear_graphics(self) -> None:
         self._pad_sel = []
+        self._gfx_sel = []
         self._redraw_boxes()
         self.refresh_demo_status()
 
     def _invert_graphics(self) -> None:
-        cur = set(self._pad_sel)
-        self._pad_sel = [k for k in self._all_pad_keys() if k not in cur]
+        prims = getattr(self, "_layer_prims", []) or []
+        if prims:
+            cur = set(self._gfx_sel)
+            self._gfx_sel = [i for i in range(len(prims)) if i not in cur]
+            self._pad_sel = []
+        else:
+            cur = set(self._pad_sel)
+            self._pad_sel = [k for k in self._all_pad_keys() if k not in cur]
         self._redraw_boxes()
         self.refresh_demo_status()
 
@@ -557,15 +584,28 @@ class ViewerToolsMixin:
         self.refresh_demo_status()
 
     def _pads_in_rect(self, x0, y0, x1, y1) -> list[tuple[int, int]]:
-        left, right = (x0, x1) if x0 <= x1 else (x1, x0)
-        top, bottom = (y0, y1) if y0 <= y1 else (y1, y0)
+        xmin, ymin, xmax, ymax = self._canvas_rect_to_mm(x0, y0, x1, y1)
+        lookup = getattr(self, "_shape_near", None)
         hit = []
         for i, item in enumerate(self.placements()):
             for j, pad in enumerate(getattr(item, "pads", None) or ()):
-                cx, cy = self._mm_to_canvas(pad[0], pad[1])
-                if left <= cx <= right and top <= cy <= bottom:
+                px, py, w, h = pad[0], pad[1], pad[2], pad[3]
+                shp = None
+                if callable(lookup):
+                    shp = lookup(px, py, max(w, h, 0.8) * 0.9 + 0.45)
+                if pad_hits_rect((px, py, w, h), xmin, ymin, xmax, ymax, shp):
                     hit.append((i, j))
         return hit
+
+    def _nearest_pad_key(self, x: float, y: float):
+        best = None
+        for i, item in enumerate(self.placements()):
+            for j, pad in enumerate(getattr(item, "pads", None) or ()):
+                d = math.hypot(float(pad[0]) - x, float(pad[1]) - y)
+                rad = max(float(pad[2]), float(pad[3]), 0.4) * 0.75 + 0.15
+                if d <= rad and (best is None or d < best[0]):
+                    best = (d, i, j)
+        return None if best is None else (best[1], best[2])
 
     def _snapshot_placements(self) -> list[Placement]:
         return [copy.deepcopy(p) for p in self.placements()]
@@ -664,6 +704,11 @@ class ViewerToolsMixin:
         graphic.add_command(label="光绘全选中", command=self._select_all_graphics)
         graphic.add_command(label="光绘全取消", command=self._clear_graphics)
         graphic.add_command(label="一键反选光绘", command=self._invert_graphics)
+        graphic.add_command(label="元件中心对齐焊盘", command=self._align_components_to_pad_obb)
+        graphic.add_command(label="提取选中焊盘中心", command=self._extract_selected_pads_to_components)
+        graphic.add_command(label="提取相同尺寸焊盘", command=self._extract_same_size_pads)
+        graphic.add_command(label="提取孤立焊盘", command=self._extract_isolated_pads)
+        graphic.add_command(label="一键提取灯板", command=self._extract_lamp_quads)
         menu.add_cascade(label="光绘动作", menu=graphic)
         comp = tk.Menu(menu, tearoff=0, font=FONT_UI)
         comp.add_command(label="元件全选中", command=self._select_all_components)
@@ -677,6 +722,8 @@ class ViewerToolsMixin:
         comp.add_command(label="选中同部基准", command=self._select_fiducials)
         comp.add_command(label="选中同坏板标记", command=self._select_badmarks)
         comp.add_command(label="一键同宽高", command=self._copy_size_from_seed)
+        comp.add_command(label="元件中心对齐焊盘", command=self._align_components_to_pad_obb)
+        comp.add_command(label="提取选中焊盘中心", command=self._extract_selected_pads_to_components)
         menu.add_cascade(label="元件动作", menu=comp)
         menu.add_command(label="拼块识别", command=self._show_panel_info)
         menu.add_command(label="复制画面", command=self.copy_view)
@@ -750,6 +797,7 @@ class ViewerToolsMixin:
                     self._boxed = []
                 if kind != "component":
                     self._pad_sel = []
+                    self._gfx_sel = []
                 self._invert_photos = []
                 self._select_mm = None
                 if kind != "graphic":
@@ -1619,6 +1667,241 @@ class ViewerToolsMixin:
                 n += 1
         self.refresh_demo_status()
         self._flash_sel(f"已同宽高 {n}")
+
+    def _align_components_to_pad_obb(self) -> None:
+        rows = self.placements()
+        targets = list(self._boxed) or []
+        if not targets and self._pad_sel:
+            targets = sorted({i for i, _j in self._pad_sel})
+        if not targets:
+            seed = self._seed_index()
+            if seed is not None:
+                targets = [seed]
+        n = 0
+        for i in targets:
+            if not (0 <= i < len(rows)):
+                continue
+            pads = list(getattr(rows[i], "pads", None) or ())
+            if not pads:
+                continue
+            cx, cy, _w, _h, _a = pads_obb(pads)
+            rows[i].x = round(cx, 4)
+            rows[i].y = round(cy, 4)
+            n += 1
+        self._redraw_labels()
+        self._redraw_boxes()
+        self.refresh_demo_status()
+        self._flash_sel("\u5143\u4ef6\u4e2d\u5fc3\u5bf9\u9f50\u710a\u76d8 {0}".format(n))
+
+    def _extract_layer_ready(self) -> bool:
+        layer = None
+        getter = getattr(self, "_selected_view_layer", None)
+        if callable(getter):
+            layer = getter()
+        if layer is None:
+            return True
+        if getattr(layer, "kind", "") != "gerber":
+            return True
+        if not bool(getattr(layer, "visible", True)):
+            self._flash_sel("\u9009\u4e2d\u56fe\u5c42\u5f53\u524d\u4e0d\u53ef\u89c1\uff0c\u8bf7\u52fe\u9009\u663e\u793a")
+            return False
+        return True
+
+    def _selected_extract_pads(self):
+        prims = getattr(self, "_layer_prims", []) or []
+        gfx = list(getattr(self, "_gfx_sel", []) or [])
+        if gfx:
+            return [prims[i].pad for i in gfx if 0 <= i < len(prims)]
+        rows = self.placements()
+        pads = []
+        if self._pad_sel:
+            seen = set()
+            for i, j in self._pad_sel:
+                item_pads = list(getattr(rows[i], "pads", None) or ())
+                if 0 <= j < len(item_pads):
+                    pad = item_pads[j]
+                    key = (round(pad[0], 4), round(pad[1], 4), round(pad[2], 4), round(pad[3], 4))
+                    if key not in seen:
+                        seen.add(key)
+                        pads.append(pad)
+            return pads
+        if self._boxed:
+            for i in self._boxed:
+                if 0 <= i < len(rows):
+                    pads.extend(list(getattr(rows[i], "pads", None) or ()))
+        return pads
+
+    def _ensure_result_for_extract(self):
+        if self.result is not None:
+            return
+        from .pipeline import PipelineResult
+        self.result = PipelineResult(
+            roles={},
+            components=[],
+            placements=[],
+            bounds=(0.0, 0.0, 1.0, 1.0),
+            silk=[],
+            paste=[],
+            pads=[],
+            notes=["extract"],
+        )
+
+    def _next_extract_refdes(self) -> str:
+        used = set()
+        for p in self.placements():
+            r = (p.refdes or "").strip().upper()
+            if r.startswith("P") and r[1:].isdigit():
+                used.add(int(r[1:]))
+        n = 1
+        while n in used:
+            n += 1
+        return "P{0}".format(n)
+
+    def _append_component_from_pads(self, pads) -> int:
+        from .match import Placement
+        from .pads import _component_from_pads
+        pads = [tuple(p[:4]) for p in pads]
+        if not pads:
+            return -1
+        self._ensure_result_for_extract()
+        comp = _component_from_pads(pads, "paste")
+        item = Placement(
+            refdes=self._next_extract_refdes(),
+            x=comp.x,
+            y=comp.y,
+            rotation=comp.rotation,
+            pad_count=comp.pad_count,
+            width=comp.width,
+            height=comp.height,
+            score=1.0,
+            match="extract",
+            pads=list(comp.pads),
+            source=comp.source,
+        )
+        self.result.placements.append(item)
+        return len(self.result.placements) - 1
+
+    def _extract_selected_pads_to_components(self) -> None:
+        if not self._extract_layer_ready():
+            return
+        pads = self._selected_extract_pads()
+        if not pads:
+            self._flash_sel("\u8bf7\u5148\u70b9\u9009\u6216\u6846\u9009\u710a\u76d8")
+            return
+        idx = self._append_component_from_pads(pads)
+        self.show_markers = True
+        self._boxed = [idx]
+        self._sel_i = idx
+        self._redraw_labels()
+        self._redraw_boxes()
+        if hasattr(self, "refresh_status"):
+            self.refresh_status()
+        self.refresh_demo_status()
+        cx, cy, _w, _h, _a = pads_obb(pads)
+        self._flash_sel("\u5df2\u63d0\u53d6\u710a\u76d8\u4e2d\u5fc3 ({0:.3f},{1:.3f})".format(cx, cy))
+
+    def _extract_same_size_pads(self) -> None:
+        if not self._extract_layer_ready():
+            return
+        prims = getattr(self, "_layer_prims", []) or []
+        rows = self.placements()
+        seed_pads = self._selected_extract_pads()
+        if not seed_pads:
+            self._flash_sel("\u8bf7\u5148\u70b9\u9009\u6216\u6846\u9009\u710a\u76d8")
+            return
+        keys = {pad_size_key(p[2], p[3]) for p in seed_pads}
+        n = max(1, len(seed_pads))
+        added = 0
+        if prims:
+            pool = [i for i, prim in enumerate(prims) if pad_size_key(prim.w, prim.h) in keys]
+            self._gfx_sel = pool
+            self._sel_kind = "graphic"
+            same = [prims[i].pad for i in pool]
+            if n >= 2:
+                groups = group_same_size(same, n)
+                for idxs in groups:
+                    added_i = self._append_component_from_pads([same[j] for j in idxs])
+                    if added_i >= 0:
+                        added += 1
+            else:
+                added = len(pool)
+        else:
+            hits = []
+            for i, item in enumerate(rows):
+                for j, pad in enumerate(getattr(item, "pads", None) or ()):
+                    if pad_size_key(pad[2], pad[3]) in keys:
+                        hits.append((i, j))
+            self._pad_sel = hits
+            self._sel_kind = "graphic"
+            added = len(hits)
+        self._redraw_labels()
+        self._redraw_boxes()
+        if hasattr(self, "refresh_status"):
+            self.refresh_status()
+        self.refresh_demo_status()
+        self._flash_sel("\u5df2\u63d0\u53d6\u76f8\u540c\u5c3a\u5bf8\u710a\u76d8 {0}".format(added))
+
+    def _extract_isolated_pads(self) -> None:
+        if not self._extract_layer_ready():
+            return
+        prims = getattr(self, "_layer_prims", []) or []
+        added = 0
+        if prims:
+            pads = [p.pad for p in prims]
+            hits = isolated_pad_indices(pads)
+            self._gfx_sel = hits
+            self._sel_kind = "graphic"
+            for i in hits:
+                idx = self._append_component_from_pads([pads[i]])
+                if idx >= 0:
+                    added += 1
+        else:
+            rows = self.placements()
+            hits = []
+            boxed = []
+            for i, item in enumerate(rows):
+                pads = list(getattr(item, "pads", None) or ())
+                if len(pads) == 1:
+                    boxed.append(i)
+                    hits.append((i, 0))
+            self._boxed = boxed
+            self._pad_sel = hits
+            added = len(hits)
+        self._redraw_labels()
+        self._redraw_boxes()
+        if hasattr(self, "refresh_status"):
+            self.refresh_status()
+        self.refresh_demo_status()
+        self._flash_sel("\u5df2\u63d0\u53d6\u5b64\u7acb\u710a\u76d8 {0}".format(added))
+
+    def _extract_lamp_quads(self) -> None:
+        if not self._extract_layer_ready():
+            return
+        prims = getattr(self, "_layer_prims", []) or []
+        if not prims:
+            self._flash_sel("\u8bf7\u5148\u70b9\u51fb\u5de6\u4fa7\u56fe\u5c42\u540d\u9009\u4e2d\u56fe\u5c42\uff0c\u518d\u9009\u62e9\u710a\u76d8")
+            return
+        pads = [p.pad for p in prims]
+        quads = cluster_lamp_quads(pads)
+        if not quads:
+            self._flash_sel("\u672a\u5728\u5f53\u524d\u56fe\u5c42\u8bc6\u522b\u5230 4 \u710a\u76d8\u4e00\u7ec4\u7684\u706f\u677f")
+            return
+        added = []
+        gfx = []
+        for idxs in quads:
+            idx = self._append_component_from_pads([pads[j] for j in idxs])
+            if idx >= 0:
+                added.append(idx)
+            gfx.extend(idxs)
+        self._gfx_sel = sorted(set(gfx))
+        self._sel_kind = "graphic"
+        self._boxed = added
+        self._redraw_labels()
+        self._redraw_boxes()
+        if hasattr(self, "refresh_status"):
+            self.refresh_status()
+        self.refresh_demo_status()
+        self._flash_sel("\u5df2\u81ea\u52a8\u63d0\u53d6\u706f\u677f {0}".format(len(added)))
 
     def _mark_duplicate_refdes(self) -> None:
         from collections import Counter
@@ -2723,16 +3006,8 @@ class ViewerToolsMixin:
             return xx, yy
 
         def _pad_poly(st, pad):
-            px, py = float(pad[0]), float(pad[1])
-            hw = max(float(pad[2]), 0.05) / 2.0
-            hh = max(float(pad[3]), 0.05) / 2.0
-            corners = (
-                (px - hw, py - hh),
-                (px + hw, py - hh),
-                (px + hw, py + hh),
-                (px - hw, py + hh),
-            )
-            return [_mm_xy(st, x, y) for x, y in corners]
+            pts = pad_poly(float(pad[0]), float(pad[1]), float(pad[2]), float(pad[3]))
+            return [_mm_xy(st, x, y) for x, y in pts]
 
         def _ensure_board(st) -> None:
             cv = st["canvas"]
@@ -2786,36 +3061,45 @@ class ViewerToolsMixin:
             if lbl is not None:
                 lbl.config(text=f"x={x:.3f}:y={y:.3f}")
 
+        def _rect_mm(st, x0, y0, x1, y1):
+            pts = (
+                _xy_mm(st, x0, y0),
+                _xy_mm(st, x0, y1),
+                _xy_mm(st, x1, y0),
+                _xy_mm(st, x1, y1),
+            )
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            return min(xs), min(ys), max(xs), max(ys)
+
         def _hits_in_rect(st, x0, y0, x1, y1):
-            xa, xb = sorted((float(x0), float(x1)))
-            ya, yb = sorted((float(y0), float(y1)))
+            xmin, ymin, xmax, ymax = _rect_mm(st, x0, y0, x1, y1)
             hits = []
             for i, p in enumerate(st["items"]):
-                cx, cy = _item_xy(st, p)
-                if xa <= cx <= xb and ya <= cy <= yb:
+                if xmin <= float(p.x) <= xmax and ymin <= float(p.y) <= ymax:
                     hits.append(i)
             return hits
 
         def _pads_in_rect(st, x0, y0, x1, y1):
-            xa, xb = sorted((float(x0), float(x1)))
-            ya, yb = sorted((float(y0), float(y1)))
+            xmin, ymin, xmax, ymax = _rect_mm(st, x0, y0, x1, y1)
             hits = []
             for i, p in enumerate(st["items"]):
                 for j, pad in enumerate(getattr(p, "pads", None) or ()):
-                    cx, cy = _mm_xy(st, pad[0], pad[1])
-                    if xa <= cx <= xb and ya <= cy <= yb:
+                    if pad_hits_rect((pad[0], pad[1], pad[2], pad[3]), xmin, ymin, xmax, ymax):
                         hits.append((i, j))
             return hits
 
         def _nearest_pad(st, x, y):
-            best, bd = None, 14.0
+            best = None
+            z = max(float(st["zoom"]), 0.05)
             for i, p in enumerate(st["items"]):
                 for j, pad in enumerate(getattr(p, "pads", None) or ()):
                     cx, cy = _mm_xy(st, pad[0], pad[1])
                     d = ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5
-                    if d < bd:
-                        best, bd = (i, j), d
-            return best
+                    rad = max(float(pad[2]), float(pad[3]), 0.4) * ppm * z * 0.75 + 6.0
+                    if d <= rad and (best is None or d < best[0]):
+                        best = (d, i, j)
+            return None if best is None else (best[1], best[2])
 
         def _dual_kind(evt, pressed=None):
             if evt_ctrl(evt):
