@@ -79,6 +79,29 @@ def test_launch_and_home_skip_autoload():
     assert "autoload=False" in src[k : k + 900]
 
 
+def test_home_open_drawings_is_empty_and_live():
+    from gerber_ocr.home import HomeWindow
+
+    home = HomeWindow(SAMPLES)
+    home.root.update()
+    home._open_drawings()
+    home.root.update()
+    app = home._cad_app
+    assert app.files == []
+    assert app.placements() == []
+    app._on_move(_Evt(250, 210))
+    assert app.cross == (250, 210)
+    win = getattr(app, "_import_win", None)
+    if win is not None:
+        try:
+            if win.winfo_exists():
+                win.destroy()
+        except Exception:
+            pass
+    app.root.destroy()
+    home.root.destroy()
+
+
 def test_default_cadapp_still_autoloads_samples():
     from gerber_ocr.desktop import CadApp
 
