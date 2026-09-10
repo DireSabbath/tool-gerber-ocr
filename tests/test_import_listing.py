@@ -42,6 +42,8 @@ def test_list_import_entries_skips_noise_keeps_gerber(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / ".git").mkdir()
     (tmp_path / "__pycache__").mkdir()
+    (tmp_path / ".gitignore").write_text("*\n", encoding="ascii")
+    (tmp_path / ".gitattributes").write_text("*\n", encoding="ascii")
     for i in range(2500):
         (tmp_path / ("n%04d.pyc" % i)).write_bytes(b"\x00\x01")
 
@@ -56,6 +58,16 @@ def test_list_import_entries_skips_noise_keeps_gerber(tmp_path):
     assert "junk" not in files
     assert not any(n.endswith(".pyc") for n in files)
     assert ".git" not in dirs
+    assert ".gitignore" not in files
+    assert ".gitattributes" not in files
+
+
+def test_workspace_import_list_shows_jobs_not_git():
+    dirs, files = list_import_entries("/workspace")
+    assert "111" in dirs
+    assert "DS2L02196A" in dirs
+    assert ".git" not in dirs
+    assert any(n.endswith(".gbx") for n in files)
 
 
 def test_list_import_entries_large_dir_is_complete(tmp_path):

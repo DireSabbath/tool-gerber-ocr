@@ -176,6 +176,8 @@ def list_import_entries(folder: str | Path) -> tuple[list[str], list[str]]:
                         continue
                     dirs.append(name)
                     continue
+                if name.startswith("."):
+                    continue
                 suf = Path(name).suffix.lower()
                 if is_import_suffix(suf) or looks_like_extensionless_gerber_name(name):
                     files.append(name)
