@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -62,7 +63,127 @@ GERBER_EXTS = {
     ".gko",
     ".gbx",
     ".art",
+    ".gm1",
+    ".gd1",
+    ".gml",
 }
+
+IMPORT_EXTS = GERBER_EXTS | {".dxf", ".dwg", ".kcjson", ".kc"}
+SKIP_DIR_NAMES = {
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".venv",
+    "node_modules",
+    ".cursor",
+}
+_NOEXT_GERBER_NAMES = {
+    "to",
+    "ts",
+    "gto",
+    "gbo",
+    "gtl",
+    "gbl",
+    "gtp",
+    "gbp",
+    "gts",
+    "gbs",
+    "gko",
+    "gm1",
+    "pho",
+    "art",
+}
+_NOEXT_NAME_TOKENS = (
+    "silk",
+    "paste",
+    "mask",
+    "copper",
+    "steel",
+    "outline",
+    "silkscreen",
+    "soldermask",
+    "legend",
+    "edge_cuts",
+)
+_NOEXT_NAME_ENDS = (
+    "_cu",
+    "-cu",
+    "_sm",
+    "_ss",
+    "_sp",
+    "_edge",
+    "_mask",
+    "_silk",
+    "_paste",
+)
+
+
+def is_gerber_suffix(suffix: str) -> bool:
+    s = (suffix or "").lower()
+    if s in GERBER_EXTS:
+        return True
+    # inner copper / mixed layers: .g1 .g2 ... .g32
+    if len(s) >= 3 and s[0] == "." and s[1] == "g" and s[2:].isdigit():
+        return True
+    return False
+
+
+def is_import_suffix(suffix: str) -> bool:
+    s = (suffix or "").lower()
+    return is_gerber_suffix(s) or s in IMPORT_EXTS
+
+
+def looks_like_extensionless_gerber_name(name: str) -> bool:
+    n = Path(name).name.lower()
+    if "." in n:
+        return False
+    if n in _NOEXT_GERBER_NAMES:
+        return True
+    if any(n.endswith(end) for end in _NOEXT_NAME_ENDS):
+        return True
+    if len(n) <= 40 and any(tok in n for tok in _NOEXT_NAME_TOKENS):
+        return True
+    return False
+
+
+def _sniff_gerber_header(path: Path, *, max_read: int = 400) -> bool:
+    try:
+        size = path.stat().st_size
+        if size < 8 or size > 80_000_000:
+            return False
+        with path.open("rb") as fh:
+            head = fh.read(max_read).decode("latin-1", "ignore")
+    except OSError:
+        return False
+    return "%FS" in head or "G04" in head or "%ADD" in head
+
+
+def list_import_entries(folder: str | Path) -> tuple[list[str], list[str]]:
+    """One folder: subdirs and importable files. No recursive walk, no full-file reads."""
+    folder = Path(folder)
+    dirs: list[str] = []
+    files: list[str] = []
+    try:
+        with os.scandir(folder) as it:
+            for ent in it:
+                name = ent.name
+                try:
+                    is_dir = ent.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
+                    if name.startswith(".") or name in SKIP_DIR_NAMES:
+                        continue
+                    dirs.append(name)
+                    continue
+                suf = Path(name).suffix.lower()
+                if is_import_suffix(suf) or looks_like_extensionless_gerber_name(name):
+                    files.append(name)
+    except OSError:
+        return [], []
+    dirs.sort(key=str.lower)
+    files.sort(key=str.lower)
+    return dirs, files
 
 
 def collect_gerbers(folder: str | Path) -> list[str]:
@@ -72,24 +193,32 @@ def collect_gerbers(folder: str | Path) -> list[str]:
     if not folder.is_dir():
         return []
     files = []
-    for p in sorted(folder.iterdir()):
-        if not p.is_file():
+    try:
+        with os.scandir(folder) as it:
+            entries = list(it)
+    except OSError:
+        return []
+    for ent in entries:
+        try:
+            if not ent.is_file(follow_symlinks=False):
+                continue
+        except OSError:
             continue
-        suf = p.suffix.lower()
-        if suf in GERBER_EXTS:
-            files.append(str(p))
-        elif p.suffix == "" and p.stat().st_size > 200:
-            # 无扩展名的 RS-274X（如 to / ts）
-            head = p.read_text(encoding="latin-1", errors="ignore")[:400]
-            if "%FS" in head or "G04" in head or "%ADD" in head:
-                files.append(str(p))
+        name = ent.name
+        suf = Path(name).suffix.lower()
+        path = Path(ent.path)
+        if is_gerber_suffix(suf):
+            files.append(str(path))
+        elif suf == "" and _sniff_gerber_header(path):
+            files.append(str(path))
+    files.sort(key=lambda s: Path(s).name.lower())
     return files
 
 
 def job_key(name: str) -> str:
     """同一套 Gerber 工程的公共前缀：LV46260.gtl.gbx 与 灯板.gbx 都能分开。"""
     stem = Path(name).name.lower()
-    if Path(stem).suffix in GERBER_EXTS:
+    if Path(stem).suffix in GERBER_EXTS or is_gerber_suffix(Path(stem).suffix):
         stem = Path(stem).stem
     for ext in ("gts", "gbs", "gtl", "gbl", "gto", "gbo", "gtp", "gbp", "gko", "gm1"):
         if stem.endswith("." + ext):
@@ -125,13 +254,34 @@ def list_sample_jobs(root: str | Path) -> list[tuple[str, list[str]]]:
     jobs: list[tuple[str, list[str]]] = []
     if not root.is_dir():
         return jobs
-    for child in sorted(root.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
-        if child.is_dir():
-            files = collect_gerbers(child)
+    children: list[os.DirEntry] = []
+    try:
+        with os.scandir(root) as it:
+            children = list(it)
+    except OSError:
+        return jobs
+    def _dir_key(ent: os.DirEntry) -> tuple:
+        try:
+            is_dir = ent.is_dir(follow_symlinks=False)
+        except OSError:
+            is_dir = False
+        return (not is_dir, ent.name.lower())
+
+    children.sort(key=_dir_key)
+    for child in children:
+        name = child.name
+        try:
+            is_dir = child.is_dir(follow_symlinks=False)
+        except OSError:
+            continue
+        if is_dir:
+            if name.startswith(".") or name in SKIP_DIR_NAMES:
+                continue
+            files = collect_gerbers(child.path)
             if files:
-                jobs.append((child.name, files))
-        elif child.is_file() and child.suffix.lower() in GERBER_EXTS:
-            jobs.append((child.stem, [str(child)]))
+                jobs.append((name, files))
+        elif child.is_file(follow_symlinks=False) and is_gerber_suffix(Path(name).suffix):
+            jobs.append((Path(name).stem, [child.path]))
     return jobs
 
 
