@@ -136,6 +136,101 @@ class GerberLayer:
             return 0.0, 0.0, 0.0, 0.0
         return min(xs), min(ys), max(xs), max(ys)
 
+    def ensure_geom_index(self, cell: float = 2.0) -> "GeomIndex":
+        """Lazy ~2mm grid so viewport redraw only visits nearby flashes/draws/regions."""
+        idx = getattr(self, "_geom_index", None)
+        n_f = len(self.flashes)
+        n_d = len(getattr(self, "draws", ()) or ())
+        n_r = len(self.regions)
+        if (
+            isinstance(idx, GeomIndex)
+            and abs(idx.cell - cell) < 1e-9
+            and idx.n_flashes == n_f
+            and idx.n_draws == n_d
+            and idx.n_regions == n_r
+        ):
+            return idx
+        idx = build_geom_index(self, cell)
+        self._geom_index = idx
+        return idx
+
+
+@dataclass
+class GeomIndex:
+    cell: float
+    flashes: dict
+    draws: dict
+    regions: dict
+    n_flashes: int
+    n_draws: int
+    n_regions: int
+    area: float
+
+
+def _cell_span(x0: float, y0: float, x1: float, y1: float, cell: float, rad: float = 0.0):
+    gx0 = int(math.floor((min(x0, x1) - rad) / cell))
+    gx1 = int(math.floor((max(x0, x1) + rad) / cell))
+    gy0 = int(math.floor((min(y0, y1) - rad) / cell))
+    gy1 = int(math.floor((max(y0, y1) + rad) / cell))
+    return gx0, gx1, gy0, gy1
+
+
+def _put_cells(grid: dict, gx0: int, gx1: int, gy0: int, gy1: int, i: int) -> None:
+    for gx in range(gx0, gx1 + 1):
+        for gy in range(gy0, gy1 + 1):
+            grid.setdefault((gx, gy), []).append(i)
+
+
+def build_geom_index(layer: GerberLayer, cell: float = 2.0) -> GeomIndex:
+    flashes: dict = {}
+    draws: dict = {}
+    regions: dict = {}
+    for i, f in enumerate(layer.flashes):
+        rad = max(f.width, f.height, 0.0) * 0.5
+        _put_cells(flashes, *_cell_span(f.x, f.y, f.x, f.y, cell, rad), i)
+    for i, d in enumerate(getattr(layer, "draws", ()) or ()):
+        rad = max(d.width, 0.5) * 0.5
+        _put_cells(draws, *_cell_span(d.x0, d.y0, d.x1, d.y1, cell, rad), i)
+    for i, r in enumerate(layer.regions):
+        if not r.points:
+            continue
+        x0, y0, x1, y1 = r.bbox
+        _put_cells(regions, *_cell_span(x0, y0, x1, y1, cell, 0.0), i)
+    bx0, by0, bx1, by1 = layer.bounds
+    area = max((bx1 - bx0) * (by1 - by0), 0.0)
+    return GeomIndex(
+        cell=cell,
+        flashes=flashes,
+        draws=draws,
+        regions=regions,
+        n_flashes=len(layer.flashes),
+        n_draws=len(getattr(layer, "draws", ()) or ()),
+        n_regions=len(layer.regions),
+        area=area,
+    )
+
+
+def query_geom_ids(grid: dict, n: int, xmin: float, ymin: float, xmax: float, ymax: float, cell: float) -> list[int]:
+    if n <= 0 or not grid:
+        return []
+    gx0 = int(math.floor(xmin / cell))
+    gx1 = int(math.floor(xmax / cell))
+    gy0 = int(math.floor(ymin / cell))
+    gy1 = int(math.floor(ymax / cell))
+    seen = bytearray(n)
+    out: list[int] = []
+    for gx in range(gx0, gx1 + 1):
+        row_get = grid.get
+        for gy in range(gy0, gy1 + 1):
+            ids = row_get((gx, gy))
+            if not ids:
+                continue
+            for i in ids:
+                if not seen[i]:
+                    seen[i] = 1
+                    out.append(i)
+    return out
+
 
 def _decode_coord(raw: str, decimals: int) -> float:
     return int(raw) / (10**decimals)

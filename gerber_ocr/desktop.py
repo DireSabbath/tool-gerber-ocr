@@ -1785,16 +1785,18 @@ class CadApp(ViewerToolsMixin):
             xmin + ix1 / ppm,
             ymin + (h - 1 - iy0) / ppm,
         )
-        dpi = max(40.0, min(720.0, ppm * 25.4 * float(self.view_zoom)))
+        span_x = max(bounds[2] - bounds[0], 1e-9)
+        dpi = max(40.0, float(dw) / span_x * 25.4)
         img = compose_window(
             self.view_layers,
             bounds,
             dpi,
             negative=False,
             src_px=(ix0, iy0, ix1, iy1),
+            size=(dw, dh),
         )
         if img.size != (dw, dh):
-            img = img.resize((dw, dh), Image.BILINEAR)
+            img = img.resize((dw, dh), Image.NEAREST)
         return img
 
     def _make_viewport(self, *, hires: bool = False):
@@ -1823,29 +1825,38 @@ class CadApp(ViewerToolsMixin):
         filt = Image.BILINEAR if z < 0.999 else Image.NEAREST
         return crop.resize((dw, dh), filt), cx, cy
 
-    def _schedule_hires(self) -> None:
+    def _cancel_crisp(self) -> None:
         if self._hires_job is not None:
             try:
                 self.root.after_cancel(self._hires_job)
             except tk.TclError:
                 pass
             self._hires_job = None
-        if self.view_zoom <= 1.2 or self.board_image is None:
-            return
-        if not any(layer_vector_window(L) for L in self.view_layers):
+
+    def _schedule_hires(self) -> None:
+        self._schedule_crisp(20)
+
+    def _schedule_crisp(self, delay: int = 20) -> None:
+        self._cancel_crisp()
+        if self.board_image is None:
             return
         try:
-            self._hires_job = self.root.after(70, self._apply_hires)
+            self._hires_job = self.root.after(delay, self._apply_crisp)
         except tk.TclError:
             self._hires_job = None
 
     def _apply_hires(self) -> None:
+        self._apply_crisp()
+
+    def _apply_crisp(self) -> None:
         self._hires_job = None
-        if self.view_zoom <= 1.2 or self.board_image is None:
+        if self.board_image is None:
             return
-        self._blit_board(hires=True)
+        self._blit_board(hires=self.view_zoom > 1.05)
         if self._boxed or self._select_mm is not None:
-            self._paint_boxed_invert()
+            kinds = {self.canvas.type(i) for i in self.canvas.find_withtag("invert")}
+            if "image" in kinds or not kinds:
+                self._paint_boxed_invert()
             self.canvas.tag_raise("boxed")
             self.canvas.tag_raise("hl")
             self.canvas.tag_raise("cross")
@@ -1853,7 +1864,8 @@ class CadApp(ViewerToolsMixin):
     def _blit_board(self, *, hires: bool = False) -> None:
         if self.board_image is None:
             return
-        shown, vx, vy = self._make_viewport(hires=hires)
+        use = bool(hires) or float(self.view_zoom) > 1.05
+        shown, vx, vy = self._make_viewport(hires=use)
         self._viewport_xy = (vx, vy)
         self.tk_board = ImageTk.PhotoImage(shown, master=self.root)
         if self._board_item is None:
@@ -1871,8 +1883,6 @@ class CadApp(ViewerToolsMixin):
         self.side.lift()
         if self.layer_panel is not None:
             self.layer_panel.lift()
-        if not hires:
-            self._schedule_hires()
 
     def _sync_frame(self) -> None:
         if self.board_image is None:
@@ -2302,7 +2312,7 @@ class CadApp(ViewerToolsMixin):
         n_all_pads = sum(len(getattr(p, "pads", None) or ()) for p in rows)
         all_comp = bool(rows) and bool(self._boxed) and len(self._boxed) >= len(rows)
         all_pads = bool(self._pad_sel) and n_all_pads and len(self._pad_sel) >= n_all_pads
-        if (all_comp or all_pads) and n_all_pads >= 40:
+        if (all_comp or all_pads) and n_all_pads >= 40 and float(self.view_zoom) <= 1.05:
             cw = max(self.canvas.winfo_width(), 2)
             ch = max(self.canvas.winfo_height(), 2)
             packed = self._invert_region_array(0, 0, cw, ch)
@@ -2342,6 +2352,19 @@ class CadApp(ViewerToolsMixin):
                         (px - hw, py + hh),
                     )
                 )
+        if polys and float(self.view_zoom) > 1.05:
+            for pts in polys:
+                coords = []
+                for x, y in pts:
+                    cx, cy = self._mm_to_canvas(x, y)
+                    coords.extend((cx, cy))
+                if len(coords) >= 6:
+                    self.canvas.create_polygon(
+                        coords, fill="#ffffff", outline="", tags="invert"
+                    )
+            if self.canvas.find_withtag("invert"):
+                self.canvas.tag_raise("invert")
+                return
         packed = self._invert_polygons_array(polys) if polys else None
         if packed is not None:
             crop, ix0, iy0, z = packed
@@ -2572,14 +2595,26 @@ class CadApp(ViewerToolsMixin):
         self._drag = (evt.x, evt.y)
 
     def _shift_pan(self, dx: float, dy: float) -> None:
+        if dx == 0 and dy == 0:
+            return
         self.pan[0] += dx
         self.pan[1] += dy
-        self._blit_board()
+        far = abs(dx) > 96 or abs(dy) > 96
         self.canvas.move("labels", dx, dy)
+        self.canvas.move("boxed", dx, dy)
+        self.canvas.move("hl", dx, dy)
+        self.canvas.move("invert", dx, dy)
+        if (not far) and self._board_item is not None:
+            self.canvas.move("board", dx, dy)
+            vx, vy = self._viewport_xy
+            self._viewport_xy = (vx + dx, vy + dy)
+            self._sync_frame()
+            self._schedule_crisp(20)
+            return
+        self._blit_board()
 
     def _nudge(self, dx: float, dy: float) -> None:
         self._shift_pan(dx, dy)
-        self._redraw_boxes()
 
     def _on_arrow(self, dx_px: float, dy_px: float, sx: int, sy: int) -> None:
         try:
@@ -2611,7 +2646,6 @@ class CadApp(ViewerToolsMixin):
         mx, my = self._canvas_to_mm(evt.x, evt.y)
         self.coord_lbl.config(text=f"({mx:.2f}, {my:.2f})")
         self._sync_cross()
-        self._redraw_boxes()
 
     def _on_wheel(self, evt) -> None:
         factor = 1.12 if evt.delta > 0 else 1 / 1.12
@@ -2628,7 +2662,7 @@ class CadApp(ViewerToolsMixin):
 
     def _zoom(self, factor: float, evt) -> None:
         old = self.view_zoom
-        self.view_zoom = max(0.2, min(16.0, self.view_zoom * factor))
+        self.view_zoom = max(0.2, min(64.0, self.view_zoom * factor))
         self.pan[0] = evt.x - (evt.x - self.pan[0]) * (self.view_zoom / old)
         self.pan[1] = evt.y - (evt.y - self.pan[1]) * (self.view_zoom / old)
         self.zoom_lbl.config(text=f"{int(self.view_zoom * 160)}:1")
@@ -2641,6 +2675,7 @@ class CadApp(ViewerToolsMixin):
 
     def _apply_zoom(self) -> None:
         self._zoom_job = None
+        self._cancel_crisp()
         self._blit_board()
         self._redraw_labels()
         self._redraw_boxes()
