@@ -26,7 +26,7 @@ from .packages import MOVE_STEPS, rotate_item
 from .panel import PanelSpec, extend_array
 from .viewer_tools import ViewerToolsMixin, evt_alt, evt_ctrl, evt_shift
 from .load_job import assemble_loaded_job, parse_import_path
-from .view_input import event_canvas_xy, wheel_zoom_factor
+from .view_input import event_canvas_xy, event_wheel_parts, wheel_zoom_factor
 from .view_layers import (
     COORD_KEY,
     build_view_layers,
@@ -499,9 +499,10 @@ class OcrCorrectionWindow:
             self._scale_lock = False
 
     def _on_ocr_wheel(self, evt) -> None:
-        from .view_input import wheel_zoom_factor
+        from .view_input import event_wheel_parts, wheel_zoom_factor
 
-        factor = wheel_zoom_factor(getattr(evt, "delta", 0), getattr(evt, "num", 0))
+        delta, num = event_wheel_parts(evt)
+        factor = wheel_zoom_factor(delta, num)
         if abs(factor - 1.0) < 1e-12:
             return "break"
         self.zoom_k = max(0.4, min(6.0, float(getattr(self, "zoom_k", 1.0) or 1.0) * factor))
@@ -917,16 +918,20 @@ class CadApp(ViewerToolsMixin):
         self.canvas.bind("<Double-Button-1>", self._on_double)
         self.canvas.bind("<ButtonPress-2>", self._pan_start)
         self.canvas.bind("<B2-Motion>", self._pan_move)
+        self.canvas.configure(takefocus=1)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
         self.canvas.bind("<Button-4>", self._on_wheel)
         self.canvas.bind("<Button-5>", self._on_wheel)
         self.canvas.bind("<Configure>", self._on_configure)
+        self.canvas.bind("<Enter>", self._focus_canvas, add="+")
         # Windows sends MouseWheel to the focused widget, not the canvas under
-        # the pointer. bind_all catches HUD / array entries; canvas bind still
-        # handles the common case and returns "break" so this does not double.
+        # the pointer. bind_all catches HUD / array entries and the case where
+        # the canvas widget bind did not run. Widget bind returns "break" so a
+        # live canvas handler still does not double with bind_all.
         self.root.bind_all("<MouseWheel>", self._on_global_wheel)
         self.root.bind_all("<Button-4>", self._on_global_wheel)
         self.root.bind_all("<Button-5>", self._on_global_wheel)
+        self.root.bind("<Map>", self._focus_canvas, add="+")
         from .dnd import bind_file_drop
         bind_file_drop(self.root, self._on_os_drop)
         bind_file_drop(self.canvas, self._on_os_drop)
@@ -955,6 +960,7 @@ class CadApp(ViewerToolsMixin):
         self._alive = True
         self._drain_job = self.root.after(40, self._drain)
         self._try_autoload()
+        self._focus_canvas()
 
     def _build_hud(self) -> None:
         self.hud = tk.Frame(self.root, bg=HUD_BG)
@@ -3013,6 +3019,36 @@ class CadApp(ViewerToolsMixin):
             except tk.TclError:
                 self._flush_move_hud()
 
+    def _focus_canvas(self, evt=None) -> None:
+        """Prefer canvas focus so Windows WM_MOUSEWHEEL is delivered here.
+
+        Do not yank keyboard focus out of HUD / array text fields.
+        """
+        try:
+            focus = self.root.focus_get()
+            if focus is not None and focus.winfo_class() in (
+                "Entry",
+                "Text",
+                "Spinbox",
+                "TEntry",
+                "Listbox",
+            ):
+                return
+            if self.canvas.winfo_exists():
+                self.canvas.focus_set()
+        except tk.TclError:
+            pass
+
+    def _pointer_on_canvas(self) -> bool:
+        try:
+            x = int(self.canvas.winfo_pointerx() - self.canvas.winfo_rootx())
+            y = int(self.canvas.winfo_pointery() - self.canvas.winfo_rooty())
+            w = max(int(self.canvas.winfo_width()), 1)
+            h = max(int(self.canvas.winfo_height()), 1)
+            return 0 <= x <= w and 0 <= y <= h
+        except tk.TclError:
+            return False
+
     def _on_global_wheel(self, evt):
         if not getattr(self, "_alive", False):
             return
@@ -3023,8 +3059,11 @@ class CadApp(ViewerToolsMixin):
             except Exception:
                 widget = None
         try:
-            if widget is self.canvas:
-                return
+            # Pointer on the board: always zoom, even if Tk tagged the event
+            # with a withdrawn Home window or the canvas widget bind was
+            # skipped (Windows focus routing).
+            if self._pointer_on_canvas():
+                return self._on_wheel(evt)
             if widget is not None:
                 cls = widget.winfo_class()
                 if cls in ("Listbox", "Text"):
@@ -3039,11 +3078,11 @@ class CadApp(ViewerToolsMixin):
         return self._on_wheel(evt)
 
     def _on_wheel(self, evt) -> str:
-        factor = wheel_zoom_factor(getattr(evt, "delta", 0), getattr(evt, "num", 0))
+        delta, num = event_wheel_parts(evt)
+        factor = wheel_zoom_factor(delta, num)
         if abs(factor - 1.0) < 1e-12:
             return "break"
         now = time.perf_counter()
-        num = int(getattr(evt, "num", 0) or 0)
         kind = "btn" if num in (4, 5) else "wheel"
         prev_kind = getattr(self, "_wheel_kind", "")
         prev_factor = float(getattr(self, "_wheel_factor", 1.0) or 1.0)

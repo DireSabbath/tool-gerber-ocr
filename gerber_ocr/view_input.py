@@ -1,7 +1,9 @@
 """Pointer / mouse-wheel helpers for the CAD view.
 
-Windows Tk sends MouseWheel with +/-120 per notch (precision pads send smaller
-deltas) and often with x/y that are not canvas-local. Linux uses Button-4/5.
+Windows Tk translates WM_MOUSEWHEEL (including SendInput) into a MouseWheel
+event with delta +/-120 per notch (precision pads send smaller deltas). Tk
+fills inapplicable Event fields with the string '??' — notably event.num —
+so callers must not pass that to int() unguarded. Linux uses Button-4/5.
 """
 
 from __future__ import annotations
@@ -10,17 +12,54 @@ ZOOM_BASE = 1.12
 _MAX_NOTCHES = 4.0
 
 
-def wheel_notches(delta: int | float = 0, num: int = 0) -> float:
+def field_int(value, default: int = 0) -> int:
+    """Tk Event ints; '??' / None / '' become *default* (Tk 8.4.2+)."""
+    if value is None or value == "" or value == "??":
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        try:
+            return int(float(value))
+        except (TypeError, ValueError):
+            return default
+
+
+def signed16(value) -> int:
+    n = field_int(value, 0) & 0xFFFF
+    return n - 0x10000 if n >= 0x8000 else n
+
+
+def decode_wm_mousewheel_wparam(wparam: int) -> int:
+    """GET_WHEEL_DELTA_WPARAM: signed 16-bit hiword of WM_MOUSEWHEEL wParam."""
+    return signed16(int(wparam) >> 16)
+
+
+def event_wheel_parts(evt) -> tuple[int, int]:
+    """(delta, num) from a Tk event or a fake with the same attributes."""
+    delta = field_int(getattr(evt, "delta", 0), 0)
+    num = field_int(getattr(evt, "num", 0), 0)
+    if delta > 32767:
+        delta -= 65536
+    elif delta < -32768:
+        delta += 65536
+    return delta, num
+
+
+def wheel_notches(delta: int | float = 0, num: int | str = 0) -> float:
     """Positive = zoom in (scroll up / away from user)."""
-    n = int(num or 0)
+    n = field_int(num, 0)
     if n == 4:
         return 1.0
     if n == 5:
         return -1.0
-    try:
-        d = int(delta or 0)
-    except (TypeError, ValueError):
+    d = field_int(delta, 0)
+    if d == 0:
         return 0.0
+    if d > 32767:
+        d -= 65536
+    elif d < -32768:
+        d += 65536
     if d == 0:
         return 0.0
     steps = d / 120.0
@@ -31,11 +70,26 @@ def wheel_notches(delta: int | float = 0, num: int = 0) -> float:
     return steps
 
 
-def wheel_zoom_factor(delta: int | float = 0, num: int = 0, *, base: float = ZOOM_BASE) -> float:
+def wheel_zoom_factor(delta: int | float = 0, num: int | str = 0, *, base: float = ZOOM_BASE) -> float:
     n = wheel_notches(delta, num)
     if n == 0:
         return 1.0
     return float(base) ** n
+
+
+def generate_tk_mousewheel(widget, delta: int = 120, x: int = 0, y: int = 0) -> None:
+    """Same Tk MouseWheel payload Windows builds from WM_MOUSEWHEEL / SendInput.
+
+    type=38, event.delta=±120 (or the given delta), event.num='??'.
+    Does not inject a Win32 mouse packet; Linux CI cannot SendInput.
+    """
+    widget.event_generate("<MouseWheel>", delta=int(delta), x=int(x), y=int(y), when="now")
+
+
+def generate_tk_button_wheel(widget, *, up: bool, x: int = 0, y: int = 0) -> None:
+    """X11 wheel: Button-4 = up / zoom in, Button-5 = down / zoom out."""
+    seq = "<Button-4>" if up else "<Button-5>"
+    widget.event_generate(seq, x=int(x), y=int(y), when="now")
 
 
 def event_canvas_xy(canvas, evt) -> tuple[int, int]:
@@ -44,9 +98,9 @@ def event_canvas_xy(canvas, evt) -> tuple[int, int]:
     Button-4/5 already carry widget coords. MouseWheel on Windows often does not,
     so prefer the pointer when it lies on the canvas.
     """
-    ex = int(getattr(evt, "x", 0) or 0)
-    ey = int(getattr(evt, "y", 0) or 0)
-    num = int(getattr(evt, "num", 0) or 0)
+    ex = field_int(getattr(evt, "x", 0), 0)
+    ey = field_int(getattr(evt, "y", 0), 0)
+    num = field_int(getattr(evt, "num", 0), 0)
     if num in (4, 5):
         return ex, ey
     try:
