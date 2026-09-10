@@ -4068,3 +4068,82 @@ def test_open_feeder_catalog_standalone_dialog():
             root.destroy()
         except Exception:
             pass
+
+
+def test_board_entry_cycles_0_90_180_270_wraps_to_0():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    try:
+        app.root.update()
+        layers = [L for L in app.view_layers if L.kind == "gerber"]
+        assert layers
+        for layer in layers:
+            layer.angle = 0.0
+        seen = []
+        for expect in (90, 180, 270, 0):
+            app.rotate_board_entry(90)
+            app.root.update()
+            seen.append(int(round(float(app._board_entry))) % 360)
+            assert abs((float(app._board_entry) % 360.0) - float(expect)) < 1e-6
+            lbl = getattr(app, "_board_entry_lbl", None)
+            assert lbl is not None
+            assert lbl.cget("text") == ("\u8fdb\u677f {0:g}".format(expect) + chr(176))
+            hud = getattr(app, "_load_hud", None)
+            assert hud is not None
+            want = "\u8fdb\u677f\u65b9\u5f0f {0:g}".format(expect) + chr(176)
+            assert hud.cget("text") == want
+            btns = getattr(app, "_board_entry_btns", None) or {}
+            assert set(btns) == {0, 90, 180, 270}
+            on = btns[expect]
+            assert on.cget("bg").lower() == "#f2e14a"
+            for deg, btn in btns.items():
+                if deg != expect:
+                    assert btn.cget("bg").lower() != "#f2e14a"
+        assert seen == [90, 180, 270, 0]
+        assert all(abs((float(L.angle) % 360.0) - 0.0) < 1e-6 for L in layers)
+    finally:
+        app.root.destroy()
+
+
+def test_f9_flash_keeps_align_and_rotate_phrases():
+    from gerber_ocr.desktop import CadApp
+
+    aligned = "\u56fe\u7eb8\u5df2\u5bf9\u9f50"
+    rotated = "\u56fe\u7eb8\u5df2\u65cb\u8f6c\u5bf9\u9f50"
+    app = CadApp(SAMPLES)
+    try:
+        app.root.update()
+        gerber_i = next(i for i, layer in enumerate(app.view_layers) if layer.kind == "gerber")
+        layer = app.view_layers[gerber_i]
+        app._layer_sel = gerber_i
+        layer.selectable = False
+        layer.angle = 0.0
+        app.cross = (10, 20)
+
+        def _mm(cx, cy):
+            return {
+                (10, 20): (1.0, 2.0),
+                (30, 40): (4.0, 6.0),
+                (1, 1): (5.0, 6.0),
+                (2, 2): (4.0, 7.0),
+            }.get((cx, cy), (0.0, 0.0))
+
+        app._canvas_to_mm = _mm
+        app._teach_at_cross()
+        app.cross = (30, 40)
+        app._teach_at_cross()
+        app.root.update()
+        assert app._overlay_align_msg == aligned
+        hud = getattr(app, "_load_hud", None)
+        assert hud is not None
+        assert hud.cget("text") == aligned
+        app.cross = (1, 1)
+        app._teach_at_cross()
+        app.cross = (2, 2)
+        app._teach_at_cross()
+        app.root.update()
+        assert app._overlay_align_msg == rotated
+        assert hud.cget("text") == rotated
+    finally:
+        app.root.destroy()

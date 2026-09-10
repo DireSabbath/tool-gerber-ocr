@@ -824,6 +824,9 @@ class ViewerToolsMixin:
                 self._overlay_align_origin = pt
                 self._overlay_align_msg = "图纸已对齐"
                 self.refresh_demo_status()
+                flash = getattr(self, "_flash_hud", None)
+                if callable(flash):
+                    flash("图纸已对齐")
                 return
             if src is None and origin is not None:
                 self._overlay_align_src = pt
@@ -844,6 +847,9 @@ class ViewerToolsMixin:
             if callable(changed):
                 changed()
             self.refresh_demo_status()
+            flash = getattr(self, "_flash_hud", None)
+            if callable(flash):
+                flash("图纸已旋转对齐")
             return
         self._overlay_align_src = None
         self._overlay_align_origin = None
@@ -939,14 +945,20 @@ class ViewerToolsMixin:
         return cx, cy
 
     def _sync_board_entry_lbl(self) -> None:
-        lbl = getattr(self, "_board_entry_lbl", None)
-        if lbl is None:
-            return
         deg = float(getattr(self, "_board_entry", 0.0) or 0.0) % 360.0
-        try:
-            lbl.config(text="进板 {0:g}".format(deg) + chr(176))
-        except tk.TclError:
-            pass
+        lbl = getattr(self, "_board_entry_lbl", None)
+        if lbl is not None:
+            try:
+                lbl.config(text="进板 {0:g}".format(deg) + chr(176))
+            except tk.TclError:
+                pass
+        cur = int(round(deg)) % 360
+        for value, btn in (getattr(self, "_board_entry_btns", None) or {}).items():
+            on = int(value) == cur
+            try:
+                btn.configure(bg="#f2e14a" if on else "#e8e8e8", fg="#111111")
+            except tk.TclError:
+                pass
 
     def set_board_entry(self, deg: float) -> None:
         """Switch board-entry to an absolute 0/90/180/270 orientation."""
@@ -973,10 +985,7 @@ class ViewerToolsMixin:
         self._sync_board_entry_lbl()
         flash = getattr(self, "_flash_hud", None)
         if callable(flash):
-            if abs(delta) > 1e-9:
-                flash(f"进板方式 旋转{float(delta):g}")
-            else:
-                flash("进板方式 {0:g}".format(target) + chr(176))
+            flash("进板方式 {0:g}".format(target) + chr(176))
 
     def rotate_board_entry(self, angle: float = 90.0) -> None:
         """Tutorial 11: Alt+R steps board-entry by 90 deg (0-90-180-270)."""

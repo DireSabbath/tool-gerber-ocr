@@ -1012,14 +1012,16 @@ class CadApp(ViewerToolsMixin):
         row5 = tk.Frame(cluster, bg=HUD_BG)
         row5.pack(anchor="w", pady=(4, 0))
         tk.Label(row5, text="进板方式", fg=YELLOW, bg=HUD_BG, font=FONT_MONO).pack(side=tk.LEFT)
+        self._board_entry_btns = {}
         for deg in (0, 90, 180, 270):
-            _btn(row5, f"{deg}" + chr(176), lambda d=deg: self.set_board_entry(d), width=5).pack(
-                side=tk.LEFT, padx=1
-            )
+            btn = _btn(row5, f"{deg}" + chr(176), lambda d=deg: self.set_board_entry(d), width=5)
+            btn.pack(side=tk.LEFT, padx=1)
+            self._board_entry_btns[deg] = btn
         self._board_entry_lbl = tk.Label(
             row5, text="进板 0" + chr(176), fg="#7dff7d", bg=HUD_BG, font=FONT_MONO
         )
         self._board_entry_lbl.pack(side=tk.LEFT, padx=6)
+        self._sync_board_entry_lbl()
 
         self.side = tk.Frame(self.root, bg=HUD_BG)
         self.side.place(relx=1.0, x=-10, y=10, anchor="ne")
