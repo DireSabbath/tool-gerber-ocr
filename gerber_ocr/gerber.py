@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -477,7 +478,9 @@ def parse_gerber(path: str | Path) -> GerberLayer:
             px, py = nx, ny
         emit_draw(px, py, x1, y1)
 
-    for raw in text.splitlines():
+    for nline, raw in enumerate(text.splitlines()):
+        if nline & 8191 == 0:
+            time.sleep(0)
         line = raw.strip()
         if not line:
             continue

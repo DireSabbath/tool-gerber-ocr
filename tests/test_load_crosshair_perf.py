@@ -101,3 +101,128 @@ def test_paint_load_hud_does_not_call_root_update(tmp_path):
     assert calls["n"] == 0
     assert app._load_hud.cget("text") == "\u6587\u4ef6\u52a0\u8f7d\u4e2d"
     app.root.destroy()
+
+def test_finish_loaded_does_not_assemble_on_ui_thread():
+    from gerber_ocr import desktop
+
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    i = src.find("def _finish_loaded")
+    j = src.find("def _apply_loaded")
+    body = src[i:j]
+    assert "assemble_loaded_job" not in body
+    assert "_start_assemble" in body
+    k = src.find("def _wait_load")
+    m = src.find("def _pump_load")
+    wait = src[k:m]
+    assert "update(" not in wait
+    assert "update_idletasks" not in wait
+    n = src.find("def _render_layers")
+    o = src.find("def _index_pad_shapes")
+    render = src[n:o]
+    assert "gerber-load" in render
+    assert "assemble_loaded_job" in render
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_assemble_keeps_crosshair_moving(tmp_path):
+    from gerber_ocr.desktop import CadApp
+    from gerber_ocr.load_job import assemble_loaded_job as real_assemble
+
+    gbr = tmp_path / "board.gbr"
+    gbr.write_text(GERBER_HEAD, encoding="ascii")
+
+    def slow_assemble(*a, **k):
+        time.sleep(0.35)
+        return real_assemble(*a, **k)
+
+    class _Evt:
+        def __init__(self, x, y):
+            self.x = x
+            self.y = y
+
+    with patch("gerber_ocr.desktop.assemble_loaded_job", slow_assemble):
+        app = CadApp(tmp_path)
+        app.root.update_idletasks()
+        app.files = [str(gbr)]
+        app.layer_name = "slow"
+        app._render_layers(do_ocr=False)
+        assert app._load_busy
+        t0 = time.monotonic()
+        moved = 0
+        while app._load_busy and time.monotonic() - t0 < 4.0:
+            app._pump_load()
+            app._on_move(_Evt(300 + moved, 180 + (moved % 5)))
+            assert app.cross[0] == 300 + moved
+            hy = app.canvas.coords(app._id_h)[1]
+            assert abs(hy - (180 + (moved % 5))) < 1.5
+            moved += 1
+            if moved >= 8 and "\u6570\u636e\u51c6\u5907\u4e2d" in str(app._load_hud.cget("text")):
+                break
+            time.sleep(0.02)
+        assert moved >= 8, moved
+        app._wait_load()
+        assert app.board_image is not None
+        t1 = time.perf_counter()
+        for i in range(40):
+            app._on_move(_Evt(240 + i, 190))
+        move_ms = (time.perf_counter() - t1) * 1000
+        assert move_ms < 80, move_ms
+        assert abs(app.canvas.coords(app._id_h)[1] - 190) < 1.5
+        app.root.destroy()
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_import_dialog_refresh_large_dir_is_fast(tmp_path):
+    import tkinter as tk
+    from gerber_ocr.desktop import ImportDialog
+
+    for i in range(600):
+        (tmp_path / ("L%03d.gbr" % i)).write_text(GERBER_HEAD, encoding="ascii")
+    (tmp_path / "sub").mkdir()
+    tk_root = tk.Tk()
+    tk_root.withdraw()
+
+    class App:
+        pass
+
+    app = App()
+    app.samples_root = tmp_path
+    app.root = tk_root
+    dlg = ImportDialog.__new__(ImportDialog)
+    dlg.app = app
+    dlg.folder = tmp_path
+    dlg.win = tk.Toplevel(tk_root)
+    dlg.listbox = tk.Listbox(dlg.win)
+    dlg.listbox.pack()
+    dlg.path_var = tk.StringVar(value=str(tmp_path))
+    t0 = time.perf_counter()
+    dlg._refresh()
+    elapsed = time.perf_counter() - t0
+    names = list(dlg.listbox.get(0, tk.END))
+    assert elapsed < 0.35, elapsed
+    assert ".." in names
+    assert "[DIR] sub" in names
+    assert sum(1 for n in names if n.endswith(".gbr")) == 600
+    tk_root.destroy()
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_crosshair_after_ds2_load_is_cheap():
+    from gerber_ocr.desktop import CadApp
+
+    class _Evt:
+        def __init__(self, x, y):
+            self.x = x
+            self.y = y
+
+    app = CadApp(Path("/workspace"))
+    app.root.update_idletasks()
+    assert app._load_busy is False
+    assert len(app.placements()) >= 400
+    t0 = time.perf_counter()
+    for i in range(50):
+        app._on_move(_Evt(220 + i, 200))
+    move_ms = (time.perf_counter() - t0) * 1000
+    assert move_ms < 120, move_ms
+    assert abs(app.canvas.coords(app._id_h)[1] - 200) < 1.5
+    app.root.destroy()
+

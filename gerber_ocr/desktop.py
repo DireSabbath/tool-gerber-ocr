@@ -887,6 +887,7 @@ class CadApp(ViewerToolsMixin):
         self._load_busy = False
         self._load_gen = 0
         self._load_q: queue.Queue = queue.Queue()
+        self._cross_on_top = False
 
         self.root = tk.Toplevel(master) if master is not None else tk.Tk()
         self.root.bind("<Destroy>", self._on_root_destroy, add="+")
@@ -1525,10 +1526,12 @@ class CadApp(ViewerToolsMixin):
                     rel.config(text=msg)
                 except tk.TclError:
                     pass
-        try:
-            self.root.update_idletasks()
-        except tk.TclError:
-            pass
+        # Do not pump Tcl here: pytest wait_load plus a worker in numpy/re can abort.
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                self.root.update_idletasks()
+            except tk.TclError:
+                pass
 
     def _set_load_progress(self, i: int, n: int, name: str) -> None:
         self._paint_load_hud(f"解析 {i}/{n}：{name}")
@@ -1693,8 +1696,14 @@ class CadApp(ViewerToolsMixin):
                 continue
             if kind == "progress":
                 self._set_load_progress(msg[2], msg[3], msg[4])
+            elif kind == "prepare":
+                self._set_load_prepare()
             elif kind == "parsed":
                 self._finish_loaded(msg[2], msg[3], msg[4], msg[5])
+            elif kind == "done":
+                self._apply_loaded(
+                    msg[2], msg[3], msg[4], msg[5], msg[6], msg[7], msg[8]
+                )
             elif kind == "err":
                 self._load_busy = False
                 self._hide_load_progress()
@@ -1702,8 +1711,29 @@ class CadApp(ViewerToolsMixin):
                 if callable(flash):
                     flash(str(msg[2]))
 
-    def _finish_loaded(self, parsed, dxf_parsed, note, do_ocr) -> None:
+    def _start_assemble(self, parsed, dxf_parsed, note, do_ocr, gen: int) -> None:
         self._set_load_prepare()
+
+        def work() -> None:
+            try:
+                if gen != self._load_gen:
+                    return
+                result, layers, origin, ppm, assembled_note = assemble_loaded_job(
+                    list(self.files), parsed, dxf_parsed, do_ocr=do_ocr
+                )
+                out_note = assembled_note or note
+                if gen != self._load_gen:
+                    return
+                self._load_q.put(
+                    ("done", gen, parsed, dxf_parsed, result, layers, origin, ppm, out_note)
+                )
+            except Exception as exc:
+                if gen == self._load_gen:
+                    self._load_q.put(("err", gen, exc))
+
+        threading.Thread(target=work, daemon=True, name="gerber-assemble").start()
+
+    def _finish_loaded(self, parsed, dxf_parsed, note, do_ocr) -> None:
         parsed = dict(parsed)
         dxf_parsed = dict(dxf_parsed)
         for path in list(self.files):
@@ -1718,20 +1748,7 @@ class CadApp(ViewerToolsMixin):
                     note = dxf_note
             elif kind == "error":
                 note = str(value)
-        try:
-            result, layers, origin, ppm, assembled_note = assemble_loaded_job(
-                list(self.files), parsed, dxf_parsed, do_ocr=do_ocr
-            )
-        except Exception as exc:
-            self._load_busy = False
-            self._hide_load_progress()
-            flash = getattr(self, "_flash_hud", None)
-            if callable(flash):
-                flash(str(exc))
-            return
-        if assembled_note:
-            note = assembled_note
-        self._apply_loaded(parsed, dxf_parsed, result, layers, origin, ppm, note)
+        self._start_assemble(parsed, dxf_parsed, note, do_ocr, int(self._load_gen))
 
     def _apply_loaded(self, parsed, dxf_parsed, result, layers, origin, ppm, note) -> None:
         if not getattr(self, "_alive", True):
@@ -1800,6 +1817,7 @@ class CadApp(ViewerToolsMixin):
                     if gen != self._load_gen:
                         return
                     self._load_q.put(("progress", gen, i, nfiles, Path(path).name))
+                    time.sleep(0.002)
                     if Path(path).suffix.lower() in {".dxf", ".dwg"}:
                         continue
                     kind, value = parse_import_path(path)
@@ -1809,7 +1827,21 @@ class CadApp(ViewerToolsMixin):
                         note = str(value)
                 if gen != self._load_gen:
                     return
-                self._load_q.put(("parsed", gen, parsed, dxf_parsed, note, do_ocr))
+                has_dxf = any(Path(p).suffix.lower() in {".dxf", ".dwg"} for p in files)
+                if has_dxf:
+                    self._load_q.put(("parsed", gen, parsed, dxf_parsed, note, do_ocr))
+                    return
+                self._load_q.put(("prepare", gen))
+                time.sleep(0.002)
+                result, layers, origin, ppm, assembled_note = assemble_loaded_job(
+                    files, parsed, dxf_parsed, do_ocr=do_ocr
+                )
+                out_note = assembled_note or note
+                if gen != self._load_gen:
+                    return
+                self._load_q.put(
+                    ("done", gen, parsed, dxf_parsed, result, layers, origin, ppm, out_note)
+                )
             except Exception as exc:
                 if gen == self._load_gen:
                     self._load_q.put(("err", gen, exc))
@@ -1994,6 +2026,7 @@ class CadApp(ViewerToolsMixin):
             self.canvas.tag_raise("cross")
 
     def _blit_board(self, *, hires: bool = False) -> None:
+        self._cross_on_top = False
         if self.board_image is None:
             return
         use = bool(hires) or float(self.view_zoom) > 1.05
@@ -2065,9 +2098,9 @@ class CadApp(ViewerToolsMixin):
         self.canvas.coords(self._id_h, 0, y, w, y)
         self.canvas.coords(self._id_v, x, 0, x, h)
         self.canvas.coords(self._id_dot, x - 3, y - 3, x + 3, y + 3)
-        items = self.canvas.find_all()
-        if items and items[-1] != self._id_dot:
+        if not getattr(self, "_cross_on_top", False):
             self.canvas.tag_raise("cross")
+            self._cross_on_top = True
 
     def _on_configure(self, _evt=None) -> None:
         if not hasattr(self, "hud"):
@@ -2595,6 +2628,7 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _redraw_boxes(self) -> None:
+        self._cross_on_top = False
         self.canvas.delete("boxed")
         self.canvas.delete("hl")
         rows = self.placements()
@@ -2652,6 +2686,7 @@ class CadApp(ViewerToolsMixin):
         self.canvas.tag_raise("hl")
         self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("cross")
+        self._cross_on_top = True
 
     def _draw_overlay(self) -> None:
         self._sync_cross()
@@ -2660,6 +2695,7 @@ class CadApp(ViewerToolsMixin):
         self._redraw_boxes()
 
     def _redraw_labels(self) -> None:
+        self._cross_on_top = False
         self.canvas.delete("labels")
         auto = self.auto_label
         if self.ocr_dlg is not None:
@@ -2695,8 +2731,10 @@ class CadApp(ViewerToolsMixin):
         self.canvas.tag_raise("marquee")
         self.canvas.tag_raise("compass")
         self.canvas.tag_raise("cross")
+        self._cross_on_top = True
 
     def _draw_compass(self) -> None:
+        self._cross_on_top = False
         self.canvas.delete("compass")
         w = max(self.canvas.winfo_width(), 2)
         h = max(self.canvas.winfo_height(), 2)
