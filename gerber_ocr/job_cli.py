@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 from .job_ops import (
     align_to_pads,
@@ -25,6 +26,23 @@ from .job_ops import (
     stamp_line,
     teach_any_angle,
     write_station_list,
+)
+from .cam_ops import (
+    apply_export_profile,
+    apply_side_visibility,
+    check_coords,
+    delete_flashes_in_boxes,
+    ensure_masks,
+    import_pdf_overlay,
+    independent_cluster,
+    keep_named_merge,
+    merge_visible_layers,
+    parse_boxes,
+    parse_rgb,
+    remask_layer,
+    rewrite_preview,
+    set_layer_color,
+    xor_as_layer,
 )
 from .match import Placement
 from .panel import PanelSpec
@@ -189,9 +207,21 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         return {"action": action, "out": str(path)}
 
     if action == "archive-load":
-        data = open_job_archive(kw.get("input") or plc, search_dirs=[Path(kw.get("gerber") or ".").parent])
+        search = []
+        inp = Path(kw.get("input") or plc or ".")
+        search.append(inp.parent)
+        gerber = str(kw.get("gerber") or "")
+        for bit in gerber.split("|"):
+            bit = bit.strip()
+            if not bit:
+                continue
+            gp = Path(bit)
+            search.append(gp if gp.is_dir() else gp.parent)
+        data = open_job_archive(kw.get("input") or plc, search_dirs=search)
         dump_plc(data.get("placements") or [], dest)
-        return {"action": action, "files": data.get("files") or [], "missing": data.get("missing") or [], "out": str(dest), "origin": data.get("origin_mm")}
+        files = [str(f) for f in (data.get("files") or [])]
+        dest.with_suffix(".files").write_text("\n".join(files) + "\n", encoding="utf-8")
+        return {"action": action, "files": files, "missing": data.get("missing") or [], "out": str(dest), "origin": data.get("origin_mm")}
 
     if action == "origin":
         rows, origin = set_auto_origin(placements)
@@ -229,15 +259,106 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         return {"action": action, "count": len(parts), "out": str(dest)}
 
     if action == "xor":
-        from .winforms_preview import load_job_cache
-        from .view_layers import compose_xor
+        layers, origin, ppm = _load_cache(kw)
+        info = xor_as_layer(layers, origin, ppm)
+        png = _preview_png(kw, dest)
+        meta = rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png), "ppm": ppm})
+        info["layer_rows"] = meta.get("layers")
+        return info
 
-        cache = kw.get("cache") or ""
-        layers, origin, ppm = load_cache(cache)
-        img = compose_xor(layers)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        png = dest.with_suffix(".png") if dest.suffix.lower() != ".png" else dest
-        img.save(png)
-        return {"action": action, "out": str(png), "ppm": ppm, "origin": origin}
+    if action == "delete-graphic":
+        layers, origin, ppm = _load_cache(kw)
+        boxes = parse_boxes(kw.get("boxes") or "")
+        info = delete_flashes_in_boxes(layers, boxes, layer_name=kw.get("layer") or "")
+        for layer in layers:
+            if layer.name in (info.get("layers") or []) and getattr(layer, "parsed", None) is not None:
+                remask_layer(layer, origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "layer-merge":
+        layers, origin, ppm = _load_cache(kw)
+        ensure_masks(layers, origin, ppm)
+        info = merge_visible_layers(layers, origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "set-color":
+        layers, origin, ppm = _load_cache(kw)
+        rgb = parse_rgb(kw.get("rgb") or kw.get("color") or "255,0,0")
+        info = set_layer_color(layers, kw.get("layer") or "", rgb)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "side-view":
+        layers, origin, ppm = _load_cache(kw)
+        apply_side_visibility(layers, kw.get("side") or "T")
+        ensure_masks(layers, origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        return {"action": action, "out": str(png), "side": kw.get("side") or "T"}
+
+    if action == "import-pdf":
+        layers, origin, ppm = _load_cache(kw)
+        info = import_pdf_overlay(layers, kw.get("input") or plc, origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "pdf-info":
+        from .view_layers import pdf_info
+
+        info = pdf_info(kw.get("input") or plc)
+        dest.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "check-coords":
+        table = kw.get("input") or kw.get("bom") or ""
+        report = check_coords(placements, table)
+        dump_plc(placements, dest)
+        report["action"] = action
+        report["out"] = str(dest)
+        return report
+
+    if action == "independent":
+        layers, origin, ppm = _load_cache(kw)
+        clustered = independent_cluster(layers, kw.get("side") or "T")
+        rows = keep_named_merge(placements, clustered)
+        dump_plc(rows, dest)
+        return {"action": action, "count": len(rows), "clustered": len(clustered), "out": str(dest)}
+
+    if action == "export-profile":
+        info = apply_export_profile(placements)
+        dump_plc(placements, dest)
+        info.update({"action": action, "out": str(dest)})
+        return info
 
     raise SystemExit("unknown job action %s" % action)
+
+
+def _load_cache(kw):
+    from .winforms_preview import load_job_cache
+
+    cache = kw.get("cache") or ""
+    if not cache:
+        raise SystemExit("need --cache")
+    return load_job_cache(cache)
+
+
+def _preview_png(kw, dest: Path) -> Path:
+    png = kw.get("png") or ""
+    if png:
+        return Path(png)
+    if dest.suffix.lower() == ".png":
+        return dest
+    return dest.with_suffix(".png")

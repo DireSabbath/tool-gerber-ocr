@@ -144,3 +144,86 @@ def test_layer_xor_and_archive(tmp_path: Path):
     data = open_job_archive(path, search_dirs=[tmp_path])
     assert data["missing"] == ["missing.gbr"]
     assert data["placements"][0].refdes == "R1"
+
+
+
+def test_cam_delete_merge_color_and_export_profile(tmp_path: Path):
+    from gerber_ocr.cam_ops import (
+        apply_export_profile,
+        check_coords,
+        delete_flashes_in_boxes,
+        merge_visible_layers,
+        parse_boxes,
+        remask_layer,
+        set_layer_color,
+        xor_as_layer,
+    )
+    from gerber_ocr.gerber import Aperture, Flash, GerberLayer
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc
+    from gerber_ocr.view_layers import ViewLayer
+    from gerber_ocr.winforms_preview import save_preview_outputs, write_job_cache, load_job_cache
+
+    ap = {10: Aperture(10, "R", 0.5, 0.4)}
+    g1 = GerberLayer(
+        "a.gtl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 1.0, 1.0, 0.5, 0.4, "R", 10), Flash("t", 4.0, 1.0, 0.5, 0.4, "R", 10)],
+        [],
+        [],
+    )
+    g2 = GerberLayer(
+        "b.gtl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 1.0, 3.0, 0.5, 0.4, "R", 10)],
+        [],
+        [],
+    )
+    la = ViewLayer("a", "a.gtl", "gerber", (255, 0, 0), parsed=g1, view_kind="copper")
+    lb = ViewLayer("b", "b.gtl", "gerber", (0, 255, 0), parsed=g2, view_kind="copper")
+    origin = (0.0, 0.0, 8.0, 8.0)
+    ppm = 12.0
+    remask_layer(la, origin, ppm)
+    remask_layer(lb, origin, ppm)
+    assert la.mask is not None and int(la.mask.sum()) > 0
+    colored = set_layer_color([la], "a.gtl", (10, 20, 30))
+    assert colored["n"] == 1
+    assert la.color == (10, 20, 30)
+    xor = xor_as_layer([la, lb], origin, ppm)
+    assert xor["name"]
+    n_before = len(g1.flashes)
+    info = delete_flashes_in_boxes([la], parse_boxes("1,1,0.8,0.8"))
+    assert info["deleted"] >= 1
+    assert len(g1.flashes) == n_before - 1
+    remask_layer(la, origin, ppm)
+    merged = merge_visible_layers([la, lb], origin, ppm)
+    assert merged["merged"] == 2
+    png = tmp_path / "board.png"
+    save_preview_outputs(png, [la, lb], origin, ppm, placements=[_p("R1", 1, 1)], layer_name="t")
+    assert png.is_file()
+    layers, origin2, ppm2 = load_job_cache(png.with_suffix(".job.pkl"))
+    assert len(layers) >= 2
+
+    rows = [_p("R1", 1, 2, part="0603")]
+    prof = apply_export_profile(rows)
+    assert rows[0].material == "0603"
+    assert rows[0].extra.get("polarity") == "Left"
+    assert rows[0].extra.get("comp_height")
+    cad = tmp_path / "cad.csv"
+    cad.write_text("\u4f4d\u53f7,X(mm),Y(mm),\u65cb\u8f6c\nR1,1.000,2.000,0\n", encoding="utf-8")
+    report = check_coords(rows, cad, tol=0.05)
+    assert report["matched"] == 1
+    plc = dump_plc(rows, tmp_path / "in.plc")
+    gbr = tmp_path / "a.gtl"
+    gbr.write_text("G04 dummy*\nM02*\n", encoding="ascii")
+    arch = run_job(action="archive-save", plc=str(plc), gerber=str(gbr), out=str(tmp_path / "job.gjob"))
+    loaded = run_job(action="archive-load", input=str(tmp_path / "job.gjob"), gerber=str(gbr), out=str(tmp_path / "out.plc"))
+    files_side = Path(loaded["out"]).with_suffix(".files")
+    assert files_side.is_file()
+    assert gbr.name in files_side.read_text(encoding="utf-8")
+    assert prof["count"] == 1
+    assert arch["out"]

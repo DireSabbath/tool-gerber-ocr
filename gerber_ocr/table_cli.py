@@ -69,4 +69,33 @@ def run_table(
         extra = f"合并 {len(merged_rows)} \u884c\n{path}"
         text = show_merge_result(None, report, cad_rows, extra=extra)
         return {"op": op, "out": str(path), "rows": len(merged_rows), "text": text}
+    if op == "pdf-info":
+        from .view_layers import pdf_info
+
+        info = pdf_info(src)
+        title = info.get("title") or Path(src).name
+        text = "{0}  {1}={2}  {3:.1f}x{4:.1f}pt".format(
+            title,
+            "页数",
+            info.get("pages"),
+            float(info.get("width_pt") or 0),
+            float(info.get("height_pt") or 0),
+        )
+        info.update({"op": op, "text": text})
+        return info
+    if op == "check-coords":
+        from .match import Placement
+        from .yamaha import reconcile_placements
+
+        cad_rows = parse_table(cad or src)
+        bom_rows = parse_table(bom) if bom else []
+        placements = [
+            Placement(r.refdes, r.x, r.y, r.rotation, 0, 0, 0, 1, "cad", part=r.part)
+            for r in cad_rows
+        ]
+        report = reconcile_placements(placements, bom_rows or cad_rows)
+        report.update({"op": op, "text": "matched={0} missing={1} delta={2}".format(
+            report.get("matched"), report.get("missing"), len(report.get("delta") or [])
+        )})
+        return report
     raise ValueError(f"unknown table op {op}")

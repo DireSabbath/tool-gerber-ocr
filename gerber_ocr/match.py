@@ -55,6 +55,9 @@ class Placement:
             "吸嘴": str((getattr(self, "extra", None) or {}).get("nozzle") or ""),
             "工作台": str((getattr(self, "extra", None) or {}).get("work_table") or (getattr(self, "extra", None) or {}).get("工作台") or ""),
             "TYPE": str((getattr(self, "extra", None) or {}).get("nozzle_type") or (getattr(self, "extra", None) or {}).get("TYPE") or ""),
+            "元件高度": float((getattr(self, "extra", None) or {}).get("comp_height") or 0) or "",
+            "极性": str((getattr(self, "extra", None) or {}).get("polarity") or ""),
+            "基板固定": str((getattr(self, "extra", None) or {}).get("board_fix") or ""),
         }
 
 

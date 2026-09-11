@@ -248,7 +248,9 @@ sealed class MainForm : Form
         item(file, Gv.LoadArchive, LoadArchive);
         item(file, Gv.ImportOverlay, OpenGerber);
         item(file, Gv.ImportBom, ImportBom);
-        item(file, Gv.ImportPdf, ExportPdf);
+        item(file, Gv.ImportPdf, ImportPdfOverlay);
+        item(file, Gv.PdfInfo, ViewPdfInfo);
+        item(file, Gv.CoordCheck, CheckCoords);
         item(file, Gv.Export, ExportAll);
         item(file, Gv.CopyView, CopyView);
         item(file, Gv.ToClip, CopyCoords);
@@ -280,9 +282,9 @@ sealed class MainForm : Form
         item(graphic, Gv.ExtractIsolated, () => Extract("isolated"));
         item(graphic, Gv.ExtractLamp, () => Extract("lamp"));
         item(graphic, Gv.AlignPad, AlignPads);
-        item(graphic, Gv.DeleteGraphic, () => { _board.DeleteSelectedGraphics(); Flash(Gv.DeleteGraphic); });
-        item(graphic, Gv.LayerMerge, () => PreviewSide(_side));
-        item(graphic, Gv.XorMerge, XorMerge);
+        item(graphic, Gv.DeleteGraphic, DeleteGraphic);
+        item(graphic, Gv.LayerMerge, () => RunCam("layer-merge", "", Gv.LayerMerge));
+        item(graphic, Gv.XorMerge, () => RunCam("xor", "", Gv.XorMerge));
         menu.Items.Add(graphic);
 
         var comp = top(Gv.CompAct);
@@ -318,7 +320,7 @@ sealed class MainForm : Form
         item(job, Gv.Recognize, Recognize);
         item(job, Gv.AutoMark, Recognize);
         item(job, Gv.FrontBack, ApplyFrontBack);
-        item(job, Gv.Independent, () => PreviewSide(_side, independent: true));
+        item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
         item(job, Gv.FillFromTile, () => RunJob("fill-tiles", "", Gv.FillFromTile));
         item(job, Gv.Method1, Method1);
@@ -330,6 +332,7 @@ sealed class MainForm : Form
         item(job, Gv.ExportBalls, ExportBalls);
         item(job, Gv.Line, SetLine);
         item(job, Gv.BoardEntry, AskBoardEntry);
+        item(job, Gv.CoordCheck, CheckCoords);
         menu.Items.Add(job);
 
         _board.ContextMenuStrip = BoardContext();
@@ -393,8 +396,31 @@ sealed class MainForm : Form
         _sideFilter = true;
         string[] files = _files.Length > 0 ? _files : (!string.IsNullOrEmpty(_source) ? new[] { _source! } : Array.Empty<string>());
         if (files.Length == 0) { Flash(Gv.NoGerber); return; }
-        StartPreview(files, ocr: independent, after: () => Flash(independent ? Gv.Independent : (_side == "B" ? Gv.BackView : Gv.FrontView)));
+        if (independent)
+        {
+            StartPreview(files, ocr: true, after: () =>
+            {
+                string cache = string.IsNullOrEmpty(_previewPng) ? "" : Path.ChangeExtension(_previewPng!, ".job.pkl");
+                if (!string.IsNullOrEmpty(cache) && File.Exists(cache))
+                    RunJob("independent", "--side " + _side + " --cache " + Q(cache), Gv.Independent);
+                else
+                    Flash(Gv.Independent);
+            });
+            return;
+        }
+        if (!string.IsNullOrEmpty(_previewPng))
+        {
+            string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+            if (File.Exists(cache))
+            {
+                RunCam("side-view", "--side " + _side, _side == "B" ? Gv.BackView : Gv.FrontView);
+                return;
+            }
+        }
+        StartPreview(files, ocr: false, after: () => Flash(_side == "B" ? Gv.BackView : Gv.FrontView));
     }
+
+    void IndependentRecog() => PreviewSide(_side, independent: true);
 
     void ApplyEntry(double deg)
     {
@@ -500,18 +526,7 @@ sealed class MainForm : Form
         StartPython(args, Gv.ExportBalls, () => Flash(Gv.ExportBalls));
     }
 
-    void XorMerge()
-    {
-        if (string.IsNullOrEmpty(_previewPng)) { Flash(Gv.NoGerber); return; }
-        string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
-        string png = Path.Combine(Path.GetTempPath(), "gerber-ocr-xor.png");
-        string args = "-m gerber_ocr job --action xor --cache " + Q(cache) + " -o " + Q(png);
-        StartPython(args, Gv.XorMerge, () =>
-        {
-            if (File.Exists(png)) LoadBitmap(png);
-            Flash(Gv.XorMerge);
-        });
-    }
+    void XorMerge() => RunCam("xor", "", Gv.XorMerge);
 
     void OpenLibrary(string which)
     {
@@ -527,6 +542,93 @@ sealed class MainForm : Form
             if (_board.Parts[i].Selected) ids.Add(i.ToString(CultureInfo.InvariantCulture));
         if (ids.Count == 0) return "";
         return "--selected " + string.Join(",", ids);
+    }
+
+    void RunCam(string action, string extra, string done)
+    {
+        if (string.IsNullOrEmpty(_previewPng)) { Flash(Gv.NoGerber); return; }
+        string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+        if (!File.Exists(cache)) { Flash(Gv.NoGerber); return; }
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action " + action
+            + " --plc " + Q(plc)
+            + " --cache " + Q(cache)
+            + " --png " + Q(_previewPng!)
+            + " -o " + Q(_previewPng!);
+        if (!string.IsNullOrEmpty(extra)) args += " " + extra;
+        StartPython(args, done, () =>
+        {
+            ReloadPreview();
+            Flash(done);
+        });
+    }
+
+    void ReloadPreview()
+    {
+        if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng)) return;
+        LoadBitmap(_previewPng!);
+        ApplySidecar(Path.ChangeExtension(_previewPng!, ".meta"), _source ?? "");
+        ScheduleAaTile();
+    }
+
+    string SelectedLayerName()
+    {
+        if (_layers.SelectedItems.Count > 0)
+            return _layers.SelectedItems[0].Text;
+        return "";
+    }
+
+    string SelectedGraphicBoxes()
+    {
+        var bits = new List<string>();
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            bits.Add(string.Format(CultureInfo.InvariantCulture, "{0:0.####},{1:0.####},{2:0.####},{3:0.####}", gp.X, gp.Y, gp.W, gp.H));
+        }
+        return string.Join(";", bits);
+    }
+
+    void DeleteGraphic()
+    {
+        string boxes = SelectedGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes))
+        {
+            _board.DeleteSelectedGraphics();
+            Flash(Gv.DeleteGraphic);
+            return;
+        }
+        RunCam("delete-graphic", "--boxes " + Q(boxes), Gv.DeleteGraphic);
+    }
+
+    void ImportPdfOverlay()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportPdf, Filter = "PDF / PNG|*.pdf;*.png;*.jpg;*.jpeg;*.bmp|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunCam("import-pdf", "--input " + Q(dlg.FileName), Gv.ImportPdf);
+    }
+
+    void ViewPdfInfo()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ViewPdf, Filter = "PDF|*.pdf|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pdf.json");
+        string args = "-m gerber_ocr job --action pdf-info --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.PdfInfo, () =>
+        {
+            if (File.Exists(outp))
+                Flash(File.ReadAllText(outp, Encoding.UTF8));
+            else
+                Flash(Gv.PdfInfo);
+        });
+    }
+
+    void CheckCoords()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.CoordCheck, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunJob("check-coords", "--input " + Q(dlg.FileName), Gv.Checked);
     }
 
     void RunJob(string action, string extra, string done)
@@ -729,8 +831,15 @@ sealed class MainForm : Form
     void PickLayerColor()
     {
         using var dlg = new ColorDialog();
-        if (dlg.ShowDialog(this) == DialogResult.OK)
-            Flash(Gv.PickColor);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string name = SelectedLayerName();
+        string rgb = dlg.Color.R.ToString(CultureInfo.InvariantCulture) + ","
+            + dlg.Color.G.ToString(CultureInfo.InvariantCulture) + ","
+            + dlg.Color.B.ToString(CultureInfo.InvariantCulture);
+        string extra = "--rgb " + rgb;
+        if (name.Length > 0)
+            extra += " --layer " + Q(name);
+        RunCam("set-color", extra, Gv.PickColor);
     }
 
     void Extract(string action)
@@ -1201,8 +1310,9 @@ sealed class MainForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
+        string gerber = _files.Length > 0 ? string.Join("|", _files) : (_source ?? "");
         string args = "-m gerber_ocr job --action archive-save --plc " + Q(plc)
-            + " --gerber " + Q(_source ?? "") + " -o " + Q(dlg.FileName);
+            + " --gerber " + Q(gerber) + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.Archive, () => Flash(Gv.Archive));
     }
 
@@ -1230,6 +1340,28 @@ sealed class MainForm : Form
             + " --gerber " + Q(_source ?? ".") + " -o " + Q(outp);
         StartPython(args, Gv.LoadArchive, () =>
         {
+            var files = new List<string>();
+            string filesSidecar = Path.ChangeExtension(outp, ".files");
+            if (File.Exists(filesSidecar))
+            {
+                foreach (var line in File.ReadAllLines(filesSidecar, Encoding.UTF8))
+                {
+                    string path = line.Trim();
+                    if (path.Length == 0) continue;
+                    if (File.Exists(path) || Directory.Exists(path))
+                        files.Add(path);
+                }
+            }
+            if (files.Count > 0)
+            {
+                StartPreview(files.ToArray(), ocr: false, after: () =>
+                {
+                    LoadParts(outp);
+                    _board.ShowMarkers = true;
+                    Flash(Gv.LoadArchive);
+                });
+                return;
+            }
             LoadParts(outp);
             _board.ShowMarkers = true;
             Flash(Gv.LoadArchive);
@@ -1415,6 +1547,8 @@ sealed class MainForm : Form
                 }
                 else if (key == "layer_name")
                     layerName = val;
+                else if (key == "notes" && val.Length > 0)
+                    _meta.Text = val;
             }
         }
         _layerName.Text = layerName;

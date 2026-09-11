@@ -297,6 +297,11 @@ def cmd_job(args: argparse.Namespace) -> int:
         stem=getattr(args, "stem", "") or "",
         pitch=getattr(args, "pitch", 0) or 0,
         origin=getattr(args, "origin", "") or "",
+        boxes=getattr(args, "boxes", "") or "",
+        rgb=getattr(args, "rgb", "") or "",
+        layer=getattr(args, "layer", "") or "",
+        png=getattr(args, "png", "") or "",
+        color=getattr(args, "color", "") or "",
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
@@ -527,6 +532,11 @@ def main(argv: list[str] | None = None) -> int:
     job.add_argument("--stem", default="")
     job.add_argument("--pitch", type=float, default=0)
     job.add_argument("--origin", default="")
+    job.add_argument("--boxes", default="")
+    job.add_argument("--rgb", default="")
+    job.add_argument("--layer", default="")
+    job.add_argument("--png", default="")
+    job.add_argument("--color", default="")
     job.set_defaults(func=cmd_job)
 
 

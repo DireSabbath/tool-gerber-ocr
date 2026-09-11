@@ -1,0 +1,392 @@
+"""CAM ops on parsed Gerber layers (GerView graphic / layer actions).
+
+Delete punches D03 flashes then re-rasterizes (not overlay-only). Merge / XOR
+become persistent ViewLayer rows. Color changes recompose the same origin/ppm.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from .gerber import Flash, GerberLayer
+from .gerview import (
+    PACKAGE_NAME_TO_MATERIAL,
+    POLARITY_DEFAULT,
+    YAMAHA_BOARD_FIX,
+    is_chip_refdes,
+    looks_like_led_package,
+    material_from_package,
+    polarity_offset,
+)
+from .match import Placement
+from .view_layers import (
+    ViewLayer,
+    add_image_layer,
+    layer_side,
+    raster_kwargs_for,
+    xor_visible_layers,
+)
+from .yamaha import parse_table, reconcile_placements
+
+
+def parse_boxes(raw: str) -> list[tuple[float, float, float, float]]:
+    """Parse `x,y,w,h;...` center-size boxes into (xmin, ymin, xmax, ymax)."""
+    out: list[tuple[float, float, float, float]] = []
+    for chunk in str(raw or "").replace("|", ";").split(";"):
+        bits = [b.strip() for b in chunk.replace(" ", ",").split(",") if b.strip()]
+        if len(bits) < 4:
+            continue
+        try:
+            x, y, w, h = (float(bits[0]), float(bits[1]), float(bits[2]), float(bits[3]))
+        except ValueError:
+            continue
+        hw, hh = abs(w) * 0.5, abs(h) * 0.5
+        out.append((x - hw, y - hh, x + hw, y + hh))
+    return out
+
+
+def parse_rgb(raw: str) -> tuple[int, int, int]:
+    bits = [b.strip() for b in str(raw or "").replace(";", ",").split(",") if b.strip()]
+    if len(bits) < 3:
+        raise ValueError("rgb needs r,g,b")
+    rgb = []
+    for tok in bits[:3]:
+        try:
+            rgb.append(max(0, min(255, int(float(tok)))))
+        except ValueError:
+            rgb.append(0)
+    return int(rgb[0]), int(rgb[1]), int(rgb[2])
+
+
+def _in_box(x: float, y: float, box, pad: float = 0.04) -> bool:
+    x0, y0, x1, y1 = box
+    return (x0 - pad) <= float(x) <= (x1 + pad) and (y0 - pad) <= float(y) <= (y1 + pad)
+
+
+def origin_tuple(origin) -> tuple[float, float, float, float]:
+    vals = [float(v) for v in (origin or (0, 0, 1, 1))]
+    while len(vals) < 4:
+        vals.append(vals[-1] if vals else 0.0)
+    return (vals[0], vals[1], vals[2], vals[3])
+
+
+def remask_layer(layer: ViewLayer, origin, ppm: float) -> None:
+    parsed = getattr(layer, "parsed", None)
+    if parsed is None:
+        return
+    from .render import rasterize_layers
+
+    dpi = max(float(ppm) * 25.4, 24.0)
+    img, _, _ = rasterize_layers(
+        [parsed],
+        dpi=dpi,
+        pad_mm=0.0,
+        bounds=origin_tuple(origin),
+        bg=0,
+        fg=255,
+        **raster_kwargs_for(getattr(layer, "view_kind", "unknown")),
+    )
+    layer.mask = np.array(img) > 20
+    layer._mask_cache = None
+    layer._mask_cache_key = None
+    layer.count = (
+        len(parsed.flashes)
+        + len(getattr(parsed, "draws", ()) or ())
+        + len(parsed.regions)
+    )
+
+
+def ensure_masks(layers, origin, ppm: float) -> None:
+    for layer in layers or []:
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        if getattr(layer, "parsed", None) is not None and getattr(layer, "mask", None) is None:
+            remask_layer(layer, origin, ppm)
+
+
+def apply_side_visibility(layers, side: str) -> None:
+    want = "back" if str(side or "T").upper().startswith("B") else "front"
+    for layer in layers or []:
+        if getattr(layer, "kind", "") == "coord":
+            continue
+        s = layer_side(layer)
+        if s == "none":
+            continue
+        if s not in ("both", want):
+            layer.visible = False
+        else:
+            if getattr(layer, "view_kind", "") != "mask":
+                layer.visible = True
+
+
+def delete_flashes_in_boxes(layers, boxes, *, layer_name: str = "") -> dict:
+    """Punch D03 flashes (and small pad-like regions) whose centers fall in boxes."""
+    boxes = list(boxes or [])
+    deleted = 0
+    touched: list[str] = []
+    want = (layer_name or "").strip()
+    for layer in layers or []:
+        parsed = getattr(layer, "parsed", None)
+        if parsed is None:
+            continue
+        if want and layer.name != want and Path(layer.name).name != want:
+            continue
+        keep_f = []
+        n_f = len(parsed.flashes)
+        n_r = len(parsed.regions)
+        for flash in parsed.flashes:
+            if any(_in_box(flash.x, flash.y, box) for box in boxes):
+                deleted += 1
+            else:
+                keep_f.append(flash)
+        parsed.flashes[:] = keep_f
+        keep_r = []
+        for region in parsed.regions:
+            cx, cy = region.center
+            small = region.width <= 8.0 and region.height <= 8.0
+            if small and any(_in_box(cx, cy, box) for box in boxes):
+                deleted += 1
+            else:
+                keep_r.append(region)
+        parsed.regions[:] = keep_r
+        if hasattr(parsed, "_geom_index"):
+            parsed._geom_index = None
+        if len(keep_f) != n_f or len(keep_r) != n_r:
+            touched.append(layer.name)
+    return {"deleted": deleted, "layers": touched}
+
+
+def merge_visible_layers(layers, origin, ppm: float) -> dict:
+    """Union visible gerber flashes into a new persistent layer; hide sources."""
+    vis = [
+        L
+        for L in (layers or [])
+        if getattr(L, "kind", "") == "gerber"
+        and getattr(L, "visible", True)
+        and getattr(L, "parsed", None) is not None
+    ]
+    if len(vis) < 2:
+        return {"merged": 0, "name": ""}
+    flashes: list[Flash] = []
+    draws = []
+    regions = []
+    apertures: dict = {}
+    names = []
+    for layer in vis:
+        g = layer.parsed
+        flashes.extend(list(g.flashes or ()))
+        draws.extend(list(getattr(g, "draws", ()) or ()))
+        regions.extend(list(g.regions or ()))
+        apertures.update(dict(g.apertures or {}))
+        names.append(layer.name)
+        layer.visible = False
+    merged_g = GerberLayer(
+        path="merged",
+        unit=getattr(vis[0].parsed, "unit", "mm") or "mm",
+        decimals=int(getattr(vis[0].parsed, "decimals", 5) or 5),
+        apertures=apertures,
+        flashes=flashes,
+        regions=regions,
+        draws=draws,
+        layers=["merged"],
+        source_names=list(names),
+    )
+    name = "\u5408\u5e76\u5c42"
+    layer = ViewLayer(
+        key="merged",
+        name=name,
+        kind="gerber",
+        color=(248, 248, 210),
+        visible=True,
+        path="merged",
+        parsed=merged_g,
+        view_kind="copper",
+        count=len(flashes) + len(draws) + len(regions),
+        selectable=True,
+    )
+    remask_layer(layer, origin, ppm)
+    layers.append(layer)
+    return {"merged": len(vis), "name": name, "count": layer.count}
+
+
+def xor_as_layer(layers, origin, ppm: float) -> dict:
+    """Persist XOR of the first two visible gerber masks as a yellow overlay layer."""
+    ensure_masks(layers, origin, ppm)
+    xor = xor_visible_layers(layers)
+    if xor is None:
+        return {"xor": 0, "name": ""}
+    name = "XOR\u5dee"
+    existing = [L for L in layers if L.key == "xor-diff"]
+    layer = ViewLayer(
+        key="xor-diff",
+        name=name,
+        kind="gerber",
+        color=(255, 220, 64),
+        visible=True,
+        path="xor",
+        mask=xor,
+        view_kind="silk",
+        count=int(xor.sum()),
+        selectable=False,
+    )
+    if existing:
+        idx = layers.index(existing[0])
+        layers[idx] = layer
+    else:
+        insert_at = 1 if layers and getattr(layers[0], "kind", "") == "coord" else 0
+        layers.insert(insert_at, layer)
+    return {"xor": int(xor.sum()), "name": name}
+
+
+def set_layer_color(layers, name: str, rgb: tuple[int, int, int]) -> dict:
+    want = (name or "").strip()
+    n = 0
+    if not want:
+        for layer in layers or []:
+            if getattr(layer, "kind", "") == "gerber" and getattr(layer, "visible", True):
+                layer.color = rgb
+                return {"n": 1, "rgb": list(rgb), "layer": layer.name}
+        return {"n": 0, "rgb": list(rgb), "layer": ""}
+    for layer in layers or []:
+        hit = layer.name == want or Path(str(layer.name)).name == want
+        if getattr(layer, "kind", "") == "coord" and want in (layer.name, "coord", "\u5750\u6807\u5c42"):
+            hit = True
+        if not hit:
+            continue
+        layer.color = rgb
+        n += 1
+    return {"n": n, "rgb": list(rgb), "layer": want}
+
+
+def independent_cluster(layers, side: str) -> list[Placement]:
+    """Per-face pad clustering (GerView \u72ec\u7acb\u8bc6\u522b) using the paste/copper pipeline."""
+    from .match import match_hits_to_components
+    from .pads import components_from_layers
+
+    want = "back" if str(side or "T").upper().startswith("B") else "front"
+    coord = []
+    for layer in layers or []:
+        parsed = getattr(layer, "parsed", None)
+        if parsed is None:
+            continue
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        s = layer_side(layer)
+        if s not in (want, "both"):
+            continue
+        if getattr(layer, "view_kind", "") not in ("paste", "copper"):
+            continue
+        coord.append(parsed)
+    if not coord:
+        return []
+    comps = components_from_layers(coord, source="paste")
+    rows = match_hits_to_components(comps, [])
+    tag = "T" if want == "front" else "B"
+    for p in rows:
+        extra = dict(p.extra or {})
+        extra["independent"] = "1"
+        extra["side"] = want
+        p.extra = extra
+        if p.refdes and not p.refdes.upper().startswith(("T", "B")):
+            p.refdes = tag + p.refdes
+        p.match = p.match or "\u72ec\u7acb\u8bc6\u522b"
+    return rows
+
+
+def keep_named_merge(named: list[Placement], clustered: list[Placement], *, tol: float = 0.45) -> list[Placement]:
+    """Keep OCR names; fill holes from independent pad clusters."""
+    if not named:
+        return list(clustered)
+    used = [False] * len(named)
+    out = list(named)
+    for c in clustered:
+        hit = None
+        for i, p in enumerate(named):
+            if used[i]:
+                continue
+            if abs(float(p.x) - float(c.x)) <= tol and abs(float(p.y) - float(c.y)) <= tol:
+                hit = i
+                break
+        if hit is not None:
+            used[hit] = True
+            extra = dict(out[hit].extra or {})
+            extra.update(c.extra or {})
+            out[hit].extra = extra
+            continue
+        out.append(c)
+    return out
+
+
+def default_comp_height(p: Placement) -> float:
+    extra = dict(p.extra or {})
+    raw = extra.get("comp_height") or extra.get("height_mm") or extra.get("\u5143\u4ef6\u9ad8\u5ea6")
+    if raw not in (None, ""):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            pass
+    n = int(p.pad_count or len(p.pads or ()) or 0)
+    if looks_like_led_package(pad_count=max(n, 2), width=p.width, height=p.height):
+        return 0.80
+    if is_chip_refdes(p.refdes) or n <= 2:
+        return 0.45
+    if n == 3:
+        return 1.10
+    if n <= 8:
+        return 1.00
+    return 1.50
+
+
+def apply_export_profile(placements: list[Placement]) -> dict:
+    """GerViewConfig on export: polarity Left, \u5916\u5f62\u57fa\u51c6, package->material, body height."""
+    n_mat = 0
+    n_h = 0
+    for p in placements:
+        extra = dict(p.extra or {})
+        extra["board_fix"] = extra.get("board_fix") or YAMAHA_BOARD_FIX
+        extra["polarity"] = extra.get("polarity") or POLARITY_DEFAULT
+        ox, oy = polarity_offset(p.width, p.height, extra["polarity"])
+        extra["polarity_x"] = round(ox, 4)
+        extra["polarity_y"] = round(oy, 4)
+        if PACKAGE_NAME_TO_MATERIAL:
+            pkg = p.part or extra.get("package") or ""
+            if pkg and not p.material:
+                p.material = material_from_package(pkg, p.material)
+                n_mat += 1
+        h = default_comp_height(p)
+        extra["comp_height"] = extra.get("comp_height") or h
+        p.extra = extra
+        n_h += 1
+    return {"count": len(placements), "material": n_mat, "height": n_h, "board_fix": YAMAHA_BOARD_FIX, "polarity": POLARITY_DEFAULT}
+
+
+def check_coords(placements: list[Placement], table_path: str | Path, *, tol: float = 0.05) -> dict:
+    rows = parse_table(table_path)
+    report = reconcile_placements(placements, rows, tol=tol)
+    report["ok"] = bool(report.get("ok"))
+    return report
+
+
+def rewrite_preview(layers, origin, ppm: float, png: str | Path, *, placements=None, layer_name: str = "") -> dict:
+    from .winforms_preview import save_preview_outputs
+
+    ensure_masks(layers, origin, ppm)
+    return save_preview_outputs(
+        png,
+        layers,
+        origin,
+        ppm,
+        placements=placements,
+        layer_name=layer_name,
+    )
+
+
+def import_pdf_overlay(layers, path: str | Path, origin, ppm: float) -> dict:
+    ensure_masks(layers, origin, ppm)
+    layer = add_image_layer(layers, path)
+    from .view_layers import pdf_info
+
+    info = pdf_info(path)
+    return {"name": layer.name, "pages": info.get("pages"), "title": info.get("title")}

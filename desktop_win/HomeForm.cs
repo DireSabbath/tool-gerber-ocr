@@ -213,11 +213,13 @@ sealed class HomeForm : Form
         RunTable("backup", dlg.SelectedPath);
     }
 
-    void ViewPdf()
+        void ViewPdf()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ViewPdf, Filter = "PDF|*.pdf|\u5168\u90e8|*.*" };
+        using var dlg = new OpenFileDialog { Title = Gv.ViewPdf, Filter = "PDF|*.pdf|全部|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Flash(Path.GetFileName(dlg.FileName));
+        RunTable("pdf-info", dlg.FileName);
+        if (!string.IsNullOrEmpty(_cadPath) && !string.IsNullOrEmpty(_bomPath))
+            RunTable("check-coords", _cadPath);
     }
 
     void ImportLib()

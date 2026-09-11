@@ -1,11 +1,11 @@
 from pathlib import Path
 
 from gerber_ocr import archive, bench, desktop, dnd, dxf_io, layer_ops, library, packages, panel, view_input, yamaha
-from gerber_ocr import gerview, board_ops, table_cli, teach, job_ops, job_cli
+from gerber_ocr import gerview, board_ops, table_cli, teach, job_ops, job_cli, cam_ops
 
 ROOT = Path(__file__).resolve().parents[1]
 CS = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "desktop_win").glob("*.cs"))
-PY_MODS = (archive, bench, desktop, dnd, dxf_io, layer_ops, library, packages, panel, view_input, yamaha, gerview, board_ops, table_cli, teach, job_ops, job_cli)
+PY_MODS = (archive, bench, desktop, dnd, dxf_io, layer_ops, library, packages, panel, view_input, yamaha, gerview, board_ops, table_cli, teach, job_ops, job_cli, cam_ops)
 
 
 def test_product_title_and_no_forbidden_marks():
@@ -144,6 +144,15 @@ def test_home_and_gerview_commands_live_in_winforms():
         "LoadGraphics",
         "BeginF9",
         "BeginMeasure",
+        "RunCam",
+        "IndependentRecog",
+        "ImportPdfOverlay",
+        "delete-graphic",
+        "set-color",
+        "check-coords",
+        "pdf-info",
+        "--boxes",
+        "side-view",
     ):
         assert s in CS, s
 
@@ -190,6 +199,8 @@ def test_remaining_python_feature_hooks():
     assert "def f9_align" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def write_station_list" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def run_job" in Path(job_cli.__file__).read_text(encoding="utf-8")
+    assert "def delete_flashes_in_boxes" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def apply_export_profile" in Path(cam_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

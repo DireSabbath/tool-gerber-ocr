@@ -35,6 +35,9 @@ CSV_FIELDS = [
     "吸嘴",
     "工作台",
     "TYPE",
+    "元件高度",
+    "极性",
+    "基板固定",
 ]
 
 
@@ -287,6 +290,11 @@ def export_from_plc(
 ) -> dict[str, str]:
     """Write CSV / Excel / PDF from the current board placements, not a full re-run."""
     placements = load_plc(plc_path)
+    from .cam_ops import apply_export_profile
+    from .job_ops import write_station_list
+    from .yamaha import TableRow, write_yamaha_fdx
+
+    apply_export_profile(placements)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     written: dict[str, str] = {}
@@ -296,6 +304,27 @@ def export_from_plc(
             written["xlsx"] = str(write_xlsx(placements, out / f"{stem}.xlsx"))
         except Exception as exc:
             written["xlsx_error"] = str(exc)
+        try:
+            written["station"] = str(
+                write_station_list(placements, out / f"{stem}_station.xlsx", program=stem, side=side)
+            )
+        except Exception as exc:
+            written["station_error"] = str(exc)
+        try:
+            rows = [
+                TableRow(
+                    refdes=p.refdes,
+                    x=p.x,
+                    y=p.y,
+                    rotation=p.rotation,
+                    part=p.part or p.material,
+                    extra=dict(p.extra or {}, library=p.library, width=p.width, height=p.height),
+                )
+                for p in placements
+            ]
+            written["fdx"] = str(write_yamaha_fdx(rows, out / f"{stem}.fdx"))
+        except Exception as exc:
+            written["fdx_error"] = str(exc)
     silk, paste = _gerbers_for_pdf(cache, gerber, side)
     if silk or paste:
         written["pdf"] = str(write_pdf_map(silk, paste, placements, out / f"{stem}_位号图.pdf"))

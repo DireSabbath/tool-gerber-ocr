@@ -162,16 +162,23 @@ def test_winforms_project_is_gerview_stack():
     assert "LANCZOS" in preview
     assert "compose_window" in preview
     assert "write_job_cache" in preview
+    assert "save_preview_outputs" in preview
     assert "layer_vector_window" in preview
     assert "_tile_lit" in preview
     assert "im.height - 1 - iy1" in preview
     main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "--gerber" in main_py
     assert "--cache" in main_py
+    assert "--boxes" in main_py
+    assert "--png" in main_py
     assert 'add_parser("export"' in main_py or "add_parser('export'" in main_py
     assert "cmd_export" in main_py
     assert "gerber_ocr tile" in src
     assert "gerber_ocr job" in src
+    assert "delete-graphic" in src
+    assert "RunCam" in src
+    assert "side-view" in src
+    assert "check-coords" in src
     assert "PreviewSide" in src
     assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src

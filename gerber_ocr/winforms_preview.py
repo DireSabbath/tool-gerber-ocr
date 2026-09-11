@@ -42,7 +42,6 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from .load_job import assemble_loaded_job, parse_import_path
-    from .view_layers import compose_view
 
     files, name = _files_for(src)
     parsed: dict = {}
@@ -79,11 +78,39 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
             s = layer_side(layer)
             if s not in ("both", "none", want) and getattr(layer, "kind", "") != "coord":
                 layer.visible = False
-    img = compose_view(layers)
+    placements = list(getattr(result, "placements", []) or [])
+    notes = list(getattr(result, "notes", []) or [])
+    return save_preview_outputs(
+        out_png,
+        layers,
+        origin,
+        ppm,
+        placements=placements,
+        layer_name=name,
+        notes=notes,
+    )
+
+
+def save_preview_outputs(
+    out_png,
+    layers,
+    origin,
+    ppm,
+    *,
+    placements=None,
+    layer_name: str = "",
+    notes=None,
+) -> dict:
+    from .gerber import pad_features
+    from .job_ops import dump_plc
+    from .view_layers import compose_view
+
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
+    img = compose_view(layers)
     img.save(out_png)
-    placements = list(getattr(result, "placements", []) or [])
+    placements = list(placements or [])
+    origin_l = [float(x) for x in origin]
     layer_rows = []
     for layer in layers:
         layer_rows.append(
@@ -96,24 +123,26 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
         )
     meta = {
         "ppm": float(ppm),
-        "origin": [float(x) for x in origin],
-        "layer_name": name,
+        "origin": origin_l,
+        "layer_name": layer_name or "",
         "png": str(out_png),
         "placements": len(placements),
         "named": sum(1 for p in placements if getattr(p, "refdes", "")),
         "layers": layer_rows,
+        "notes": list(notes or []),
     }
     out_png.with_suffix(".json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    origin = meta["origin"]
     lines = [
         "ppm={0}".format(meta["ppm"]),
-        "origin={0},{1},{2},{3}".format(*origin),
+        "origin={0},{1},{2},{3}".format(*origin_l),
         "layer_name={0}".format(meta["layer_name"]),
         "placements={0}".format(meta["placements"]),
         "named={0}".format(meta["named"]),
     ]
+    if notes:
+        lines.append("notes={0}".format(" | ".join(str(n) for n in notes)))
     out_png.with_suffix(".meta").write_text("\n".join(lines) + "\n", encoding="utf-8")
     layer_txt = []
     for row in layer_rows:
@@ -123,8 +152,6 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
             )
         )
     out_png.with_suffix(".layers").write_text("\n".join(layer_txt) + "\n", encoding="utf-8")
-    from .job_ops import dump_plc
-
     dump_plc(placements, out_png.with_suffix(".plc"))
     pad_lines = ["x\ty\tw\th\tlayer"]
     n_pads = 0
@@ -132,8 +159,6 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
         parsed_layer = getattr(layer, "parsed", None)
         if parsed_layer is None or not getattr(layer, "visible", True):
             continue
-        from .gerber import pad_features
-
         for x, y, w, h in pad_features(parsed_layer)[:2000]:
             pad_lines.append("{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}".format(x, y, w, h, layer.name))
             n_pads += 1
@@ -143,7 +168,7 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
             break
     out_png.with_suffix(".pads").write_text("\n".join(pad_lines) + "\n", encoding="utf-8")
     try:
-        write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin, ppm)
+        write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin_l, ppm)
     except Exception as exc:
         sys.stderr.write("job-cache: {0}\n".format(exc))
     return meta
