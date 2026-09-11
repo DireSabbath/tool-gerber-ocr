@@ -33,6 +33,8 @@ def test_winforms_project_is_gerview_stack():
     assert "RebuildOverlay" in src
     assert "EnsureOverlay" in src
     assert "BlitCache" in src
+    blit = src[src.find("void BlitCache") : src.find("bool PanByScrollWindow")]
+    assert "_viewG" in blit
     assert "BitBlt" in src
     assert "PatBlt" in src
     assert "DstInvert" in src
@@ -60,14 +62,26 @@ def test_winforms_project_is_gerview_stack():
     assert "RestoreHairHdc" in show
     assert "GetDC" in show
     assert "XorHair" in show
+    assert "PresentViewHdc" in show
     hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
     assert "RestoreHair" in hide
+    assert "PresentViewHdc" in hide
     assert "XorHairHwnd" not in hide
     restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
     assert "blitOnly" in restore
     assert "RestoreHairHdc" in restore
+    assert "_viewG" in restore
     assert "DrawParts" not in restore
-    assert "dpiAware" in (ROOT / "desktop_win" / "app.manifest").read_text(encoding="utf-8")
+    assert "GdiFlush" not in src
+    assert "0x0020" in src
+    assert "CS_OWNDC" in src
+    manifest = (ROOT / "desktop_win" / "app.manifest").read_text(encoding="utf-8")
+    assert "dpiAware" in manifest
+    assert "true/pm" not in manifest
+    assert "PerMonitorV2" not in manifest
+    cfg = (ROOT / "desktop_win" / "App.config").read_text(encoding="utf-8")
+    assert "DpiAwareness" in cfg
+    assert "System" in cfg
     assert "SetProcessDPIAware" in src
     assert "ApplicationManifest" in (ROOT / "desktop_win" / "GerberOcr.Desktop.csproj").read_text(encoding="utf-8")
     hide = src[src.find("void HideCross") : src.find("void RestoreHair")]

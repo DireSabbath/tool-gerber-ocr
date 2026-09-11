@@ -23,6 +23,7 @@ sealed class BoardPanel : Panel
     Bitmap? _scaled;
     Bitmap? _overlay;
     Bitmap? _view;
+    Graphics? _viewG;
     bool _overlayDirty = true;
     bool _viewDirty = true;
     int _viewDx;
@@ -95,9 +96,6 @@ sealed class BoardPanel : Panel
     [DllImport("gdi32.dll")]
     static extern bool PatBlt(IntPtr hdc, int x, int y, int w, int h, int rop);
 
-    [DllImport("gdi32.dll")]
-    static extern int GdiFlush();
-
     [DllImport("user32.dll")]
     static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
 
@@ -130,6 +128,16 @@ sealed class BoardPanel : Panel
         Paint += PcbImagePanel_Paint;
         Resize += PcbImagePanel_Resize;
         Scroll += PcbImagePanel_Scroll;
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ClassStyle |= 0x0020; // CS_OWNDC: stable hwnd DC for 1px XOR hair
+            return cp;
+        }
     }
 
     public Image? BoardImage => _board;
@@ -165,6 +173,9 @@ sealed class BoardPanel : Panel
 
     void DropView()
     {
+        var g = _viewG;
+        _viewG = null;
+        g?.Dispose();
         var old = _view;
         _view = null;
         old?.Dispose();
@@ -348,15 +359,29 @@ sealed class BoardPanel : Panel
             try
             {
                 _view = new Bitmap(cw, ch, PixelFormat.Format32bppPArgb);
+                _viewG = Graphics.FromImage(_view);
             }
             catch (Exception)
             {
-                _view = null;
+                DropView();
                 return;
             }
         }
-        using (var g = Graphics.FromImage(_view))
-            RenderBoard(g, new Rectangle(0, 0, cw, ch), withParts: true);
+        else if (_viewG == null)
+        {
+            try
+            {
+                _viewG = Graphics.FromImage(_view);
+            }
+            catch (Exception)
+            {
+                DropView();
+                return;
+            }
+        }
+        if (_viewG == null)
+            return;
+        RenderBoard(_viewG, new Rectangle(0, 0, cw, ch), withParts: true);
         _viewDirty = false;
         _viewDx = ViewDx();
         _viewDy = ViewDy();
@@ -460,7 +485,15 @@ sealed class BoardPanel : Panel
                 IntPtr hdcD = dest.GetHdc();
                 try
                 {
-                    using var sg = Graphics.FromImage(src);
+                    Graphics sg;
+                    bool own = false;
+                    if (ReferenceEquals(src, _view) && _viewG != null)
+                        sg = _viewG;
+                    else
+                    {
+                        sg = Graphics.FromImage(src);
+                        own = true;
+                    }
                     IntPtr hdcS = sg.GetHdc();
                     try
                     {
@@ -470,6 +503,8 @@ sealed class BoardPanel : Panel
                     finally
                     {
                         sg.ReleaseHdc(hdcS);
+                        if (own)
+                            sg.Dispose();
                     }
                 }
                 finally
@@ -507,32 +542,31 @@ sealed class BoardPanel : Panel
 
     void ScrollView(int sdx, int sdy)
     {
-        if (_view == null)
+        if (_view == null || _viewG == null)
         {
             _viewDirty = true;
             return;
         }
         try
         {
-            using var g = Graphics.FromImage(_view);
             if (!OnMono)
             {
-                IntPtr hdc = g.GetHdc();
+                IntPtr hdc = _viewG.GetHdc();
                 try
                 {
                     BitBlt(hdc, sdx, sdy, _view.Width, _view.Height, hdc, 0, 0, SrcCopy);
                 }
                 finally
                 {
-                    g.ReleaseHdc(hdc);
+                    _viewG.ReleaseHdc(hdc);
                 }
             }
             else
             {
                 using var tmp = (Bitmap)_view.Clone();
-                g.CompositingMode = CompositingMode.SourceCopy;
-                g.PixelOffsetMode = PixelOffsetMode.None;
-                g.DrawImageUnscaled(tmp, sdx, sdy);
+                _viewG.CompositingMode = CompositingMode.SourceCopy;
+                _viewG.PixelOffsetMode = PixelOffsetMode.None;
+                _viewG.DrawImageUnscaled(tmp, sdx, sdy);
             }
             _viewDx = ViewDx();
             _viewDy = ViewDy();
@@ -562,10 +596,9 @@ sealed class BoardPanel : Panel
         strip = Rectangle.Intersect(strip, ClientRectangle);
         if (strip.Width <= 0 || strip.Height <= 0)
             return;
-        if (_view != null && ViewReady())
+        if (_view != null && _viewG != null && ViewReady())
         {
-            using (var vg = Graphics.FromImage(_view))
-                RenderBoard(vg, strip, withParts: true);
+            RenderBoard(_viewG, strip, withParts: true);
             BlitCache(hwnd, _view, strip, strip.X, strip.Y);
             return;
         }
@@ -638,7 +671,6 @@ sealed class BoardPanel : Panel
             if (y1 < h)
                 ok &= PatBlt(hdc, p.X, y1, 1, h - y1, DstInvert);
         }
-        GdiFlush();
         return ok;
     }
 
@@ -937,7 +969,12 @@ sealed class BoardPanel : Panel
                     throw new InvalidOperationException("GetDC");
                 try
                 {
-                    if (was)
+                    if (!ViewReady())
+                    {
+                        EnsureView();
+                        PresentViewHdc(hdc);
+                    }
+                    else if (was)
                         RestoreHairHdc(hdc, old);
                     if (!XorHair(hdc, _last))
                         DrawWhiteHair(hdc, _last);
@@ -975,7 +1012,13 @@ sealed class BoardPanel : Panel
                     throw new InvalidOperationException("GetDC");
                 try
                 {
-                    RestoreHairHdc(hdc, _last);
+                    if (!ViewReady())
+                    {
+                        EnsureView();
+                        PresentViewHdc(hdc);
+                    }
+                    else
+                        RestoreHairHdc(hdc, _last);
                 }
                 finally
                 {
@@ -992,6 +1035,8 @@ sealed class BoardPanel : Panel
     /// <summary>Blit the cached board back over the old 1px hair. No Invalidate, no DrawParts.</summary>
     void RestoreHair(Graphics g, Point p)
     {
+        if (!ViewReady())
+            EnsureView();
         int w = Math.Max(ClientSize.Width, 1);
         int h = Math.Max(ClientSize.Height, 1);
         PaintVisible(g, new Rectangle(0, p.Y - 1, w, 3), blitOnly: true);
@@ -1000,7 +1045,11 @@ sealed class BoardPanel : Panel
 
     void RestoreHairHdc(IntPtr hdc, Point p)
     {
-        if (!ViewReady() || _view == null || hdc == IntPtr.Zero)
+        if (hdc == IntPtr.Zero)
+            return;
+        if (!ViewReady())
+            EnsureView();
+        if (!ViewReady() || _view == null || _viewG == null)
             return;
         int w = Math.Max(ClientSize.Width, 1);
         int h = Math.Max(ClientSize.Height, 1);
@@ -1008,8 +1057,7 @@ sealed class BoardPanel : Panel
         int x = Math.Max(0, p.X - 1);
         int bh = Math.Min(3, h - y);
         int bw = Math.Min(3, w - x);
-        using var sg = Graphics.FromImage(_view);
-        IntPtr src = sg.GetHdc();
+        IntPtr src = _viewG.GetHdc();
         try
         {
             if (bh > 0)
@@ -1019,9 +1067,23 @@ sealed class BoardPanel : Panel
         }
         finally
         {
-            sg.ReleaseHdc(src);
+            _viewG.ReleaseHdc(src);
         }
-        GdiFlush();
+    }
+
+    void PresentViewHdc(IntPtr hdc)
+    {
+        if (!ViewReady() || _view == null || _viewG == null || hdc == IntPtr.Zero)
+            return;
+        IntPtr src = _viewG.GetHdc();
+        try
+        {
+            BitBlt(hdc, 0, 0, _view.Width, _view.Height, src, 0, 0, SrcCopy);
+        }
+        finally
+        {
+            _viewG.ReleaseHdc(src);
+        }
     }
 
     bool DrawWhiteHair(IntPtr hdc, Point p)
@@ -1035,7 +1097,6 @@ sealed class BoardPanel : Panel
             ok &= PatBlt(hdc, 0, p.Y, w, 1, Whiteness);
         if (p.X >= 0 && p.X < w)
             ok &= PatBlt(hdc, p.X, 0, 1, h, Whiteness);
-        GdiFlush();
         return ok;
     }
 

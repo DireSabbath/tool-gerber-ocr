@@ -12,6 +12,7 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        // System DPI: 1px GDI hair matches mouse client pixels (PerMonitorV2 + net472 mismatches).
         try
         {
             SetProcessDPIAware();

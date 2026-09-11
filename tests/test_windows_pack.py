@@ -48,6 +48,7 @@ def test_windows_launchers_are_self_contained(tmp_path):
     pack = Path("pack/build_windows_portable.py").read_text(encoding="utf-8")
     assert "_winforms_sources_newer" in pack
     assert "st_mtime" in pack
+    assert "GerberOcr.Desktop.exe.config" in pack
     assert "--python" in bat
     assert "--root" in bat
     # "%~dp0" as a quoted dir is C:\foo\" on Windows (backslash escapes ").
