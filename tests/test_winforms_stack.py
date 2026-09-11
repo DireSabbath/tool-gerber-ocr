@@ -41,6 +41,10 @@ def test_winforms_project_is_gerview_stack():
     assert "tkinter" not in src.lower()
     assert "tk.Canvas" not in src
     assert "place(height" not in src
+    assert "CleanPath" in src
+    assert "Trim('\"')" in src or 'Trim(\'"\')' in src
+    assert r"\u706f\u677f.gbx" in src
+    assert "自动加载跳过" in src
 
 
 def test_winforms_host_title_and_launch_hook():
@@ -68,6 +72,22 @@ def test_winforms_host_title_and_launch_hook():
     assert "launch_winforms" in launch_cad
     assert "winforms_argv" in launch_cad
     assert "if overlay is None" in launch_cad
+
+
+def test_autoload_cleans_cmd_escaped_quote_samples_path():
+    """GerberOCR.bat used --samples "%~dp0" which Windows parses as C:\\dir\"."""
+    dirty = r'C:\Users\tianc\Downloads\GerberOCR-windows\GerberOCR-windows"'
+    assert '"' in dirty
+    cleaned = dirty.strip().strip('"')
+    assert cleaned == r'C:\Users\tianc\Downloads\GerberOCR-windows\GerberOCR-windows'
+    assert '"' not in cleaned
+    cs = (ROOT / "desktop_win" / "Program.cs").read_text(encoding="utf-8")
+    assert "static string? CleanPath" in cs
+    pack = (ROOT / "pack" / "build_windows_portable.py").read_text(encoding="utf-8")
+    assert '--samples \\"%~dp0.\\"' in pack or '--samples "%~dp0."' in pack
+    form = (ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    assert "Args.CleanPath(_args.Samples)" in form
+    assert "自动加载跳过" in form
 
 
 def test_winforms_argv_uses_mono_off_windows(monkeypatch):

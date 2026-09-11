@@ -118,7 +118,14 @@ sealed class MainForm : Form
         DragDrop += pcbImagePanel_DragDrop;
         Shown += (_, _) =>
         {
-            Autoload();
+            try
+            {
+                Autoload();
+            }
+            catch (Exception ex)
+            {
+                _meta.Text = "自动加载跳过: " + ex.Message;
+            }
             BeginInvoke(new Action(() =>
             {
                 _board.FitView();
@@ -305,10 +312,18 @@ sealed class MainForm : Form
             ApplySidecar(Path.ChangeExtension(_args.Image!, ".meta"), _args.Image!);
             return;
         }
-        string root = _args.Samples ?? Directory.GetCurrentDirectory();
-        foreach (var name in new[] { "DS2L02196A", "111", "灯板.gbx" })
+        string root = Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory();
+        foreach (var name in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
         {
-            string p = Path.Combine(root, name);
+            string p;
+            try
+            {
+                p = Path.Combine(root, name);
+            }
+            catch (ArgumentException)
+            {
+                continue;
+            }
             if (File.Exists(p) || Directory.Exists(p))
             {
                 StartPreview(new[] { p }, ocr: false);
@@ -524,14 +539,21 @@ sealed class MainForm : Form
 
     string AppRoot()
     {
-        if (!string.IsNullOrWhiteSpace(_args.Root) && Directory.Exists(_args.Root))
-            return _args.Root!;
+        string? root = Args.CleanPath(_args.Root);
+        if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root))
+            return root!;
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         if (Directory.Exists(Path.Combine(dir, "gerber_ocr")))
             return dir;
-        string? samples = _args.Samples;
-        if (!string.IsNullOrEmpty(samples) && Directory.Exists(Path.Combine(samples, "gerber_ocr")))
-            return samples!;
+        string? samples = Args.CleanPath(_args.Samples);
+        try
+        {
+            if (!string.IsNullOrEmpty(samples) && Directory.Exists(Path.Combine(samples, "gerber_ocr")))
+                return samples!;
+        }
+        catch (ArgumentException)
+        {
+        }
         return Directory.GetCurrentDirectory();
     }
 

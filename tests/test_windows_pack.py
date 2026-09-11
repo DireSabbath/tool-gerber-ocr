@@ -47,6 +47,12 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "GerberOcr.Desktop.exe" in bat
     assert "--python" in bat
     assert "--root" in bat
+    # "%~dp0" as a quoted dir is C:\foo\" on Windows (backslash escapes ").
+    assert '--samples "%~dp0."' in bat
+    assert '--root "%~dp0."' in bat
+    assert '--samples "%~dp0"' not in bat.replace('%~dp0.', '')
+    assert '--samples "%~dp0."' in console
+    assert '--root "%~dp0."' in console
     assert "-m gerber_ocr serve" in bat
     assert "TCL_LIBRARY" in bat and "TK_LIBRARY" in bat
     assert "PYTHONUTF8=1" in bat and "PYTHONUTF8=1" in console
