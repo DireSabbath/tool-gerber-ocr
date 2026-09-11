@@ -399,3 +399,136 @@ def test_origin_job_uses_selected_index(tmp_path: Path):
     assert abs(rows[0].y) < 1e-6
     assert abs(rows[1].x - 10) < 1e-6
     assert report["origin"][0] == 10 or abs(report["origin"][0] - 10) < 1e-6
+
+def test_rotate_align_layer_cam_and_teach_check(tmp_path: Path):
+    from gerber_ocr.cam_ops import (
+        flip_named_layer,
+        remask_layer,
+        rot180_named_layer,
+        rotate_layers_about,
+        shift_named_layer,
+    )
+    from gerber_ocr.gerber import Aperture, Flash, GerberLayer
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex, rotate_align, two_point_map
+    from gerber_ocr.match import Placement
+    from gerber_ocr.view_layers import ViewLayer
+    from gerber_ocr.winforms_preview import save_preview_outputs
+
+    rows = [_p("R1", 10, 5), _p("R2", 20, 5)]
+    rotated = rotate_align(rows, (10, 5), (10, 15))
+    assert abs(rotated[0].x - 10) < 1e-6
+    assert abs(rotated[0].y - 5) < 1e-6
+    assert abs(rotated[1].x - 10) < 1e-6
+    assert abs(rotated[1].y + 5) < 1e-6
+    mapped = two_point_map(rows, (10, 5), (20, 5), (0, 0), (0, 10))
+    assert abs(mapped[0].x) < 1e-6
+    assert abs(mapped[0].y) < 1e-6
+
+    plc = dump_plc(rows, tmp_path / "in.plc")
+    rot_job = run_job(
+        action="rotate-align",
+        plc=str(plc),
+        out=str(tmp_path / "rot.plc"),
+        points="10,5,10,15",
+    )
+    got = load_plc_ex(rot_job["out"])
+    assert abs(got[0].x - 10) < 1e-6
+    assert abs(got[1].y + 5) < 1e-6
+    mapped_job = run_job(
+        action="two-point",
+        plc=str(plc),
+        out=str(tmp_path / "map.plc"),
+        points="10,5,20,5,0,0,0,10",
+    )
+    assert mapped_job["count"] == 2
+
+    empty = Placement("U1", 1, 2, 0, 0, 1, 1, 1, "g", pads=[])
+    bad = run_job(
+        action="teach-check",
+        plc=str(dump_plc([empty], tmp_path / "bad.plc")),
+        out=str(tmp_path / "teach-bad.txt"),
+    )
+    assert bad["issues"] >= 1
+    assert bad["ok"] is False
+    bad_text = Path(bad["out"]).read_text(encoding="utf-8")
+    assert "\u5168\u90e8\u6838\u5bf9 OK" not in bad_text
+    ok = run_job(
+        action="teach-check",
+        plc=str(dump_plc([_p("R1", 1, 2)], tmp_path / "ok.plc")),
+        out=str(tmp_path / "teach-ok.txt"),
+    )
+    assert ok["ok"] is True
+    assert ok["issues"] == 0
+    assert "\u5168\u90e8\u6838\u5bf9 OK" in Path(ok["out"]).read_text(encoding="utf-8")
+
+    ap = {10: Aperture(10, "R", 0.5, 0.4)}
+    g1 = GerberLayer(
+        "a.gtl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 1.0, 1.0, 0.5, 0.4, "R", 10)],
+        [],
+        [],
+    )
+    la = ViewLayer("a", "a.gtl", "gerber", (255, 0, 0), parsed=g1, view_kind="copper")
+    origin = (0.0, 0.0, 8.0, 8.0)
+    ppm = 12.0
+    remask_layer(la, origin, ppm)
+    shifted = shift_named_layer([la], "a.gtl", 2.0, 0.0, origin, ppm)
+    assert shifted["n"] >= 1
+    assert abs(g1.flashes[0].x - 3.0) < 1e-6
+    flipped = flip_named_layer([la], "a.gtl", origin, ppm, axis="x")
+    assert flipped["axis"] == "x"
+    assert abs(g1.flashes[0].x - 5.0) < 1e-6
+    rot = rot180_named_layer([la], "a.gtl", origin, ppm)
+    assert rot["n"] >= 1
+    assert abs(g1.flashes[0].x - 3.0) < 1e-6
+    about = rotate_layers_about([la], origin, ppm, (0.0, 0.0), 90)
+    assert about["n"] >= 1
+
+    png = tmp_path / "cam.png"
+    save_preview_outputs(png, [la], origin, ppm, placements=rows, layer_name="t")
+    cache = png.with_suffix(".job.pkl")
+    cam_job = run_job(
+        action="layer-offset",
+        plc=str(plc),
+        out=str(png),
+        cache=str(cache),
+        png=str(png),
+        layer="a.gtl",
+        dx=0.5,
+        dy=0.0,
+    )
+    assert cam_job["n"] >= 1
+    flip_job = run_job(
+        action="layer-flip",
+        plc=str(plc),
+        out=str(png),
+        cache=str(cache),
+        png=str(png),
+        layer="a.gtl",
+        axis="x",
+    )
+    assert flip_job["axis"] == "x"
+    rot180_job = run_job(
+        action="layer-rot180",
+        plc=str(plc),
+        out=str(png),
+        cache=str(cache),
+        png=str(png),
+        layer="a.gtl",
+    )
+    assert rot180_job["n"] >= 1
+
+def test_invert_set_job(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+
+    plc = dump_plc([_p("R1", 1, 2, extra={"pick_angle": "0"})], tmp_path / "a.plc")
+    report = run_job(action="invert-set", plc=str(plc), out=str(tmp_path / "b.plc"), selected="0")
+    rows = load_plc_ex(report["out"])
+    assert abs(float(rows[0].extra.get("pick_angle", "0")) - 180) < 1e-6
+    assert report["n"] == 1
+

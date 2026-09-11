@@ -7,7 +7,11 @@ namespace GerberOcr.Desktop;
 
 sealed class TeachForm : Form
 {
-    public TeachForm(BoardPanel board)
+    public TeachForm(BoardPanel board) : this(FromBoard(board))
+    {
+    }
+
+    public TeachForm(string text)
     {
         Text = Gv.TeachCheck;
         Width = 860;
@@ -21,7 +25,13 @@ sealed class TeachForm : Form
             Font = new Font("Consolas", 9f),
             ScrollBars = ScrollBars.Both,
             WordWrap = false,
+            Text = string.IsNullOrWhiteSpace(text) ? Gv.AllCheckOk : text,
         };
+        Controls.Add(box);
+    }
+
+    static string FromBoard(BoardPanel board)
+    {
         var sb = new StringBuilder();
         sb.AppendLine(Header());
         int n = 0;
@@ -36,8 +46,7 @@ sealed class TeachForm : Form
         }
         if (n == 0)
             sb.AppendLine(Gv.AllCheckOk);
-        box.Text = sb.ToString();
-        Controls.Add(box);
+        return sb.ToString();
     }
 
     static string Header()

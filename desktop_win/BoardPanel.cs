@@ -1151,11 +1151,30 @@ sealed class BoardPanel : Panel
             ToolFlash?.Invoke("picked");
             return true;
         }
+        if (ClickTool == "rot")
+        {
+            if (_rotA == null)
+            {
+                _rotA = new PointD(x, y);
+                ToolFlash?.Invoke("rot-1");
+            }
+            else
+            {
+                string pts = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "rot-done:{0:0.###},{1:0.###},{2:0.###},{3:0.###}",
+                    _measureOr(_rotA).X, _measureOr(_rotA).Y, x, y);
+                _rotA = null;
+                ClickTool = "select";
+                ToolFlash?.Invoke(pts);
+            }
+            return true;
+        }
         return false;
     }
 
     PointD? _measureA;
     PointD? _alignA;
+    PointD? _rotA;
 
     PointD _measureOr(PointD? a) => a ?? new PointD(0, 0);
 
@@ -1216,6 +1235,39 @@ sealed class BoardPanel : Panel
         float bx = (float)((x - Origin[0]) * Ppm);
         float by = (float)((Origin[3] - y) * Ppm);
         KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        DropFrame();
+        Invalidate();
+        ViewIdle?.Invoke();
+    }
+
+    public void ZoomToMm(double x0, double y0, double x1, double y1)
+    {
+        if (_board == null || ClientSize.Width < 8 || Ppm <= 0)
+            return;
+        double minX = Math.Min(x0, x1);
+        double maxX = Math.Max(x0, x1);
+        double minY = Math.Min(y0, y1);
+        double maxY = Math.Max(y0, y1);
+        double w = Math.Max(0.4, maxX - minX);
+        double h = Math.Max(0.4, maxY - minY);
+        minX -= w * 0.15;
+        maxX += w * 0.15;
+        minY -= h * 0.15;
+        maxY += h * 0.15;
+        w = maxX - minX;
+        h = maxY - minY;
+        float zx = (float)(ClientSize.Width / Math.Max(1.0, w * Ppm));
+        float zy = (float)(ClientSize.Height / Math.Max(1.0, h * Ppm));
+        float s = Math.Max(0.05f, Math.Min(64f, Math.Min(zx, zy)));
+        _userZoom = true;
+        ScaleFactorX = ScaleFactorY = s;
+        SyncScrollSize();
+        float cx = (float)((minX + maxX) / 2.0);
+        float cy = (float)((minY + maxY) / 2.0);
+        float bx = (float)((cx - Origin[0]) * Ppm);
+        float by = (float)((Origin[3] - cy) * Ppm);
+        KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        DropAa();
         DropFrame();
         Invalidate();
         ViewIdle?.Invoke();

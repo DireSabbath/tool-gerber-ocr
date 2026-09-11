@@ -171,6 +171,14 @@ def f9_align(placements: list[Placement], p1: tuple[float, float], p2: tuple[flo
     return transform_many(shifted, angle=-ang, origin=(0.0, 0.0))
 
 
+def rotate_align(placements: list[Placement], p1: tuple[float, float], p2: tuple[float, float]) -> list[Placement]:
+    """Rotate about p1 so p1->p2 becomes +X, without moving the origin (图纸旋转对齐)."""
+    x1, y1 = float(p1[0]), float(p1[1])
+    x2, y2 = float(p2[0]), float(p2[1])
+    ang = math.degrees(math.atan2(y2 - y1, x2 - x1))
+    return transform_many(placements, angle=-ang, origin=(x1, y1))
+
+
 def two_point_map(
     placements: list[Placement],
     src1: tuple[float, float],

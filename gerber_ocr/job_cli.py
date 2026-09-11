@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import json
+import math
 
 from .job_ops import (
     align_to_pads,
@@ -21,10 +22,12 @@ from .job_ops import (
     measure_segment,
     open_job_archive,
     reverse_pad,
+    rotate_align,
     save_job_archive,
     set_auto_origin,
     stamp_line,
     teach_any_angle,
+    two_point_map,
     write_station_list,
 )
 from .cam_ops import (
@@ -41,8 +44,12 @@ from .cam_ops import (
     parse_rgb,
     remask_layer,
     rewrite_preview,
+    rot180_named_layer,
+    rotate_layers_about,
     set_layer_color,
     set_layer_visible,
+    shift_named_layer,
+    flip_named_layer,
     xor_as_layer,
 )
 from .match import Placement
@@ -100,6 +107,38 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         if len(pts) < 4:
             raise SystemExit("f9 needs --points x1,y1,x2,y2")
         placements = f9_align(placements, (pts[0], pts[1]), (pts[2], pts[3]))
+        dump_plc(placements, dest)
+        return {"action": action, "count": len(placements), "out": str(dest)}
+
+    if action == "rotate-align":
+        pts = _floats(kw.get("points") or "", 4)
+        if len(pts) < 4:
+            raise SystemExit("rotate-align needs --points x1,y1,x2,y2")
+        p1, p2 = (pts[0], pts[1]), (pts[2], pts[3])
+        placements = rotate_align(placements, p1, p2)
+        dump_plc(placements, dest)
+        info = {"action": action, "count": len(placements), "out": str(dest)}
+        if kw.get("cache"):
+            layers, origin, ppm = _load_cache(kw)
+            ang = -math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0]))
+            cam = rotate_layers_about(layers, origin, ppm, p1, ang)
+            png = _preview_png(kw, dest)
+            rewrite_preview(layers, origin, ppm, png, placements=placements)
+            info.update(cam)
+            info["png"] = str(png)
+        return info
+
+    if action == "two-point":
+        pts = _floats(kw.get("points") or "", 8)
+        if len(pts) < 8:
+            raise SystemExit("two-point needs --points sx1,sy1,sx2,sy2,dx1,dy1,dx2,dy2")
+        placements = two_point_map(
+            placements,
+            (pts[0], pts[1]),
+            (pts[2], pts[3]),
+            (pts[4], pts[5]),
+            (pts[6], pts[7]),
+        )
         dump_plc(placements, dest)
         return {"action": action, "count": len(placements), "out": str(dest)}
 
@@ -180,6 +219,18 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(placements, dest)
         return {"action": action, "n": n, "out": str(dest)}
 
+    if action == "invert-set":
+        from .packages import invert_machine_settings
+
+        n = 0
+        for i, p in enumerate(placements):
+            if selected is not None and i not in selected:
+                continue
+            invert_machine_settings(p)
+            n += 1
+        dump_plc(placements, dest)
+        return {"action": action, "n": n, "out": str(dest)}
+
     if action == "import-balls":
         rows = import_balls(kw.get("input") or plc)
         dump_plc(rows, dest)
@@ -228,6 +279,20 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         rows, origin = set_auto_origin(placements, selected=selected)
         dump_plc(rows, dest)
         return {"action": action, "origin": origin, "out": str(dest)}
+
+    if action == "teach-check":
+        from .teach import collect_teach_issues, teach_inspect_header, teach_inspect_row
+
+        lines = [teach_inspect_header()]
+        issues = collect_teach_issues(placements)
+        if not issues:
+            lines.append("\u5168\u90e8\u6838\u5bf9 OK")
+        else:
+            for n, item in enumerate(issues, start=1):
+                idx, name, err, machine, mount = item
+                lines.append(teach_inspect_row(n, idx, name, err, machine, mount))
+        dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return {"action": action, "issues": len(issues), "ok": not issues, "out": str(dest)}
 
     if action == "lib-list":
         from .library import lib_table_values, load_db
@@ -325,6 +390,43 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         payload["out"] = str(dest)
         return payload
+
+    if action == "layer-offset":
+        layers, origin, ppm = _load_cache(kw)
+        info = shift_named_layer(
+            layers,
+            kw.get("layer") or "",
+            float(kw.get("dx") or 0),
+            float(kw.get("dy") or 0),
+            origin,
+            ppm,
+        )
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "layer-flip":
+        layers, origin, ppm = _load_cache(kw)
+        info = flip_named_layer(
+            layers,
+            kw.get("layer") or "",
+            origin,
+            ppm,
+            axis=kw.get("axis") or kw.get("line") or "x",
+        )
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "layer-rot180":
+        layers, origin, ppm = _load_cache(kw)
+        info = rot180_named_layer(layers, kw.get("layer") or "", origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
 
     if action == "xor":
         layers, origin, ppm = _load_cache(kw)

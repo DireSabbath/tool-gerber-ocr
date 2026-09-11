@@ -312,6 +312,8 @@ sealed class MainForm : Form
         item(view, Gv.PickColor, PickLayerColor);
         item(view, Gv.CoordLayer, () => { _board.ShowMarkers = !_board.ShowMarkers; Flash(Gv.CoordLayer); });
         item(view, Gv.MirrorFront, () => { _board.MirrorFront(); RefreshCoordList(); Flash(Gv.MirrorFront); });
+        item(view, Gv.Local, LocalZoom);
+        item(view, Gv.DrawRot, BeginDrawRot);
         menu.Items.Add(view);
 
         var graphic = top(Gv.GraphicAct);
@@ -328,6 +330,9 @@ sealed class MainForm : Form
         item(graphic, Gv.UndoPads, UndoDeletedPads);
         item(graphic, Gv.LayerMerge, () => RunCam("layer-merge", "", Gv.LayerMerge));
         item(graphic, Gv.XorMerge, () => RunCam("xor", "", Gv.XorMerge));
+        item(graphic, Gv.LayerOffset, LayerOffset);
+        item(graphic, Gv.LayerFlip, LayerFlip);
+        item(graphic, Gv.LayerRot180, () => RunCam("layer-rot180", LayerArg(), Gv.LayerRot180));
         menu.Items.Add(graphic);
 
         var comp = top(Gv.CompAct);
@@ -355,6 +360,7 @@ sealed class MainForm : Form
         item(comp, Gv.CancelFollow, () => { _board.FollowRot = false; Flash(Gv.CancelFollow); });
         item(comp, Gv.CustomRot, () => RotateSelected(15));
         item(comp, Gv.Rot90, () => RotateSelected(90));
+        item(comp, Gv.InvertSet, () => RunJob("invert-set", SelectedArg(), Gv.AlreadySet));
         item(comp, Gv.MachineCtrl, OpenMachineControl);
         item(comp, Gv.UserDb, () => OpenLibrary("user"));
         item(comp, Gv.CommonDb, () => OpenLibrary("common"));
@@ -420,6 +426,11 @@ sealed class MainForm : Form
         else if (msg == "f9-1") Flash(Gv.AlignPt1);
         else if (msg == "f9-done") { RefreshCoordList(); Flash(Gv.DrawingAligned); }
         else if (msg == "picked") { RefreshCoordList(); Flash(Gv.Selected); }
+        else if (msg == "rot-1") Flash(Gv.RotPt1);
+        else if (msg.StartsWith("rot-done:", StringComparison.Ordinal))
+        {
+            RotateAlignJob(msg.Substring("rot-done:".Length));
+        }
         else Flash(msg);
     }
 
@@ -433,6 +444,12 @@ sealed class MainForm : Form
     {
         _board.ClickTool = "measure";
         Flash(Gv.Measure);
+    }
+
+    void BeginDrawRot()
+    {
+        _board.ClickTool = "rot";
+        Flash(Gv.RotPt1);
     }
 
     void BeginF9()
@@ -1075,9 +1092,117 @@ sealed class MainForm : Form
 
     void TeachInspect()
     {
+        if (_board.Parts.Count == 0)
+        {
+            using (var dlg = new TeachForm(_board))
+                dlg.ShowDialog(this);
+            Flash(Gv.AllCheckOk);
+            return;
+        }
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-teach.txt");
+        string args = "-m gerber_ocr job --action teach-check --plc " + Q(plc) + " -o " + Q(outp);
+        StartPython(args, Gv.TeachCheck, () =>
+        {
+            string text = File.Exists(outp) ? File.ReadAllText(outp, Encoding.UTF8) : "";
+            using (var dlg = new TeachForm(string.IsNullOrEmpty(text) ? FromTeachBoard() : text))
+                dlg.ShowDialog(this);
+            Flash(text.IndexOf(Gv.AllCheckOk, StringComparison.Ordinal) >= 0 ? Gv.AllCheckOk : Gv.TeachCheck);
+        });
+    }
+
+    string FromTeachBoard()
+    {
         using var dlg = new TeachForm(_board);
-        dlg.ShowDialog(this);
-        Flash(Gv.TeachCheck);
+        return dlg.Controls.Count > 0 && dlg.Controls[0] is TextBox box ? box.Text : Gv.AllCheckOk;
+    }
+
+    string LayerArg()
+    {
+        string name = SelectedLayerName();
+        return name.Length > 0 ? "--layer " + Q(name) : "";
+    }
+
+    void LayerOffset()
+    {
+        string? raw = AskText(Gv.LayerOffset, "0,0");
+        if (raw == null) return;
+        string[] bits = raw.Replace(" ", ",").Split(new[] { ",", ";" }, StringSplitOptions.RemoveEmptyEntries);
+        if (bits.Length < 2) return;
+        string dx = bits[0].Trim();
+        string dy = bits[1].Trim();
+        RunCam("layer-offset", LayerArg() + " --dx " + dx + " --dy " + dy, Gv.LayerOffset);
+    }
+
+    void LayerFlip()
+    {
+        string? axis = AskText(Gv.LayerFlip, "x");
+        if (axis == null) return;
+        RunCam("layer-flip", LayerArg() + " --axis " + axis.Trim(), Gv.LayerFlip);
+    }
+
+    void LocalZoom()
+    {
+        double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+        bool any = false;
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected) continue;
+            any = true;
+            minX = Math.Min(minX, p.X - p.W / 2.0);
+            maxX = Math.Max(maxX, p.X + p.W / 2.0);
+            minY = Math.Min(minY, p.Y - p.H / 2.0);
+            maxY = Math.Max(maxY, p.Y + p.H / 2.0);
+        }
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            any = true;
+            minX = Math.Min(minX, gp.X - gp.W / 2.0);
+            maxX = Math.Max(maxX, gp.X + gp.W / 2.0);
+            minY = Math.Min(minY, gp.Y - gp.H / 2.0);
+            maxY = Math.Max(maxY, gp.Y + gp.H / 2.0);
+        }
+        if (!any)
+        {
+            foreach (var p in _board.Parts)
+            {
+                any = true;
+                minX = Math.Min(minX, p.X - p.W / 2.0);
+                maxX = Math.Max(maxX, p.X + p.W / 2.0);
+                minY = Math.Min(minY, p.Y - p.H / 2.0);
+                maxY = Math.Max(maxY, p.Y + p.H / 2.0);
+            }
+        }
+        if (!any) { Flash(Gv.NoParts); return; }
+        _board.ZoomToMm(minX, minY, maxX, maxY);
+        _sub.ZoomToMm(minX, minY, maxX, maxY);
+        Flash(Gv.Local);
+    }
+
+    void RotateAlignJob(string pts)
+    {
+        string extra = "--points " + pts;
+        if (!string.IsNullOrEmpty(_previewPng))
+        {
+            string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+            if (File.Exists(cache))
+                extra += " --cache " + Q(cache) + " --png " + Q(_previewPng!);
+        }
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
+        string args = "-m gerber_ocr job --action rotate-align --plc " + Q(plc) + " -o " + Q(outp) + " " + extra;
+        StartPython(args, Gv.DrawingRotated, () =>
+        {
+            if (File.Exists(outp)) LoadParts(outp);
+            ReloadPreview();
+            _board.ShowMarkers = true;
+            RefreshCoordList();
+            _board.Invalidate();
+            Flash(Gv.DrawingRotated);
+        });
     }
 
     void PickLayerColor()

@@ -192,5 +192,9 @@ static class Gv
     public const string DwgNeedDxf = "DWG 需先另存为 DXF 再导入";
     public const string SetOrigin = "设零点";
     public const string ArrayPreview = "阵列预览";
+    public const string LayerOffset = "图层偏移";
+    public const string LayerFlip = "图层镜像";
+    public const string LayerRot180 = "图层旋转180";
+    public const string DrawRot = "图纸旋转对齐";
 }
 

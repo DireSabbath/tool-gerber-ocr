@@ -7,6 +7,7 @@ become persistent ViewLayer rows. Color changes recompose the same origin/ppm.
 from __future__ import annotations
 
 from pathlib import Path
+import math
 
 import numpy as np
 
@@ -282,6 +283,108 @@ def set_layer_visible(layers, name: str, visible: bool | None = None) -> dict:
         n += 1
         last = bool(layer.visible)
     return {"n": n, "layer": want, "visible": last}
+
+
+def _layer_named(layers, name: str):
+    want = (name or "").strip()
+    for layer in layers or []:
+        hit = layer.name == want or Path(str(getattr(layer, "name", ""))).name == want
+        if getattr(layer, "kind", "") == "coord" and want in (
+            layer.name,
+            "coord",
+            "\u5750\u6807\u5c42",
+        ):
+            hit = True
+        if hit:
+            return layer
+    if not want:
+        for layer in layers or []:
+            if getattr(layer, "kind", "") == "gerber" and getattr(layer, "visible", True):
+                return layer
+    return None
+
+
+def _map_parsed_xy(parsed, fn) -> int:
+    n = 0
+    if parsed is None:
+        return 0
+    for flash in getattr(parsed, "flashes", []) or []:
+        flash.x, flash.y = fn(float(flash.x), float(flash.y))
+        n += 1
+    for draw in getattr(parsed, "draws", []) or []:
+        draw.x0, draw.y0 = fn(float(draw.x0), float(draw.y0))
+        draw.x1, draw.y1 = fn(float(draw.x1), float(draw.y1))
+        n += 1
+    for region in getattr(parsed, "regions", []) or []:
+        region.points = [fn(float(x), float(y)) for x, y in (region.points or [])]
+        n += 1
+    return n
+
+
+def shift_named_layer(layers, name: str, dx: float, dy: float, origin, ppm: float) -> dict:
+    """Move one Gerber layer in mm and remask (GerView layer offset)."""
+    layer = _layer_named(layers, name)
+    if layer is None:
+        return {"n": 0, "layer": name or "", "dx": dx, "dy": dy}
+    n = _map_parsed_xy(getattr(layer, "parsed", None), lambda x, y: (x + dx, y + dy))
+    remask_layer(layer, origin, ppm)
+    return {"n": n, "layer": layer.name, "dx": dx, "dy": dy}
+
+
+def flip_named_layer(layers, name: str, origin, ppm: float, *, axis: str = "x") -> dict:
+    """Mirror one layer about the board mid-line and remask."""
+    layer = _layer_named(layers, name)
+    if layer is None:
+        return {"n": 0, "layer": name or "", "axis": axis}
+    xmin, ymin, xmax, ymax = origin_tuple(origin)
+    mx = (xmin + xmax) * 0.5
+    my = (ymin + ymax) * 0.5
+    if str(axis).lower().startswith("y"):
+        fn = lambda x, y: (x, 2 * my - y)
+        flag = "y"
+    else:
+        fn = lambda x, y: (2 * mx - x, y)
+        flag = "x"
+    n = _map_parsed_xy(getattr(layer, "parsed", None), fn)
+    remask_layer(layer, origin, ppm)
+    return {"n": n, "layer": layer.name, "axis": flag}
+
+
+def rot180_named_layer(layers, name: str, origin, ppm: float) -> dict:
+    """Rotate one layer 180 degrees about the board center and remask."""
+    layer = _layer_named(layers, name)
+    if layer is None:
+        return {"n": 0, "layer": name or ""}
+    xmin, ymin, xmax, ymax = origin_tuple(origin)
+    mx = (xmin + xmax) * 0.5
+    my = (ymin + ymax) * 0.5
+    n = _map_parsed_xy(getattr(layer, "parsed", None), lambda x, y: (2 * mx - x, 2 * my - y))
+    remask_layer(layer, origin, ppm)
+    return {"n": n, "layer": layer.name}
+
+
+def rotate_layers_about(layers, origin, ppm: float, p1, angle_deg: float) -> dict:
+    """Rotate every Gerber layer about p1 (mm) and remask (drawing rotate-align)."""
+    rad = math.radians(float(angle_deg))
+    c, s = math.cos(rad), math.sin(rad)
+    ox, oy = float(p1[0]), float(p1[1])
+
+    def fn(x, y):
+        dx, dy = x - ox, y - oy
+        return (ox + dx * c - dy * s, oy + dx * s + dy * c)
+
+    n = 0
+    names = []
+    for layer in layers or []:
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        k = _map_parsed_xy(getattr(layer, "parsed", None), fn)
+        if not k:
+            continue
+        remask_layer(layer, origin, ppm)
+        n += k
+        names.append(layer.name)
+    return {"n": n, "layers": names, "angle": float(angle_deg)}
 
 
 def independent_cluster(layers, side: str) -> list[Placement]:

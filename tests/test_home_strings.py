@@ -176,6 +176,17 @@ def test_home_and_gerview_commands_live_in_winforms():
         "UndoDeletedPads",
         "设零点",
         "阵列预览",
+        "图层偏移",
+        "图层镜像",
+        "图层旋转180",
+        "图纸旋转对齐",
+        "ZoomToMm",
+        "layer-offset",
+        "rotate-align",
+        "teach-check",
+        "BeginDrawRot",
+        "LocalZoom",
+        "invert-set",
     ):
         assert s in CS, s
 
@@ -233,6 +244,12 @@ def test_remaining_python_feature_hooks():
     assert 'action == "feeder-list"' in job_src
     assert 'action == "dwg-prep"' in job_src
     assert 'action == "set-visible"' in job_src
+    assert 'action == "layer-offset"' in job_src
+    assert 'action == "rotate-align"' in job_src
+    assert 'action == "teach-check"' in job_src
+    assert "def rotate_align" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def shift_named_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def rotate_layers_about" in Path(cam_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

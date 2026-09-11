@@ -207,6 +207,12 @@ def test_winforms_project_is_gerview_stack():
     assert "--lib-row" in main_py
     assert "--lib-root" in main_py
     assert "--visible" in main_py
+    assert "--axis" in main_py
+    assert "ZoomToMm" in src
+    assert "layer-offset" in src
+    assert "rotate-align" in src
+    assert "teach-check" in src
+    assert 'ClickTool = "rot"' in src
     assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src
     assert "--plc=" in src
