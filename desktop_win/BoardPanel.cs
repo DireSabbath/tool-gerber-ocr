@@ -38,7 +38,7 @@ sealed class BoardPanel : Panel
     int _panNx;
     int _panNy;
     Point _marqueeA;
-    Rectangle _marqueeScreen;
+    Point _marqueeB;
     Size _lastClient;
     Size _virt = new Size(1, 1);
     Point _scroll;
@@ -473,6 +473,7 @@ sealed class BoardPanel : Panel
     {
         _xorVisible = false;
         base.OnPaint(e);
+        DrawMarqueeGdi(e.Graphics);
         if (_crossOn)
             DrawGdiHair(e.Graphics);
     }
@@ -834,6 +835,9 @@ sealed class BoardPanel : Panel
             _marquee = true;
             _marqueeOn = false;
             _marqueeA = e.Location;
+            _marqueeB = e.Location;
+            Capture = true;
+            ShowCrossAt(e.Location);
         }
     }
 
@@ -853,23 +857,22 @@ sealed class BoardPanel : Panel
         }
         if (_marquee && e.Button == MouseButtons.Left)
         {
-            HideMarquee();
-            _marquee = false;
             int dx = Math.Abs(e.X - _marqueeA.X);
             int dy = Math.Abs(e.Y - _marqueeA.Y);
-            if (_marqueeOn && (dx > 3 || dy > 3))
+            _marqueeB = e.Location;
+            bool dragged = _marqueeOn && (dx > 3 || dy > 3);
+            _marquee = false;
+            _marqueeOn = false;
+            Capture = false;
+            if (dragged)
             {
                 RectangleF mm = ClientToMmRect(_marqueeA, e.Location);
                 SelectInMm(mm);
                 MarqueeDone?.Invoke(mm);
-                Invalidate();
             }
             else
-            {
                 SelectAtClient(e.Location);
-                Invalidate();
-            }
-            ShowCrossAt(e.Location);
+            PresentBoardAndHair();
         }
     }
 
@@ -907,13 +910,10 @@ sealed class BoardPanel : Panel
         }
         if (_marquee)
         {
-            DrawMarquee(_marqueeOn);
-            Point origin = PointToScreen(Point.Empty);
-            int x0 = origin.X + Math.Min(_marqueeA.X, e.X);
-            int y0 = origin.Y + Math.Min(_marqueeA.Y, e.Y);
-            _marqueeScreen = new Rectangle(x0, y0, Math.Abs(e.X - _marqueeA.X), Math.Abs(e.Y - _marqueeA.Y));
-            _marqueeOn = _marqueeScreen.Width > 2 && _marqueeScreen.Height > 2;
-            DrawMarquee(_marqueeOn);
+            _marqueeB = e.Location;
+            _marqueeOn = Math.Abs(e.X - _marqueeA.X) > 2 && Math.Abs(e.Y - _marqueeA.Y) > 2;
+            ShowCrossAt(e.Location);
+            NotifyCross();
             return;
         }
         ShowCrossAt(e.Location);
@@ -928,15 +928,53 @@ sealed class BoardPanel : Panel
 
     void HideMarquee()
     {
-        DrawMarquee(_marqueeOn);
+        bool shown = _marquee && _marqueeOn;
+        _marquee = false;
         _marqueeOn = false;
+        if (shown)
+            PresentBoardAndHair();
     }
 
-    void DrawMarquee(bool show)
+    void PresentBoardAndHair()
     {
-        if (!show || _marqueeScreen.Width < 2 || _marqueeScreen.Height < 2)
+        if (!IsHandleCreated)
             return;
-        ControlPaint.DrawReversibleFrame(_marqueeScreen, Color.Black, FrameStyle.Dashed);
+        try
+        {
+            using var g = CreateGraphics();
+            PaintBoard(g);
+            if (_crossOn)
+                DrawGdiHair(g);
+        }
+        catch (Exception)
+        {
+            Invalidate();
+        }
+    }
+
+    static Rectangle NormClientRect(Point a, Point b)
+    {
+        int x = Math.Min(a.X, b.X);
+        int y = Math.Min(a.Y, b.Y);
+        return new Rectangle(x, y, Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y));
+    }
+
+    /// <summary>Tk white dashed rectangle, client DC, under the hair.</summary>
+    void DrawMarqueeGdi(Graphics g)
+    {
+        if (!_marquee)
+            return;
+        Rectangle r = NormClientRect(_marqueeA, _marqueeB);
+        if (r.Width < 2 || r.Height < 2)
+            return;
+        var oldSmooth = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        using (var p = new Pen(Color.White, 1f))
+        {
+            p.DashStyle = DashStyle.Dash;
+            g.DrawRectangle(p, r);
+        }
+        g.SmoothingMode = oldSmooth;
     }
 
     void SelectAtClient(Point client)
@@ -955,7 +993,22 @@ sealed class BoardPanel : Panel
     public void SelectInMm(RectangleF mm)
     {
         foreach (var p in Parts)
-            p.Selected = mm.Contains((float)p.X, (float)p.Y);
+            p.Selected = HitsMarquee(p, mm);
+    }
+
+    /// <summary>
+    /// Closed-interval AABB vs marquee. Body uses W/H (at least 0.4mm),
+    /// so a pad that only overlaps the box still counts — not just the center.
+    /// </summary>
+    public static bool HitsMarquee(BoardPart p, RectangleF mm)
+    {
+        float w = (float)Math.Max(p.W, 0.4);
+        float h = (float)Math.Max(p.H, 0.4);
+        float left = (float)p.X - w * 0.5f;
+        float right = (float)p.X + w * 0.5f;
+        float bottom = (float)p.Y - h * 0.5f;
+        float top = (float)p.Y + h * 0.5f;
+        return left <= mm.Right && right >= mm.Left && bottom <= mm.Bottom && top >= mm.Top;
     }
 
     public void SelectAll()
@@ -982,7 +1035,7 @@ sealed class BoardPanel : Panel
 
     void ShowCrossAt(Point client)
     {
-        if (_crossOn && client == _last)
+        if (_crossOn && client == _last && !_marquee)
             return;
         Point old = _last;
         bool was = _crossOn;
@@ -993,7 +1046,12 @@ sealed class BoardPanel : Panel
         try
         {
             using var g = CreateGraphics();
-            if (was)
+            if (_marquee)
+            {
+                PaintBoard(g);
+                DrawMarqueeGdi(g);
+            }
+            else if (was)
                 RestoreHair(g, old);
             DrawGdiHair(g);
         }

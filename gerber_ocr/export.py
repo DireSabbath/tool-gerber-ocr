@@ -143,3 +143,138 @@ def write_pdf_map(
     c.drawImage(ImageReader(img), x, y, dw, dh, preserveAspectRatio=True, mask="auto")
     c.save()
     return path
+
+
+def load_plc(path: str | Path) -> list[Placement]:
+    """Read the WinForms sidecar .plc written next to the preview PNG."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return []
+    header = [h.strip() for h in lines[0].split("\t")]
+    out: list[Placement] = []
+    for line in lines[1:]:
+        cols = line.split("\t")
+
+        def g(name: str, default: str = "") -> str:
+            try:
+                i = header.index(name)
+            except ValueError:
+                return default
+            return cols[i] if i < len(cols) else default
+
+        def gf(name: str, default: float = 0.0) -> float:
+            raw = g(name)
+            if raw == "":
+                return default
+            try:
+                return float(raw)
+            except ValueError:
+                return default
+
+        def gi(name: str, default: int = 0) -> int:
+            try:
+                return int(float(g(name) or default))
+            except ValueError:
+                return default
+
+        out.append(
+            Placement(
+                refdes=g("refdes"),
+                x=gf("x"),
+                y=gf("y"),
+                rotation=gf("rot"),
+                pad_count=gi("pads"),
+                width=gf("w"),
+                height=gf("h"),
+                score=gf("score"),
+                match=g("match"),
+                ocr_text=g("ocr"),
+                part=g("part"),
+                library=g("lib"),
+                material=g("mat"),
+            )
+        )
+    return out
+
+
+def _gerbers_for_pdf(cache, gerber, side: str):
+    """Silk/paste Gerber layers for the chosen T/B face, from job.pkl or a re-parse."""
+    layers = []
+    if cache:
+        cache_path = Path(cache)
+        if cache_path.is_file():
+            try:
+                from .winforms_preview import load_job_cache
+
+                layers, _, _ = load_job_cache(cache_path)
+            except Exception:
+                layers = []
+    if not layers and gerber:
+        gpath = Path(gerber)
+        if gpath.exists():
+            try:
+                from .winforms_preview import _parse_job
+
+                layers, _, _ = _parse_job(gpath)
+            except Exception:
+                layers = []
+    want_back = str(side or "T").upper().startswith("B")
+    silk: list = []
+    paste: list = []
+    from .view_layers import layer_side
+
+    for vl in layers or []:
+        parsed = getattr(vl, "parsed", None)
+        if parsed is None:
+            continue
+        ls = layer_side(vl)
+        if ls == "none":
+            continue
+        if want_back and ls == "front":
+            continue
+        if (not want_back) and ls == "back":
+            continue
+        vk = getattr(vl, "view_kind", "") or ""
+        if vk == "silk":
+            silk.append(parsed)
+        elif vk in ("paste", "copper"):
+            paste.append(parsed)
+    if not silk and not paste:
+        for vl in layers or []:
+            parsed = getattr(vl, "parsed", None)
+            if parsed is not None:
+                paste.append(parsed)
+    if not silk:
+        silk = list(paste)
+    if not paste:
+        paste = list(silk)
+    return silk, paste
+
+
+def export_from_plc(
+    plc_path: str | Path,
+    out_dir: str | Path,
+    *,
+    stem: str,
+    side: str = "T",
+    cache=None,
+    gerber=None,
+    pdf_only: bool = False,
+) -> dict[str, str]:
+    """Write CSV / Excel / PDF from the current board placements, not a full re-run."""
+    placements = load_plc(plc_path)
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    written: dict[str, str] = {}
+    if not pdf_only:
+        written["csv"] = str(write_csv(placements, out / f"{stem}.csv"))
+        try:
+            written["xlsx"] = str(write_xlsx(placements, out / f"{stem}.xlsx"))
+        except Exception as exc:
+            written["xlsx_error"] = str(exc)
+    silk, paste = _gerbers_for_pdf(cache, gerber, side)
+    if silk or paste:
+        written["pdf"] = str(write_pdf_map(silk, paste, placements, out / f"{stem}_位号图.pdf"))
+    return written
