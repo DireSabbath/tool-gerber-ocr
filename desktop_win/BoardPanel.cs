@@ -812,11 +812,11 @@ sealed class BoardPanel : Panel
         {
             HideMarquee();
             _panning = true;
+            Capture = true;
             _panMouse = e.Location;
             _panScroll = new Point(-_scroll.X, -_scroll.Y);
             _panNx = _scroll.X;
             _panNy = _scroll.Y;
-            DropAa();
             HideCross();
             Cursor = Cursors.SizeAll;
             return;
@@ -835,11 +835,11 @@ sealed class BoardPanel : Panel
         if (_panning)
         {
             _panning = false;
+            Capture = false;
             Cursor = Cursors.Default;
             _scroll = new Point(_panNx, _panNy);
             ClampScroll();
-            Invalidate();
-            Update();
+            DropAa();
             ShowCrossAt(e.Location);
             ViewIdle?.Invoke();
             return;

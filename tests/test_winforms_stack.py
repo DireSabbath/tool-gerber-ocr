@@ -152,6 +152,8 @@ def test_winforms_project_is_gerview_stack():
     assert "gerber_ocr tile" in src
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
+    assert "Capture = true" in src[src.find("void PcbImagePanel_MouseDown") : src.find("void PcbImagePanel_MouseUp")]
+    assert "Capture = false" in src[src.find("void PcbImagePanel_MouseUp") : src.find("void PcbImagePanel_MouseMove")]
     assert "ScaleFactorX" in src
     assert "AutoScroll" in src
     assert "BackgroundWorker" in src
