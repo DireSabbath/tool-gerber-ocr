@@ -49,7 +49,7 @@ from .pad_geom import (
 APP_TITLE = "Gerber 位号识别"
 APP_TITLE_SHORT = "Gerber 位号识别"
 PAD_COLOR = (210, 32, 120)
-SILK_COLOR = (248, 248, 255)
+SILK_COLOR = (64, 192, 232)
 BG = (0, 0, 0)
 HUD_BG = "#000000"
 BTN_BG = "#e8e8e8"
@@ -58,6 +58,8 @@ YELLOW = "#f2e14a"
 FONT_UI = ui_font(10)
 FONT_MONO = mono_font(10)
 FONT_BTN = ui_font(10)
+SEL_CROSS_MM = 0.2  # GerView 选中的坐标十字架大小
+COORD_MARKER_HEX = "#ff0000"
 FILE_FILTER = "RS274X 或 DXF 文件"
 
 _REF_KEY = re.compile(r"([A-Z]+)(\d+)([A-Z]*)")
@@ -479,40 +481,21 @@ class OcrCorrectionWindow:
         self.zoom_k = max(0.4, min(6.0, float(getattr(app, "_ocr_zoom", 1.0) or 1.0)))
 
         body = tk.Frame(self.win, bg="#f0f0f0")
-        body.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        body.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
-        right = tk.Frame(body, bg="#f0f0f0", width=220)
+        right = tk.Frame(body, bg="#f0f0f0", width=168)
         right.pack(side=tk.RIGHT, fill=tk.Y)
         right.pack_propagate(False)
-        self.listbox = tk.Listbox(right, font=("Consolas", 11), width=18, bg="white")
+        self.listbox = tk.Listbox(right, font=("Consolas", 10), width=14, bg="white", highlightthickness=0)
         self.listbox.pack(fill=tk.BOTH, expand=True)
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
 
-        self.size_scale = tk.Scale(
-            body,
-            from_=4,
-            to=40,
-            orient=tk.VERTICAL,
-            length=420,
-            showvalue=True,
-            resolution=1,
-            bg="#f0f0f0",
-            highlightthickness=0,
-            command=self._on_ocr_scale,
-        )
-        self.size_scale.set(int(round(self.zoom_k * 10)))
-        self.size_scale.pack(side=tk.RIGHT, fill=tk.Y, padx=(4, 2))
-        self._scale_lock = False
-
-        self.view = tk.Canvas(body, bg="black", width=640, height=420, highlightthickness=1, cursor="none")
-        self.view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        bar = tk.Frame(self.win, bg="#f0f0f0")
-        bar.pack(fill=tk.X, padx=8, pady=4)
+        bar = tk.Frame(right, bg="#f0f0f0")
+        bar.pack(fill=tk.X, pady=(4, 0))
         tk.Label(bar, text="位号:", bg="#f0f0f0", font=FONT_UI).pack(side=tk.LEFT)
         self.var = tk.StringVar()
-        self.entry = tk.Entry(bar, textvariable=self.var, width=12, font=("Consolas", 12))
-        self.entry.pack(side=tk.LEFT, padx=4)
+        self.entry = tk.Entry(bar, textvariable=self.var, width=8, font=("Consolas", 11))
+        self.entry.pack(side=tk.LEFT, padx=2)
         self.entry.bind("<Return>", lambda e: self._commit())
         self.auto = tk.BooleanVar(value=True)
         tk.Checkbutton(
@@ -522,14 +505,31 @@ class OcrCorrectionWindow:
             bg="#f0f0f0",
             font=FONT_UI,
             command=self._on_auto,
-        ).pack(side=tk.LEFT, padx=8)
-        self.idx_lbl = tk.Label(bar, text="0:0", bg="#f0f0f0", font=FONT_MONO)
-        self.idx_lbl.pack(side=tk.RIGHT, padx=8)
+        ).pack(side=tk.LEFT, padx=2)
+        self.idx_lbl = tk.Label(right, text="0:0", bg="#f0f0f0", font=FONT_MONO)
 
-        nav = tk.Frame(self.win, bg="#f0f0f0")
-        nav.pack(fill=tk.X, padx=8, pady=(0, 8))
-        _btn(nav, "上一个（F1）", self.prev, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
-        _btn(nav, "下一个（F2）", self.next, width=16).pack(side=tk.LEFT, padx=4, expand=True, fill=tk.X)
+        nav = tk.Frame(right, bg="#f0f0f0")
+        nav.pack(fill=tk.X, pady=(2, 4))
+        _btn(nav, "上一个（F1）", self.prev, width=10).pack(side=tk.LEFT, padx=1)
+        _btn(nav, "下一个（F2）", self.next, width=10).pack(side=tk.LEFT, padx=1)
+
+        self.size_scale = tk.Scale(
+            right,
+            from_=4,
+            to=40,
+            orient=tk.HORIZONTAL,
+            length=140,
+            showvalue=False,
+            resolution=1,
+            bg="#f0f0f0",
+            highlightthickness=0,
+            command=self._on_ocr_scale,
+        )
+        self.size_scale.set(int(round(self.zoom_k * 10)))
+        self._scale_lock = False
+
+        self.view = tk.Canvas(body, bg="black", width=640, height=420, highlightthickness=1, cursor="none")
+        self.view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         self.win.bind("<F1>", lambda e: self.prev())
         self.win.bind("<F2>", lambda e: self.next())
@@ -647,7 +647,7 @@ class OcrCorrectionWindow:
             self.idx_lbl.config(text=self.index_caption())
         except tk.TclError:
             pass
-        self.app.highlight(item.x, item.y, index=self.order[self.idx])
+        self.app.highlight(item.x, item.y, index=self.order[self.idx], pan=False)
 
     def _draw_zoom(self, item) -> None:
         img = self.app.board_image
@@ -665,8 +665,6 @@ class OcrCorrectionWindow:
         self.photo = ImageTk.PhotoImage(crop, master=self.win)
         self.view.delete("all")
         self.view.create_image(0, 0, anchor="nw", image=self.photo)
-        self.view.create_line(0, 210, 640, 210, fill="#ffffff")
-        self.view.create_line(320, 0, 320, 420, fill="#ffffff")
         cw, crop_h = max(x1 - x0, 1), max(y1 - y0, 1)
 
         def to_view(px: float, py: float) -> tuple[float, float]:
@@ -707,8 +705,6 @@ class OcrCorrectionWindow:
             ox, oy = mm_to_px(other.x, other.y, origin, ppm, h)
             if ox < x0 - 8 or oy < y0 - 8 or ox > x1 + 8 or oy > y1 + 8:
                 continue
-            color = "#ffffff" if _group_key(other) == _group_key(item) else "#d0d0d0"
-            paint_outline(other, color, 1)
             box = view_union(other)
             text = (other.ocr_text or other.refdes or "").strip()
             self._silk_hits.append((box[0], box[1], box[2], box[3], text, pi))
@@ -727,6 +723,11 @@ class OcrCorrectionWindow:
                         tb[0], tb[1], tb[2], tb[3], text
                     ):
                         self._char_hits.append((cx0, cy0, cx1, cy1, glyph, pi, ci, text))
+                # 示范校正窗丝印已在光栅里，叠加文字只留给点选/删字，画完即藏。
+                try:
+                    self.view.itemconfig(tid, state="hidden")
+                except tk.TclError:
+                    pass
 
         # auto-label: select nearest other silk
         if bool(self.auto.get()) and self._silk_sel is None:
@@ -750,8 +751,16 @@ class OcrCorrectionWindow:
                 if (text, pi) == sel or pi == sel[1]:
                     self.view.create_rectangle(hx0, hy0, hx1, hy1, outline="#ffe14a", width=2)
 
-        paint_outline(item, "#ffffff", 2)
         paint_outline(item, "#ff4040", 1)
+        vx0, vy0, vx1, vy1 = view_union(item)
+        cxv, cyv = (vx0 + vx1) / 2.0, (vy0 + vy1) / 2.0
+        p0 = mm_to_px(item.x, item.y, origin, ppm, h)
+        p1 = mm_to_px(item.x + SEL_CROSS_MM, item.y, origin, ppm, h)
+        q0 = to_view(*p0)
+        q1 = to_view(*p1)
+        arm = max(6.0, abs(q1[0] - q0[0]))
+        self.view.create_line(cxv - arm, cyv, cxv + arm, cyv, fill="#ffffff", width=1)
+        self.view.create_line(cxv, cyv - arm, cxv, cyv + arm, fill="#ffffff", width=1)
         self.view.create_text(
             628,
             408,
@@ -970,7 +979,7 @@ class CadApp(ViewerToolsMixin):
         self.layer_name = "(未打开)"
         self.pad_rgb = PAD_COLOR
         self.silk_rgb = SILK_COLOR
-        self.marker_color = "#e8c44a"
+        self.marker_color = COORD_MARKER_HEX
         self.auto_label = True
         self._busy = False
         self._job_id = 0
@@ -1110,7 +1119,7 @@ class CadApp(ViewerToolsMixin):
         self._swatches = []
         for role, color in (
             ("pad", "#d22078"),
-            ("marker", "#e8c44a"),
+            ("marker", COORD_MARKER_HEX),
             ("silk", "#f0f0f0"),
             ("accent", "#40c0e8"),
         ):
@@ -1616,16 +1625,26 @@ class CadApp(ViewerToolsMixin):
             text="",
             fg="#ffe14a",
             bg="#000000",
-            font=ui_font(18),
-            padx=18,
-            pady=10,
+            font=ui_font(11),
+            padx=8,
+            pady=3,
         )
 
     def _paint_load_hud(self, msg: str, *, touch_layer: bool = True) -> None:
         self._cancel_hud_hide()
         self._ensure_load_hud()
         self._load_hud.config(text=msg)
-        self._load_hud.place(relx=0.5, rely=0.45, anchor="center")
+        host = getattr(self, "canvas", None)
+        if host is not None:
+            try:
+                if host.winfo_exists():
+                    self._load_hud.place(in_=host, relx=0.5, y=8, anchor="n")
+                else:
+                    host = None
+            except tk.TclError:
+                host = None
+        if host is None:
+            self._load_hud.place(relx=0.5, y=8, anchor="n")
         self._load_hud.lift()
         if touch_layer and hasattr(self, "layer_lbl") and self.layer_lbl is not None:
             self.layer_lbl.config(text=msg)
@@ -2927,6 +2946,11 @@ class CadApp(ViewerToolsMixin):
                 self.canvas.create_rectangle(
                     box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2, outline="#ff4040", width=1, tags="hl"
                 )
+            hx, hy = self._mm_to_canvas(sel_item.x, sel_item.y)
+            n1 = self._mm_to_canvas(sel_item.x + SEL_CROSS_MM, sel_item.y)
+            arm = max(4.0, abs(n1[0] - hx))
+            self.canvas.create_line(hx - arm, hy, hx + arm, hy, fill="#ffffff", tags="hl")
+            self.canvas.create_line(hx, hy - arm, hx, hy + arm, fill="#ffffff", tags="hl")
         elif self.hl:
             hx, hy = self._mm_to_canvas(*self.hl)
             self.canvas.create_rectangle(
@@ -2995,7 +3019,7 @@ class CadApp(ViewerToolsMixin):
         color = self.marker_color
         while len(pool) < len(want):
             rid = self.canvas.create_rectangle(
-                0, 0, 1, 1, fill=color, outline="", tags="labels"
+                0, 0, 1, 1, fill=color, outline=color, width=1, stipple="gray50", tags="labels"
             )
             tid = self.canvas.create_text(
                 0, 0, text="", fill="#ffff88", anchor="sw", font=font, tags="labels"
@@ -3003,8 +3027,10 @@ class CadApp(ViewerToolsMixin):
             pool.append((rid, tid))
         for i, (mx, my, text) in enumerate(want):
             rid, tid = pool[i]
-            self.canvas.coords(rid, mx - 2, my - 2, mx + 2, my + 2)
-            self.canvas.itemconfig(rid, fill=color, state="normal")
+            self.canvas.coords(rid, mx - 3, my - 2, mx + 3, my + 2)
+            self.canvas.itemconfig(
+                rid, fill=color, outline=color, width=1, stipple="gray50", state="normal"
+            )
             if text:
                 self.canvas.coords(tid, mx + 6, my - 8)
                 self.canvas.itemconfig(tid, text=text, state="normal")
@@ -3044,17 +3070,18 @@ class CadApp(ViewerToolsMixin):
                 return sx, sy
         return None
 
-    def highlight(self, x: float, y: float, index: int | None = None) -> None:
+    def highlight(self, x: float, y: float, index: int | None = None, *, pan: bool = True) -> None:
         self.hl = (x, y)
         if index is not None:
             self._sel_i = index
             self.zero_lbl.config(text=f" {index + 1} ")
-        cx, cy = self._mm_to_canvas(x, y)
-        w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
-        dx = w / 2 - cx
-        dy = h / 2 - cy
-        if abs(dx) >= 1 or abs(dy) >= 1:
-            self._shift_pan(dx, dy)
+        if pan:
+            cx, cy = self._mm_to_canvas(x, y)
+            w, h = max(self.canvas.winfo_width(), 2), max(self.canvas.winfo_height(), 2)
+            dx = w / 2 - cx
+            dy = h / 2 - cy
+            if abs(dx) >= 1 or abs(dy) >= 1:
+                self._shift_pan(dx, dy)
         self._redraw_boxes()
         self._sync_cross()
 
@@ -3371,7 +3398,8 @@ class CadApp(ViewerToolsMixin):
         self._arr_ny = tk.StringVar(value="1")
         box = tk.Frame(self.root, bg="#1a1a1a", bd=1, relief=tk.GROOVE)
         self._arr_box = box
-        box.place(relx=1.0, rely=1.0, x=-10, y=-48, anchor="se")
+        if not getattr(self, "_arr_hidden", True):
+            box.place(relx=1.0, rely=1.0, x=-10, y=-48, anchor="se")
         tk.Label(box, text="拼板阵列", fg="#ffe14a", bg="#1a1a1a", font=FONT_UI).grid(
             row=0, column=0, columnspan=2, sticky="w", padx=4, pady=2
         )
