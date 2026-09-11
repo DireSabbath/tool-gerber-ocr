@@ -56,6 +56,7 @@ class Flash:
     kind: str
     dcode: int
     outline: tuple[tuple[float, float], ...] = ()
+    function: str = ""
 
 
 @dataclass
@@ -122,6 +123,7 @@ class GerberLayer:
     draws: list[Draw] = field(default_factory=list)
     layers: list[str] = field(default_factory=list)
     source_names: list[str] = field(default_factory=list)
+    file_function: str = ""
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -450,6 +452,7 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
     x_dec = int(fs.group(4))
     y_dec = int(fs.group(6))
     decimals = x_dec
+    incremental = fs.group(2).upper() == "I"
     unit = "IN" if "%MOIN*%" in text else "MM"
     to_mm = 25.4 if unit == "IN" else 1.0
     macros = _parse_am_macros(text, to_mm)
@@ -491,6 +494,14 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
     x_scale = to_mm / (10 ** decimals)
     y_scale = to_mm / (10 ** y_dec)
     sr_nx, sr_ny, sr_i, sr_j = 1, 1, 0.0, 0.0
+    ls_x = 1.0
+    ls_y = 1.0
+    lr = 0.0
+    lm_a = False
+    lm_b = False
+    file_function = ""
+    current_ta = ""
+    aper_fn: dict[int, str] = {}
 
     def sr_xy(px: float, py: float):
         if sr_nx <= 1 and sr_ny <= 1:
@@ -499,6 +510,18 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
         for iy in range(max(sr_ny, 1)):
             for ix in range(max(sr_nx, 1)):
                 yield px + ix * sr_i, py + iy * sr_j
+
+    def gfx_xy(px: float, py: float) -> tuple[float, float]:
+        ax, ay = float(px), float(py)
+        if lm_a:
+            ax = -ax
+        if lm_b:
+            ay = -ay
+        if lr:
+            rad = math.radians(lr)
+            c, s = math.cos(rad), math.sin(rad)
+            ax, ay = ax * c - ay * s, ax * s + ay * c
+        return ax * ls_x, ay * ls_y
 
     def aperture_width() -> float:
         ap = apertures.get(current_d or -1)
@@ -513,15 +536,23 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
         kind = ap.kind if ap is not None else "C"
         dcode = ap.dcode if ap is not None else (current_d or 0)
         outline = ap.outline if ap is not None else ()
-        for px, py in sr_xy(x, y):
-            flashes.append(Flash(current_layer, px, py, w, h, kind, dcode, outline))
+        gx, gy = gfx_xy(x, y)
+        aw, ah = w * abs(ls_x), h * abs(ls_y)
+        fn = aper_fn.get(dcode, "")
+        out = outline
+        if out and (abs(ls_x - 1.0) > 1e-12 or abs(ls_y - 1.0) > 1e-12):
+            out = tuple((ox * ls_x, oy * ls_y) for ox, oy in out)
+        for px, py in sr_xy(gx, gy):
+            flashes.append(Flash(current_layer, px, py, aw, ah, kind, dcode, out, fn))
 
     def emit_draw(x0: float, y0: float, x1: float, y1: float) -> None:
         if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:
             return
-        w = aperture_width()
-        dx, dy = x1 - x0, y1 - y0
-        for px, py in sr_xy(x0, y0):
+        gx0, gy0 = gfx_xy(x0, y0)
+        gx1, gy1 = gfx_xy(x1, y1)
+        dx, dy = gx1 - gx0, gy1 - gy0
+        w = aperture_width() * max(abs(ls_x), abs(ls_y))
+        for px, py in sr_xy(gx0, gy0):
             draws.append(Draw(current_layer, px, py, px + dx, py + dy, w, polarity))
 
     def emit_arc(x0: float, y0: float, x1: float, y1: float, i: float, j: float, clockwise: bool) -> None:
@@ -570,6 +601,51 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                     sr_j = float(m.group(4) or 0) * to_mm
                     if sr_nx == 1 and sr_ny == 1:
                         sr_i = sr_j = 0.0
+            elif body.startswith("LS"):
+                try:
+                    ls_x = ls_y = float(body[2:] or 1) or 1.0
+                except ValueError:
+                    ls_x = ls_y = 1.0
+            elif body.startswith("SF"):
+                ma = re.search(r"A([+-]?\d*\.?\d+)", body, re.I)
+                mb = re.search(r"B([+-]?\d*\.?\d+)", body, re.I)
+                if ma:
+                    try:
+                        ls_x = float(ma.group(1) or 1) or 1.0
+                    except ValueError:
+                        ls_x = 1.0
+                if mb:
+                    try:
+                        ls_y = float(mb.group(1) or 1) or 1.0
+                    except ValueError:
+                        ls_y = 1.0
+            elif body.startswith("LR"):
+                try:
+                    lr = float(body[2:] or 0)
+                except ValueError:
+                    lr = 0.0
+            elif body.startswith("LM") or body.startswith("MI"):
+                ma = re.search(r"A(\d)", body, re.I)
+                mb = re.search(r"B(\d)", body, re.I)
+                if ma:
+                    lm_a = ma.group(1) != "0"
+                if mb:
+                    lm_b = mb.group(1) != "0"
+            elif body.startswith("TA"):
+                if "AperFunction" in body:
+                    current_ta = body[2:]
+            elif body.startswith("TD"):
+                rest = body[2:]
+                if (not rest) or ("AperFunction" in rest):
+                    current_ta = ""
+            elif body.startswith("ADD"):
+                m = re.match(r"ADD(\d+)", body)
+                if m:
+                    aper_fn[int(m.group(1))] = current_ta
+            elif body.startswith("TF"):
+                tf = body[2:]
+                if "FileFunction" in tf or tf.upper().startswith(".FILEFUNCTION"):
+                    file_function = tf
             continue
         cmd = raw[:-1] if raw.endswith("*") else raw
         if not cmd:
@@ -600,8 +676,9 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                     region_pts = []
                 elif num == 37:
                     if region_pts:
-                        for px, py in sr_xy(0.0, 0.0):
-                            pts = [(ax + px, ay + py) for ax, ay in region_pts]
+                        gfx_pts = [gfx_xy(ax, ay) for ax, ay in region_pts]
+                        for ox, oy in sr_xy(0.0, 0.0):
+                            pts = [(ax + ox, ay + oy) for ax, ay in gfx_pts]
                             regions.append(Region(current_layer, polarity, pts))
                     in_region = False
                     region_pts = []
@@ -611,13 +688,15 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
             if uc == "X":
                 val, i = _scan_int(cmd, i + 1, n)
                 if val is not None:
-                    x = val * x_scale
+                    nv = val * x_scale
+                    x = x + nv if incremental else nv
                     saw_coord = True
                 continue
             if uc == "Y":
                 val, i = _scan_int(cmd, i + 1, n)
                 if val is not None:
-                    y = val * y_scale
+                    nv = val * y_scale
+                    y = y + nv if incremental else nv
                     saw_coord = True
                 continue
             if uc == "I":
@@ -673,6 +752,7 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
         draws=draws,
         layers=layers,
         source_names=source_names,
+        file_function=file_function,
     )
 
 
@@ -809,6 +889,22 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
         layers = " ".join(g.layers).lower()
         ext = _suffix(name)
         emb = _embedded_exts(g)
+        ff = str(getattr(g, "file_function", "") or "").lower()
+        if "paste" in ff:
+            roles["paste"].append(p)
+            continue
+        if "legend" in ff or "silk" in ff:
+            roles["silk"].append(p)
+            continue
+        if "profile" in ff or "outline" in ff:
+            roles["outline"].append(p)
+            continue
+        if "copper" in ff:
+            roles["pads"].append(p)
+            continue
+        if "mask" in ff or "resist" in ff:
+            roles["silk"].append(p)
+            continue
         if ext in ("drl", "xln", "exc") or "drill" in low or "excellon" in low or "npth" in low:
             roles["pads"].append(p)
             continue
@@ -933,7 +1029,7 @@ def pad_features(layer: GerberLayer) -> list[tuple[float, float, float, float]]:
     for f in layer.flashes:
         if any(k in f.layer.lower() for k in skip):
             continue
-        if "fiducial" in f.layer.lower():
+        if "fiducial" in f.layer.lower() or "fiducial" in str(getattr(f, "function", "") or "").lower():
             continue
         out.append((f.x, f.y, f.width, f.height))
     for r in layer.regions:

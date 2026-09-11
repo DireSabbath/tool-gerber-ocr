@@ -924,3 +924,84 @@ def test_ysup_siemens_mes_report_job_db_and_extracts(tmp_path: Path):
     prog = write_ysup_program(load_plc_ex(plc), tmp_path / "direct.ysup", machine="1-yg200")
     assert "$$ YSUP" in prog.read_text(encoding="utf-8")
 
+
+
+
+def test_skip_fiducial_juki_centroid_and_layer_scale(tmp_path: Path):
+    from openpyxl import load_workbook
+
+    from gerber_ocr.cam_ops import remask_layer, scale_named_layer
+    from gerber_ocr.gerber import Aperture, Flash, GerberLayer
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+    from gerber_ocr.view_layers import ViewLayer
+
+    plc = dump_plc(
+        [
+            _p("R1", 1, 2, extra={"tile": "1"}, part="10k"),
+            _p("U1", 8, 4, extra={"tile": "1"}, part="IC"),
+        ],
+        tmp_path / "in.plc",
+    )
+    skipped = run_job(action="skip", plc=str(plc), selected="0", out=str(tmp_path / "skip.plc"))
+    rows = load_plc_ex(skipped["out"])
+    assert rows[0].extra.get("skip") == "1"
+    ysup = run_job(action="ysup-export", plc=str(tmp_path / "skip.plc"), out=str(tmp_path / "p.ysup"))
+    text = Path(ysup["out"]).read_text(encoding="utf-8")
+    assert "R1" not in text
+    assert "U1" in text
+    juki = run_job(action="juki-export", plc=str(tmp_path / "skip.plc"), out=str(tmp_path / "j.csv"))
+    jtxt = Path(juki["out"]).read_text(encoding="utf-8")
+    assert "# JUKI" in jtxt
+    assert "R1,1.0000,2.0000,0.000,1," in jtxt
+    cent = run_job(action="centroid-export", plc=str(tmp_path / "skip.plc"), out=str(tmp_path / "c.csv"), side="T")
+    ctxt = Path(cent["out"]).read_text(encoding="utf-8")
+    assert "R1" not in ctxt
+    assert "U1" in ctxt
+    pana = run_job(action="panasonic-export", plc=str(tmp_path / "skip.plc"), out=str(tmp_path / "p.csv"), side="B")
+    assert "#PANASONIC" in Path(pana["out"]).read_text(encoding="utf-8")
+    fuji = run_job(action="fuji-export", plc=str(tmp_path / "skip.plc"), out=str(tmp_path / "f.csv"))
+    assert "#FUJI-NXT" in Path(fuji["out"]).read_text(encoding="utf-8")
+
+    origin = run_job(action="origin", plc=str(plc), out=str(tmp_path / "o.plc"), selected="0")
+    orows = load_plc_ex(origin["out"])
+    assert orows[0].extra.get("board_w")
+    assert orows[0].extra.get("board_h")
+
+    st = run_job(action="station-list", plc=str(plc), out=str(tmp_path / "st.xlsx"), stem="P1", side="T")
+    xlsx = Path(st.get("xlsx") or st.get("out") or tmp_path / "st.xlsx")
+    if not xlsx.is_file():
+        xlsx = tmp_path / "st.xlsx"
+        if not xlsx.is_file():
+            from gerber_ocr.job_ops import write_station_list
+            xlsx = write_station_list(load_plc_ex(plc), tmp_path / "st.xlsx", program="P1", side="T")
+    ws = load_workbook(xlsx).active
+    assert ws["G5"].value == 1
+
+    fid = run_job(
+        action="extract-fiducials",
+        boxes="0,0,1.2,1.2;10,0,0.5,0.4",
+        out=str(tmp_path / "fid.plc"),
+        visible="0",
+    )
+    frows = load_plc_ex(fid["out"])
+    assert fid["count"] == 1
+    assert frows[0].extra.get("fid") == "1"
+    bad = run_job(
+        action="extract-badmarks",
+        boxes="0,0,2.0,1.2;10,0,0.4,0.4",
+        out=str(tmp_path / "bad.plc"),
+    )
+    brows = load_plc_ex(bad["out"])
+    assert bad["count"] == 1
+    assert brows[0].extra.get("bad") == "1"
+
+    ap = {10: Aperture(10, "R", 0.5, 0.4)}
+    g1 = GerberLayer("a.gtl", "mm", 4, ap, [Flash("t", 1.0, 1.0, 0.5, 0.4, "R", 10)], [], [])
+    la = ViewLayer("a", "a.gtl", "gerber", (255, 0, 0), parsed=g1, view_kind="copper")
+    origin_mm = (0.0, 0.0, 8.0, 8.0)
+    remask_layer(la, origin_mm, 12.0)
+    scaled = scale_named_layer([la], "a.gtl", origin_mm, 12.0, scale=2.0)
+    assert scaled["n"] >= 1
+    assert abs(g1.flashes[0].x + 2.0) < 1e-6
+    assert abs(g1.flashes[0].width - 1.0) < 1e-6

@@ -302,6 +302,10 @@ sealed class MainForm : Form
         item(file, Gv.YamahaExport, () => ExportYamaha("yamaha-export"));
         item(file, Gv.YsupExport, ExportYsup);
         item(file, Gv.SiemensGroup, ExportSiemens);
+        item(file, Gv.JukiExport, ExportJuki);
+        item(file, Gv.CentroidExport, ExportCentroid);
+        item(file, Gv.PanasonicExport, ExportPanasonic);
+        item(file, Gv.FujiExport, ExportFuji);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -343,6 +347,8 @@ sealed class MainForm : Form
         item(graphic, Gv.ExtractIsolated, ExtractIsolatedPads);
         item(graphic, Gv.ExtractLamp, ExtractLampPads);
         item(graphic, Gv.ExtractSameMaterial, ExtractSameMaterialPads);
+        item(graphic, Gv.ExtractFiducials, ExtractFiducialPads);
+        item(graphic, Gv.ExtractBadmarks, ExtractBadmarkPads);
         item(graphic, Gv.RandomBga, ExtractRandomBga);
         item(graphic, Gv.SamplesOn, ToggleSamples);
         item(graphic, Gv.PrimTol, AskPrimTol);
@@ -354,6 +360,7 @@ sealed class MainForm : Form
         item(graphic, Gv.LayerOffset, LayerOffset);
         item(graphic, Gv.LayerFlip, LayerFlip);
         item(graphic, Gv.LayerRot180, () => RunCam("layer-rot180", LayerArg(), Gv.LayerRot180));
+        item(graphic, Gv.LayerScale, LayerScale);
         menu.Items.Add(graphic);
 
         var comp = top(Gv.CompAct);
@@ -369,6 +376,8 @@ sealed class MainForm : Form
         item(comp, Gv.SameWidth, SelectSameSize);
         item(comp, Gv.DeleteEmpty, DeleteEmpty);
         item(comp, Gv.DupRef, MarkDup);
+        item(comp, Gv.SkipSel, SkipSelected);
+        item(comp, Gv.UnskipSel, UnskipSelected);
         item(comp, Gv.DeleteSel, DeleteSelected);
         item(comp, Gv.EditComp, EditComp);
         item(comp, Gv.FindComp, FindComp);
@@ -949,6 +958,95 @@ sealed class MainForm : Form
         }
         if (!_includeSamples) extra += " --visible 0";
         ExtractPadsJob("extract-same-material", extra, Gv.ExtractSameMaterial);
+    }
+
+    void ExtractFiducialPads()
+    {
+        string boxes = SelectedGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) boxes = AllGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) { Flash(Gv.NeedGraphic); return; }
+        string extra = "--boxes " + Q(boxes);
+        ExtractPadsJob("extract-fiducials", extra, Gv.ExtractFiducials);
+    }
+
+    void ExtractBadmarkPads()
+    {
+        string boxes = SelectedGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) boxes = AllGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) { Flash(Gv.NeedGraphic); return; }
+        string extra = "--boxes " + Q(boxes);
+        if (!_includeSamples) extra += " --visible 0";
+        ExtractPadsJob("extract-badmarks", extra, Gv.ExtractBadmarks);
+    }
+
+    void SkipSelected()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("skip", SelectedArg(), Gv.Skipped);
+    }
+
+    void UnskipSelected()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("unskip", SelectedArg(), Gv.UnskipSel);
+    }
+
+    void ExportJuki()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.JukiExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "juki.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action juki-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.JukiExport, () => Flash(Gv.JukiExport));
+    }
+
+    void ExportCentroid()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.CentroidExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "centroid.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action centroid-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.CentroidExport, () => Flash(Gv.CentroidExport));
+    }
+
+    void ExportPanasonic()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.PanasonicExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "panasonic.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action panasonic-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.PanasonicExport, () => Flash(Gv.PanasonicExport));
+    }
+
+    void ExportFuji()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.FujiExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "fuji.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action fuji-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.FujiExport, () => Flash(Gv.FujiExport));
+    }
+
+    void LayerScale()
+    {
+        string? raw = AskText(Gv.LayerScale, "1.0");
+        if (raw == null) return;
+        double s;
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out s)) return;
+        if (s == 0) return;
+        RunCam("layer-scale", LayerArg() + " --dx " + s.ToString(CultureInfo.InvariantCulture), Gv.LayerScale);
     }
 
     void ExportYsup()

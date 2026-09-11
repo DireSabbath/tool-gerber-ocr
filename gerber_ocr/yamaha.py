@@ -1156,11 +1156,11 @@ def ysup_count_line(items, *, machine: str = "", placed: int | None = None) -> s
 
 def write_ysup_program(placements, path, *, machine: str = "", back: bool = False, current: int = -1) -> Path:
     """Yamaha YSUP machine program: count line + placement rows (sort chips first)."""
-    from .gerview import sort_for_run
+    from .gerview import for_run
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    rows = sort_for_run(placements)
+    rows = for_run(placements)
     lines = ["$$ YSUP"]
     lines.append(ysup_count_line(rows, machine=machine))
     for i, p in enumerate(rows):
@@ -1171,13 +1171,13 @@ def write_ysup_program(placements, path, *, machine: str = "", back: bool = Fals
 
 def write_siemens_group(placements, path, *, group: str = "") -> Path:
     """Siemens SIPLACE group file (GerView SIEMENS_GROUP = YH_System)."""
-    from .gerview import SIEMENS_GROUP, sort_for_run
+    from .gerview import SIEMENS_GROUP, for_run
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     name = str(group or SIEMENS_GROUP).strip() or SIEMENS_GROUP
     lines = ["$$ " + name, "P,NAME,X,Y,R,PART"]
-    for p in sort_for_run(placements):
+    for p in for_run(placements):
         lines.append(
             "P,{0},{1:.4f},{2:.4f},{3:.3f},{4}".format(
                 getattr(p, "refdes", "") or "",

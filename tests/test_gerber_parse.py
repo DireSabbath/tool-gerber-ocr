@@ -66,3 +66,79 @@ def test_excellon_holes_become_flashes(tmp_path: Path):
     parsed = parse_gerber(drl)
     assert len(parsed.flashes) == 2
     assert parsed.source_names[-1] == "drill" or "drill" in parsed.source_names
+
+
+def test_load_scale_mirror_rotate_and_file_function(tmp_path: Path):
+    from gerber_ocr.gerber import guess_roles, parse_gerber_text
+
+    scaled = parse_gerber_text(
+        "%FSLAX26Y26*%"
+        "%MOMM*%"
+        "%ADD10C,0.5*%"
+        "%LS2.0*%"
+        "D10*"
+        "X1000000Y0D03*%"
+    )
+    assert len(scaled.flashes) == 1
+    assert abs(scaled.flashes[0].x - 2.0) < 1e-6
+    assert abs(scaled.flashes[0].width - 1.0) < 1e-6
+
+    mirrored = parse_gerber_text(
+        "%FSLAX26Y26*%"
+        "%MOMM*%"
+        "%ADD10C,0.2*%"
+        "%LMA1B0*%"
+        "D10*"
+        "X1000000Y0D03*%"
+    )
+    assert abs(mirrored.flashes[0].x + 1.0) < 1e-6
+
+    rotated = parse_gerber_text(
+        "%FSLAX26Y26*%"
+        "%MOMM*%"
+        "%ADD10C,0.2*%"
+        "%LR90.0*%"
+        "D10*"
+        "X1000000Y0D03*%"
+    )
+    assert abs(rotated.flashes[0].x) < 1e-6
+    assert abs(rotated.flashes[0].y - 1.0) < 1e-6
+
+    fid = parse_gerber_text(
+        "%FSLAX26Y26*%"
+        "%MOMM*%"
+        "%TA.AperFunction,FiducialPad,Local*%"
+        "%ADD10C,1.0*%"
+        "D10*"
+        "X0Y0D03*%"
+    )
+    assert "FiducialPad" in (fid.flashes[0].function or "")
+
+    paste = tmp_path / "mystery.gbr"
+    paste.write_text(
+        "%FSLAX26Y26*%"
+        "%MOMM*%"
+        "%TF.FileFunction,Paste,Top*%"
+        "%ADD10C,0.2*%"
+        "D10*"
+        "X0Y0D03*%",
+        encoding="ascii",
+    )
+    roles = guess_roles([str(paste)])
+    assert str(paste) in roles["paste"]
+
+
+def test_incremental_coords_accumulate():
+    from gerber_ocr.gerber import parse_gerber_text
+
+    g = parse_gerber_text(
+        "%FSLIX26Y26*%"
+        "%MOMM*%"
+        "%ADD10C,0.2*%"
+        "D10*"
+        "X0Y0D03*"
+        "X1000000Y0D03*"
+        "X1000000Y0D03*%"
+    )
+    xs = sorted(round(f.x, 6) for f in g.flashes)
+    assert xs == [0.0, 1.0, 2.0]

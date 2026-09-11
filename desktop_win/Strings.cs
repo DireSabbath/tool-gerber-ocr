@@ -218,5 +218,17 @@ static class Gv
     public const string LoadJobDb = "读数据库";
     public const string MesReport = "产量报表";
     public const string ExtractSameMaterial = "提取同材料焊盘";
+    public const string ExtractFiducials = "提取部基准";
+    public const string ExtractBadmarks = "提取坏板标记";
+    public const string SkipSel = "跳过贴装";
+    public const string UnskipSel = "取消跳过";
+    public const string JukiExport = "导出Juki";
+    public const string CentroidExport = "导出中心坐标";
+    public const string LayerScale = "图层缩放";
+    public const string Skipped = "已跳过";
+    public const string PanasonicExport = "导出Panasonic";
+    public const string FujiExport = "导出Fuji";
 }
+
+
 

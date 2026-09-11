@@ -68,3 +68,19 @@ def test_next_refdes_follows_seed_prefix():
     assert next_refdes(rows, "R2") == "R3"
     assert next_refdes(rows, "C1") == "C2"
     assert next_refdes([], "") == "P1"
+
+
+
+def test_skip_sorts_last_and_for_run_omits():
+    from gerber_ocr.gerview import for_run, is_skipped, sort_for_run
+    from gerber_ocr.match import Placement
+
+    skipped = Placement("R1", 0, 0, 0, 2, 1, 0.5, 1, "g")
+    skipped.extra = {"skip": "1"}
+    ic = Placement("U1", 1, 0, 0, 8, 5, 5, 1, "g")
+    chip = Placement("C1", 2, 0, 0, 2, 1, 0.5, 1, "g")
+    assert is_skipped(skipped)
+    ordered = [p.refdes for p in sort_for_run([skipped, ic, chip])]
+    assert ordered[0] == "C1"
+    assert ordered[-1] == "R1"
+    assert [p.refdes for p in for_run([skipped, ic, chip])] == ["C1", "U1"]

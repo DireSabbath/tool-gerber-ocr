@@ -244,6 +244,11 @@ def test_winforms_project_is_gerview_stack():
     assert "JobDbForm" in src
     assert "extract-isolated" in src
     assert "extract-same-material" in src
+    assert "extract-fiducials" in src
+    assert "juki-export" in src
+    assert "panasonic-export" in src
+    assert "SkipSelected" in src
+    assert "LayerScale" in src
     assert "_board.ProductionLine" in src
     assert "Q(_line" not in src
     assert "AllGraphicBoxes" in src

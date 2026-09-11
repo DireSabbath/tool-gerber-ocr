@@ -15,9 +15,11 @@ from pathlib import Path
 from .archive import dump_archive, load_archive, relink_archive_files
 from .gerview import (
     ARRAY_ANGLE_ERROR_DEG,
+    AUTO_BOARD_SIZE_AFTER_ORIGIN,
     KEEP_SIZE_ON_BOM_REMATCH,
     MES_MACHINES,
     MES_SIDES,
+    OUTPUT_PANEL_COUNT,
     STATION_COLUMNS,
     STATION_COMPANY,
     STATION_HEADER,
@@ -25,7 +27,10 @@ from .gerview import (
     auto_origin,
     board_entry_deg,
     extra_get,
+    for_run,
+    is_skipped,
     next_refdes,
+    panel_count,
     parse_bom_fields,
     placement_run_key,
     snap_angle,
@@ -655,6 +660,8 @@ def write_station_list(
     groups: dict[tuple[str, str], list[Placement]] = {}
     order = []
     for p in placements:
+        if is_skipped(p):
+            continue
         feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668") or "8mm\u5e26\u5f0f"
         mat = p.material or p.part or p.refdes
         key = (feeder, mat)
@@ -676,7 +683,10 @@ def write_station_list(
     ws["C4"] = ""
     ws["C5"] = machine
     ws["F4"] = ""
-    ws["F5"] = len(placements)
+    mounted = for_run(placements)
+    ws["F5"] = len(mounted)
+    if OUTPUT_PANEL_COUNT:
+        ws["G5"] = panel_count(placements)
     start = int(STATION_HEADER["start_row"])
     headers = ["\u7ad9\u4f4d", "\u98de\u8fbe", "\u7269\u6599\u7f16\u53f7", "\u7269\u6599\u63cf\u8ff0", "\u4f4d\u7f6e", "\u7528\u91cf", "\u5907\u6ce8"]
     fill = PatternFill("solid", fgColor="1F4E79")
@@ -734,6 +744,8 @@ def write_mes_wip(
     groups: dict[str, list[Placement]] = {}
     order = []
     for p in placements:
+        if is_skipped(p):
+            continue
         key = extra_get(p, "station", "feeder") or p.material or p.part or p.refdes or "-"
         if key not in groups:
             groups[key] = []
@@ -748,7 +760,7 @@ def write_mes_wip(
     ws["C5"] = machine
     ws["E3"] = side_u
     ws["F4"] = datetime.now().strftime("%Y-%m-%d")
-    ws["F5"] = len(placements)
+    ws["F5"] = len(for_run(placements))
     headers = ["\u7ad9\u4f4d", "\u4f9b\u6599\u5668", "\u7528\u91cf", "\u673a\u53f0", "\u9762\u522b", "\u56fe\u6837\u540d"]
     fill = PatternFill("solid", fgColor="1F4E79")
     for i, h in enumerate(headers, 1):
@@ -799,6 +811,8 @@ def write_mes_job(
     groups: dict[str, list[Placement]] = {}
     order = []
     for p in placements:
+        if is_skipped(p):
+            continue
         key = extra_get(p, "station", "feeder") or p.material or p.part or p.refdes or "-"
         if key not in groups:
             groups[key] = []
@@ -876,6 +890,8 @@ def write_feeder_setup(
     groups: dict[tuple[str, str], list[Placement]] = {}
     order = []
     for p in placements:
+        if is_skipped(p):
+            continue
         feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668") or "8mm\u5e26\u5f0f"
         mat = p.material or p.part or p.refdes or "-"
         key = (feeder, mat)
@@ -979,7 +995,7 @@ def write_mes_report(
     side_u = (side or "T").upper()
     if side_u not in MES_SIDES:
         side_u = "T"
-    plan = len(placements or [])
+    plan = len(for_run(placements))
     done = plan if placed is None else int(placed)
     rate = (100.0 * done / plan) if plan else 0.0
     wb = Workbook()
@@ -1025,7 +1041,7 @@ def yamaha_export_files(placements, folder, *, stem: str = "out", which: str = "
 
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    table = table_from_placements(placements)
+    table = table_from_placements(for_run(placements))
     out = {}
     want = str(which or "yamaha-export")
     if want in ("yamaha-cad", "yamaha-export"):
@@ -1071,4 +1087,124 @@ def origin_shift(placements: list[Placement], origin: tuple[float, float]) -> li
 
 def set_auto_origin(placements: list[Placement], *, selected=None, bounds=None) -> tuple[list[Placement], tuple[float, float]]:
     spec = auto_origin(placements, selected=selected, bounds=bounds)
-    return origin_shift(placements, (spec.x, spec.y)), (spec.x, spec.y)
+    rows = origin_shift(placements, (spec.x, spec.y))
+    if AUTO_BOARD_SIZE_AFTER_ORIGIN and rows:
+        xs = [float(p.x) for p in rows]
+        ys = [float(p.y) for p in rows]
+        bw = round(max(xs) - min(xs), 4) if xs else 0.0
+        bh = round(max(ys) - min(ys), 4) if ys else 0.0
+        for p in rows:
+            extra = dict(getattr(p, "extra", None) or {})
+            extra["board_w"] = str(bw)
+            extra["board_h"] = str(bh)
+            p.extra = extra
+    return rows, (spec.x, spec.y)
+
+
+def stamp_skip(placements, indices=None, *, skip: bool = True) -> int:
+    want = set(indices) if indices is not None else None
+    n = 0
+    for i, p in enumerate(placements or []):
+        if want is not None and i not in want:
+            continue
+        extra = dict(getattr(p, "extra", None) or {})
+        if skip:
+            extra["skip"] = "1"
+            p.match = "已跳过"
+        else:
+            extra.pop("skip", None)
+            extra.pop("跳过", None)
+            if str(getattr(p, "match", "") or "") == "已跳过":
+                p.match = ""
+        p.extra = extra
+        n += 1
+    return n
+
+
+def write_juki_csv(placements, path: str | Path) -> Path:
+    """Juki pick-and-place CSV (industrial SMT when the line is not Yamaha)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# JUKI", "Ref,X,Y,R,Skip,Part"]
+    for p in sort_for_run(placements):
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                1 if is_skipped(p) else 0,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_centroid_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """IPC-style centroid / pick-and-place: RefDes, MidX, MidY, Rotation, Side, Part."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    side_u = (side or "T").upper()[:1] or "T"
+    lines = ["# CENTROID", "RefDes,MidX,MidY,Rotation,Side,Part"]
+    for p in for_run(placements):
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                side_u,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_panasonic_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Panasonic AM / PanaCIM pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    side_u = (side or "T").upper()[:1] or "T"
+    lines = ["#PANASONIC", "Ref,X,Y,R,Side,Skip,Part"]
+    for p in sort_for_run(placements):
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5},{6}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                side_u,
+                1 if is_skipped(p) else 0,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_fuji_csv(placements, path: str | Path) -> Path:
+    """Fuji NXT pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#FUJI-NXT", "Ref,X,Y,R,Skip,Part"]
+    for p in sort_for_run(placements):
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                1 if is_skipped(p) else 0,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path

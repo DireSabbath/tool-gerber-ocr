@@ -240,6 +240,13 @@ def test_home_and_gerview_commands_live_in_winforms():
         "extract-same-material",
         "ExtractSameMaterial",
         "JobDb",
+        "ExtractFiducials",
+        "SkipSel",
+        "JukiExport",
+        "CentroidExport",
+        "PanasonicExport",
+        "LayerScale",
+        "extract-fiducials",
     ):
         assert s in CS, s
 
@@ -345,6 +352,18 @@ def test_remaining_python_feature_hooks():
     assert "def extract_same_material" in Path(board_ops.__file__).read_text(encoding="utf-8")
     assert "SR_RE" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
     assert "looks_like_excellon" in Path(ROOT / "gerber_ocr" / "excellon.py").read_text(encoding="utf-8")
+    assert "extract-fiducials" in job_src
+    assert "juki-export" in job_src
+    assert "centroid-export" in job_src
+    assert "panasonic-export" in job_src
+    assert "fuji-export" in job_src
+    assert "layer-scale" in job_src
+    assert "def for_run" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def is_skipped" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def scale_named_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "file_function" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
+    assert "def write_juki_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def extract_fiducials" in Path(board_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

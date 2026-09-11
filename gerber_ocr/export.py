@@ -136,13 +136,15 @@ def write_pdf_map(
     c.drawString(24, ph - 22, "Gerber silkscreen designator map")
     c.setFont("Helvetica", 9)
     c.drawString(24, ph - 36, f"components: {len(placements)}")
+    from .gerview import PRINT_MAP_AUTO_CENTER
+
     iw, ih = img.size
     margin_x, margin_y = 24, 48
     max_w, max_h = pw - 2 * margin_x, ph - margin_y - 20
     scale = min(max_w / iw, max_h / ih)
     dw, dh = iw * scale, ih * scale
     x = (pw - dw) / 2
-    y = 16
+    y = (ph - dh) / 2 if PRINT_MAP_AUTO_CENTER else 16
     c.drawImage(ImageReader(img), x, y, dw, dh, preserveAspectRatio=True, mask="auto")
     c.save()
     return path
@@ -307,12 +309,12 @@ def export_from_plc(
     """Write CSV / Excel / PDF from the current board placements, not a full re-run."""
     placements = load_plc(plc_path)
     from .cam_ops import apply_export_profile
-    from .gerview import sort_for_run
+    from .gerview import for_run
     from .job_ops import write_station_list
     from .yamaha import TableRow, write_yamaha_fdx
 
     apply_export_profile(placements)
-    placements = sort_for_run(placements)
+    placements = for_run(placements)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     written: dict[str, str] = {}

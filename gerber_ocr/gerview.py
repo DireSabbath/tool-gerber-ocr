@@ -285,21 +285,38 @@ def auto_origin(placements, *, selected=None, pads=None, bounds=None) -> OriginS
     return OriginSpec(max(xs), max(ys), ORIGIN_AUTO, ORIGIN_CORNER)
 
 
+def is_skipped(p) -> bool:
+    v = str(extra_get(p, "skip", "\u8df3\u8fc7") or "").strip().lower()
+    return v in {"1", "true", "yes", "y", "skip", "\u8df3\u8fc7"}
+
+
 def placement_run_key(p) -> tuple:
-    """SMT run order: chips (R/C/L) first, then LED, then ICs (GerView ?????)."""
+    """SMT run order: chips (R/C/L) first, then LED, then ICs; skipped last."""
+    skip = 1 if is_skipped(p) else 0
     ref = str(getattr(p, "refdes", "") or "").upper()
     w = float(getattr(p, "width", 0) or 0)
     h = float(getattr(p, "height", 0) or 0)
     n = int(getattr(p, "pad_count", 0) or len(getattr(p, "pads", ()) or ()) or 0)
     if is_chip_refdes(ref):
-        return (0, max(w, h), ref)
+        return (skip, 0, max(w, h), ref)
     if ref.startswith(LED_PREFIX) or looks_like_led_package(pad_count=max(n, 2), width=w, height=h):
-        return (1, max(w, h), ref)
-    return (2, -n, ref)
+        return (skip, 1, max(w, h), ref)
+    return (skip, 2, -n, ref)
 
 
 def sort_for_run(placements):
     return sorted(list(placements or []), key=placement_run_key)
+
+
+def for_run(placements):
+    """Placements that still mount (skip flag off)."""
+    return [p for p in sort_for_run(placements) if not is_skipped(p)]
+
+
+def panel_count(placements) -> int:
+    tiles = {extra_get(p, "tile", "tile_i", "\u62fc\u5757") for p in placements or []}
+    tiles.discard("")
+    return max(len(tiles), 1)
 
 
 @dataclass

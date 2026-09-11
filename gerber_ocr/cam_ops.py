@@ -363,6 +363,31 @@ def rot180_named_layer(layers, name: str, origin, ppm: float) -> dict:
     return {"n": n, "layer": layer.name}
 
 
+def scale_named_layer(layers, name: str, origin, ppm: float, *, scale: float = 1.0) -> dict:
+    """Scale one Gerber layer about the board center and remask."""
+    layer = _layer_named(layers, name)
+    s = float(scale or 1.0)
+    if layer is None:
+        return {"n": 0, "layer": name or "", "scale": s}
+    xmin, ymin, xmax, ymax = origin_tuple(origin)
+    mx = (xmin + xmax) * 0.5
+    my = (ymin + ymax) * 0.5
+
+    def fn(x, y):
+        return (mx + (x - mx) * s, my + (y - my) * s)
+
+    parsed = getattr(layer, "parsed", None)
+    n = _map_parsed_xy(parsed, fn)
+    if parsed is not None and abs(abs(s) - 1.0) > 1e-12:
+        for flash in getattr(parsed, "flashes", []) or []:
+            flash.width = float(flash.width) * abs(s)
+            flash.height = float(flash.height) * abs(s)
+        for draw in getattr(parsed, "draws", []) or []:
+            draw.width = float(draw.width) * abs(s)
+    remask_layer(layer, origin, ppm)
+    return {"n": n, "layer": layer.name, "scale": s}
+
+
 def rotate_layers_about(layers, origin, ppm: float, p1, angle_deg: float) -> dict:
     """Rotate every Gerber layer about p1 (mm) and remask (drawing rotate-align)."""
     rad = math.radians(float(angle_deg))

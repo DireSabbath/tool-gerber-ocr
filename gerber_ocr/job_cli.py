@@ -36,6 +36,11 @@ from .job_ops import (
     write_mes_job,
     write_feeder_setup,
     check_feeder_setup,
+    stamp_skip,
+    write_juki_csv,
+    write_centroid_csv,
+    write_panasonic_csv,
+    write_fuji_csv,
 )
 from .cam_ops import (
     apply_export_profile,
@@ -55,6 +60,7 @@ from .cam_ops import (
     rewrite_preview,
     rot180_named_layer,
     rotate_layers_about,
+    scale_named_layer,
     set_layer_color,
     set_layer_visible,
     shift_named_layer,
@@ -111,9 +117,13 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         "extract-isolated",
         "extract-lamp",
         "extract-same-material",
+        "extract-fiducials",
+        "extract-badmarks",
     ):
         from .board_ops import (
             extract_bga_from_pads,
+            extract_badmarks,
+            extract_fiducials,
             extract_isolated,
             extract_lamp,
             extract_matching_size,
@@ -136,6 +146,8 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             include = False
         elif vis in ("1", "true", "True", "on"):
             include = True
+        if action == "extract-fiducials":
+            include = True
         pads = filter_sample_pads(pads, include_samples=include)
         tol = float(kw.get("pitch") or 0) or PRIM_TOL_MM
         if action == "extract-centers":
@@ -156,6 +168,10 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                 except ValueError:
                     seed = None
             rows = extract_same_material(pads, seed)
+        elif action == "extract-fiducials":
+            rows = extract_fiducials(pads)
+        elif action == "extract-badmarks":
+            rows = extract_badmarks(pads)
         else:
             seed = None
             raw = str(kw.get("lib_value") or "")
@@ -618,6 +634,15 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         info.update({"action": action, "out": str(png)})
         return info
 
+    if action == "layer-scale":
+        layers, origin, ppm = _load_cache(kw)
+        scale = float(kw.get("dx") or 0) or 1.0
+        info = scale_named_layer(layers, kw.get("layer") or "", origin, ppm, scale=scale)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
     if action == "xor":
         layers, origin, ppm = _load_cache(kw)
         info = xor_as_layer(layers, origin, ppm)
@@ -1004,6 +1029,40 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(data["placements"], dest)
         dest.with_suffix(".notes").write_text("n={0}\n".format(len(data["placements"])), encoding="utf-8")
         return {"action": action, "count": len(data["placements"]), "out": str(dest), "files": data.get("files") or []}
+
+    if action == "skip" or action == "unskip":
+        n = stamp_skip(placements, selected, skip=(action == "skip"))
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("n={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "n": n, "out": str(dest)}
+
+    if action == "juki-export":
+        path = write_juki_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "count": len(placements)}
+
+    if action == "centroid-export":
+        path = write_centroid_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "panasonic-export":
+        path = write_panasonic_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "fuji-export":
+        path = write_fuji_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
 
     raise SystemExit("unknown job action %s" % action)
 

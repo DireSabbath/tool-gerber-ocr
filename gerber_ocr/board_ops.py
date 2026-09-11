@@ -141,6 +141,37 @@ def extract_same_material(pads, seed=None, *, prefix: str = "P") -> list[Placeme
     return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
 
 
+def extract_fiducials(pads, *, prefix: str = "FID") -> list[Placement]:
+    """GerView 部基准: round sample pads become fiducials."""
+    hits = [i for i, pad in enumerate(pads or []) if looks_like_sample_pad(pad)]
+    rows = placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+    for p in rows:
+        extra = dict(p.extra or {})
+        extra["fid"] = "1"
+        p.extra = extra
+        p.match = "部基准"
+    return rows
+
+
+def looks_like_badmark_pad(pad) -> bool:
+    if len(pad) < 4 or looks_like_sample_pad(pad):
+        return False
+    w, h = abs(float(pad[2])), abs(float(pad[3]))
+    return 1.0 <= max(w, h) <= 4.5 and min(w, h) >= 0.6
+
+
+def extract_badmarks(pads, *, prefix: str = "BAD") -> list[Placement]:
+    """GerView 坏板标记: isolated rectangular coupons."""
+    hits = [i for i, pad in enumerate(pads or []) if looks_like_badmark_pad(pad)]
+    rows = placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+    for p in rows:
+        extra = dict(p.extra or {})
+        extra["bad"] = "1"
+        p.extra = extra
+        p.match = "坏板标记"
+    return rows
+
+
 def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: str = "P") -> list[Placement]:
     """GerView \u63d0\u53d6\u76f8\u540c\u5c3a\u5bf8\u710a\u76d8: pads whose W/H match the seed within prim tol."""
     from .gerview import PRIM_TOL_MM
