@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace GerberOcr.Desktop;
@@ -68,6 +69,11 @@ sealed class BoardPanel : Panel
     public readonly List<BoardPart> Parts = new();
     public event Action<Point>? CrossMoved;
     public event Action<RectangleF>? MarqueeDone;
+    static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
+    const int SrcCopy = 0x00CC0020;
+
+    [DllImport("gdi32.dll")]
+    static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
 
     public BoardPanel()
     {
@@ -310,8 +316,7 @@ sealed class BoardPanel : Panel
             {
                 int srcX = vis.X - dx;
                 int srcY = vis.Y - dy;
-                g.PixelOffsetMode = PixelOffsetMode.None;
-                g.DrawImage(visBmp, vis, srcX, srcY, vis.Width, vis.Height, GraphicsUnit.Pixel);
+                BlitCache(g, visBmp, vis, srcX, srcY);
             }
             else
             {
@@ -325,6 +330,51 @@ sealed class BoardPanel : Panel
                 g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
+        if (_showMarkers && _overlay == null && Parts.Count > 0)
+        {
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.SetClip(clip);
+            g.TranslateTransform(dx, dy);
+            g.ScaleTransform(ScaleFactorX, ScaleFactorY);
+            DrawParts(g);
+            g.ResetTransform();
+            g.ResetClip();
+        }
+    }
+
+    void BlitCache(Graphics dest, Bitmap src, Rectangle vis, int srcX, int srcY)
+    {
+        if (!OnMono)
+        {
+            try
+            {
+                IntPtr hdcD = dest.GetHdc();
+                try
+                {
+                    using var sg = Graphics.FromImage(src);
+                    IntPtr hdcS = sg.GetHdc();
+                    try
+                    {
+                        BitBlt(hdcD, vis.X, vis.Y, vis.Width, vis.Height, hdcS, srcX, srcY, SrcCopy);
+                        return;
+                    }
+                    finally
+                    {
+                        sg.ReleaseHdc(hdcS);
+                    }
+                }
+                finally
+                {
+                    dest.ReleaseHdc(hdcD);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+        dest.PixelOffsetMode = PixelOffsetMode.None;
+        dest.InterpolationMode = InterpolationMode.NearestNeighbor;
+        dest.DrawImage(src, vis, srcX, srcY, vis.Width, vis.Height, GraphicsUnit.Pixel);
     }
 
     void DrawGdiHair(Graphics g)

@@ -32,9 +32,11 @@ def test_winforms_project_is_gerview_stack():
     assert "PcbImagePanel_Paint" in src
     assert "RebuildOverlay" in src
     assert "EnsureOverlay" in src
+    assert "BlitCache" in src
+    assert "BitBlt" in src
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "DrawGdiHair" in paint
-    assert "DrawParts" not in paint
+    assert "BlitCache" in paint
     assert "DrawReversibleLine" not in paint
     assert "ControlPaint.DrawReversibleLine" not in src
     assert "PcbImagePanel_MouseMove" in src
