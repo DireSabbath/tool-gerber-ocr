@@ -94,6 +94,9 @@ sealed class MainForm : Form
         _layers.Columns.Add("数量", 50);
         _layers.Dock = DockStyle.Fill;
         _layers.HeaderStyle = ColumnHeaderStyle.None;
+        _layers.DrawSubItem -= UiChrome.PaintListSubItem;
+        _layers.DrawSubItem += PaintLayerSubItem;
+        _layers.MouseClick += OnLayerMouseClick;
 
         StyleList(_coords);
         _coords.LabelEdit = true;
@@ -348,6 +351,8 @@ sealed class MainForm : Form
         item(comp, Gv.MachineCtrl, OpenMachineControl);
         item(comp, Gv.UserDb, () => OpenLibrary("user"));
         item(comp, Gv.CommonDb, () => OpenLibrary("common"));
+        item(comp, Gv.CopyAndSetMenu, CopyAndSetLib);
+        item(comp, Gv.FeederKinds, OpenFeederKinds);
         menu.Items.Add(comp);
 
         var job = top("作业");
@@ -361,6 +366,7 @@ sealed class MainForm : Form
         item(job, Gv.Method1, Method1);
         item(job, Gv.Method2, Method2);
         item(job, Gv.StationList, ExportStation);
+        item(job, Gv.MesWip, ExportMesWip);
         item(job, Gv.BlockCopy, () => Method2());
         item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
         item(job, Gv.TeachCheck, TeachInspect);
@@ -595,6 +601,33 @@ sealed class MainForm : Form
         using var dlg = new LibForm(which);
         dlg.ShowDialog(this);
         Flash(which == "common" ? Gv.CommonDb : Gv.UserDb);
+    }
+
+    void OpenFeederKinds()
+    {
+        using var dlg = new FeederForm();
+        dlg.ShowDialog(this);
+        Flash(Gv.FeederKinds);
+    }
+
+    void CopyAndSetLib()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NeedGrab); return; }
+        string sel = SelectedArg();
+        if (string.IsNullOrEmpty(sel)) { Flash(Gv.NeedSelect); return; }
+        RunJob("copy-and-set", sel + " --line user", Gv.CopyAndSet);
+    }
+
+    void ExportMesWip()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.MesWip, Filter = "JSON|*.json", FileName = "wip.json" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action mes-wip --plc " + Q(plc)
+            + " --side " + _side + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.MesWip, () => Flash(Gv.MesWip));
     }
 
     string SelectedArg()
@@ -1105,8 +1138,8 @@ sealed class MainForm : Form
     {
         using var dlg = new OpenFileDialog
         {
-            Title = "合并",
-            Filter = "RS274X 或 DXF 文件|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.*|所有文件|*.*",
+            Title = Gv.Merge,
+            Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.dwg;*.*|*.*|*.*",
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) != DialogResult.OK)
@@ -1114,8 +1147,59 @@ sealed class MainForm : Form
         var files = new List<string>();
         if (!string.IsNullOrEmpty(_source))
             files.Add(_source!);
-        files.AddRange(dlg.FileNames);
+        foreach (var name in dlg.FileNames)
+        {
+            if (name.EndsWith(".dwg", StringComparison.OrdinalIgnoreCase))
+            {
+                string? dxf = PrepDwg(name);
+                if (string.IsNullOrEmpty(dxf)) continue;
+                files.Add(dxf!);
+            }
+            else
+                files.Add(name);
+        }
+        if (files.Count == 0) { Flash(Gv.DwgNeedDxf); return; }
         StartPreview(files.ToArray(), ocr: false);
+    }
+
+    string? PrepDwg(string dwg)
+    {
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-dwg.json");
+        var rc = RunPython("-m gerber_ocr job --action dwg-prep --input " + Q(dwg) + " -o " + Q(outp), _ => { });
+        if (rc.Code == 0 && File.Exists(outp))
+        {
+            string text = File.ReadAllText(outp, Encoding.UTF8);
+            string? ok = JsonField(text, "ok");
+            string? dxf = JsonField(text, "dxf");
+            if ((ok == "true" || ok == "True") && !string.IsNullOrEmpty(dxf) && File.Exists(dxf))
+                return dxf;
+        }
+        Flash(Gv.DwgNeedDxf);
+        using var pick = new OpenFileDialog { Title = Gv.PickSavedDxf, Filter = "DXF|*.dxf|*.*|*.*" };
+        if (pick.ShowDialog(this) != DialogResult.OK) return null;
+        return pick.FileName;
+    }
+
+    static string? JsonField(string json, string key)
+    {
+        string needle = "\"" + key + "\"";
+        int i = json.IndexOf(needle, StringComparison.Ordinal);
+        if (i < 0) return null;
+        int colon = json.IndexOf(':', i + needle.Length);
+        if (colon < 0) return null;
+        int p = colon + 1;
+        while (p < json.Length && char.IsWhiteSpace(json[p])) p++;
+        if (p >= json.Length) return null;
+        if (json[p] == '"')
+        {
+            int q2 = json.IndexOf('"', p + 1);
+            if (q2 < 0) return null;
+            return json.Substring(p + 1, q2 - p - 1).Replace("\\\\", "\\");
+        }
+        int end = p;
+        while (end < json.Length && json[end] != ',' && json[end] != '}' && json[end] != '\n')
+            end++;
+        return json.Substring(p, end - p).Trim();
     }
 
     void ClearBoard()
@@ -1631,11 +1715,72 @@ sealed class MainForm : Form
                 if (raw.Length == 0) continue;
                 var cols = raw.Split('\t');
                 if (cols.Length < 2) continue;
-                _layers.Items.Add(new ListViewItem(new[] { cols[0], cols[1] }));
+                var item = new ListViewItem(new[] { cols[0], cols[1] });
+                bool vis = cols.Length < 4 || cols[3] != "0";
+                item.Tag = vis ? "1" : "0";
+                _layers.Items.Add(item);
             }
         }
         if (_layers.Items.Count == 0)
-            _layers.Items.Add(new ListViewItem(new[] { fallback, "" }));
+        {
+            var item = new ListViewItem(new[] { fallback, "" });
+            item.Tag = "1";
+            _layers.Items.Add(item);
+        }
+    }
+
+    void PaintLayerSubItem(object? sender, DrawListViewSubItemEventArgs e)
+    {
+        var lv = (ListView)sender!;
+        bool sel = e.Item != null && e.Item.Selected;
+        using var bg = new SolidBrush(sel ? UiChrome.Select : lv.BackColor);
+        e.Graphics.FillRectangle(bg, e.Bounds);
+        if (e.ColumnIndex == 0 && e.Item != null)
+        {
+            bool on = (e.Item.Tag as string) != "0";
+            var box = new Rectangle(e.Bounds.X + 2, e.Bounds.Y + 4, 12, 12);
+            using var pen = new Pen(Color.White);
+            e.Graphics.DrawRectangle(pen, box);
+            if (on)
+            {
+                using var fill = new SolidBrush(UiChrome.Yellow);
+                e.Graphics.FillRectangle(fill, box.X + 2, box.Y + 2, 8, 8);
+            }
+            var textBounds = new Rectangle(e.Bounds.X + 18, e.Bounds.Y, Math.Max(8, e.Bounds.Width - 18), e.Bounds.Height);
+            TextRenderer.DrawText(
+                e.Graphics,
+                e.SubItem?.Text ?? "",
+                lv.Font,
+                textBounds,
+                Color.White,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            return;
+        }
+        TextRenderer.DrawText(
+            e.Graphics,
+            e.SubItem?.Text ?? "",
+            lv.Font,
+            e.Bounds,
+            Color.White,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+    }
+
+    void OnLayerMouseClick(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        var hit = _layers.HitTest(e.Location);
+        if (hit.Item == null) return;
+        if (e.X > hit.Item.Bounds.Left + 18) return;
+        ToggleLayerVisible(hit.Item);
+    }
+
+    void ToggleLayerVisible(ListViewItem row)
+    {
+        bool on = (row.Tag as string) != "1";
+        row.Tag = on ? "1" : "0";
+        _layers.Invalidate(row.Bounds);
+        string extra = "--layer " + Q(row.Text) + " --visible " + (on ? "1" : "0");
+        RunCam("set-visible", extra, on ? Gv.LayerShown : Gv.LayerHidden);
     }
 
     void LoadParts(string path)

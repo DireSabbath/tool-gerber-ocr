@@ -42,6 +42,7 @@ from .cam_ops import (
     remask_layer,
     rewrite_preview,
     set_layer_color,
+    set_layer_visible,
     xor_as_layer,
 )
 from .match import Placement
@@ -229,13 +230,14 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         return {"action": action, "origin": origin, "out": str(dest)}
 
     if action == "lib-list":
-        from .library import load_db
+        from .library import lib_table_values, load_db
 
         which = kw.get("line") or "user"
-        rows = load_db(which, fill_defaults=which == "common")
+        root = kw.get("lib_root") or None
+        rows = load_db(which, root, fill_defaults=str(which).lower().startswith("common"))
         lines = []
-        for p in rows:
-            lines.append("\t".join([p.library, p.name, p.feeder, p.kind, str(p.width), str(p.height)]))
+        for i, p in enumerate(rows):
+            lines.append("\t".join(lib_table_values(p, i)))
         text = "\n".join(lines)
         dest = Path(out) if out else Path("lib.txt")
         dest.write_text(text + "\n", encoding="utf-8")
@@ -246,17 +248,83 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         from .yamaha import parse_table, parse_yamaha_fdx
 
         which = kw.get("line") or "user"
+        root = kw.get("lib_root") or None
         srcp = kw.get("input") or plc
         path = Path(srcp)
         if path.suffix.lower() == ".fdx":
             rows = parse_yamaha_fdx(path)
         else:
             rows = parse_table(path)
-        parts = load_db(which)
+        parts = load_db(which, root)
         for row in rows:
             parts.append(part_from_fdx_row(row))
-        dest = save_db(parts, which)
-        return {"action": action, "count": len(parts), "out": str(dest)}
+        destp = save_db(parts, which, root)
+        return {"action": action, "count": len(parts), "out": str(destp)}
+
+    if action == "lib-set":
+        from .library import lib_table_values, set_lib_row
+
+        which = kw.get("line") or "user"
+        root = kw.get("lib_root") or None
+        row = int(kw.get("lib_row") or 0)
+        col = str(kw.get("lib_col") or "feeder")
+        value = str(kw.get("lib_value") or "")
+        part = set_lib_row(which, row, col, value, root)
+        dest.write_text("\t".join(lib_table_values(part, row)) + "\n", encoding="utf-8")
+        return {"action": action, "row": row, "col": col, "out": str(dest), "name": part.name}
+
+    if action == "copy-and-set":
+        from .library import copy_and_set_many
+
+        which = kw.get("line") or "user"
+        root = kw.get("lib_root") or None
+        n, dbp = copy_and_set_many(placements, which, root, selected)
+        dump_plc(placements, dest)
+        return {"action": action, "count": n, "out": str(dest), "db": str(dbp)}
+
+    if action == "feeder-list":
+        from .library import load_feeder_types, load_part_kinds
+
+        root = kw.get("lib_root") or None
+        feeders = load_feeder_types(root)
+        kinds = load_part_kinds(root)
+        dest.write_text("\n".join(feeders) + "\n", encoding="utf-8")
+        dest.with_suffix(".kinds").write_text("\n".join(kinds) + "\n", encoding="utf-8")
+        return {"action": action, "feeders": list(feeders), "kinds": list(kinds), "out": str(dest)}
+
+    if action == "feeder-add":
+        from .library import add_feeder_type
+
+        root = kw.get("lib_root") or None
+        names = add_feeder_type(kw.get("lib_value") or "", root)
+        dest.write_text("\n".join(names) + "\n", encoding="utf-8")
+        return {"action": action, "feeders": list(names), "out": str(dest)}
+
+    if action == "feeder-remove":
+        from .library import remove_feeder_type
+
+        root = kw.get("lib_root") or None
+        names = remove_feeder_type(kw.get("lib_value") or "", root)
+        dest.write_text("\n".join(names) + "\n", encoding="utf-8")
+        return {"action": action, "feeders": list(names), "out": str(dest)}
+
+    if action == "dwg-prep":
+        from .dxf_io import convert_dwg, find_dwg_sidecar
+
+        src = Path(kw.get("input") or plc or "")
+        try:
+            resolved = convert_dwg(src)
+            payload = {
+                "action": action,
+                "ok": True,
+                "dxf": str(resolved),
+                "sidecar": str(find_dwg_sidecar(src) or ""),
+            }
+        except Exception as exc:
+            payload = {"action": action, "ok": False, "error": str(exc), "dxf": ""}
+        dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        payload["out"] = str(dest)
+        return payload
 
     if action == "xor":
         layers, origin, ppm = _load_cache(kw)
@@ -292,6 +360,20 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         layers, origin, ppm = _load_cache(kw)
         rgb = parse_rgb(kw.get("rgb") or kw.get("color") or "255,0,0")
         info = set_layer_color(layers, kw.get("layer") or "", rgb)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "set-visible":
+        layers, origin, ppm = _load_cache(kw)
+        raw = str(kw.get("visible") or "").strip().lower()
+        vis = None
+        if raw in ("0", "false", "off", "no"):
+            vis = False
+        elif raw in ("1", "true", "on", "yes"):
+            vis = True
+        info = set_layer_visible(layers, kw.get("layer") or "", vis)
         png = _preview_png(kw, dest)
         rewrite_preview(layers, origin, ppm, png, placements=placements)
         info.update({"action": action, "out": str(png)})

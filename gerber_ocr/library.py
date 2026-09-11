@@ -269,6 +269,58 @@ def set_lib_cell(part: LibPart, column: str, value: str) -> None:
             pass
 
 
+def _which_common(which: str) -> bool:
+    return str(which or "").lower().startswith("common")
+
+
+def set_lib_row(
+    which: str,
+    row: int,
+    column: str,
+    value: str,
+    root: str | Path | None = None,
+) -> LibPart:
+    """Load one library, write a YSUP table cell, persist."""
+    parts = load_db(which, root, fill_defaults=_which_common(which))
+    idx = int(row)
+    if idx < 0 or idx >= len(parts):
+        raise ValueError("lib row out of range")
+    set_lib_cell(parts[idx], column, value)
+    save_db(parts, which, root)
+    return parts[idx]
+
+
+def copy_and_set_many(
+    placements,
+    which: str = "user",
+    root: str | Path | None = None,
+    selected=None,
+) -> tuple[int, Path]:
+    """Copy selected (or all) board parts into the user/COMMON library."""
+    n = 0
+    if selected is None:
+        idxs = list(range(len(placements or [])))
+    else:
+        idxs = [int(i) for i in selected]
+    for i in idxs:
+        if i < 0 or i >= len(placements):
+            continue
+        p = placements[i]
+        extra = dict(getattr(p, "extra", None) or {})
+        seed = part_from_placement(p)
+        copy_and_set(
+            p,
+            seed,
+            which,
+            root,
+            kind=str(extra.get("kind") or ""),
+            feeder=str(extra.get("feeder") or ""),
+            pads=getattr(p, "pads", None),
+        )
+        n += 1
+    return n, db_path(which, root)
+
+
 def default_common_parts() -> list[LibPart]:
     """对照演示 COMMON 库里的片式 / 倒装默认条目。"""
     chip = "标准片式元件"

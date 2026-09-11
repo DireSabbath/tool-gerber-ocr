@@ -302,6 +302,11 @@ def cmd_job(args: argparse.Namespace) -> int:
         layer=getattr(args, "layer", "") or "",
         png=getattr(args, "png", "") or "",
         color=getattr(args, "color", "") or "",
+        lib_row=getattr(args, "lib_row", 0) or 0,
+        lib_col=getattr(args, "lib_col", "") or "",
+        lib_value=getattr(args, "lib_value", "") or "",
+        lib_root=getattr(args, "lib_root", "") or "",
+        visible=getattr(args, "visible", "") or "",
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
@@ -537,6 +542,11 @@ def main(argv: list[str] | None = None) -> int:
     job.add_argument("--layer", default="")
     job.add_argument("--png", default="")
     job.add_argument("--color", default="")
+    job.add_argument("--lib-row", type=int, default=0)
+    job.add_argument("--lib-col", default="")
+    job.add_argument("--lib-value", default="")
+    job.add_argument("--lib-root", default="")
+    job.add_argument("--visible", default="")
     job.set_defaults(func=cmd_job)
 
 

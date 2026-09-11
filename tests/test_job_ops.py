@@ -257,3 +257,69 @@ def test_write_face_pngs_and_mes_wip(tmp_path: Path):
     assert report["count"] == 1
     assert "S1NPM" in report["machines"]
     assert (tmp_path / "wip.json").is_file()
+
+
+
+def test_lib_set_copy_and_set_feeders_and_dwg(tmp_path: Path):
+    from gerber_ocr.cam_ops import set_layer_visible
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc
+    from gerber_ocr.library import load_db, load_feeder_types
+    from gerber_ocr.view_layers import ViewLayer
+
+    plc = dump_plc(
+        [_p("R1", 1, 2, part="0402", w=0.5, h=0.25, extra={"feeder": "8mm\u5e26\u5f0f", "kind": "\u6807\u51c6\u7247\u5f0f\u5143\u4ef6"})],
+        tmp_path / "a.plc",
+    )
+    copied = run_job(
+        action="copy-and-set",
+        plc=str(plc),
+        out=str(tmp_path / "b.plc"),
+        line="user",
+        lib_root=str(tmp_path),
+        selected="0",
+    )
+    assert copied["count"] == 1
+    rows = load_db("user", tmp_path)
+    assert any(p.name in ("R1", "0402") for p in rows)
+    feeder = "12mm\u5e26\u5f0f"
+    setr = run_job(
+        action="lib-set",
+        line="user",
+        lib_root=str(tmp_path),
+        lib_row=0,
+        lib_col="feeder",
+        lib_value=feeder,
+        out=str(tmp_path / "set.txt"),
+    )
+    assert setr["col"] == "feeder"
+    rows = load_db("user", tmp_path)
+    assert rows[0].feeder == feeder
+    listed = run_job(action="lib-list", line="user", lib_root=str(tmp_path), out=str(tmp_path / "lib.txt"))
+    assert listed["count"] >= 1
+    assert feeder in listed["text"]
+    extra = "44mm\u5e26\u5f0f"
+    added = run_job(action="feeder-add", lib_root=str(tmp_path), lib_value=extra, out=str(tmp_path / "f.txt"))
+    assert extra in added["feeders"]
+    assert extra in load_feeder_types(tmp_path)
+    listed_f = run_job(action="feeder-list", lib_root=str(tmp_path), out=str(tmp_path / "fl.txt"))
+    assert extra in listed_f["feeders"]
+    assert "\u6807\u51c6\u7247\u5f0f\u5143\u4ef6" in listed_f["kinds"]
+
+    dwg = tmp_path / "silk.dwg"
+    dwg.write_text("0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n", encoding="ascii")
+    prep = run_job(action="dwg-prep", input=str(dwg), out=str(tmp_path / "dwg.json"))
+    assert prep["ok"] is True
+    assert Path(prep["dxf"]).is_file()
+    bad = tmp_path / "alone.dwg"
+    bad.write_bytes(b"AC1021" + b"\x00" * 80)
+    fail = run_job(action="dwg-prep", input=str(bad), out=str(tmp_path / "bad.json"))
+    assert fail["ok"] is False
+    assert "DXF" in fail["error"] or "dxf" in fail["error"].lower()
+
+    layers = [ViewLayer("t", "board.gtl", "gerber", (255, 0, 0), visible=True)]
+    info = set_layer_visible(layers, "board.gtl", False)
+    assert layers[0].visible is False
+    assert info["n"] == 1
+    info2 = set_layer_visible(layers, "board.gtl", None)
+    assert layers[0].visible is True

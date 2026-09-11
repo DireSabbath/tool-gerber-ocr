@@ -185,6 +185,18 @@ def test_winforms_project_is_gerview_stack():
     assert "ArrayForm" in src
     assert "LoadFaceBitmaps" in src
     assert "PreviewSide" in src
+    assert "CopyAndSetLib" in src
+    assert "FeederForm" in src
+    assert "LibEditForm" in src
+    assert "copy-and-set" in src
+    assert "lib-set" in src
+    assert "set-visible" in src
+    assert "PrepDwg" in src
+    assert "*.dwg" in src
+    assert "PaintLayerSubItem" in src
+    assert "--lib-row" in main_py
+    assert "--lib-root" in main_py
+    assert "--visible" in main_py
     assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src
     assert "--plc=" in src

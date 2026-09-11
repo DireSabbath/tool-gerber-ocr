@@ -183,5 +183,12 @@ static class Gv
     public const string CoordLayer = "坐标层";
     public const string Rs274 = "RS274X 或 DXF 文件";
     public const string StationList = "导出站位表";
+    public const string CopyAndSetMenu = "复制并设置";
+    public const string LibHint = "双击单元格可改供料器和元件类别";
+    public const string MesWip = "MES 在制品";
+    public const string LayerHidden = "图层已隐藏";
+    public const string LayerShown = "图层已显示";
+    public const string NeedSelect = "请先选中元件";
+    public const string DwgNeedDxf = "DWG 需先另存为 DXF 再导入";
 }
 

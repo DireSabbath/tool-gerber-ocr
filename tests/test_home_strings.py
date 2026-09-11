@@ -157,6 +157,17 @@ def test_home_and_gerview_commands_live_in_winforms():
         "pcbImagePanelBack",
         "导出站位表",
         "SplitContainer",
+        "CopyAndSetLib",
+        "FeederForm",
+        "LibEditForm",
+        "copy-and-set",
+        "lib-set",
+        "set-visible",
+        "PrepDwg",
+        "*.dwg",
+        "复制并设置",
+        "MES 在制品",
+        "双击单元格可改供料器和元件类别",
     ):
         assert s in CS, s
 
@@ -205,6 +216,15 @@ def test_remaining_python_feature_hooks():
     assert "def run_job" in Path(job_cli.__file__).read_text(encoding="utf-8")
     assert "def delete_flashes_in_boxes" in Path(cam_ops.__file__).read_text(encoding="utf-8")
     assert "def apply_export_profile" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def set_lib_row" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "def copy_and_set_many" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "def set_layer_visible" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    job_src = Path(job_cli.__file__).read_text(encoding="utf-8")
+    assert 'action == "lib-set"' in job_src
+    assert 'action == "copy-and-set"' in job_src
+    assert 'action == "feeder-list"' in job_src
+    assert 'action == "dwg-prep"' in job_src
+    assert 'action == "set-visible"' in job_src
 
 
 def test_excel_table_hooks_in_yamaha():

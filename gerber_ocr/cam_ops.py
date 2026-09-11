@@ -260,6 +260,30 @@ def set_layer_color(layers, name: str, rgb: tuple[int, int, int]) -> dict:
     return {"n": n, "rgb": list(rgb), "layer": want}
 
 
+def set_layer_visible(layers, name: str, visible: bool | None = None) -> dict:
+    """Show/hide one GerView layer (None toggles)."""
+    want = (name or "").strip()
+    n = 0
+    last = None
+    for layer in layers or []:
+        hit = layer.name == want or Path(str(getattr(layer, "name", ""))).name == want
+        if getattr(layer, "kind", "") == "coord" and want in (
+            layer.name,
+            "coord",
+            "\u5750\u6807\u5c42",
+        ):
+            hit = True
+        if not hit:
+            continue
+        if visible is None:
+            layer.visible = not bool(getattr(layer, "visible", True))
+        else:
+            layer.visible = bool(visible)
+        n += 1
+        last = bool(layer.visible)
+    return {"n": n, "layer": want, "visible": last}
+
+
 def independent_cluster(layers, side: str) -> list[Placement]:
     """Per-face pad clustering (GerView \u72ec\u7acb\u8bc6\u522b) using the paste/copper pipeline."""
     from .match import match_hits_to_components
