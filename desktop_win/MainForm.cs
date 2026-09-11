@@ -520,19 +520,113 @@ sealed class MainForm : Form
 
     void RunExport(bool pdfOnly)
     {
-        if (string.IsNullOrEmpty(_source))
+        if (_board.Parts.Count == 0)
         {
-            OpenGerber();
+            _meta.Text = "请先抓取坐标或识别";
             return;
         }
-        using var dlg = new FolderBrowserDialog { Description = "导出到文件夹" };
-        if (dlg.ShowDialog(this) != DialogResult.OK)
+        using var sideDlg = new ExportSideForm();
+        if (sideDlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrEmpty(sideDlg.Side))
             return;
+        string? folder = PickExportFolder();
+        if (string.IsNullOrEmpty(folder))
+            return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string stem = ExportStem() + "_" + sideDlg.Side;
+        var sb = new StringBuilder();
+        sb.Append("-m gerber_ocr export --plc=").Append(Q(plc));
+        sb.Append(" --out=").Append(Q(folder!));
+        sb.Append(" --stem=").Append(Q(stem));
+        sb.Append(" --side=").Append(sideDlg.Side);
+        if (!string.IsNullOrEmpty(_previewPng))
+        {
+            string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+            if (File.Exists(cache))
+                sb.Append(" --cache=").Append(Q(cache));
+        }
+        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
+            sb.Append(" --gerber=").Append(Q(_source!));
+        if (pdfOnly)
+            sb.Append(" --pdf-only");
         StartPython(
-            string.Format(CultureInfo.InvariantCulture, "-m gerber_ocr run {0} -o {1}{2}",
-                Q(_source!), Q(dlg.SelectedPath), pdfOnly ? "" : ""),
+            sb.ToString(),
             busyText: "导出中",
             after: () => { _meta.Text = pdfOnly ? "已写出位号图 PDF" : "已导出 CSV / Excel / 位号图 PDF"; });
+    }
+
+    string ExportStem()
+    {
+        if (string.IsNullOrEmpty(_source))
+            return "export";
+        try
+        {
+            string p = _source!;
+            if (Directory.Exists(p))
+                return Path.GetFileName(p.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            return Path.GetFileNameWithoutExtension(p);
+        }
+        catch (ArgumentException)
+        {
+            return "export";
+        }
+    }
+
+    string? PickExportFolder()
+    {
+        try
+        {
+            using var dlg = new FolderBrowserDialog { Description = "导出到文件夹" };
+            DialogResult rc = dlg.ShowDialog(this);
+            if (rc == DialogResult.Cancel)
+                return null;
+            if (rc == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath) && Directory.Exists(dlg.SelectedPath))
+                return dlg.SelectedPath;
+        }
+        catch (Exception)
+        {
+        }
+        using var save = new SaveFileDialog
+        {
+            Title = "选择导出目录（保存到该文件夹）",
+            Filter = "CSV|*.csv|所有文件|*.*",
+            FileName = "export.csv",
+            OverwritePrompt = false,
+        };
+        if (save.ShowDialog(this) != DialogResult.OK)
+            return null;
+        string? dir = Path.GetDirectoryName(save.FileName);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            return null;
+        return dir;
+    }
+
+    void WritePartsPlc(string path)
+    {
+        var sb = new StringBuilder();
+        sb.Append("refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat\n");
+        foreach (var p in _board.Parts)
+        {
+            sb.Append(SafePlc(p.Refdes)).Append('\t');
+            sb.Append(p.X.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(p.Y.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(p.Rot.ToString("0.00", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(p.W.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(p.H.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(p.Pads.ToString(CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(p.Score.ToString("0.000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(SafePlc(p.Match)).Append('\t');
+            sb.Append(SafePlc(p.Ocr)).Append('\t');
+            sb.Append(SafePlc(p.Part)).Append('\t');
+            sb.Append(SafePlc(p.Lib)).Append('\t');
+            sb.Append(SafePlc(p.Mat)).Append('\n');
+        }
+        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+    }
+
+    static string SafePlc(string s)
+    {
+        return (s ?? "").Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
     }
 
     void SaveArchive()
@@ -933,5 +1027,85 @@ sealed class MainForm : Form
             g.DrawImage(tmp, new Rectangle(0, 0, tmp.Width, tmp.Height));
         }
         _board.SetBoard(bmp);
+    }
+}
+
+/// <summary>Tk ExportDialog: pick T/B before writing {stem}_{side} files.</summary>
+sealed class ExportSideForm : Form
+{
+    public string Side { get; private set; } = "";
+
+    public ExportSideForm()
+    {
+        Text = "导出";
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        ShowInTaskbar = false;
+        Width = 380;
+        Height = 180;
+        BackColor = UiChrome.Bar;
+        ForeColor = UiChrome.Text;
+        var lbl = new Label
+        {
+            Text = "请选择坐标所属面别（顶层 T / 底层 B）",
+            Dock = DockStyle.Top,
+            Height = 48,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = UiChrome.Text,
+            BackColor = UiChrome.Bar,
+        };
+        var box = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 80,
+            Left = 150,
+            Top = 58,
+        };
+        box.Items.Add("T");
+        box.Items.Add("B");
+        box.SelectedIndex = 0;
+        var ok = FlatButton("确定");
+        ok.Left = 90;
+        ok.Top = 100;
+        ok.Click += (_, _) =>
+        {
+            Side = (box.SelectedItem as string ?? "T").Trim().ToUpperInvariant();
+            if (Side != "B")
+                Side = "T";
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        var cancel = FlatButton("取消");
+        cancel.Left = 200;
+        cancel.Top = 100;
+        cancel.Click += (_, _) =>
+        {
+            DialogResult = DialogResult.Cancel;
+            Close();
+        };
+        Controls.Add(box);
+        Controls.Add(ok);
+        Controls.Add(cancel);
+        Controls.Add(lbl);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+
+    static Button FlatButton(string text)
+    {
+        var b = new Button
+        {
+            Text = text,
+            Width = 80,
+            Height = 28,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = UiChrome.FlatBtn,
+            ForeColor = Color.White,
+            UseVisualStyleBackColor = false,
+        };
+        b.FlatAppearance.BorderColor = UiChrome.Border;
+        return b;
     }
 }

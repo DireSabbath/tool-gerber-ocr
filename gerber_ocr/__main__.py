@@ -76,6 +76,30 @@ def cmd_tile(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    from .export import export_from_plc
+
+    plc = Path(args.plc)
+    if not plc.is_file():
+        print(f"缺少 plc：{plc}")
+        return 1
+    out = Path(args.out)
+    stem = args.stem or "export"
+    cache = getattr(args, "cache", "") or ""
+    gerber = getattr(args, "gerber", "") or ""
+    written = export_from_plc(
+        plc,
+        out,
+        stem=stem,
+        side=getattr(args, "side", "") or "T",
+        cache=cache or None,
+        gerber=gerber or None,
+        pdf_only=bool(getattr(args, "pdf_only", False)),
+    )
+    print(json.dumps(written, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .desktop import launch
 
@@ -149,6 +173,16 @@ def main(argv: list[str] | None = None) -> int:
     tile.add_argument("--ppm", default="", help="板图像素/毫米")
     tile.add_argument("--cache", default="", help="preview 写出的 job.pkl")
     tile.set_defaults(func=cmd_tile)
+
+    exp = sub.add_parser("export", help="从当前零件 plc 写出 CSV / Excel / 位号图 PDF")
+    exp.add_argument("--plc", required=True, help="WinForms 零件表 .plc")
+    exp.add_argument("--out", required=True, help="导出目录")
+    exp.add_argument("--stem", default="export", help="文件名前缀，含面别")
+    exp.add_argument("--side", default="T", help="面别 T 或 B")
+    exp.add_argument("--cache", default="", help="preview 写出的 job.pkl")
+    exp.add_argument("--gerber", default="", help="Gerber 文件夹或文件")
+    exp.add_argument("--pdf-only", action="store_true", help="只写位号图 PDF")
+    exp.set_defaults(func=cmd_export)
 
     w = sub.add_parser("web", help="可选：网页版")
     w.add_argument("--host", default="127.0.0.1")

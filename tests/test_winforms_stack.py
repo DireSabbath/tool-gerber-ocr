@@ -25,7 +25,10 @@ def test_winforms_project_is_gerview_stack():
     assert "NotifyCross" in src
     assert "TickCount" in src
     assert "FillRectangle" in src
-    assert "DrawReversibleFrame" in src
+    assert "DrawReversibleFrame" not in src
+    assert "DashStyle.Dash" in src
+    assert "DrawMarqueeGdi" in src
+    assert "HitsMarquee" in src
     assert "pcbImagePanel" in src
     assert "PcbImagePanel_Paint" in src
     assert "PaintBoard" in src
@@ -60,6 +63,18 @@ def test_winforms_project_is_gerview_stack():
     assert "ShowCrossAt" in move
     assert "PaintBoard" in move
     assert "PanByScrollWindow" in move
+    mq = move[move.find("if (_marquee)") :]
+    assert "ShowCrossAt" in mq
+    assert "NotifyCross" in mq
+    assert "DrawReversibleFrame" not in mq
+    show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
+    assert "DrawMarqueeGdi" in show
+    assert "DrawGdiHair" in show
+    down = src[src.find("void PcbImagePanel_MouseDown") : src.find("void PcbImagePanel_MouseUp")]
+    assert down.count("Capture = true") >= 2
+    sel = src[src.find("void SelectInMm") : src.find("void SelectAll")]
+    assert "HitsMarquee" in sel
+    assert "mm.Contains" not in sel
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
@@ -149,7 +164,21 @@ def test_winforms_project_is_gerview_stack():
     main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "--gerber" in main_py
     assert "--cache" in main_py
+    assert 'add_parser("export"' in main_py or "add_parser('export'" in main_py
+    assert "cmd_export" in main_py
     assert "gerber_ocr tile" in src
+    assert "gerber_ocr export" in src
+    assert "请先抓取坐标或识别" in src
+    assert "--plc=" in src
+    assert "--side=" in src
+    assert "WritePartsPlc" in src
+    assert "ExportSideForm" in src
+    assert "PickExportFolder" in src
+    run_export = src[src.find("void RunExport") : src.find("string ExportStem")]
+    assert "gerber_ocr export" in run_export
+    assert "gerber_ocr run" not in run_export
+    assert "请先抓取坐标或识别" in run_export
+    assert "DrawMarqueeGdi" in onpaint
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "Capture = true" in src[src.find("void PcbImagePanel_MouseDown") : src.find("void PcbImagePanel_MouseUp")]
@@ -472,3 +501,102 @@ def test_winforms_preview_111_and_lamp(tmp_path):
         meta2 = winforms_preview.write_preview(lamp, png2)
         assert png2.is_file() and png2.stat().st_size > 1000
         assert meta2["placements"] >= 100
+
+
+def _hits_marquee_aabb(x, y, w, h, mm_left, mm_top, mm_right, mm_bottom):
+    """Mirror BoardPanel.HitsMarquee closed-interval AABB."""
+    w = max(w, 0.4)
+    h = max(h, 0.4)
+    left = x - w * 0.5
+    right = x + w * 0.5
+    bottom = y - h * 0.5
+    top = y + h * 0.5
+    return left <= mm_right and right >= mm_left and bottom <= mm_bottom and top >= mm_top
+
+
+def test_marquee_aabb_hits_body_not_just_center():
+    # 2x2mm part at (10,10). Center-only Contains would miss a box that only
+    # overlaps the body; closed AABB must count the shared edge at x=11.
+    assert _hits_marquee_aabb(10, 10, 2, 2, 11, 9, 14, 12)
+    assert not _hits_marquee_aabb(10, 10, 2, 2, 11.05, 9, 14, 12)
+    # Tiny part still has 0.4mm body, so a nearby box can clip it.
+    assert _hits_marquee_aabb(10, 10, 0, 0, 10.15, 9.9, 12, 11)
+    assert not _hits_marquee_aabb(10, 10, 0, 0, 10.21, 9.9, 12, 11)
+
+
+def test_export_cli_from_preview_plc(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    from gerber_ocr.export import load_plc
+
+    gbx = tmp_path / "pad.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    winforms_preview.write_preview(gbx, png)
+    plc = png.with_suffix(".plc")
+    assert plc.is_file()
+    rows = load_plc(plc)
+    assert rows
+    # Edited placement must survive export (not a full pipeline re-run).
+    raw = plc.read_text(encoding="utf-8")
+    lines = raw.splitlines()
+    cols = lines[1].split("\t")
+    cols[0] = "R99"
+    lines[1] = "\t".join(cols)
+    plc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out = tmp_path / "exp"
+    rc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "gerber_ocr",
+            "export",
+            "--plc={0}".format(plc),
+            "--out={0}".format(out),
+            "--stem=pad_T",
+            "--side=T",
+            "--cache={0}".format(png.with_suffix(".job.pkl")),
+            "--gerber={0}".format(gbx),
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert rc.returncode == 0, rc.stderr + rc.stdout
+    written = json.loads(rc.stdout)
+    csv_path = Path(written["csv"])
+    assert csv_path.is_file()
+    csv_text = csv_path.read_text(encoding="utf-8-sig")
+    assert "R99" in csv_text
+    assert (out / "pad_T.csv").is_file()
+    assert (out / "pad_T.xlsx").is_file()
+    pdf = out / "pad_T_位号图.pdf"
+    assert pdf.is_file() and pdf.stat().st_size > 100
+    assert "pdf" in written
+
+    out2 = tmp_path / "pdfonly"
+    rc2 = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "gerber_ocr",
+            "export",
+            "--plc={0}".format(plc),
+            "--out={0}".format(out2),
+            "--stem=pad_T",
+            "--side=T",
+            "--cache={0}".format(png.with_suffix(".job.pkl")),
+            "--pdf-only",
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert rc2.returncode == 0, rc2.stderr + rc2.stdout
+    assert not (out2 / "pad_T.csv").exists()
+    assert (out2 / "pad_T_位号图.pdf").is_file()
