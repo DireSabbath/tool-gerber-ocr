@@ -61,6 +61,9 @@ def test_winforms_project_is_gerview_stack():
     assert "PaintVisible" in move
     assert "PanByScrollWindow" in move
     assert "ScrollWindowEx" in src
+    panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
+    assert "SW_INVALIDATE" not in panfn
+    assert "PaintVisible" in panfn
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "ScaleFactorX" in src

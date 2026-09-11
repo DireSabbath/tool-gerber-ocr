@@ -78,8 +78,6 @@ sealed class BoardPanel : Panel
     [DllImport("user32.dll")]
     static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
 
-    const int SwInvalidate = 0x0002;
-
     public BoardPanel()
     {
         Name = "pcbImagePanel";
@@ -396,7 +394,20 @@ sealed class BoardPanel : Panel
             return true;
         try
         {
-            return ScrollWindowEx(Handle, sdx, sdy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, SwInvalidate) != 0;
+            if (ScrollWindowEx(Handle, sdx, sdy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0) == 0)
+                return false;
+            using var g = CreateGraphics();
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+            if (sdx > 0)
+                PaintVisible(g, new Rectangle(0, 0, sdx, h));
+            else if (sdx < 0)
+                PaintVisible(g, new Rectangle(w + sdx, 0, -sdx, h));
+            if (sdy > 0)
+                PaintVisible(g, new Rectangle(0, 0, w, sdy));
+            else if (sdy < 0)
+                PaintVisible(g, new Rectangle(0, h + sdy, w, -sdy));
+            return true;
         }
         catch (Exception)
         {
