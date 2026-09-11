@@ -9,10 +9,9 @@ namespace GerberOcr.Desktop;
 
 /// <summary>
 /// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px GDI hair in client space.
-/// Screen XOR reversible lines are not used for the cursor: DWM on
-/// Windows 11 wipes or misplaces those bits, and the next erase stamps ghosts.
-/// Mouse move must not Invalidate: two 3px strips coalesce to a full-client
-/// ClipRectangle, and OptimizedDoubleBuffer then copies the whole back buffer.
+/// No double-buffer: GerView draws hair on the screen DC. A back buffer present
+/// would wipe CreateGraphics lines. Mouse move never Invalidates the board.
+/// Pan blits the cached bitmap; it must not Invalidate on every mouse sample.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -27,6 +26,8 @@ sealed class BoardPanel : Panel
     bool _marqueeOn;
     Point _panMouse;
     Point _panScroll;
+    int _panNx;
+    int _panNy;
     Point _marqueeA;
     Rectangle _marqueeScreen;
     Size _lastClient;
@@ -50,14 +51,14 @@ sealed class BoardPanel : Panel
         BackColor = Color.Black;
         Dock = DockStyle.Fill;
         TabStop = true;
-        DoubleBuffered = true;
+        DoubleBuffered = false;
         AutoScroll = true;
         SetStyle(
             ControlStyles.UserPaint
                 | ControlStyles.AllPaintingInWmPaint
-                | ControlStyles.OptimizedDoubleBuffer
                 | ControlStyles.Opaque,
             true);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer, false);
         UpdateStyles();
         MouseMove += PcbImagePanel_MouseMove;
         MouseLeave += pcbImagePanel_MouseLeave;
@@ -141,6 +142,16 @@ sealed class BoardPanel : Panel
         RebuildScaled();
     }
 
+    int ViewDx()
+    {
+        return _panning ? -_panNx : AutoScrollPosition.X;
+    }
+
+    int ViewDy()
+    {
+        return _panning ? -_panNy : AutoScrollPosition.Y;
+    }
+
     public void FitView()
     {
         if (_fitting)
@@ -222,8 +233,8 @@ sealed class BoardPanel : Panel
             dw = _scaled.Width;
             dh = _scaled.Height;
         }
-        int dx = AutoScrollPosition.X;
-        int dy = AutoScrollPosition.Y;
+        int dx = ViewDx();
+        int dy = ViewDy();
         var dest = new Rectangle(dx, dy, dw, dh);
         Rectangle vis = Rectangle.Intersect(dest, clip);
         if (vis.Width > 0 && vis.Height > 0)
@@ -346,8 +357,9 @@ sealed class BoardPanel : Panel
 
     void PcbImagePanel_Scroll(object? sender, ScrollEventArgs e)
     {
+        if (_panning)
+            return;
         HideCross();
-        Invalidate();
         Point client = PointToClient(MousePosition);
         if (ClientRectangle.Contains(client))
             ShowCrossAt(client);
@@ -368,6 +380,8 @@ sealed class BoardPanel : Panel
             _panning = true;
             _panMouse = e.Location;
             _panScroll = AutoScrollPosition;
+            _panNx = -_panScroll.X;
+            _panNy = -_panScroll.Y;
             HideCross();
             Cursor = Cursors.SizeAll;
             return;
@@ -387,6 +401,7 @@ sealed class BoardPanel : Panel
         {
             _panning = false;
             Cursor = Cursors.Default;
+            AutoScrollPosition = new Point(_panNx, _panNy);
             ShowCrossAt(e.Location);
             return;
         }
@@ -416,9 +431,20 @@ sealed class BoardPanel : Panel
     {
         if (_panning)
         {
-            int nx = -_panScroll.X - (e.X - _panMouse.X);
-            int ny = -_panScroll.Y - (e.Y - _panMouse.Y);
-            AutoScrollPosition = new Point(nx, ny);
+            _panNx = -_panScroll.X - (e.X - _panMouse.X);
+            _panNy = -_panScroll.Y - (e.Y - _panMouse.Y);
+            if (IsHandleCreated)
+            {
+                try
+                {
+                    using var g = CreateGraphics();
+                    PaintVisible(g, ClientRectangle);
+                }
+                catch (Exception)
+                {
+                    AutoScrollPosition = new Point(_panNx, _panNy);
+                }
+            }
             return;
         }
         if (_marquee)

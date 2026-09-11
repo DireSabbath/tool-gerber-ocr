@@ -43,9 +43,16 @@ def test_winforms_project_is_gerview_stack():
     assert "RestoreHair" in show
     assert "_rel.AutoSize = false" in src
     assert "_scale.AutoSize = false" in src
+    assert "DoubleBuffered = false" in src
+    assert "SetStyle(ControlStyles.OptimizedDoubleBuffer, false)" in src
     resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
     assert "_lastClient" in resize
     assert "FitView" in resize
+    scroll = src[src.find("void PcbImagePanel_Scroll") : src.find("void pcbImagePanel_MouseEnter")]
+    assert "_panning" in scroll
+    assert "Invalidate()" not in scroll
+    move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
+    assert "PaintVisible" in move
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "ScaleFactorX" in src
