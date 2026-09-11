@@ -194,6 +194,11 @@ def test_winforms_project_is_gerview_stack():
     assert "PrepDwg" in src
     assert "*.dwg" in src
     assert "PaintLayerSubItem" in src
+    assert "MesWipForm" in src
+    assert "keepMarks" in src
+    assert "_sub.LockCross = false" in src
+    assert "_sub.CrossMoved" in src
+    assert ".notes" in src
     assert "--lib-row" in main_py
     assert "--lib-root" in main_py
     assert "--visible" in main_py

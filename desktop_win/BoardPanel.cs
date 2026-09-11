@@ -198,7 +198,7 @@ sealed class BoardPanel : Panel
         }
     }
 
-    public void SetBoard(Bitmap? bmp)
+    public void SetBoard(Bitmap? bmp, bool keepMarks = false)
     {
         HideCross();
         DropAa();
@@ -206,11 +206,14 @@ sealed class BoardPanel : Panel
         var old = _board;
         _board = bmp;
         old?.Dispose();
-        _userZoom = false;
-        ShowMarkers = false;
-        ShowLabels = false;
-        Parts.Clear();
-        FitView();
+        if (!keepMarks)
+        {
+            _userZoom = false;
+            ShowMarkers = false;
+            ShowLabels = false;
+            Parts.Clear();
+            FitView();
+        }
         Invalidate();
     }
 

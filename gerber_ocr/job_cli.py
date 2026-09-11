@@ -414,10 +414,33 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "independent":
         layers, origin, ppm = _load_cache(kw)
-        clustered = independent_cluster(layers, kw.get("side") or "T")
+        side = kw.get("side") or "T"
+        clustered = independent_cluster(layers, side)
         rows = keep_named_merge(placements, clustered)
+        other = "B" if str(side).upper().startswith("T") else "T"
+        other_c = independent_cluster(layers, other)
+        if other_c:
+            rows = keep_named_merge(rows, other_c)
         dump_plc(rows, dest)
-        return {"action": action, "count": len(rows), "clustered": len(clustered), "out": str(dest)}
+        notes = [
+            "\u72ec\u7acb\u8bc6\u522b \u9762{0} \u805a\u7c7b{1} \u5408\u8ba1{2}".format(
+                side, len(clustered), len(rows)
+            )
+        ]
+        if other_c:
+            notes.append("\u9762{0} \u805a\u7c7b{1}".format(other, len(other_c)))
+        dest.with_suffix(".notes").write_text(" | ".join(notes) + "\n", encoding="utf-8")
+        png = kw.get("png") or ""
+        if png:
+            _patch_meta_notes(png, notes)
+        return {
+            "action": action,
+            "count": len(rows),
+            "clustered": len(clustered),
+            "other": len(other_c),
+            "notes": notes,
+            "out": str(dest),
+        }
 
     if action == "export-profile":
         info = apply_export_profile(placements)
@@ -428,23 +451,47 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     if action == "mes-wip":
         from .gerview import MES_MACHINES, MES_SIDES, extra_get
 
+        machine = str(kw.get("line") or MES_MACHINES[0]).strip() or MES_MACHINES[0]
+        if machine not in MES_MACHINES:
+            machine = MES_MACHINES[0]
+        side = str(kw.get("side") or "T").upper()
+        if side not in MES_SIDES:
+            side = "T"
+        program = str(kw.get("stem") or "")
         groups: dict[str, int] = {}
         for p in placements:
             key = extra_get(p, "station", "feeder") or p.material or p.part or p.refdes or "-"
             groups[key] = groups.get(key, 0) + 1
+        stations = []
+        for i, (key, qty) in enumerate(groups.items(), start=1):
+            stations.append(
+                {"station": i, "feeder": key, "qty": qty, "machine": machine, "side": side}
+            )
         payload = {
             "action": action,
+            "machine": machine,
+            "program": program,
             "machines": list(MES_MACHINES),
             "sides": list(MES_SIDES),
-            "side": kw.get("side") or "T",
+            "side": side,
             "count": len(placements),
             "groups": groups,
+            "stations": stations,
             "out": str(dest),
         }
         dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         return payload
 
     raise SystemExit("unknown job action %s" % action)
+
+
+def _patch_meta_notes(png: str, notes: list[str]) -> None:
+    path = Path(png).with_suffix(".meta")
+    if not path.is_file() or not notes:
+        return
+    lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if not ln.startswith("notes=")]
+    lines.append("notes=" + " | ".join(str(n) for n in notes))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _load_cache(kw):

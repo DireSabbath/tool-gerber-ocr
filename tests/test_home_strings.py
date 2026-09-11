@@ -168,6 +168,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "复制并设置",
         "MES 在制品",
         "双击单元格可改供料器和元件类别",
+        "MesWipForm",
+        "keepMarks",
+        "_sub.LockCross = false",
     ):
         assert s in CS, s
 

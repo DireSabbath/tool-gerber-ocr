@@ -253,9 +253,12 @@ def test_write_face_pngs_and_mes_wip(tmp_path: Path):
     assert (tmp_path / "board.T.png").is_file()
     assert (tmp_path / "board.B.png").is_file()
     plc = dump_plc([_p("R1", 1, 2, extra={"station": "1"})], tmp_path / "w.plc")
-    report = run_job(action="mes-wip", plc=str(plc), out=str(tmp_path / "wip.json"), side="T")
+    report = run_job(action="mes-wip", plc=str(plc), out=str(tmp_path / "wip.json"), side="T", line="S2NPM", stem="JOB1")
     assert report["count"] == 1
     assert "S1NPM" in report["machines"]
+    assert report["machine"] == "S2NPM"
+    assert report["program"] == "JOB1"
+    assert report["stations"]
     assert (tmp_path / "wip.json").is_file()
 
 
@@ -323,3 +326,62 @@ def test_lib_set_copy_and_set_feeders_and_dwg(tmp_path: Path):
     assert info["n"] == 1
     info2 = set_layer_visible(layers, "board.gtl", None)
     assert layers[0].visible is True
+
+
+
+def test_independent_notes_and_other_face(tmp_path: Path):
+    from gerber_ocr.cam_ops import independent_cluster, keep_named_merge
+    from gerber_ocr.gerber import Aperture, Flash, GerberLayer
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc
+    from gerber_ocr.view_layers import ViewLayer
+    from gerber_ocr.winforms_preview import save_preview_outputs
+
+    ap = {10: Aperture(10, "R", 0.5, 0.4)}
+    gtl = GerberLayer(
+        "board.gtl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 1.0, 1.0, 0.5, 0.4, "R", 10), Flash("t", 1.8, 1.0, 0.5, 0.4, "R", 10)],
+        [],
+        [],
+    )
+    gbl = GerberLayer(
+        "board.gbl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 10.0, 8.0, 0.5, 0.4, "R", 10), Flash("t", 10.8, 8.0, 0.5, 0.4, "R", 10)],
+        [],
+        [],
+    )
+    la = ViewLayer("t", "board.gtl", "gerber", (255, 0, 0), parsed=gtl, view_kind="copper", path="board.gtl")
+    lb = ViewLayer("b", "board.gbl", "gerber", (0, 255, 0), parsed=gbl, view_kind="copper", path="board.gbl")
+    front = independent_cluster([la, lb], "T")
+    back = independent_cluster([la, lb], "B")
+    assert front
+    assert back
+    named = [_p("R1", 1.4, 1.0)]
+    merged = keep_named_merge(named, front + back)
+    assert len(merged) >= 2
+    png = tmp_path / "board.png"
+    save_preview_outputs(png, [la, lb], (0, 0, 16, 12), 8.0, placements=named, layer_name="t")
+    plc = dump_plc(named, tmp_path / "in.plc")
+    cache = png.with_suffix(".job.pkl")
+    report = run_job(
+        action="independent",
+        plc=str(plc),
+        cache=str(cache),
+        png=str(png),
+        side="T",
+        out=str(tmp_path / "out.plc"),
+    )
+    assert report["clustered"] >= 1
+    notes = Path(report["out"]).with_suffix(".notes")
+    assert notes.is_file()
+    text = notes.read_text(encoding="utf-8")
+    assert "\u72ec\u7acb\u8bc6\u522b" in text
+    meta = png.with_suffix(".meta").read_text(encoding="utf-8")
+    assert "notes=" in meta
+    assert "\u72ec\u7acb\u8bc6\u522b" in meta

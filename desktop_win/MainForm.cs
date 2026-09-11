@@ -158,7 +158,7 @@ sealed class MainForm : Form
         _board.Dock = DockStyle.Fill;
         _sub.Name = "pcbImagePanelBack";
         _sub.Dock = DockStyle.Fill;
-        _sub.LockCross = true;
+        _sub.LockCross = false;
         _sub.ShowMarkers = false;
         _split.Dock = DockStyle.Fill;
         _split.Orientation = Orientation.Horizontal;
@@ -194,9 +194,10 @@ sealed class MainForm : Form
         Controls.Add(_status);
         _status.Dock = DockStyle.Bottom;
 
-        _board.CrossMoved += OnCross;
+        _board.CrossMoved += p => OnCross(_board, p);
         _board.ToolFlash += OnToolFlash;
         _board.MarqueeDone += _ => RefreshCoordList();
+        _sub.CrossMoved += p => OnCross(_sub, p);
         _aaTimer.Tick += (_, _) =>
         {
             _aaTimer.Stop();
@@ -302,8 +303,8 @@ sealed class MainForm : Form
         item(view, Gv.BackView, () => PreviewSide("B"));
         item(view, Gv.LockCross, ToggleLockCross);
         item(view, Gv.CrossFollow, () => { _board.LockCross = false; Flash(Gv.CrossFollow); });
-        item(view, Gv.AbsStatus, () => { _board.AbsStatus = !_board.AbsStatus; Flash(Gv.AbsStatus); });
-        item(view, Gv.HideArray, () => { _board.HideArray = !_board.HideArray; _board.Invalidate(); Flash(Gv.HideArray); });
+        item(view, Gv.AbsStatus, () => { _board.AbsStatus = !_board.AbsStatus; _sub.AbsStatus = _board.AbsStatus; Flash(Gv.AbsStatus); });
+        item(view, Gv.HideArray, () => { _board.HideArray = !_board.HideArray; _sub.HideArray = _board.HideArray; _board.Invalidate(); _sub.Invalidate(); Flash(Gv.HideArray); });
         item(view, Gv.Measure, BeginMeasure);
         item(view, Gv.PickColor, PickLayerColor);
         item(view, Gv.CoordLayer, () => { _board.ShowMarkers = !_board.ShowMarkers; Flash(Gv.CoordLayer); });
@@ -444,7 +445,8 @@ sealed class MainForm : Form
             {
                 string cache = string.IsNullOrEmpty(_previewPng) ? "" : Path.ChangeExtension(_previewPng!, ".job.pkl");
                 if (!string.IsNullOrEmpty(cache) && File.Exists(cache))
-                    RunJob("independent", "--side " + _side + " --cache " + Q(cache), Gv.Independent);
+                    RunJob("independent", "--side " + _side + " --cache " + Q(cache)
+                        + (string.IsNullOrEmpty(_previewPng) ? "" : " --png " + Q(_previewPng!)), Gv.Independent);
                 else
                     Flash(Gv.Independent);
             });
@@ -621,13 +623,18 @@ sealed class MainForm : Form
     void ExportMesWip()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
         using var dlg = new SaveFileDialog { Title = Gv.MesWip, Filter = "JSON|*.json", FileName = "wip.json" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
         string args = "-m gerber_ocr job --action mes-wip --plc " + Q(plc)
-            + " --side " + _side + " -o " + Q(dlg.FileName);
-        StartPython(args, Gv.MesWip, () => Flash(Gv.MesWip));
+            + " --side " + opt.Side
+            + " --line " + Q(opt.Machine)
+            + " --stem " + Q(opt.Program)
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.MesWip, () => Flash(Gv.MesWip + " " + opt.Machine));
     }
 
     string SelectedArg()
@@ -739,7 +746,14 @@ sealed class MainForm : Form
             _board.ShowMarkers = true;
             RefreshCoordList();
             _board.Invalidate();
-            Flash(done);
+            string notes = Path.ChangeExtension(outp, ".notes");
+            if (File.Exists(notes))
+            {
+                string t = File.ReadAllText(notes, Encoding.UTF8).Trim();
+                Flash(t.Length > 0 ? t : done);
+            }
+            else
+                Flash(done);
         });
     }
 
@@ -769,7 +783,9 @@ sealed class MainForm : Form
     void SetPolarity(bool neg)
     {
         _board.Negative = neg;
+        _sub.Negative = neg;
         _board.Invalidate();
+        _sub.Invalidate();
         Flash(neg ? Gv.Negative : Gv.Positive);
     }
 
@@ -1067,19 +1083,19 @@ sealed class MainForm : Form
         _board.Invalidate();
     }
 
-    void OnCross(Point p)
+    void OnCross(BoardPanel panel, Point p)
     {
-        _board.MmAtClient(p, out double x, out double y);
-        _board.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
-        string rel = _board.AbsStatus
+        panel.MmAtClient(p, out double x, out double y);
+        panel.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
+        string rel = panel.AbsStatus
             ? string.Format(CultureInfo.InvariantCulture, "绝对坐标: ({0:0.000}, {1:0.000})", x, y)
             : string.Format(
             CultureInfo.InvariantCulture,
             "相对坐标: ({0:0.000}, {1:0.000}) [基准（{2:0.000},{3:0.000}）]",
-            x, y, _board.Origin[0], _board.Origin[1]);
+            x, y, panel.Origin[0], panel.Origin[1]);
         if (_rel.Text != rel)
             _rel.Text = rel;
-        string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
+        string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", panel.ScaleFactorX);
         if (_scale.Text != scale)
             _scale.Text = scale;
         var hit = SelectedOrNearest(x, y);
@@ -2011,11 +2027,16 @@ sealed class MainForm : Form
         _split.Panel2Collapsed = !dual;
         _mainFace.Text = _side == "B" ? Gv.BackView : Gv.FrontView;
         _subFace.Text = _side == "B" ? Gv.FrontView : Gv.BackView;
+        _sub.Ppm = _board.Ppm;
+        _sub.Origin = (double[])_board.Origin.Clone();
+        _sub.HideArray = _board.HideArray;
+        _sub.AbsStatus = _board.AbsStatus;
+        _sub.Negative = _board.Negative;
         if (!dual) return;
         string mainPath = _side == "B" ? b : t;
         string subPath = _side == "B" ? t : b;
-        LoadBoardBitmap(_board, mainPath);
-        LoadBoardBitmap(_sub, subPath);
+        LoadBoardBitmap(_board, mainPath, keepMarks: true);
+        LoadBoardBitmap(_sub, subPath, keepMarks: true);
         _sub.FitView();
         if (ClientSize.Height > 280)
             _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
@@ -2023,7 +2044,7 @@ sealed class MainForm : Form
 
     void LoadBitmap(string path) => LoadBoardBitmap(_board, path);
 
-    static void LoadBoardBitmap(BoardPanel panel, string path)
+    static void LoadBoardBitmap(BoardPanel panel, string path, bool keepMarks = false)
     {
         using var fs = File.OpenRead(path);
         using var tmp = new Bitmap(fs);
@@ -2038,7 +2059,7 @@ sealed class MainForm : Form
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
             g.DrawImage(tmp, new Rectangle(0, 0, tmp.Width, tmp.Height));
         }
-        panel.SetBoard(bmp);
+        panel.SetBoard(bmp, keepMarks);
     }
 }
 
