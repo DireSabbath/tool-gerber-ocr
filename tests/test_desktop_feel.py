@@ -4243,4 +4243,14 @@ def test_move_entry_bar_is_above_status_not_overlapping():
         except tk.TclError:
             pass
     assert not any(t.startswith("0.010") or t == "90" + chr(176) for t in texts)
+    meta = app._status_meta
+    assert meta is not None
+    rel_r = int(app._rel_lbl.winfo_rootx()) + int(app._rel_lbl.winfo_width())
+    meta_l = int(meta.winfo_rootx())
+    assert meta_l >= rel_r - 2, (rel_r, meta_l)
+    app.root.geometry("960x600+20+20")
+    app.root.update()
+    rel_r = int(app._rel_lbl.winfo_rootx()) + int(app._rel_lbl.winfo_width())
+    meta_l = int(meta.winfo_rootx())
+    assert meta_l >= rel_r - 2, (rel_r, meta_l, app._rel_lbl.winfo_width(), meta.winfo_width())
     app.root.destroy()

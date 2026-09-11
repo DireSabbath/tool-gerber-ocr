@@ -311,4 +311,5 @@ def test_hair_overlay_is_one_pixel_canvas():
     info_v = app._hair_v.place_info()
     assert int(float(info_v["width"])) == 1
     assert int(app._hair_v.winfo_width()) <= 2
+    assert str(app._hair_h.cget("bg")).lower() == "#f2e14a"
     app.root.destroy()

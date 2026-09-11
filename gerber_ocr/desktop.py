@@ -2320,21 +2320,21 @@ class CadApp(ViewerToolsMixin):
         if self._id_h is not None:
             return
         # Hidden 1px canvas items keep find_withtag("cross") and coords tests.
-        # Visible hairs are overlay Frames: GerView MouseMove XOR, not a
-        # full-canvas line bbox that forces a whole-board + label redraw.
+        # Visible hairs are 1px overlay canvases (GerView XOR width). Windows
+        # Frame cannot stay 1px and becomes two thick overlapping bands.
         self._id_h = self.canvas.create_line(
-            0, 0, 1, 0, fill="#ffffff", tags="cross", state="hidden"
+            0, 0, 1, 0, fill=YELLOW, tags="cross", state="hidden"
         )
         self._id_v = self.canvas.create_line(
-            0, 0, 0, 1, fill="#ffffff", tags="cross", state="hidden"
+            0, 0, 0, 1, fill=YELLOW, tags="cross", state="hidden"
         )
         self._id_dot = self.canvas.create_oval(
             0, 0, 1, 1, fill="#ff3030", outline="", tags="cross", state="hidden"
         )
-        hair_kw = dict(highlightthickness=0, bd=0, cursor="none", takefocus=0)
-        self._hair_h = tk.Canvas(self.canvas, bg="#ffffff", width=1, height=1, **hair_kw)
-        self._hair_v = tk.Canvas(self.canvas, bg="#ffffff", width=1, height=1, **hair_kw)
-        self._hair_dot = tk.Canvas(self.canvas, bg="#ff3030", width=7, height=7, **hair_kw)
+        hair_kw = dict(highlightthickness=0, bd=0, relief="flat", cursor="none", takefocus=0)
+        self._hair_h = tk.Canvas(self.canvas, bg=YELLOW, width=1, height=1, **hair_kw)
+        self._hair_v = tk.Canvas(self.canvas, bg=YELLOW, width=1, height=1, **hair_kw)
+        self._hair_dot = tk.Canvas(self.canvas, bg="#ff3030", width=3, height=3, **hair_kw)
         for w in (self._hair_h, self._hair_v, self._hair_dot):
             self._bind_hair(w)
 
@@ -2345,12 +2345,12 @@ class CadApp(ViewerToolsMixin):
         w, h = self._canvas_size()
         want = (ix, iy, int(w), int(h))
         if getattr(self, "_hair_placed", None) != want:
-            self._hair_h.configure(width=int(w), height=1)
-            self._hair_v.configure(width=1, height=int(h))
-            self._hair_dot.configure(width=7, height=7)
+            self._hair_h.configure(width=int(w), height=1, bg=YELLOW)
+            self._hair_v.configure(width=1, height=int(h), bg=YELLOW)
+            self._hair_dot.configure(width=3, height=3)
             self._hair_h.place(x=0, y=iy, width=int(w), height=1)
             self._hair_v.place(x=ix, y=0, width=1, height=int(h))
-            self._hair_dot.place(x=ix - 3, y=iy - 3, width=7, height=7)
+            self._hair_dot.place(x=ix - 1, y=iy - 1, width=3, height=3)
             self._hair_placed = want
             hud = getattr(self, "hud", None)
             if hud is not None:
