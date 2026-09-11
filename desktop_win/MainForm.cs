@@ -99,6 +99,8 @@ sealed class MainForm : Form
         _layers.DrawSubItem -= UiChrome.PaintListSubItem;
         _layers.DrawSubItem += PaintLayerSubItem;
         _layers.MouseClick += OnLayerMouseClick;
+        _layers.MouseDoubleClick += OnLayerDoubleClick;
+        _layers.MouseUp += OnLayerRightClick;
 
         StyleList(_coords);
         _coords.LabelEdit = true;
@@ -2068,6 +2070,31 @@ sealed class MainForm : Form
         if (hit.Item == null) return;
         if (e.X > hit.Item.Bounds.Left + 18) return;
         ToggleLayerVisible(hit.Item);
+    }
+
+    void OnLayerDoubleClick(object? sender, MouseEventArgs e)
+    {
+        var hit = _layers.HitTest(e.Location);
+        if (hit.Item == null) return;
+        if (e.X <= hit.Item.Bounds.Left + 18) return;
+        _layers.SelectedIndices.Clear();
+        hit.Item.Selected = true;
+        LayerOffset();
+    }
+
+    void OnLayerRightClick(object? sender, MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Right) return;
+        var hit = _layers.HitTest(e.Location);
+        if (hit.Item == null) return;
+        _layers.SelectedIndices.Clear();
+        hit.Item.Selected = true;
+        var m = new ContextMenuStrip();
+        m.Items.Add(Gv.LayerOffset, null, (_, _) => LayerOffset());
+        m.Items.Add(Gv.LayerFlip, null, (_, _) => LayerFlip());
+        m.Items.Add(Gv.LayerRot180, null, (_, _) => RunCam("layer-rot180", LayerArg(), Gv.LayerRot180));
+        m.Items.Add(Gv.PickColor, null, (_, _) => PickLayerColor());
+        m.Show(_layers, e.Location);
     }
 
     void ToggleLayerVisible(ListViewItem row)

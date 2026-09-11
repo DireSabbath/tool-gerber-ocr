@@ -191,6 +191,7 @@ def test_home_and_gerview_commands_live_in_winforms():
         "BeginTwoPoint",
         "two-point",
         'ClickTool = "map"',
+        "OnLayerDoubleClick",
     ):
         assert s in CS, s
 

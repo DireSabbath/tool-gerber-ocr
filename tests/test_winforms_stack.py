@@ -215,6 +215,8 @@ def test_winforms_project_is_gerview_stack():
     assert 'ClickTool = "rot"' in src
     assert 'ClickTool = "map"' in src
     assert "two-point" in src
+    assert "OnLayerDoubleClick" in src
+    assert "OnLayerRightClick" in src
     assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src
     assert "--plc=" in src
