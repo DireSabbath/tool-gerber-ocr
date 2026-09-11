@@ -45,9 +45,12 @@ def test_winforms_project_is_gerview_stack():
     assert "cacheCovers" in src
     assert "blitOnly" in src
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void PaintVisible")]
-    assert "DrawHairOn" in paint
+    assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint
     assert "ControlPaint.DrawReversibleLine" not in src
+    onpaint = src[src.find("void OnPaint(PaintEventArgs") : src.find("void PcbImagePanel_Paint")]
+    assert "EraseMouseCross" in onpaint
+    assert "PaintMouseCross" in onpaint
     hair = src[src.find("void DrawGdiHair") : src.find("bool XorHair(")]
     assert "FillRectangle" in hair
     assert "SmoothingMode.None" in hair
@@ -59,22 +62,24 @@ def test_winforms_project_is_gerview_stack():
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
-    assert "RestoreHairHdc" in show
-    assert "GetDC" in show
-    assert "XorHair" in show
-    assert "PresentViewHdc" in show
-    hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
+    assert "PaintMouseCross" in show
+    assert "RestoreHairHdc" not in show
+    assert "PresentViewHdc" not in show
+    hide = src[src.find("void HideCross") : src.find("void EraseMouseCross")]
     assert "RestoreHair" in hide
-    assert "PresentViewHdc" in hide
+    assert "EraseMouseCross" in hide
     assert "XorHairHwnd" not in hide
+    assert "PresentViewHdc" not in hide
     restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
     assert "blitOnly" in restore
-    assert "RestoreHairHdc" in restore
-    assert "_viewG" in restore
+    assert "RestoreHairHdc" not in restore
     assert "DrawParts" not in restore
     assert "GdiFlush" not in src
     assert "0x0020" in src
     assert "CS_OWNDC" in src
+    assert "_xorVisible" in src
+    assert "EraseMouseCross" in src
+    assert "PaintMouseCross" in src
     manifest = (ROOT / "desktop_win" / "app.manifest").read_text(encoding="utf-8")
     assert "dpiAware" in manifest
     assert "true/pm" not in manifest

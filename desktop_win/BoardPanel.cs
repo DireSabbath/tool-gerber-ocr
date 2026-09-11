@@ -9,13 +9,16 @@ using System.Windows.Forms;
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px hair in client space.
-/// Erase is always a cache blit (never XOR-erase: DWM dropping a frame would
-/// invert the board into a residual grid). Draw is hwnd-DC PatBlt DSTINVERT
-/// on Windows (GerView XOR) or 1px FillRectangle on Mono.
+/// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px XOR hair.
+/// Windows hair is GerView DrawMouseCross: hwnd-DC PatBlt DSTINVERT.
+/// Protocol is 1:1 with GerView.dll — EraseMouseCross before paint,
+/// paint the board only, DrawMouseCross after paint; mouse move is
+/// XOR-off then XOR-on. Never blit-erase the hair (that flashes and
+/// can stamp a stale/black cache over copper layers).
 /// Mouse move never Invalidates and never DrawParts.
-/// A client-sized viewport bitmap is the restore source (no full-board resample).
+/// Viewport cache is only for pan/zoom, not for the hair.
 /// Pan uses ScrollWindowEx on Windows (only the uncovered strip is painted).
+/// Mono has no XOR: 1px FillRectangle after blit-restore.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -32,6 +35,8 @@ sealed class BoardPanel : Panel
     float _viewSy;
     Point _last;
     bool _crossOn;
+    bool _xorVisible;
+    Point _xorAt;
     bool _userZoom;
     bool _fitting;
     bool _panning;
@@ -88,7 +93,6 @@ sealed class BoardPanel : Panel
     static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
     const int SrcCopy = 0x00CC0020;
     const int DstInvert = 0x00550009;
-    const int Whiteness = 0x00FF0062;
 
     [DllImport("gdi32.dll")]
     static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
@@ -326,11 +330,24 @@ sealed class BoardPanel : Panel
     {
     }
 
+    /// <summary>
+    /// GerView OnPaint: EraseMouseCross, paint board (no hair), DrawMouseCross.
+    /// XOR-off first so a partial clip cannot leave an inverted hair in the copper.
+    /// </summary>
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (!OnMono)
+            EraseMouseCross();
+        base.OnPaint(e);
+        if (!OnMono && _crossOn)
+            PaintMouseCross(_last);
+        else if (OnMono && _crossOn)
+            DrawGdiHair(e.Graphics);
+    }
+
     void PcbImagePanel_Paint(object? sender, PaintEventArgs e)
     {
         PaintVisible(e.Graphics, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
-        if (_crossOn)
-            DrawHairOn(e.Graphics);
     }
 
     bool ViewReady()
@@ -478,7 +495,9 @@ sealed class BoardPanel : Panel
 
     void BlitCache(Graphics dest, Bitmap src, Rectangle vis, int srcX, int srcY)
     {
-        if (!OnMono)
+        // Never GetHdc on _viewG here: RenderBoard is already drawing into it.
+        // Nested GetHdc left the viewport cache black ("layers gone").
+        if (!OnMono && !ReferenceEquals(dest, _viewG))
         {
             try
             {
@@ -603,34 +622,6 @@ sealed class BoardPanel : Panel
             return;
         }
         PaintVisible(hwnd, strip);
-    }
-
-    void DrawHairOn(Graphics g)
-    {
-        if (OnMono)
-        {
-            DrawGdiHair(g);
-            return;
-        }
-        try
-        {
-            IntPtr hdc = g.GetHdc();
-            bool ok;
-            try
-            {
-                ok = XorHair(hdc, _last);
-            }
-            finally
-            {
-                g.ReleaseHdc(hdc);
-            }
-            if (!ok)
-                DrawGdiHair(g);
-        }
-        catch (Exception)
-        {
-            DrawGdiHair(g);
-        }
     }
 
     void DrawGdiHair(Graphics g)
@@ -945,7 +936,7 @@ sealed class BoardPanel : Panel
 
     void ShowCrossAt(Point client)
     {
-        if (_crossOn && client == _last)
+        if (_crossOn && client == _last && (OnMono || _xorVisible))
             return;
         Point old = _last;
         bool was = _crossOn;
@@ -961,29 +952,9 @@ sealed class BoardPanel : Panel
                 if (was)
                     RestoreHair(g, old);
                 DrawGdiHair(g);
+                return;
             }
-            else
-            {
-                IntPtr hdc = GetDC(Handle);
-                if (hdc == IntPtr.Zero)
-                    throw new InvalidOperationException("GetDC");
-                try
-                {
-                    if (!ViewReady())
-                    {
-                        EnsureView();
-                        PresentViewHdc(hdc);
-                    }
-                    else if (was)
-                        RestoreHairHdc(hdc, old);
-                    if (!XorHair(hdc, _last))
-                        DrawWhiteHair(hdc, _last);
-                }
-                finally
-                {
-                    ReleaseDC(Handle, hdc);
-                }
-            }
+            PaintMouseCross(_last);
         }
         catch (Exception)
         {
@@ -1004,27 +975,9 @@ sealed class BoardPanel : Panel
             {
                 using var g = CreateGraphics();
                 RestoreHair(g, _last);
+                return;
             }
-            else
-            {
-                IntPtr hdc = GetDC(Handle);
-                if (hdc == IntPtr.Zero)
-                    throw new InvalidOperationException("GetDC");
-                try
-                {
-                    if (!ViewReady())
-                    {
-                        EnsureView();
-                        PresentViewHdc(hdc);
-                    }
-                    else
-                        RestoreHairHdc(hdc, _last);
-                }
-                finally
-                {
-                    ReleaseDC(Handle, hdc);
-                }
-            }
+            EraseMouseCross();
         }
         catch (Exception)
         {
@@ -1032,7 +985,52 @@ sealed class BoardPanel : Panel
         }
     }
 
-    /// <summary>Blit the cached board back over the old 1px hair. No Invalidate, no DrawParts.</summary>
+    /// <summary>GerView EraseMouseCross: XOR the live hair off. No-op if not on the DC.</summary>
+    void EraseMouseCross()
+    {
+        if (!_xorVisible || !IsHandleCreated)
+            return;
+        IntPtr hdc = GetDC(Handle);
+        if (hdc == IntPtr.Zero)
+        {
+            _xorVisible = false;
+            return;
+        }
+        try
+        {
+            XorHair(hdc, _xorAt);
+        }
+        finally
+        {
+            ReleaseDC(Handle, hdc);
+        }
+        _xorVisible = false;
+    }
+
+    /// <summary>GerView DrawMouseCross: XOR-off if live, then 1px XOR-on at client.</summary>
+    void PaintMouseCross(Point p)
+    {
+        EraseMouseCross();
+        if (!IsHandleCreated || ClientSize.Width < 2 || ClientSize.Height < 2)
+            return;
+        IntPtr hdc = GetDC(Handle);
+        if (hdc == IntPtr.Zero)
+            return;
+        try
+        {
+            if (XorHair(hdc, p))
+            {
+                _xorAt = p;
+                _xorVisible = true;
+            }
+        }
+        finally
+        {
+            ReleaseDC(Handle, hdc);
+        }
+    }
+
+    /// <summary>Mono only: blit the cached board back over the old 1px hair.</summary>
     void RestoreHair(Graphics g, Point p)
     {
         if (!ViewReady())
@@ -1041,63 +1039,6 @@ sealed class BoardPanel : Panel
         int h = Math.Max(ClientSize.Height, 1);
         PaintVisible(g, new Rectangle(0, p.Y - 1, w, 3), blitOnly: true);
         PaintVisible(g, new Rectangle(p.X - 1, 0, 3, h), blitOnly: true);
-    }
-
-    void RestoreHairHdc(IntPtr hdc, Point p)
-    {
-        if (hdc == IntPtr.Zero)
-            return;
-        if (!ViewReady())
-            EnsureView();
-        if (!ViewReady() || _view == null || _viewG == null)
-            return;
-        int w = Math.Max(ClientSize.Width, 1);
-        int h = Math.Max(ClientSize.Height, 1);
-        int y = Math.Max(0, p.Y - 1);
-        int x = Math.Max(0, p.X - 1);
-        int bh = Math.Min(3, h - y);
-        int bw = Math.Min(3, w - x);
-        IntPtr src = _viewG.GetHdc();
-        try
-        {
-            if (bh > 0)
-                BitBlt(hdc, 0, y, w, bh, src, 0, y, SrcCopy);
-            if (bw > 0)
-                BitBlt(hdc, x, 0, bw, h, src, x, 0, SrcCopy);
-        }
-        finally
-        {
-            _viewG.ReleaseHdc(src);
-        }
-    }
-
-    void PresentViewHdc(IntPtr hdc)
-    {
-        if (!ViewReady() || _view == null || _viewG == null || hdc == IntPtr.Zero)
-            return;
-        IntPtr src = _viewG.GetHdc();
-        try
-        {
-            BitBlt(hdc, 0, 0, _view.Width, _view.Height, src, 0, 0, SrcCopy);
-        }
-        finally
-        {
-            _viewG.ReleaseHdc(src);
-        }
-    }
-
-    bool DrawWhiteHair(IntPtr hdc, Point p)
-    {
-        int w = ClientSize.Width;
-        int h = ClientSize.Height;
-        if (hdc == IntPtr.Zero || w < 2 || h < 2)
-            return false;
-        bool ok = true;
-        if (p.Y >= 0 && p.Y < h)
-            ok &= PatBlt(hdc, 0, p.Y, w, 1, Whiteness);
-        if (p.X >= 0 && p.X < w)
-            ok &= PatBlt(hdc, p.X, 0, 1, h, Whiteness);
-        return ok;
     }
 
     /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space (viewport, not a child widget).</summary>
