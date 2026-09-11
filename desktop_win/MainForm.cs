@@ -866,36 +866,43 @@ sealed class MainForm : Form
         };
         worker.RunWorkerCompleted += (_, e) =>
         {
-            _tileBusy = false;
-            var rc = e.Result as PyResult;
-            bool stale = Math.Abs(_board.ScaleFactorX - z) > 1e-4f;
-            Size destNow;
-            if (!stale && _board.VisibleBoard(out RectangleF now, out destNow))
-                stale = Math.Abs(now.X - src.X) > 0.6f
-                    || Math.Abs(now.Y - src.Y) > 0.6f
-                    || Math.Abs(now.Width - src.Width) > 0.6f
-                    || Math.Abs(now.Height - src.Height) > 0.6f;
-            if (stale || _aaPending)
+            void apply()
             {
-                _aaPending = false;
-                ScheduleAaTile();
-                return;
+                _tileBusy = false;
+                var rc = e.Result as PyResult;
+                bool stale = Math.Abs(_board.ScaleFactorX - z) > 1e-4f;
+                Size destNow;
+                if (!stale && _board.VisibleBoard(out RectangleF now, out destNow))
+                    stale = Math.Abs(now.X - src.X) > 0.6f
+                        || Math.Abs(now.Y - src.Y) > 0.6f
+                        || Math.Abs(now.Width - src.Width) > 0.6f
+                        || Math.Abs(now.Height - src.Height) > 0.6f;
+                if (stale || _aaPending)
+                {
+                    _aaPending = false;
+                    ScheduleAaTile();
+                    return;
+                }
+                if (rc == null || rc.Code != 0 || !File.Exists(outp))
+                {
+                    _meta.Text = "抗锯齿失败 " + (rc == null ? "" : (rc.Code + " " + rc.Error));
+                    return;
+                }
+                try
+                {
+                    using var fs = File.OpenRead(outp);
+                    using var tmp = new Bitmap(fs);
+                    _board.SetAaTile(new Bitmap(tmp), src);
+                    _meta.Text = "抗锯齿 " + dest.Width + "x" + dest.Height;
+                }
+                catch (Exception)
+                {
+                }
             }
-            if (rc == null || rc.Code != 0 || !File.Exists(outp))
-            {
-                _meta.Text = "抗锯齿失败 " + (rc == null ? "" : (rc.Code + " " + rc.Error));
-                return;
-            }
-            try
-            {
-                using var fs = File.OpenRead(outp);
-                using var tmp = new Bitmap(fs);
-                _board.SetAaTile(new Bitmap(tmp), src);
-                _meta.Text = "抗锯齿 " + dest.Width + "x" + dest.Height;
-            }
-            catch (Exception)
-            {
-            }
+            if (IsHandleCreated && InvokeRequired)
+                BeginInvoke(new Action(apply));
+            else
+                apply();
         };
         worker.RunWorkerAsync();
     }

@@ -222,13 +222,28 @@ sealed class BoardPanel : Panel
     public void SetAaTile(Bitmap? bmp, RectangleF srcBoard)
     {
         var old = _aa;
+        if (bmp != null && bmp.PixelFormat != PixelFormat.Format24bppRgb)
+        {
+            var rgb = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(rgb))
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.DrawImage(bmp, 0, 0, bmp.Width, bmp.Height);
+            }
+            bmp.Dispose();
+            bmp = rgb;
+        }
         _aa = bmp;
         old?.Dispose();
         _aaSrc = srcBoard;
         _aaSx = ScaleFactorX;
         _aaSy = ScaleFactorY;
+        DropFrame();
         if (IsHandleCreated)
+        {
             Invalidate();
+            Update();
+        }
     }
 
     public bool VisibleBoard(out RectangleF src, out Size dest)
@@ -433,17 +448,14 @@ sealed class BoardPanel : Panel
         {
             float sx = Math.Max(ScaleFactorX, 1e-4f);
             float sy = Math.Max(ScaleFactorY, 1e-4f);
-            bool aa = !_panning
-                && _aa != null
-                && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f
-                && Math.Abs(_aaSy - ScaleFactorY) < 1e-4f;
+            bool aa = !_panning && _aa != null;
             if (aa)
             {
                 int ax = dx + (int)Math.Round(_aaSrc.X * sx);
                 int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
                 g.PixelOffsetMode = PixelOffsetMode.None;
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.DrawImageUnscaled(_aa!, ax, ay);
+                g.DrawImage(_aa!, ax, ay, _aa!.Width, _aa.Height);
             }
             else
             {
