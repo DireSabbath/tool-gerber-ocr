@@ -238,6 +238,8 @@ static class Gv
     public const string KittingCheck = "\u9f50\u5957\u6838\u5bf9";
     public const string SameBarcode = "\u9009\u4e2d\u540c\u6761\u7801";
     public const string CadImported = "\u5df2\u5bfc\u5165CAD";
+    public const string ImportPnp = "\u5bfc\u5165\u8d34\u7247\u5750\u6807";
+    public const string ImportGencad = "\u5bfc\u5165GenCAD";
 }
 
 

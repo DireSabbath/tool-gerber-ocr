@@ -44,6 +44,7 @@ from .job_ops import (
     assign_barcodes,
     check_kitting,
     write_kitting_list,
+    import_pnp_table,
 )
 from .cad_cam import (
     apply_cad_nets,
@@ -52,6 +53,8 @@ from .cad_cam import (
     parse_ipc2581_nets,
     parse_odb_job,
     parse_odb_nets,
+    parse_gencad,
+    parse_gencad_nets,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
@@ -1156,6 +1159,34 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         report["action"] = action
         report["out"] = str(dest)
         return report
+
+    if action == "pnp-import":
+        srcp = Path(kw.get("input") or kw.get("cad") or plc)
+        placements, info = import_pnp_table(placements, srcp)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "gencad-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_gencad(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        nets = parse_gencad_nets(srcp)
+        if nets:
+            info["nets"] = apply_cad_nets(placements, nets).get("matched", 0)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
 
     raise SystemExit("unknown job action %s" % action)
 

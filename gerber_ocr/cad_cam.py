@@ -353,3 +353,143 @@ def apply_cad_nets(placements, records) -> dict:
         p.extra = extra
         n += 1
     return {"matched": n, "records": len(records or [])}
+
+
+GENCAD_PLACE_RE = re.compile(
+    r"PLACE\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)",
+    re.I,
+)
+GENCAD_ONE_RE = re.compile(
+    r"^(\S+)\s+(\S+)\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)"
+    r"\s+([+-]?\d+(?:\.\d+)?)(?:\s+(\S+))?",
+    re.I,
+)
+
+
+def _gencad_flush(cur: dict | None, rows: list[Placement]) -> None:
+    if not cur or not cur.get("refdes"):
+        return
+    extra = {"cad": "GenCAD"}
+    if cur.get("side"):
+        extra["side"] = cur["side"]
+    rows.append(
+        Placement(
+            cur["refdes"],
+            float(cur.get("x") or 0),
+            float(cur.get("y") or 0),
+            float(cur.get("rot") or 0),
+            0,
+            0.0,
+            0.0,
+            0.9,
+            "GenCAD",
+            part=str(cur.get("part") or ""),
+            extra=extra,
+        )
+    )
+
+
+def parse_gencad_text(text: str) -> list[Placement]:
+    """GenCAD $COMPONENTS (PADS / CAM350 / SMT CAD interchange)."""
+    rows: list[Placement] = []
+    in_comp = False
+    cur = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up in {"$", "$$"}:
+            _gencad_flush(cur, rows)
+            cur = None
+            continue
+        if up.startswith("$COMPONENTS"):
+            in_comp = True
+            cur = None
+            continue
+        if up.startswith("$"):
+            _gencad_flush(cur, rows)
+            cur = None
+            in_comp = False
+            continue
+        if not in_comp:
+            continue
+        if up.startswith("PLACE"):
+            m = GENCAD_PLACE_RE.search(line)
+            if m and cur is not None:
+                cur["x"] = float(m.group(1))
+                cur["y"] = float(m.group(2))
+            continue
+        if up.startswith("ROTATION") or up.startswith("ROT "):
+            if cur is not None:
+                cur["rot"] = _float(line.split()[-1])
+            continue
+        if up.startswith("PACK") or up.startswith("DEVICE") or up.startswith("SHAPE"):
+            if cur is not None:
+                cur["part"] = line.split(None, 1)[-1].strip().strip("'\"")
+            continue
+        if up.startswith("LAYER") or up.startswith("INSERT"):
+            if cur is not None:
+                tok = line.split()[-1].upper()
+                cur["side"] = "B" if tok[:1] in {"B", "D"} or "BOT" in tok else "T"
+            continue
+        m = GENCAD_ONE_RE.match(line)
+        if m and not line.upper().startswith(("PLACE", "ROT", "PACK", "LAYER", "INSERT", "DEVICE", "SHAPE")):
+            _gencad_flush(cur, rows)
+            cur = {
+                "refdes": m.group(1),
+                "part": m.group(2),
+                "x": float(m.group(3)),
+                "y": float(m.group(4)),
+                "rot": float(m.group(5)),
+                "side": "B" if (m.group(6) or "").upper()[:1] in {"B", "D"} else ("T" if m.group(6) else ""),
+            }
+            continue
+        if not any(up.startswith(k) for k in ("PLACE", "ROT", "PACK", "LAYER", "INSERT", "DEVICE", "SHAPE")):
+            _gencad_flush(cur, rows)
+            cur = {"refdes": line.split()[0], "x": 0.0, "y": 0.0, "rot": 0.0, "part": "", "side": ""}
+    _gencad_flush(cur, rows)
+    return rows
+
+
+def parse_gencad(path: str | Path) -> list[Placement]:
+    return parse_gencad_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_gencad_nets_text(text: str) -> list[dict]:
+    rows: list[dict] = []
+    in_sig = False
+    net = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up.startswith("$SIGNALS") or up.startswith("$NETS"):
+            in_sig = True
+            net = ""
+            continue
+        if up in {"$", "$$"}:
+            net = ""
+            continue
+        if up.startswith("$"):
+            in_sig = False
+            net = ""
+            continue
+        if not in_sig:
+            continue
+        if not net:
+            net = line.split()[0]
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            rows.append({"refdes": parts[0], "pin": parts[1], "net": net})
+        else:
+            ref, pin = _odb_pin(line)
+            if ref:
+                rows.append({"refdes": ref, "pin": pin, "net": net})
+    return rows
+
+
+def parse_gencad_nets(path: str | Path) -> list[dict]:
+    return parse_gencad_nets_text(Path(path).read_text(encoding="utf-8", errors="replace"))

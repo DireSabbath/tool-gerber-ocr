@@ -1337,3 +1337,23 @@ def write_kitting_list(
         ws.column_dimensions[col[0].column_letter].width = 16
     wb.save(path)
     return path
+
+
+def import_pnp_table(existing, path: str | Path) -> tuple[list, dict]:
+    """Import centroid / Juki / Panasonic / Fuji / Yamaha PNP CSV onto the job."""
+    from .cad_cam import apply_cad_placements
+    from .yamaha import parse_table
+
+    rows = parse_table(path)
+    imported = placements_from_table(rows)
+    for p in imported:
+        extra = dict(getattr(p, "extra", None) or {})
+        skip = str(extra.get("skip") or "").strip().lower()
+        if skip in {"1", "true", "y", "yes", "skip"}:
+            extra["skip"] = "1"
+        side = str(extra.get("side") or "").strip()
+        if side:
+            extra["side"] = "B" if side.upper()[:1] in {"B", "D"} or "BOT" in side.upper() else "T"
+        p.extra = extra
+        p.match = "PNP"
+    return apply_cad_placements(existing, imported)

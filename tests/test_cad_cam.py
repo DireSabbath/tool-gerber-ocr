@@ -162,3 +162,42 @@ def test_kitting_list_and_yamaha_retry(tmp_path: Path):
     yam = run_job(action="yamaha-export", plc=str(plc), out=str(tmp_path / "y.plc"), stem="job")
     yrows = load_plc_ex(yam["out"])
     assert yrows[0].extra.get("retry") == YAMAHA_RETRY_MODE
+
+
+def test_pnp_csv_roundtrip_and_gencad(tmp_path: Path):
+    from gerber_ocr.cad_cam import parse_gencad_text, parse_gencad_nets_text
+    from gerber_ocr.job_ops import write_centroid_csv, write_panasonic_csv
+
+    src = [_p("R1", 1.25, 2.5, part="10k"), _p("C1", 8, 4, part="100n", extra={"skip": "1"})]
+    csvp = write_centroid_csv(src, tmp_path / "cent.csv", side="B")
+    imp = run_job(action="pnp-import", input=str(csvp), out=str(tmp_path / "pnp.plc"))
+    assert imp["added"] == 1 or imp["added"] == 2
+    rows = {p.refdes: p for p in load_plc_ex(imp["out"])}
+    assert abs(rows["R1"].x - 1.25) < 1e-9
+    assert rows["R1"].extra.get("side") == "B"
+    pan = write_panasonic_csv(src, tmp_path / "pana.csv", side="T")
+    p2 = run_job(action="pnp-import", input=str(pan), out=str(tmp_path / "pana.plc"))
+    got = {p.refdes: p for p in load_plc_ex(p2["out"])}
+    assert got["C1"].extra.get("skip") == "1"
+
+    text = (
+        "$HEADER\nGENCAD 1.4\n$END\n"
+        "$COMPONENTS\n"
+        "R1\nPACK 0603\nPLACE 1.25 2.5\nROTATION 90\nLAYER TOP\n$\n"
+        "C1 0402 8.0 4.0 0 BOTTOM\n"
+        "$ENDCOMPONENTS\n"
+        "$SIGNALS\nGND\nR1 1\nC1 2\n$ENDSIGNALS\n"
+    )
+    comps = parse_gencad_text(text)
+    by = {p.refdes: p for p in comps}
+    assert abs(by["R1"].x - 1.25) < 1e-9
+    assert abs(by["R1"].rotation - 90) < 1e-9
+    assert by["R1"].part == "0603"
+    assert by["C1"].extra.get("side") == "B"
+    nets = parse_gencad_nets_text(text)
+    assert {n["refdes"] for n in nets} == {"R1", "C1"}
+    gcd = tmp_path / "board.cad"
+    gcd.write_text(text, encoding="ascii")
+    gimp = run_job(action="gencad-import", input=str(gcd), out=str(tmp_path / "gcd.plc"))
+    assert gimp["added"] == 2
+    assert gimp["nets"] == 2

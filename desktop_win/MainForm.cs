@@ -296,6 +296,8 @@ sealed class MainForm : Form
         item(file, Gv.Ipc356Export, ExportIpc356);
         item(file, Gv.ImportIpc2581, ImportIpc2581);
         item(file, Gv.ImportOdb, ImportOdb);
+        item(file, Gv.ImportPnp, ImportPnp);
+        item(file, Gv.ImportGencad, ImportGencad);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
@@ -1757,6 +1759,31 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action odb-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.ImportOdb, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+
+    void ImportPnp()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportPnp, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pnp.plc");
+        string args = "-m gerber_ocr job --action pnp-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportPnp, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportGencad()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportGencad, Filter = "GenCAD|*.cad;*.gcd;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-gencad.plc");
+        string args = "-m gerber_ocr job --action gencad-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportGencad, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
     void ExportKitting()

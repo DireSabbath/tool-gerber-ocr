@@ -254,6 +254,10 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportIpc2581" in src
     assert "ExportKitting" in src
     assert "kitting-check" in src
+    assert "pnp-import" in src
+    assert "gencad-import" in src
+    assert "ImportPnp" in src
+    assert "ImportGencad" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src
