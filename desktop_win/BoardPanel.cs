@@ -402,6 +402,8 @@ sealed class BoardPanel : Panel
             _panning = false;
             Cursor = Cursors.Default;
             AutoScrollPosition = new Point(_panNx, _panNy);
+            Invalidate();
+            Update();
             ShowCrossAt(e.Location);
             return;
         }
