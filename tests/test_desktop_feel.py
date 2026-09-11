@@ -34,8 +34,10 @@ def test_mousemove_does_not_rebuild_labels():
     assert app.tk_board is photo
     cross = app.canvas.find_withtag("cross")
     assert 3 <= len(cross) <= 4
-    assert app._hair_h is not None
-    assert abs(float(app._hair_h.place_info()["y"]) - 220) < 1.5
+    assert app._hair_h is None
+    hy = app.canvas.coords(app._id_h)
+    assert abs(hy[1] - 220) < 1.5
+    assert hy[2] > hy[0] + 10
     app.root.destroy()
 
 

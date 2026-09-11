@@ -55,6 +55,66 @@ def test_winforms_host_title_and_launch_hook():
     assert "--root" in host
     assert "net472" in host
     assert "缺少 GerberOcr.Desktop.exe" in desk
+    assert "winforms_argv" in host
+    assert "shutil.which" in host
+    assert "mono" in host
+    assert 'GERBER_OCR_WINFORMS")' not in host
+    chrome = desk[desk.find("def _ensure_chrome") : desk.find("def _sync_cross")]
+    assert "tk.Canvas(self.canvas" not in chrome
+    assert "0, iy, w, iy" in desk[desk.find("def _sync_cross") : desk.find("def _on_configure")]
+    from gerber_ocr import home
+    home_src = Path(home.__file__).read_text(encoding="utf-8")
+    launch_cad = home_src[home_src.find("def _launch_cad") : home_src.find("def _open_drawings")]
+    assert "launch_winforms" in launch_cad
+    assert "winforms_argv" in launch_cad
+    assert "if overlay is None" in launch_cad
+
+
+def test_winforms_argv_uses_mono_off_windows(monkeypatch):
+    import sys
+
+    monkeypatch.delenv("GERBER_OCR_TK", raising=False)
+    cmd = winforms_host.winforms_argv(ROOT)
+    exe = winforms_host.find_desktop_exe()
+    if exe is None:
+        assert cmd is None
+        return
+    if sys.platform == "win32":
+        assert cmd[0] == str(exe)
+    else:
+        assert cmd is not None
+        assert "mono" in cmd[0]
+        assert cmd[1] == str(exe)
+    monkeypatch.setenv("GERBER_OCR_TK", "1")
+    assert winforms_host.winforms_argv(ROOT) is None
+
+
+def test_home_open_drawings_prefers_winforms(monkeypatch):
+    import os
+    import pytest
+    from gerber_ocr.home import HomeWindow
+
+    if not os.environ.get("DISPLAY"):
+        pytest.skip("needs DISPLAY")
+
+    called = {}
+
+    def fake_argv(root, python=None):
+        called["argv"] = str(root)
+        return ["mono", "GerberOcr.Desktop.exe"]
+
+    def fake_launch(root, python=None):
+        called["launch"] = str(root)
+        return True
+
+    monkeypatch.setattr("gerber_ocr.winforms_host.winforms_argv", fake_argv)
+    monkeypatch.setattr("gerber_ocr.winforms_host.launch_winforms", fake_launch)
+    win = HomeWindow(ROOT)
+    win.root.update_idletasks()
+    win._open_drawings()
+    assert called.get("launch")
+    assert getattr(win, "_cad_app", None) is None
+    win.root.destroy()
 
 
 def test_winforms_preview_writes_bitmap(tmp_path):
