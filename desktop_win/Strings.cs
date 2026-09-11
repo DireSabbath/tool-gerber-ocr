@@ -228,6 +228,10 @@ static class Gv
     public const string Skipped = "已跳过";
     public const string PanasonicExport = "导出Panasonic";
     public const string FujiExport = "导出Fuji";
+    public const string ImportNet = "导入网表";
+    public const string Ipc356Export = "导出网表";
+    public const string SameNet = "选中同网络";
+    public const string NetImported = "已导入网表";
 }
 
 

@@ -247,6 +247,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "PanasonicExport",
         "LayerScale",
         "extract-fiducials",
+        "ImportNet",
+        "ipc356-import",
+        "SameNet",
     ):
         assert s in CS, s
 
@@ -366,6 +369,8 @@ def test_remaining_python_feature_hooks():
     assert "current_c" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
     assert "def write_juki_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def extract_fiducials" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "ipc356-import" in job_src
+    assert "def parse_ipc356_text" in Path(ROOT / "gerber_ocr" / "netlist.py").read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

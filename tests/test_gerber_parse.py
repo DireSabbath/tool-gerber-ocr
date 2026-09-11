@@ -154,6 +154,7 @@ def test_x2_to_c_names_components():
         "%MOMM*%"
         "%ADD10R,0.5X0.4*%"
         "%TO.C,R12*%"
+        "%TO.N,0603*%"
         "D10*"
         "X0Y0D03*"
         "X1000000Y0D03*"
@@ -161,9 +162,12 @@ def test_x2_to_c_names_components():
         "X5000000Y0D03*%"
     )
     assert [f.refdes for f in g.flashes] == ["R12", "R12", ""]
+    assert g.flashes[0].part == "0603"
     comps = components_from_layers([g], source="pads")
     named = [c for c in comps if c.refdes == "R12"]
     assert len(named) == 1
     assert named[0].pad_count == 2
+    assert named[0].part == "0603"
     rows = match_hits_to_components(comps, [])
     assert any(p.refdes == "R12" and p.match == "X2" for p in rows)
+    assert any(p.refdes == "R12" and p.part == "0603" for p in rows)

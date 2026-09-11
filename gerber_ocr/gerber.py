@@ -58,6 +58,8 @@ class Flash:
     outline: tuple[tuple[float, float], ...] = ()
     function: str = ""
     refdes: str = ""
+    part: str = ""
+    pin: str = ""
 
 
 @dataclass
@@ -504,6 +506,8 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
     current_ta = ""
     aper_fn: dict[int, str] = {}
     current_c = ""
+    current_n = ""
+    current_p = ""
 
     def sr_xy(px: float, py: float):
         if sr_nx <= 1 and sr_ny <= 1:
@@ -545,7 +549,7 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
         if out and (abs(ls_x - 1.0) > 1e-12 or abs(ls_y - 1.0) > 1e-12):
             out = tuple((ox * ls_x, oy * ls_y) for ox, oy in out)
         for px, py in sr_xy(gx, gy):
-            flashes.append(Flash(current_layer, px, py, aw, ah, kind, dcode, out, fn, current_c))
+            flashes.append(Flash(current_layer, px, py, aw, ah, kind, dcode, out, fn, current_c, current_n, current_p))
 
     def emit_draw(x0: float, y0: float, x1: float, y1: float) -> None:
         if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:
@@ -653,8 +657,14 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                 if rest.startswith("."):
                     rest = rest[1:]
                 key, _, val = rest.partition(",")
-                if key.strip().upper() == "C":
-                    current_c = val.split(",")[0].strip()
+                k = key.strip().upper()
+                v = val.split(",")[0].strip()
+                if k == "C":
+                    current_c = v
+                elif k == "N":
+                    current_n = v
+                elif k == "P":
+                    current_p = v
             continue
         cmd = raw[:-1] if raw.endswith("*") else raw
         if not cmd:

@@ -42,6 +42,7 @@ from .job_ops import (
     write_panasonic_csv,
     write_fuji_csv,
 )
+from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
     apply_export_profile,
     apply_side_visibility,
@@ -1061,6 +1062,20 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "fuji-export":
         path = write_fuji_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "ipc356-import":
+        recs = parse_ipc356(kw.get("input") or plc)
+        info = apply_ipc356(placements, recs)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("matched={0}\n".format(info["matched"]), encoding="utf-8")
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "ipc356-export":
+        path = write_ipc356(placements, dest if dest.suffix else dest.with_suffix(".356"))
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
 

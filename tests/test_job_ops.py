@@ -1005,3 +1005,29 @@ def test_skip_fiducial_juki_centroid_and_layer_scale(tmp_path: Path):
     assert scaled["n"] >= 1
     assert abs(g1.flashes[0].x + 2.0) < 1e-6
     assert abs(g1.flashes[0].width - 1.0) < 1e-6
+
+
+
+def test_ipc356_import_export(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+
+    plc = dump_plc([_p("R1", 10, 20, part="10k"), _p("C1", 30, 40, part="100n")], tmp_path / "in.plc")
+    net = tmp_path / "board.356"
+    net.write_text(
+        "C  test\n"
+        "P  UNITS MM\n"
+        "317GND R1 PA01X 10.0000Y 20.0000\n"
+        "317VCC C1 PA01X 30.0000Y 40.0000\n",
+        encoding="ascii",
+    )
+    imp = run_job(action="ipc356-import", plc=str(plc), input=str(net), out=str(tmp_path / "out.plc"))
+    assert imp["matched"] == 2
+    rows = load_plc_ex(imp["out"])
+    by = {p.refdes: p for p in rows}
+    assert by["R1"].extra.get("net") == "GND"
+    assert by["C1"].extra.get("net") == "VCC"
+    exp = run_job(action="ipc356-export", plc=str(imp["out"]), out=str(tmp_path / "back.356"))
+    text = Path(exp["out"]).read_text(encoding="ascii")
+    assert "UNITS MM" in text
+    assert "R1" in text and "GND" in text

@@ -292,6 +292,8 @@ sealed class MainForm : Form
         item(file, Gv.LoadArchive, LoadArchive);
         item(file, Gv.ImportOverlay, OpenGerber);
         item(file, Gv.ImportBom, ImportBom);
+        item(file, Gv.ImportNet, ImportNetlist);
+        item(file, Gv.Ipc356Export, ExportIpc356);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
@@ -373,6 +375,7 @@ sealed class MainForm : Form
         item(comp, Gv.SameStation, () => SelectExtra("station"));
         item(comp, Gv.SameFid, () => SelectExtra("fid"));
         item(comp, Gv.SameBad, () => SelectExtra("bad"));
+        item(comp, Gv.SameNet, () => SelectExtra("net"));
         item(comp, Gv.SameWidth, SelectSameSize);
         item(comp, Gv.DeleteEmpty, DeleteEmpty);
         item(comp, Gv.DupRef, MarkDup);
@@ -1694,6 +1697,30 @@ sealed class MainForm : Form
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, p.X, p.Y));
         Clipboard.SetText(sb.ToString());
         Flash(Gv.CopiedClip);
+    }
+
+    void ImportNetlist()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new OpenFileDialog { Title = Gv.ImportNet, Filter = "IPC-D-356|*.356;*.ipc;*.net;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-net.plc");
+        string args = "-m gerber_ocr job --action ipc356-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportNet, () => { LoadParts(outp); Flash(Gv.NetImported); });
+    }
+
+    void ExportIpc356()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.Ipc356Export, Filter = "IPC-D-356|*.356;*.net|*.*|*.*", FileName = "net.356" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action ipc356-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.Ipc356Export, () => Flash(Gv.Ipc356Export));
     }
 
     void ImportBom()

@@ -450,6 +450,7 @@ def match_hits_to_components(
                     ocr_text=h.text,
                     source=comp.source,
                     pads=list(comp.pads or ()),
+                    part=str(getattr(comp, "part", "") or ""),
                 )
             )
         else:
@@ -466,6 +467,7 @@ def match_hits_to_components(
                     match="X2" if x2 else "坐标未匹配",
                     source=comp.source,
                     pads=list(comp.pads or ()),
+                    part=str(getattr(comp, "part", "") or ""),
                 )
             )
 

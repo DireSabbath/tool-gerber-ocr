@@ -247,6 +247,8 @@ def test_winforms_project_is_gerview_stack():
     assert "extract-fiducials" in src
     assert "juki-export" in src
     assert "panasonic-export" in src
+    assert "ipc356-import" in src
+    assert "ImportNetlist" in src
     assert "SkipSelected" in src
     assert "LayerScale" in src
     assert "_board.ProductionLine" in src
