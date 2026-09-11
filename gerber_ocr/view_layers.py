@@ -417,6 +417,38 @@ def stub_board_image(origin, ppm: float, *, max_edge: int = 2048):
     return Image.new("RGB", (w, h), BG), float(ppm)
 
 
+def xor_visible_layers(layers: list[ViewLayer]) -> np.ndarray | None:
+    """GerView XOR merge of the first two visible gerber masks."""
+    from .layer_ops import xor_masks
+
+    masks = []
+    for layer in layers or []:
+        if layer.kind != "gerber" or not layer.visible:
+            continue
+        m = layer.display_mask()
+        if m is not None:
+            masks.append(m)
+        if len(masks) >= 2:
+            break
+    if len(masks) < 2:
+        return None
+    return xor_masks(masks[0], masks[1])
+
+
+def compose_xor(layers: list[ViewLayer], *, color=(255, 220, 64)) -> Image.Image:
+    masks = [L.display_mask() for L in layers if L.kind == "gerber" and L.visible and L.mask is not None]
+    if not masks:
+        return Image.new("RGB", (8, 8), BG)
+    xor = xor_visible_layers(layers)
+    h, w = masks[0].shape
+    rgb = np.zeros((h, w, 3), dtype=np.uint8)
+    if xor is not None:
+        hh = min(h, xor.shape[0])
+        ww = min(w, xor.shape[1])
+        rgb[:hh, :ww][xor[:hh, :ww]] = color
+    return Image.fromarray(rgb, "RGB")
+
+
 def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Image:
     masks = [L.display_mask() for L in layers if L.kind == "gerber" and L.mask is not None]
     if not masks:

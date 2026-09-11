@@ -179,13 +179,33 @@ def load_plc(path: str | Path) -> list[Placement]:
             except ValueError:
                 return default
 
+        pads_xy = g("pads_xy")
+        pads = []
+        if pads_xy:
+            for chunk in pads_xy.split(";"):
+                bits = [b.strip() for b in chunk.split(",") if b.strip()]
+                if len(bits) < 4:
+                    continue
+                try:
+                    pads.append((float(bits[0]), float(bits[1]), float(bits[2]), float(bits[3])))
+                except ValueError:
+                    continue
+        extra = {}
+        raw_ex = g("extra")
+        if raw_ex:
+            import json as _json
+
+            try:
+                extra = _json.loads(raw_ex)
+            except Exception:
+                extra = {}
         out.append(
             Placement(
                 refdes=g("refdes"),
                 x=gf("x"),
                 y=gf("y"),
                 rotation=gf("rot"),
-                pad_count=gi("pads"),
+                pad_count=gi("pads") or len(pads),
                 width=gf("w"),
                 height=gf("h"),
                 score=gf("score"),
@@ -194,6 +214,8 @@ def load_plc(path: str | Path) -> list[Placement]:
                 part=g("part"),
                 library=g("lib"),
                 material=g("mat"),
+                pads=pads,
+                extra=extra if isinstance(extra, dict) else {},
             )
         )
     return out

@@ -9,6 +9,9 @@ from gerber_ocr.gerview import (
     looks_like_led_package,
     same_material_pad_key,
     snap_angle,
+    MES_MACHINES,
+    arrange_bom_name,
+    board_entry_deg,
 )
 
 
@@ -29,3 +32,9 @@ def test_chip_led_and_snap():
     assert not looks_like_led_package(pad_count=2, width=1.0, height=0.5)
     assert snap_angle(0.019) == 0.0
     assert same_material_pad_key(0.81, 0.79) == same_material_pad_key(0.80, 0.80)
+
+
+def test_mes_and_bom_arrange():
+    assert MES_MACHINES[0] == "S1NPM"
+    assert arrange_bom_name(package="0603", param="10k", tol="5%") == "0603-10k-5%"
+    assert board_entry_deg(90) == 90.0

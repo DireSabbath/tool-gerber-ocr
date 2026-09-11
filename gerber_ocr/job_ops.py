@@ -1,0 +1,545 @@
+"""GerView job pipelines: panel, F9, array, balls, BOM, station list.
+
+Implementation follows 羽华 GerView / SMT 生产管理系统 when a pipeline exists
+(GerViewConfig, BomArrange, MaterialList, Yamaha CAD/BOM/FDX). Remaining
+steps use IPC-7351 pad geometry, JEDEC BGA names, and Yamaha YSUP line paths.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import replace
+from pathlib import Path
+
+from .archive import dump_archive, load_archive, relink_archive_files
+from .gerview import (
+    ARRAY_ANGLE_ERROR_DEG,
+    KEEP_SIZE_ON_BOM_REMATCH,
+    MES_MACHINES,
+    MES_SIDES,
+    STATION_COLUMNS,
+    STATION_COMPANY,
+    STATION_HEADER,
+    arrange_bom_name,
+    auto_origin,
+    board_entry_deg,
+    extra_get,
+    parse_bom_fields,
+    snap_angle,
+)
+from .layer_ops import transform_many, transform_placement, xor_masks
+from .match import Placement
+from .packages import (
+    apply_taught_angle,
+    bga_from_pads,
+    detect_tiles,
+    parse_pos_balls,
+    similar_indices,
+    sot23_from_pads,
+    write_pos_balls,
+)
+from .pad_geom import pads_obb
+from .panel import PanelSpec, extend_array, front_back_pair, marks_from_tiles
+from .yamaha import apply_bom_to_placements, parse_table, ysup_line_path
+
+PLC_HEADER = "refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat\tpads_xy\textra"
+
+
+def _pads_xy(p: Placement) -> str:
+    bits = []
+    for pad in p.pads or ():
+        if len(pad) < 4:
+            continue
+        bits.append("{0:.4f},{1:.4f},{2:.4f},{3:.4f}".format(*[float(x) for x in pad[:4]]))
+    return ";".join(bits)
+
+
+def _parse_pads_xy(text: str) -> list[tuple[float, float, float, float]]:
+    out = []
+    for chunk in str(text or "").split(";"):
+        bits = [b.strip() for b in chunk.split(",") if b.strip()]
+        if len(bits) < 4:
+            continue
+        try:
+            out.append((float(bits[0]), float(bits[1]), float(bits[2]), float(bits[3])))
+        except ValueError:
+            continue
+    return out
+
+
+def dump_plc(placements: list[Placement], path: str | Path) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [PLC_HEADER]
+    for p in placements:
+        extra = dict(getattr(p, "extra", None) or {})
+        extra_s = "|".join("{0}={1}".format(k, str(v).replace("|", "/").replace("\t", " ")) for k, v in extra.items() if v not in (None, ""))
+        rows.append(
+            "\t".join(
+                [
+                    str(p.refdes or "").replace("\t", " ").replace("\n", " "),
+                    "{0:.4f}".format(float(p.x)),
+                    "{0:.4f}".format(float(p.y)),
+                    "{0:.2f}".format(float(p.rotation)),
+                    "{0:.4f}".format(float(p.width)),
+                    "{0:.4f}".format(float(p.height)),
+                    str(int(p.pad_count or len(p.pads or ()))),
+                    "{0:.3f}".format(float(p.score)),
+                    str(p.match or "").replace("\t", " "),
+                    str(getattr(p, "ocr_text", "") or "").replace("\t", " "),
+                    str(p.part or "").replace("\t", " "),
+                    str(p.library or "").replace("\t", " "),
+                    str(p.material or "").replace("\t", " "),
+                    _pads_xy(p),
+                    extra_s.replace("\t", " "),
+                ]
+            )
+        )
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def load_plc_ex(path: str | Path) -> list[Placement]:
+    from .export import load_plc
+
+    rows = load_plc(path)
+    text = Path(path).read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return rows
+    header = [h.strip() for h in lines[0].split("\t")]
+    by_ref = {(i, rows[i].refdes): rows[i] for i in range(len(rows))}
+    body = lines[1:]
+    for i, line in enumerate(body):
+        if i >= len(rows):
+            break
+        cols = line.split("\t")
+
+        def g(name: str) -> str:
+            try:
+                idx = header.index(name)
+            except ValueError:
+                return ""
+            return cols[idx] if idx < len(cols) else ""
+
+        pads = _parse_pads_xy(g("pads_xy"))
+        if pads and not rows[i].pads:
+            rows[i].pads = pads
+            rows[i].pad_count = rows[i].pad_count or len(pads)
+        raw = g("extra")
+        if raw:
+            try:
+                extra = json.loads(raw)
+            except json.JSONDecodeError:
+                extra = {}
+                for part in raw.split("|"):
+                    if "=" in part:
+                        k, v = part.split("=", 1)
+                        extra[k.strip()] = v.strip()
+            if isinstance(extra, dict):
+                cur = dict(rows[i].extra or {})
+                cur.update(extra)
+                rows[i].extra = cur
+        _ = by_ref
+    return rows
+
+
+def measure_segment(p1: tuple[float, float], p2: tuple[float, float]) -> dict:
+    dx = float(p2[0]) - float(p1[0])
+    dy = float(p2[1]) - float(p1[1])
+    dist = math.hypot(dx, dy)
+    ang = math.degrees(math.atan2(dy, dx)) % 360.0
+    return {
+        "dx": round(dx, 4),
+        "dy": round(dy, 4),
+        "dist": round(dist, 4),
+        "angle": round(ang, 3),
+        "text": "dx={0:.3f} dy={1:.3f} L={2:.3f}mm R={3:.2f}".format(dx, dy, dist, ang),
+    }
+
+
+def f9_align(placements: list[Placement], p1: tuple[float, float], p2: tuple[float, float]) -> list[Placement]:
+    """F9 two-point align: p1 becomes origin, p1->p2 becomes +X (GerView F9)."""
+    x1, y1 = float(p1[0]), float(p1[1])
+    x2, y2 = float(p2[0]), float(p2[1])
+    ang = math.degrees(math.atan2(y2 - y1, x2 - x1))
+    shifted = []
+    for p in placements:
+        pads = [(px - x1, py - y1, w, h) for px, py, w, h in (p.pads or ())]
+        shifted.append(replace(p, x=p.x - x1, y=p.y - y1, pads=pads))
+    return transform_many(shifted, angle=-ang, origin=(0.0, 0.0))
+
+
+def two_point_map(
+    placements: list[Placement],
+    src1: tuple[float, float],
+    src2: tuple[float, float],
+    dst1: tuple[float, float],
+    dst2: tuple[float, float],
+) -> list[Placement]:
+    """Similarity: src1->dst1 translation, src2-src1 onto dst2-dst1 rotation."""
+    ang_s = math.atan2(src2[1] - src1[1], src2[0] - src1[0])
+    ang_d = math.atan2(dst2[1] - dst1[1], dst2[0] - dst1[0])
+    deg = math.degrees(ang_d - ang_s)
+    moved = []
+    sx, sy = float(src1[0]), float(src1[1])
+    dx, dy = float(dst1[0]), float(dst1[1])
+    for p in placements:
+        pads = [(px - sx, py - sy, w, h) for px, py, w, h in (p.pads or ())]
+        q = replace(p, x=p.x - sx, y=p.y - sy, pads=pads)
+        q = transform_placement(q, angle=deg, origin=(0.0, 0.0))
+        q = replace(
+            q,
+            x=q.x + dx,
+            y=q.y + dy,
+            pads=[(px + dx, py + dy, w, h) for px, py, w, h in (q.pads or ())],
+        )
+        moved.append(q)
+    return moved
+
+
+def apply_board_entry(placements: list[Placement], deg, origin=(0.0, 0.0)) -> list[Placement]:
+    d = board_entry_deg(deg)
+    if abs(d) < 1e-9:
+        return list(placements)
+    return transform_many(placements, angle=d, origin=origin)
+
+
+def infer_panel_spec(placements: list[Placement], *, count_x: int = 0, count_y: int = 0) -> PanelSpec:
+    xs = sorted({round(float(p.x), 3) for p in placements})
+    ys = sorted({round(float(p.y), 3) for p in placements})
+    gx = [xs[i + 1] - xs[i] for i in range(len(xs) - 1) if xs[i + 1] - xs[i] > 2.0]
+    gy = [ys[i + 1] - ys[i] for i in range(len(ys) - 1) if ys[i + 1] - ys[i] > 2.0]
+    pitch_x = gx[len(gx) // 2] if gx else 0.0
+    pitch_y = gy[len(gy) // 2] if gy else 0.0
+    nx = count_x or (len(xs) if pitch_x else 1)
+    ny = count_y or (len(ys) if pitch_y else 1)
+    if pitch_y == 0 and gy:
+        pitch_y = gy[0]
+    return PanelSpec(pitch_x=pitch_x, pitch_y=pitch_y, count_x=max(1, nx), count_y=max(1, ny))
+
+
+def array_method1(placements: list[Placement], spec: PanelSpec | None = None) -> list[Placement]:
+    """方法1 确认扩展: GerView extend by pitch/count (panel.array)."""
+    spec = spec or infer_panel_spec(placements)
+    if spec.count_x * spec.count_y <= 1 and spec.pitch_x == 0 and spec.pitch_y == 0:
+        return list(placements)
+    # unique cell: drop already-suffixed copies then expand
+    cell = [p for p in placements if "_" not in (p.refdes or "")]
+    if not cell:
+        cell = list(placements)
+    return extend_array(cell, spec)
+
+
+def block_copy(
+    placements: list[Placement],
+    selected: list[int] | None,
+    *,
+    dx: float,
+    dy: float,
+    nx: int = 1,
+    ny: int = 1,
+) -> list[Placement]:
+    """方法2 块复制: copy the selected block by pitch (GerView block copy)."""
+    idxs = list(selected) if selected is not None else list(range(len(placements)))
+    block = [placements[i] for i in idxs if 0 <= i < len(placements)]
+    if not block:
+        return list(placements)
+    spec = PanelSpec(pitch_x=float(dx), pitch_y=float(dy), count_x=max(1, int(nx)), count_y=max(1, int(ny)))
+    copies = extend_array(block, spec)
+    # first cell is the original block; keep others as new
+    skip = len(block)
+    return list(placements) + copies[skip:]
+
+
+def apply_front_back(placements: list[Placement], pitch_x: float | None = None) -> tuple[list[Placement], list[Placement]]:
+    if pitch_x is None:
+        xs = [float(p.x) for p in placements] or [0.0]
+        pitch_x = (max(xs) - min(xs)) + 10.0
+    return front_back_pair(placements, float(pitch_x))
+
+
+def fill_from_tiles(placements: list[Placement]) -> dict:
+    tiles = detect_tiles([(float(p.x), float(p.y)) for p in placements])
+    marks = marks_from_tiles(tiles) if tiles else []
+    if marks:
+        for p in placements:
+            extra = dict(p.extra or {})
+            extra["tile_marks"] = marks
+            p.extra = extra
+            break
+    return {"tiles": tiles, "marks": marks, "count": len(tiles)}
+
+
+def geom_match(placements: list[Placement], seed: int) -> list[int]:
+    hits = similar_indices(placements, seed)
+    if not hits:
+        return [seed] if 0 <= seed < len(placements) else []
+    src = placements[seed]
+    for i in hits:
+        if i == seed:
+            continue
+        apply_taught_angle(src, placements[i])
+        if src.library and not placements[i].library:
+            placements[i].library = src.library
+        if src.part and not placements[i].part:
+            placements[i].part = src.part
+        if src.material and not placements[i].material:
+            placements[i].material = src.material
+    return hits
+
+
+def reverse_pad(placements: list[Placement], indices=None) -> int:
+    """焊盘反识别: 3-pad SOT pose -> center/angle (packages.sot23_from_pads)."""
+    n = 0
+    want = set(indices) if indices is not None else set(range(len(placements)))
+    for i, p in enumerate(placements):
+        if i not in want:
+            continue
+        pose = sot23_from_pads(list(p.pads or ()))
+        if pose is None:
+            continue
+        p.x = pose.x
+        p.y = pose.y
+        p.rotation = snap_angle(pose.rotation)
+        p.part = p.part or pose.kind
+        extra = dict(p.extra or {})
+        extra["sot"] = pose.kind
+        extra["pitch"] = pose.pitch
+        p.extra = extra
+        p.match = "\u710a\u76d8\u53cd\u8bc6\u522b"
+        n += 1
+    return n
+
+
+def align_to_pads(placements: list[Placement], indices=None) -> int:
+    """元件中心对齐焊盘: OBB of pads (IPC body center)."""
+    n = 0
+    want = set(indices) if indices is not None else set(range(len(placements)))
+    for i, p in enumerate(placements):
+        if i not in want or not p.pads:
+            continue
+        cx, cy, w, h, rot = pads_obb(p.pads)
+        p.x, p.y = cx, cy
+        p.width, p.height = w, h
+        p.rotation = snap_angle(rot)
+        n += 1
+    return n
+
+
+def teach_any_angle(placements: list[Placement], indices=None) -> int:
+    """任意角度示教: principal pad axis, snap by GerView 0.02 deg."""
+    n = 0
+    want = set(indices) if indices is not None else set(range(len(placements)))
+    for i, p in enumerate(placements):
+        if i not in want:
+            continue
+        pads = list(p.pads or ())
+        if len(pads) < 2:
+            continue
+        cx = sum(a[0] for a in pads) / len(pads)
+        cy = sum(p_[1] for p_ in pads) / len(pads)
+        fx, fy = max(pads, key=lambda a: (a[0] - cx) ** 2 + (a[1] - cy) ** 2)[:2]
+        ang = math.degrees(math.atan2(fy - cy, fx - cx))
+        p.rotation = snap_angle(ang, ARRAY_ANGLE_ERROR_DEG if abs(ang) < 1 else 0.02)
+        extra = dict(p.extra or {})
+        extra["taught"] = "any"
+        p.extra = extra
+        n += 1
+    return n
+
+
+def select_same_extra(items, seed: int, *keys: str) -> set[int]:
+    if not (0 <= seed < len(items)):
+        return set()
+    val = extra_get(items[seed], *keys).upper()
+    if not val:
+        return {seed}
+    return {i for i, it in enumerate(items) if extra_get(it, *keys).upper() == val}
+
+
+def select_same_size(items, seed: int) -> set[int]:
+    if not (0 <= seed < len(items)):
+        return set()
+    w = round(float(items[seed].width), 2)
+    h = round(float(items[seed].height), 2)
+    return {
+        i
+        for i, it in enumerate(items)
+        if {round(float(it.width), 2), round(float(it.height), 2)} == {w, h}
+    }
+
+
+def hide_array_mask(placements: list[Placement]) -> list[bool]:
+    """True = visible. Array copies with _ij suffix hide when 隐藏阵列."""
+    vis = []
+    for p in placements:
+        name = str(p.refdes or "")
+        vis.append("_" not in name[-3:] if len(name) > 2 else True)
+        if name.rsplit("_", 1)[-1].isdigit() and "_" in name:
+            vis[-1] = False
+    return vis
+
+
+def stamp_line(placements: list[Placement], line: str) -> None:
+    path = ysup_line_path(line)
+    for p in placements:
+        extra = dict(p.extra or {})
+        extra["line"] = line
+        extra["line_path"] = path
+        p.extra = extra
+
+
+def import_balls(path: str | Path, *, prefix: str = "BALL") -> list[Placement]:
+    pads = parse_pos_balls(path)
+    grid = bga_from_pads(pads) if pads else None
+    if grid is None:
+        from .board_ops import placements_from_pad_groups
+
+        return placements_from_pad_groups([list(range(len(pads)))], pads, prefix=prefix) if pads else []
+    p = Placement(
+        refdes=prefix + "1",
+        x=grid.x,
+        y=grid.y,
+        rotation=0,
+        pad_count=len(grid.balls),
+        width=max(grid.pitch_x * max(grid.cols - 1, 0), 0.5),
+        height=max(grid.pitch_y * max(grid.rows - 1, 0), 0.5),
+        score=0.7,
+        match="BGA",
+        pads=[(x, y, 0.45, 0.45) for x, y in grid.balls],
+        extra={"bga_kind": "BGA", "rows": grid.rows, "cols": grid.cols, "missing": list(grid.missing)},
+    )
+    return [p]
+
+
+def export_balls(placements: list[Placement], path: str | Path) -> Path:
+    pads = []
+    for p in placements:
+        pads.extend(list(p.pads or ()))
+    write_pos_balls(pads, path)
+    return Path(path)
+
+
+def apply_bom(placements: list[Placement], bom_path: str | Path) -> dict:
+    rows = parse_table(bom_path)
+    kept = {}
+    if KEEP_SIZE_ON_BOM_REMATCH:
+        kept = {id(p): (p.width, p.height) for p in placements}
+    report = apply_bom_to_placements(placements, rows)
+    if KEEP_SIZE_ON_BOM_REMATCH:
+        for p in placements:
+            wh = kept.get(id(p))
+            if wh:
+                p.width, p.height = wh
+    report["arranged"] = 0
+    for p in placements:
+        if p.part and "-" in p.part:
+            fields = parse_bom_fields(p.part)
+            arranged = arrange_bom_name(**{k: fields.get(k, "") for k in ("package", "param", "tol", "volt", "material")})
+            if arranged:
+                p.part = arranged
+                report["arranged"] += 1
+    return report
+
+
+def write_station_list(placements: list[Placement], path: str | Path, *, program: str = "", side: str = "T") -> Path:
+    """SMT MES 站位表 Excel (MaterialListConfig_Config.xml)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    groups: dict[tuple[str, str], list[Placement]] = {}
+    order = []
+    for p in placements:
+        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668") or "8mm\u5e26\u5f0f"
+        mat = p.material or p.part or p.refdes
+        key = (feeder, mat)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(p)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = MES_MACHINES[0]
+    ws["A1"] = STATION_COMPANY
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or "Gerber"
+    ws["E3"] = "ST-001"
+    ws["C4"] = ""
+    ws["C5"] = MES_MACHINES[0]
+    ws["F4"] = ""
+    ws["F5"] = len(placements)
+    start = int(STATION_HEADER["start_row"])
+    headers = ["\u7ad9\u4f4d", "\u98de\u8fbe", "\u7269\u6599\u7f16\u53f7", "\u7269\u6599\u63cf\u8ff0", "\u4f4d\u7f6e", "\u7528\u91cf", "\u5907\u6ce8"]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(start, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    r = start + 1
+    for n, key in enumerate(order, start=1):
+        feeder, mat = key
+        items = groups[key]
+        refs = []
+        for p in items:
+            name = p.refdes
+            if side_u in ("T", "B"):
+                name = f"{side_u}{name}" if name and not name.upper().startswith(("T", "B")) else name
+            refs.append(name)
+        ws.cell(r, STATION_COLUMNS["station"], n)
+        ws.cell(r, STATION_COLUMNS["feeder"], feeder)
+        ws.cell(r, STATION_COLUMNS["material"], mat)
+        ws.cell(r, STATION_COLUMNS["desc"], items[0].part or mat)
+        ws.cell(r, STATION_COLUMNS["refdes"], ",".join(refs))
+        ws.cell(r, STATION_COLUMNS["qty"], len(items))
+        ws.cell(r, STATION_COLUMNS["note"], "")
+        r += 1
+    for col in ws.columns:
+        letter = col[0].column_letter
+        ws.column_dimensions[letter].width = 16
+    wb.save(path)
+    return path
+
+
+def xor_two_masks(a, b):
+    return xor_masks(a, b)
+
+
+def save_job_archive(path, *, files, placements, origin_mm=(0.0, 0.0), marks=None, panel=None, library=None, layers=None):
+    return dump_archive(
+        path,
+        files=files,
+        placements=placements,
+        origin_mm=origin_mm,
+        marks=marks,
+        panel=panel,
+        library=library,
+        layers=layers,
+    )
+
+
+def open_job_archive(path, search_dirs=None) -> dict:
+    data = load_archive(path)
+    missing = relink_archive_files(data, search_dirs or [])
+    data["missing"] = missing
+    return data
+
+
+def origin_shift(placements: list[Placement], origin: tuple[float, float]) -> list[Placement]:
+    ox, oy = origin
+    out = []
+    for p in placements:
+        pads = [(px - ox, py - oy, w, h) for px, py, w, h in (p.pads or ())]
+        out.append(replace(p, x=p.x - ox, y=p.y - oy, pads=pads))
+    return out
+
+
+def set_auto_origin(placements: list[Placement], *, selected=None, bounds=None) -> tuple[list[Placement], tuple[float, float]]:
+    spec = auto_origin(placements, selected=selected, bounds=bounds)
+    return origin_shift(placements, (spec.x, spec.y)), (spec.x, spec.y)

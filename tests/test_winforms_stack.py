@@ -171,7 +171,9 @@ def test_winforms_project_is_gerview_stack():
     assert 'add_parser("export"' in main_py or "add_parser('export'" in main_py
     assert "cmd_export" in main_py
     assert "gerber_ocr tile" in src
-    assert "gerber_ocr export" in src
+    assert "gerber_ocr job" in src
+    assert "PreviewSide" in src
+    assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src
     assert "--plc=" in src
     assert "--side=" in src

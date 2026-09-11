@@ -224,7 +224,31 @@ sealed class HomeForm : Form
     {
         using var dlg = new OpenFileDialog { Title = Gv.ImportLib, Filter = "FDX|*.fdx;*.csv|\u5168\u90e8|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Flash(Gv.Loaded + " " + Path.GetFileName(dlg.FileName));
+        string args = "-m gerber_ocr job --action lib-import --input " + Q(dlg.FileName) + " --line user -o " + Q(Path.Combine(Path.GetTempPath(), "gerber-ocr-lib.txt"));
+        var psi = new ProcessStartInfo
+        {
+            FileName = Python(),
+            Arguments = args,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+        };
+        try
+        {
+            using var proc = Process.Start(psi);
+            if (proc == null) return;
+            string stdout = proc.StandardOutput.ReadToEnd();
+            proc.WaitForExit();
+            Flash(Gv.Loaded + " " + Path.GetFileName(dlg.FileName));
+            if (!string.IsNullOrWhiteSpace(stdout))
+                MessageBox.Show(this, stdout, Gv.Title);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, Gv.Title);
+        }
     }
 
     void OpenBoard()

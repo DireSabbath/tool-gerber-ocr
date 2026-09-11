@@ -49,13 +49,14 @@ def assemble_loaded_job(
     dxf_parsed: dict,
     *,
     do_ocr: bool,
+    side: str | None = None,
 ) -> tuple[PipelineResult, list, tuple, float, str]:
     gerber_files = [f for f in files if Path(f).suffix.lower() not in SKIP_PARSE]
     dxf_files = [f for f in files if Path(f).suffix.lower() in DXF_SUF]
     note = ""
     if gerber_files:
         result = run_pipeline(
-            gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr, parsed=parsed
+            gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr, parsed=parsed, side=side
         )
     else:
         result = PipelineResult(

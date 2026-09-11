@@ -38,7 +38,7 @@ def _progress(i: int, n: int, name: str) -> None:
     sys.stdout.flush()
 
 
-def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
+def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None = None) -> dict:
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from .load_job import assemble_loaded_job, parse_import_path
@@ -69,8 +69,16 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
     if do_ocr:
         _progress(n, n, "ocr")
     result, layers, origin, ppm, _note = assemble_loaded_job(
-        files, parsed, dxf_parsed, do_ocr=do_ocr
+        files, parsed, dxf_parsed, do_ocr=do_ocr, side=side
     )
+    if side:
+        from .view_layers import layer_side
+
+        want = "back" if str(side).upper().startswith("B") else "front"
+        for layer in layers:
+            s = layer_side(layer)
+            if s not in ("both", "none", want) and getattr(layer, "kind", "") != "coord":
+                layer.visible = False
     img = compose_view(layers)
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -115,28 +123,25 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
             )
         )
     out_png.with_suffix(".layers").write_text("\n".join(layer_txt) + "\n", encoding="utf-8")
-    plc = ["refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat"]
-    for p in placements:
-        plc.append(
-            "\t".join(
-                [
-                    str(getattr(p, "refdes", "") or "").replace("\t", " "),
-                    "{0:.4f}".format(float(p.x)),
-                    "{0:.4f}".format(float(p.y)),
-                    "{0:.2f}".format(float(p.rotation)),
-                    "{0:.4f}".format(float(p.width)),
-                    "{0:.4f}".format(float(p.height)),
-                    str(int(p.pad_count)),
-                    "{0:.3f}".format(float(p.score)),
-                    str(getattr(p, "match", "") or ""),
-                    str(getattr(p, "ocr_text", "") or "").replace("\t", " "),
-                    str(getattr(p, "part", "") or "").replace("\t", " "),
-                    str(getattr(p, "library", "") or "").replace("\t", " "),
-                    str(getattr(p, "material", "") or "").replace("\t", " "),
-                ]
-            )
-        )
-    out_png.with_suffix(".plc").write_text("\n".join(plc) + "\n", encoding="utf-8")
+    from .job_ops import dump_plc
+
+    dump_plc(placements, out_png.with_suffix(".plc"))
+    pad_lines = ["x\ty\tw\th\tlayer"]
+    n_pads = 0
+    for layer in layers:
+        parsed_layer = getattr(layer, "parsed", None)
+        if parsed_layer is None or not getattr(layer, "visible", True):
+            continue
+        from .gerber import pad_features
+
+        for x, y, w, h in pad_features(parsed_layer)[:2000]:
+            pad_lines.append("{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}".format(x, y, w, h, layer.name))
+            n_pads += 1
+            if n_pads >= 4000:
+                break
+        if n_pads >= 4000:
+            break
+    out_png.with_suffix(".pads").write_text("\n".join(pad_lines) + "\n", encoding="utf-8")
     try:
         write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin, ppm)
     except Exception as exc:

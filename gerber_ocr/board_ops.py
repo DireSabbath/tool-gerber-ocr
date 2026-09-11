@@ -101,3 +101,50 @@ def same_material_buckets(pads) -> dict[tuple, list[int]]:
     for i, pad in enumerate(pads):
         buckets[same_material_pad_key(pad[2], pad[3])].append(i)
     return dict(buckets)
+
+
+def extra_field(item, *keys: str) -> str:
+    extra = dict(getattr(item, "extra", None) or {})
+    for key in keys:
+        val = extra.get(key)
+        if val not in (None, ""):
+            return str(val)
+        if hasattr(item, key):
+            hit = getattr(item, key)
+            if hit not in (None, ""):
+                return str(hit)
+    return ""
+
+
+def select_same_station(items, seed: int) -> set[int]:
+    return select_same_extra(items, seed, "station", "slot", "\u7ad9\u4f4d")
+
+
+def select_same_fid(items, seed: int) -> set[int]:
+    return select_same_extra(items, seed, "fid", "fiducial", "\u90e8\u57fa\u51c6")
+
+
+def select_same_bad(items, seed: int) -> set[int]:
+    return select_same_extra(items, seed, "bad", "badmark", "\u574f\u677f\u6807\u8bb0")
+
+
+def select_same_extra(items, seed: int, *keys: str) -> set[int]:
+    if not (0 <= seed < len(items)):
+        return set()
+    val = extra_field(items[seed], *keys).upper()
+    if not val:
+        return {seed}
+    return {i for i, it in enumerate(items) if extra_field(it, *keys).upper() == val}
+
+
+def select_same_wh(items, seed: int) -> set[int]:
+    if not (0 <= seed < len(items)):
+        return set()
+    w = round(float(getattr(items[seed], "width", 0) or 0), 2)
+    h = round(float(getattr(items[seed], "height", 0) or 0), 2)
+    return {
+        i
+        for i, it in enumerate(items)
+        if {round(float(getattr(it, "width", 0) or 0), 2), round(float(getattr(it, "height", 0) or 0), 2)}
+        == {w, h}
+    }

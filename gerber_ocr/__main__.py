@@ -96,7 +96,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
         src = [Path(p) for p in srcs]
 
-    meta = write_preview(src, Path(args.out), do_ocr=bool(getattr(args, "ocr", False)))
+    meta = write_preview(src, Path(args.out), do_ocr=bool(getattr(args, "ocr", False)), side=getattr(args, "side", None) or None)
 
     print(json.dumps(meta, ensure_ascii=False))
 
@@ -274,6 +274,34 @@ def cmd_list_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_job(args: argparse.Namespace) -> int:
+    from .job_cli import run_job
+
+    report = run_job(
+        action=args.action,
+        plc=getattr(args, "plc", "") or "",
+        out=args.out,
+        selected=getattr(args, "selected", "") or "",
+        points=getattr(args, "points", "") or "",
+        dx=getattr(args, "dx", 0) or 0,
+        dy=getattr(args, "dy", 0) or 0,
+        nx=getattr(args, "nx", 0) or 0,
+        ny=getattr(args, "ny", 0) or 0,
+        deg=getattr(args, "deg", 0) or 0,
+        line=getattr(args, "line", "") or "",
+        bom=getattr(args, "bom", "") or "",
+        input=getattr(args, "input", "") or "",
+        gerber=getattr(args, "gerber", "") or "",
+        cache=getattr(args, "cache", "") or "",
+        side=getattr(args, "side", "") or "T",
+        stem=getattr(args, "stem", "") or "",
+        pitch=getattr(args, "pitch", 0) or 0,
+        origin=getattr(args, "origin", "") or "",
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
 
     from .desktop import launch
@@ -396,6 +424,8 @@ def main(argv: list[str] | None = None) -> int:
 
     prev.add_argument("--ocr", action="store_true", help="识别丝印位号")
 
+    prev.add_argument("--side", default="", help="front/T or back/B")
+
     prev.set_defaults(func=cmd_preview)
 
 
@@ -476,6 +506,29 @@ def main(argv: list[str] | None = None) -> int:
     li = sub.add_parser("list-import", help="List importable Gerber files in one folder")
     li.add_argument("--dir", required=True)
     li.set_defaults(func=cmd_list_import)
+
+    job = sub.add_parser("job", help="GerView job pipelines (panel/F9/BOM/station)")
+    job.add_argument("--action", required=True)
+    job.add_argument("--plc", default="")
+    job.add_argument("-o", "--out", default="job.out")
+    job.add_argument("--selected", default="")
+    job.add_argument("--points", default="")
+    job.add_argument("--dx", type=float, default=0)
+    job.add_argument("--dy", type=float, default=0)
+    job.add_argument("--nx", type=int, default=0)
+    job.add_argument("--ny", type=int, default=0)
+    job.add_argument("--deg", default="0")
+    job.add_argument("--line", default="")
+    job.add_argument("--bom", default="")
+    job.add_argument("--input", default="")
+    job.add_argument("--gerber", default="")
+    job.add_argument("--cache", default="")
+    job.add_argument("--side", default="T")
+    job.add_argument("--stem", default="")
+    job.add_argument("--pitch", type=float, default=0)
+    job.add_argument("--origin", default="")
+    job.set_defaults(func=cmd_job)
+
 
 
     b = sub.add_parser("bench", help="计时解析多份 Gerber（对照演示约 60 层）")

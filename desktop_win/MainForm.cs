@@ -32,6 +32,10 @@ sealed class MainForm : Form
     bool _aaPending;
     string? _source;
     string? _previewPng;
+    string[] _files = Array.Empty<string>();
+    string _side = "T";
+    bool _sideFilter;
+    Label? _entryHint;
     double _moveMm = 0.010;
 
     public MainForm(Args args)
@@ -155,6 +159,7 @@ sealed class MainForm : Form
         _status.Dock = DockStyle.Bottom;
 
         _board.CrossMoved += OnCross;
+        _board.ToolFlash += OnToolFlash;
         _board.MarqueeDone += _ => RefreshCoordList();
         _aaTimer.Tick += (_, _) =>
         {
@@ -253,30 +258,31 @@ sealed class MainForm : Form
         item(view, Gv.Positive, () => SetPolarity(false));
         item(view, Gv.Negative, () => SetPolarity(true));
         item(view, Gv.PositiveDark, () => SetPolarity(false));
-        item(view, Gv.FrontView, () => Flash(Gv.FrontView));
-        item(view, Gv.BackView, () => Flash(Gv.BackView));
-        item(view, Gv.LockCross, () => Flash(Gv.LockCross));
-        item(view, Gv.CrossFollow, () => Flash(Gv.CrossFollow));
-        item(view, Gv.AbsStatus, () => Flash(Gv.AbsStatus));
-        item(view, Gv.HideArray, () => Flash(Gv.HideArray));
-        item(view, Gv.Measure, () => Flash(Gv.Measure));
+        item(view, Gv.FrontView, () => PreviewSide("T"));
+        item(view, Gv.BackView, () => PreviewSide("B"));
+        item(view, Gv.LockCross, ToggleLockCross);
+        item(view, Gv.CrossFollow, () => { _board.LockCross = false; Flash(Gv.CrossFollow); });
+        item(view, Gv.AbsStatus, () => { _board.AbsStatus = !_board.AbsStatus; Flash(Gv.AbsStatus); });
+        item(view, Gv.HideArray, () => { _board.HideArray = !_board.HideArray; _board.Invalidate(); Flash(Gv.HideArray); });
+        item(view, Gv.Measure, BeginMeasure);
         item(view, Gv.PickColor, PickLayerColor);
-        item(view, Gv.CoordLayer, () => Flash(Gv.CoordLayer));
+        item(view, Gv.CoordLayer, () => { _board.ShowMarkers = !_board.ShowMarkers; Flash(Gv.CoordLayer); });
+        item(view, Gv.MirrorFront, () => { _board.MirrorFront(); RefreshCoordList(); Flash(Gv.MirrorFront); });
         menu.Items.Add(view);
 
         var graphic = top(Gv.GraphicAct);
-        item(graphic, Gv.GraphicSelectAll, () => Flash(Gv.AllSelected));
+        item(graphic, Gv.GraphicSelectAll, () => { _board.SelectAllGraphics(); Flash(Gv.AllSelected); });
         item(graphic, Gv.InvertGraphic, InvertGraphics);
-        item(graphic, Gv.GraphicMarquee, () => Flash(Gv.GraphicMarquee));
-        item(graphic, Gv.AltGraphic, () => Flash(Gv.AltGraphic));
+        item(graphic, Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
+        item(graphic, Gv.AltGraphic, () => { _board.GraphicMode = true; Flash(Gv.AltGraphic); });
         item(graphic, Gv.ExtractPadCenter, () => Extract("same-size"));
         item(graphic, Gv.ExtractSameSize, () => Extract("same-size"));
         item(graphic, Gv.ExtractIsolated, () => Extract("isolated"));
         item(graphic, Gv.ExtractLamp, () => Extract("lamp"));
-        item(graphic, Gv.AlignPad, () => Flash(Gv.AlignPad));
-        item(graphic, Gv.DeleteGraphic, () => Flash(Gv.DeleteGraphic));
-        item(graphic, Gv.LayerMerge, () => Flash(Gv.LayerMerge));
-        item(graphic, Gv.XorMerge, () => Flash(Gv.XorMerge));
+        item(graphic, Gv.AlignPad, AlignPads);
+        item(graphic, Gv.DeleteGraphic, () => { _board.DeleteSelectedGraphics(); Flash(Gv.DeleteGraphic); });
+        item(graphic, Gv.LayerMerge, () => PreviewSide(_side));
+        item(graphic, Gv.XorMerge, XorMerge);
         menu.Items.Add(graphic);
 
         var comp = top(Gv.CompAct);
@@ -286,44 +292,44 @@ sealed class MainForm : Form
         item(comp, Gv.SameRef, () => SelectSame("Refdes"));
         item(comp, Gv.SameCode, () => SelectSame("Mat"));
         item(comp, Gv.SameSpec, () => SelectSame("Part"));
-        item(comp, Gv.SameStation, () => Flash(Gv.SameStation));
-        item(comp, Gv.SameFid, () => Flash(Gv.SameFid));
-        item(comp, Gv.SameBad, () => Flash(Gv.SameBad));
-        item(comp, Gv.SameWidth, () => Flash(Gv.SameSizeDone));
+        item(comp, Gv.SameStation, () => SelectExtra("station"));
+        item(comp, Gv.SameFid, () => SelectExtra("fid"));
+        item(comp, Gv.SameBad, () => SelectExtra("bad"));
+        item(comp, Gv.SameWidth, SelectSameSize);
         item(comp, Gv.DeleteEmpty, DeleteEmpty);
         item(comp, Gv.DupRef, MarkDup);
         item(comp, Gv.DeleteSel, DeleteSelected);
         item(comp, Gv.EditComp, EditComp);
         item(comp, Gv.FindComp, FindComp);
         item(comp, Gv.JumpIndex, JumpIndex);
-        item(comp, Gv.ReversePad, () => Extract("isolated"));
-        item(comp, Gv.TeachAny, () => Flash(Gv.TaughtAny));
-        item(comp, Gv.FollowRot, () => Flash(Gv.FollowRot));
-        item(comp, Gv.CancelFollow, () => Flash(Gv.CancelFollow));
+        item(comp, Gv.ReversePad, () => RunJob("reverse", "", Gv.Reversed));
+        item(comp, Gv.TeachAny, () => RunJob("teach-any", "", Gv.TaughtAny));
+        item(comp, Gv.FollowRot, () => { _board.FollowRot = true; Flash(Gv.FollowRot); });
+        item(comp, Gv.CancelFollow, () => { _board.FollowRot = false; Flash(Gv.CancelFollow); });
         item(comp, Gv.CustomRot, () => RotateSelected(15));
         item(comp, Gv.Rot90, () => RotateSelected(90));
         item(comp, Gv.MachineCtrl, OpenMachineControl);
-        item(comp, Gv.UserDb, () => Flash(Gv.UserDb));
-        item(comp, Gv.CommonDb, () => Flash(Gv.CommonDb));
+        item(comp, Gv.UserDb, () => OpenLibrary("user"));
+        item(comp, Gv.CommonDb, () => OpenLibrary("common"));
         menu.Items.Add(comp);
 
         var job = top("作业");
         item(job, Gv.Grab, GrabCoords);
         item(job, Gv.Recognize, Recognize);
         item(job, Gv.AutoMark, Recognize);
-        item(job, Gv.FrontBack, () => Flash(Gv.ApplyFrontBack));
-        item(job, Gv.Independent, () => Flash(Gv.Independent));
-        item(job, Gv.F9Align, () => Flash(Gv.F9Align));
-        item(job, Gv.FillFromTile, () => Flash(Gv.FillFromTile));
-        item(job, Gv.Method1, () => Flash(Gv.Expanded));
-        item(job, Gv.Method2, () => Flash(Gv.BlockCopied));
-        item(job, Gv.BlockCopy, () => Flash(Gv.BlockCopy));
-        item(job, Gv.GeomMatch, () => Flash(Gv.GeomMatch));
+        item(job, Gv.FrontBack, ApplyFrontBack);
+        item(job, Gv.Independent, () => PreviewSide(_side, independent: true));
+        item(job, Gv.F9Align, BeginF9);
+        item(job, Gv.FillFromTile, () => RunJob("fill-tiles", "", Gv.FillFromTile));
+        item(job, Gv.Method1, Method1);
+        item(job, Gv.Method2, Method2);
+        item(job, Gv.BlockCopy, () => Method2());
+        item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
         item(job, Gv.TeachCheck, TeachInspect);
-        item(job, Gv.ImportBalls, () => Flash(Gv.ImportBalls));
-        item(job, Gv.ExportBalls, () => Flash(Gv.ExportBalls));
-        item(job, Gv.Line, () => Flash(Gv.Line));
-        item(job, Gv.BoardEntry, () => Flash(Gv.BoardEntry));
+        item(job, Gv.ImportBalls, ImportBalls);
+        item(job, Gv.ExportBalls, ExportBalls);
+        item(job, Gv.Line, SetLine);
+        item(job, Gv.BoardEntry, AskBoardEntry);
         menu.Items.Add(job);
 
         _board.ContextMenuStrip = BoardContext();
@@ -339,10 +345,10 @@ sealed class MainForm : Form
             it.Click += (_, _) => c();
             m.Items.Add(it);
         }
-        add(Gv.PickComp, () => Flash(Gv.Selected));
-        add(Gv.CompMarquee, () => Flash(Gv.CompMarquee));
-        add(Gv.CtrlMarquee, () => Flash(Gv.CtrlMarquee));
-        add(Gv.GraphicMarquee, () => Flash(Gv.GraphicMarquee));
+        add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
+        add(Gv.CompMarquee, () => { _board.GraphicMode = false; Flash(Gv.CompMarquee); });
+        add(Gv.CtrlMarquee, () => { _board.AdditiveMarquee = true; _board.GraphicMode = false; Flash(Gv.CtrlMarquee); });
+        add(Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
         add(Gv.SameKind, SelectSameKind);
         item(m, Gv.DeleteSel, DeleteSelected);
         add(Gv.MachineCtrl, OpenMachineControl);
@@ -353,6 +359,193 @@ sealed class MainForm : Form
     }
 
     void Flash(string msg) => _meta.Text = msg;
+
+    void OnToolFlash(string msg)
+    {
+        if (msg == "measure-1") Flash(Gv.Measure);
+        else if (msg == "f9-1") Flash(Gv.AlignPt1);
+        else if (msg == "f9-done") { RefreshCoordList(); Flash(Gv.DrawingAligned); }
+        else if (msg == "picked") { RefreshCoordList(); Flash(Gv.Selected); }
+        else Flash(msg);
+    }
+
+    void ToggleLockCross()
+    {
+        _board.LockCross = !_board.LockCross;
+        Flash(_board.LockCross ? Gv.LockCross : Gv.CrossFollow);
+    }
+
+    void BeginMeasure()
+    {
+        _board.ClickTool = "measure";
+        Flash(Gv.Measure);
+    }
+
+    void BeginF9()
+    {
+        _board.ClickTool = "f9";
+        Flash(Gv.F9Align);
+    }
+
+    void PreviewSide(string side, bool independent = false)
+    {
+        _side = string.Equals(side, "B", StringComparison.OrdinalIgnoreCase) ? "B" : "T";
+        _sideFilter = true;
+        string[] files = _files.Length > 0 ? _files : (!string.IsNullOrEmpty(_source) ? new[] { _source! } : Array.Empty<string>());
+        if (files.Length == 0) { Flash(Gv.NoGerber); return; }
+        StartPreview(files, ocr: independent, after: () => Flash(independent ? Gv.Independent : (_side == "B" ? Gv.BackView : Gv.FrontView)));
+    }
+
+    void ApplyEntry(double deg)
+    {
+        double cur = _board.BoardEntryDeg;
+        _board.ApplyBoardEntry(deg - cur);
+        _board.BoardEntryDeg = deg;
+        if (_entryHint != null) _entryHint.Text = "进板 " + deg.ToString("0", CultureInfo.InvariantCulture) + "\u00b0";
+        RefreshCoordList();
+        Flash(Gv.BoardEntry);
+    }
+
+    void AskBoardEntry()
+    {
+        string? raw = AskText(Gv.BoardEntry, _board.BoardEntryDeg.ToString("0", CultureInfo.InvariantCulture));
+        if (raw == null) return;
+        if (double.TryParse(raw.Replace("\u00b0", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double deg))
+            ApplyEntry(deg);
+    }
+
+    void SetLine()
+    {
+        string? line = AskText(Gv.Line, string.IsNullOrEmpty(_board.ProductionLine) ? "生产线3" : _board.ProductionLine);
+        if (string.IsNullOrEmpty(line)) return;
+        _board.ProductionLine = line!;
+        foreach (var p in _board.Parts)
+            p.Extra["line"] = line!;
+        RunJob("line", "--line " + Q(line!), Gv.Line);
+    }
+
+    void SelectExtra(string key)
+    {
+        BoardPart? seed = null;
+        foreach (var p in _board.Parts) if (p.Selected) { seed = p; break; }
+        if (seed == null) return;
+        string val = ExtraOf(seed, key);
+        foreach (var p in _board.Parts)
+            p.Selected = string.Equals(ExtraOf(p, key), val, StringComparison.OrdinalIgnoreCase) && val.Length > 0;
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(key == "station" ? Gv.SameStation : key == "fid" ? Gv.SameFid : Gv.SameBad);
+    }
+
+    static string ExtraOf(BoardPart p, string key)
+    {
+        if (key == "station" && !string.IsNullOrEmpty(p.Station)) return p.Station;
+        if (key == "fid" && !string.IsNullOrEmpty(p.Fid)) return p.Fid;
+        if (key == "bad" && !string.IsNullOrEmpty(p.Bad)) return p.Bad;
+        return p.Extra.TryGetValue(key, out var v) ? v : "";
+    }
+
+    void SelectSameSize()
+    {
+        BoardPart? seed = null;
+        foreach (var p in _board.Parts) if (p.Selected) { seed = p; break; }
+        if (seed == null) return;
+        foreach (var p in _board.Parts)
+            p.Selected = Math.Abs(p.W - seed.W) < 0.05 && Math.Abs(p.H - seed.H) < 0.05
+                || (Math.Abs(p.W - seed.H) < 0.05 && Math.Abs(p.H - seed.W) < 0.05);
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.SameSizeDone);
+    }
+
+    void AlignPads() => RunJob("align-pad", SelectedArg(), Gv.AlignPad);
+
+    void Method1()
+    {
+        string? dx = AskText(Gv.Method1, "10");
+        if (dx == null) return;
+        RunJob("method1", "--dx " + dx + " --nx 2 --ny 1", Gv.Expanded);
+    }
+
+    void Method2()
+    {
+        string? dx = AskText(Gv.Method2, "10");
+        if (dx == null) return;
+        RunJob("method2", SelectedArg() + " --dx " + dx + " --nx 2 --ny 1", Gv.BlockCopied);
+    }
+
+    void ApplyFrontBack()
+    {
+        string? pitch = AskText(Gv.FrontBack, "50");
+        if (pitch == null) return;
+        RunJob("front-back", "--pitch " + pitch + " --side " + _side, Gv.ApplyFrontBack);
+    }
+
+    void ImportBalls()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportBalls, Filter = "POS / CSV|*.pos;*.csv;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-balls.plc");
+        string args = "-m gerber_ocr job --action import-balls --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportBalls, () => { LoadParts(outp); _board.ShowMarkers = true; Flash(Gv.ImportBalls); });
+    }
+
+    void ExportBalls()
+    {
+        using var dlg = new SaveFileDialog { Title = Gv.ExportBalls, Filter = "POS|*.pos|CSV|*.csv", FileName = "balls.pos" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action export-balls --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.ExportBalls, () => Flash(Gv.ExportBalls));
+    }
+
+    void XorMerge()
+    {
+        if (string.IsNullOrEmpty(_previewPng)) { Flash(Gv.NoGerber); return; }
+        string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+        string png = Path.Combine(Path.GetTempPath(), "gerber-ocr-xor.png");
+        string args = "-m gerber_ocr job --action xor --cache " + Q(cache) + " -o " + Q(png);
+        StartPython(args, Gv.XorMerge, () =>
+        {
+            if (File.Exists(png)) LoadBitmap(png);
+            Flash(Gv.XorMerge);
+        });
+    }
+
+    void OpenLibrary(string which)
+    {
+        using var dlg = new LibForm(which);
+        dlg.ShowDialog(this);
+        Flash(which == "common" ? Gv.CommonDb : Gv.UserDb);
+    }
+
+    string SelectedArg()
+    {
+        var ids = new List<string>();
+        for (int i = 0; i < _board.Parts.Count; i++)
+            if (_board.Parts[i].Selected) ids.Add(i.ToString(CultureInfo.InvariantCulture));
+        if (ids.Count == 0) return "";
+        return "--selected " + string.Join(",", ids);
+    }
+
+    void RunJob(string action, string extra, string done)
+    {
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
+        string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc) + " -o " + Q(outp);
+        if (!string.IsNullOrEmpty(extra)) args += " " + extra;
+        StartPython(args, done, () =>
+        {
+            if (File.Exists(outp)) LoadParts(outp);
+            _board.ShowMarkers = true;
+            RefreshCoordList();
+            _board.Invalidate();
+            Flash(done);
+        });
+    }
+
 
     static string? AskText(string title, string value)
     {
@@ -392,7 +585,7 @@ sealed class MainForm : Form
         Flash(Gv.InvertPick);
     }
 
-    void InvertGraphics() => Flash(Gv.InvertGraphic);
+    void InvertGraphics() { _board.InvertGraphicsSel(); RefreshCoordList(); Flash(Gv.InvertGraphic); }
 
     void SelectSameKind()
     {
@@ -470,9 +663,13 @@ sealed class MainForm : Form
 
     void ImportBom()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|全部|*.*" };
+        using var dlg = new OpenFileDialog { Title = Gv.ImportBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Flash(Gv.BomImported);
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-bom.plc");
+        string args = "-m gerber_ocr job --action apply-bom --plc " + Q(plc) + " --bom " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportBom, () => { LoadParts(outp); Flash(Gv.BomImported); });
     }
 
     void EditComp()
@@ -620,11 +817,19 @@ sealed class MainForm : Form
         _moveHint.AutoSize = true;
         _moveHint.Margin = new Padding(4, 6, 4, 0);
         row.Controls.Add(_moveHint);
-        row.Controls.Add(FlatButton("跟随鼠标旋转"));
+        var follow = FlatButton("跟随鼠标旋转");
+        follow.Click += (_, _) => { _board.FollowRot = true; Flash(Gv.FollowRot); };
+        row.Controls.Add(follow);
         addLbl("进板方式", UiChrome.Yellow);
         foreach (var s in new[] { "0°", "90°", "180°", "270°" })
-            row.Controls.Add(FlatButton(s));
-        addLbl("进板 0°", UiChrome.Green);
+        {
+            var btn = FlatButton(s);
+            double deg = double.Parse(s.TrimEnd('°'), CultureInfo.InvariantCulture);
+            btn.Click += (_, _) => ApplyEntry(deg);
+            row.Controls.Add(btn);
+        }
+        _entryHint = new Label { Text = "进板 0°", ForeColor = UiChrome.Green, BackColor = UiChrome.Bar, AutoSize = true, Margin = new Padding(4, 6, 4, 0) };
+        row.Controls.Add(_entryHint);
         return row;
     }
 
@@ -662,7 +867,9 @@ sealed class MainForm : Form
     {
         _board.MmAtClient(p, out double x, out double y);
         _board.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
-        string rel = string.Format(
+        string rel = _board.AbsStatus
+            ? string.Format(CultureInfo.InvariantCulture, "绝对坐标: ({0:0.000}, {1:0.000})", x, y)
+            : string.Format(
             CultureInfo.InvariantCulture,
             "相对坐标: ({0:0.000}, {1:0.000}) [基准（{2:0.000},{3:0.000}）]",
             x, y, _board.Origin[0], _board.Origin[1]);
@@ -944,7 +1151,7 @@ sealed class MainForm : Form
     void WritePartsPlc(string path)
     {
         var sb = new StringBuilder();
-        sb.Append("refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat\n");
+        sb.Append("refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat\tpads_xy\textra\n");
         foreach (var p in _board.Parts)
         {
             sb.Append(SafePlc(p.Refdes)).Append('\t');
@@ -959,7 +1166,9 @@ sealed class MainForm : Form
             sb.Append(SafePlc(p.Ocr)).Append('\t');
             sb.Append(SafePlc(p.Part)).Append('\t');
             sb.Append(SafePlc(p.Lib)).Append('\t');
-            sb.Append(SafePlc(p.Mat)).Append('\n');
+            sb.Append(SafePlc(p.Mat)).Append('\t');
+            sb.Append(SafePlc(p.PadsXy)).Append('\t');
+            sb.Append(SafePlc(ExtraLine(p))).Append('\n');
         }
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
     }
@@ -969,32 +1178,62 @@ sealed class MainForm : Form
         return (s ?? "").Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
     }
 
+    static string ExtraLine(BoardPart p)
+    {
+        var sb = new StringBuilder();
+        void add(string k, string v)
+        {
+            if (string.IsNullOrEmpty(v)) return;
+            if (sb.Length > 0) sb.Append('|');
+            sb.Append(k).Append('=').Append(v.Replace("|", "/"));
+        }
+        add("station", p.Station);
+        add("fid", p.Fid);
+        add("bad", p.Bad);
+        foreach (var kv in p.Extra)
+            add(kv.Key, kv.Value);
+        return sb.ToString();
+    }
+
     void SaveArchive()
     {
-        if (string.IsNullOrEmpty(_source))
-            return;
-        using var dlg = new SaveFileDialog { Filter = "存档|*.gjob|所有文件|*.*", FileName = "board.gjob" };
-        if (dlg.ShowDialog(this) != DialogResult.OK)
-            return;
-        File.WriteAllText(dlg.FileName, "source=" + _source + "\n", Encoding.UTF8);
-        _meta.Text = "已存档";
+        using var dlg = new SaveFileDialog { Filter = "存档|*.gjob;*.json|所有文件|*.*", FileName = "board.gjob" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action archive-save --plc " + Q(plc)
+            + " --gerber " + Q(_source ?? "") + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.Archive, () => Flash(Gv.Archive));
     }
 
     void LoadArchive()
     {
-        using var dlg = new OpenFileDialog { Filter = "存档|*.gjob|所有文件|*.*" };
-        if (dlg.ShowDialog(this) != DialogResult.OK)
-            return;
-        foreach (var line in File.ReadAllLines(dlg.FileName, Encoding.UTF8))
+        using var dlg = new OpenFileDialog { Filter = "存档|*.gjob;*.json;*.kcjson|所有文件|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string head = "";
+        try { head = File.ReadAllText(dlg.FileName, Encoding.UTF8); } catch (Exception) { }
+        if (head.StartsWith("source=", StringComparison.Ordinal))
         {
-            if (line.StartsWith("source=", StringComparison.Ordinal))
+            foreach (var line in head.Split('\n'))
             {
-                string p = line.Substring(7).Trim();
-                if (File.Exists(p) || Directory.Exists(p))
-                    StartPreview(new[] { p }, ocr: false);
-                return;
+                if (line.StartsWith("source=", StringComparison.Ordinal))
+                {
+                    string path = line.Substring(7).Trim();
+                    if (File.Exists(path) || Directory.Exists(path))
+                        StartPreview(new[] { path }, ocr: false);
+                    return;
+                }
             }
         }
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
+        string args = "-m gerber_ocr job --action archive-load --input " + Q(dlg.FileName)
+            + " --gerber " + Q(_source ?? ".") + " -o " + Q(outp);
+        StartPython(args, Gv.LoadArchive, () =>
+        {
+            LoadParts(outp);
+            _board.ShowMarkers = true;
+            Flash(Gv.LoadArchive);
+        });
     }
 
     void StartPreview(string[] files, bool ocr, Action? after = null)
@@ -1002,11 +1241,14 @@ sealed class MainForm : Form
         if (files.Length == 0)
             return;
         _source = files[0];
+        _files = files;
         string png = Path.Combine(Path.GetTempPath(), "gerber-ocr-preview.png");
         var sb = new StringBuilder("-m gerber_ocr preview -o ");
         sb.Append(Q(png));
         if (ocr)
             sb.Append(" --ocr");
+        if (_sideFilter && !string.IsNullOrEmpty(_side))
+            sb.Append(" --side=").Append(_side);
         foreach (var f in files)
             sb.Append(' ').Append(Q(f));
         StartPython(sb.ToString(), busyText: ocr ? "识别中" : "数据准备中", after: () =>
@@ -1178,6 +1420,7 @@ sealed class MainForm : Form
         _layerName.Text = layerName;
         LoadLayers(Path.ChangeExtension(metaPath, ".layers"), layerName);
         LoadParts(Path.ChangeExtension(metaPath, ".plc"));
+        LoadGraphics(Path.ChangeExtension(metaPath, ".pads"));
         _board.Invalidate();
     }
 
@@ -1229,9 +1472,68 @@ sealed class MainForm : Form
             if (c.Length > 10) p.Part = c[10];
             if (c.Length > 11) p.Lib = c[11];
             if (c.Length > 12) p.Mat = c[12];
+            if (c.Length > 13) p.PadsXy = c[13];
+            if (c.Length > 14)
+            {
+                string rawEx = c[14].Trim();
+                if (rawEx.StartsWith("{", StringComparison.Ordinal))
+                    rawEx = rawEx.Trim('{', '}').Replace("\"", "").Replace(",", "|").Replace(":", "=");
+                foreach (var part in rawEx.Split('|'))
+                {
+                    int eq = part.IndexOf('=');
+                    if (eq <= 0) continue;
+                    string k = part.Substring(0, eq);
+                    string v = part.Substring(eq + 1);
+                    if (k == "station") p.Station = v;
+                    else if (k == "fid") p.Fid = v;
+                    else if (k == "bad") p.Bad = v;
+                    p.Extra[k] = v;
+                }
+            }
             _board.Parts.Add(p);
         }
         RefreshCoordList();
+    }
+
+    void LoadGraphics(string path)
+    {
+        _board.GraphicPads.Clear();
+        if (!File.Exists(path)) return;
+        foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+        {
+            if (raw.Length == 0 || raw.StartsWith("x", StringComparison.Ordinal)) continue;
+            var c = raw.Split('\t');
+            if (c.Length < 4) continue;
+            var gp = new GraphicPad();
+            double.TryParse(c[0], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.X);
+            double.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.Y);
+            double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.W);
+            double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.H);
+            if (c.Length > 4) gp.Layer = c[4];
+            _board.GraphicPads.Add(gp);
+        }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.F5)
+        {
+            foreach (var part in _board.Parts)
+            {
+                if (!part.Selected) continue;
+                part.X += _moveMm;
+            }
+            RefreshCoordList();
+            _board.Invalidate();
+            Flash(Gv.F5Step);
+            return true;
+        }
+        if (keyData == Keys.F9)
+        {
+            BeginF9();
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     void RefreshCoordList()
