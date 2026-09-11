@@ -239,9 +239,6 @@ sealed class BoardPanel : Panel
         if (!Rgb24HasSignal(copy))
         {
             copy.Dispose();
-            DropAa();
-            if (IsHandleCreated)
-                Invalidate();
             return false;
         }
         var old = _aa;
