@@ -955,6 +955,71 @@ def check_feeder_setup(placements) -> dict:
     }
 
 
+def write_mes_report(
+    placements,
+    path: str | Path,
+    *,
+    machine: str = "",
+    side: str = "T",
+    program: str = "",
+    placed: int | None = None,
+) -> Path:
+    """SMT MES production count sheet (\u4ea7\u91cf\u62a5\u8868)."""
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from .yamaha import ysup_count_line
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    plan = len(placements or [])
+    done = plan if placed is None else int(placed)
+    rate = (100.0 * done / plan) if plan else 0.0
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "\u4ea7\u91cf"[:31]
+    ws["A1"] = "\u4ea7\u91cf\u62a5\u8868"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or ""
+    ws["C5"] = machine
+    ws["E3"] = side_u
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    headers = [
+        "\u7a0b\u5f0f",
+        "\u673a\u53f0",
+        "\u9762\u522b",
+        "\u8ba1\u5212\u70b9\u6570",
+        "\u5df2\u8d34",
+        "\u5b8c\u6210\u7387",
+        "\u65e5\u671f",
+        "YSUP",
+    ]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(7, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    ws.cell(8, 1, program or "")
+    ws.cell(8, 2, machine)
+    ws.cell(8, 3, side_u)
+    ws.cell(8, 4, plan)
+    ws.cell(8, 5, done)
+    ws.cell(8, 6, "{0:.1f}%".format(rate))
+    ws.cell(8, 7, datetime.now().strftime("%Y-%m-%d"))
+    ws.cell(8, 8, ysup_count_line(placements, machine=machine, placed=done))
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 18
+    wb.save(path)
+    return path
+
+
 def yamaha_export_files(placements, folder, *, stem: str = "out", which: str = "yamaha-export") -> dict:
     from .yamaha import write_yamaha_bom, write_yamaha_cad, write_yamaha_fdx
 

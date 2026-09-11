@@ -840,3 +840,87 @@ def test_extract_pads_bga_and_feeder_setup(tmp_path: Path):
     assert chk["ok"] is True
     assert chk["stations"] >= 1
 
+
+def test_ysup_siemens_mes_report_job_db_and_extracts(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+    from gerber_ocr.gerview import SIEMENS_GROUP
+    from gerber_ocr.yamaha import write_ysup_program
+    from openpyxl import load_workbook
+
+    plc = dump_plc(
+        [
+            _p("R1", 1, 2, extra={"machine": "1-yg200"}, part="10k"),
+            _p("U1", 8, 4, extra={"machine": "1-yg200"}, part="IC"),
+            _p("LED1", 5, 1, extra={"machine": "1-yg200"}, w=3.5, h=2.8),
+        ],
+        tmp_path / "in.plc",
+    )
+    ysup = run_job(action="ysup-export", plc=str(plc), out=str(tmp_path / "p.ysup"), side="T", line="1-yg200")
+    text = Path(ysup["out"]).read_text(encoding="utf-8")
+    assert "$$ YSUP" in text
+    assert "\u8d34\u88c5\u70b9\u6570[3]" in text
+    assert text.index("R1") < text.index("U1")
+    si = run_job(action="siemens-group", plc=str(plc), out=str(tmp_path / "yh.csv"))
+    csv = Path(si["out"]).read_text(encoding="utf-8")
+    assert SIEMENS_GROUP in csv
+    assert "P,NAME,X,Y,R,PART" in csv
+    assert "R1" in csv
+    rpt = run_job(
+        action="mes-report",
+        plc=str(plc),
+        out=str(tmp_path / "r.xlsx"),
+        line="S1NPM",
+        side="T",
+        stem="JOB1",
+    )
+    ws = load_workbook(Path(rpt["xlsx"])).active
+    assert ws["A1"].value == "\u4ea7\u91cf\u62a5\u8868"
+    assert ws["C5"].value == "S1NPM"
+    dbp = tmp_path / "jobs.sqlite"
+    saved = run_job(
+        action="db-save",
+        plc=str(plc),
+        input=str(dbp),
+        out=str(tmp_path / "db.json"),
+        stem="P1",
+        side="T",
+        line="1-yg200",
+    )
+    assert saved["id"] >= 1
+    listed = run_job(action="db-list", input=str(dbp), out=str(tmp_path / "list.txt"))
+    assert listed["count"] == 1
+    loaded = run_job(
+        action="db-load",
+        input=str(dbp),
+        lib_row=saved["id"],
+        out=str(tmp_path / "back.plc"),
+    )
+    rows = load_plc_ex(loaded["out"])
+    assert {p.refdes for p in rows} == {"R1", "U1", "LED1"}
+
+    iso = run_job(
+        action="extract-isolated",
+        boxes="0,0,0.5,0.4;20,0,0.5,0.4;40,0,0.5,0.4",
+        out=str(tmp_path / "iso.plc"),
+    )
+    assert iso["count"] >= 1
+    lamp = run_job(
+        action="extract-lamp",
+        boxes=";".join(
+            "{0},{1},1.2,1.2".format(x, y)
+            for x, y in ((0, 0), (2, 0), (0, 2), (2, 2), (20, 0), (22, 0), (20, 2), (22, 2))
+        ),
+        out=str(tmp_path / "lamp.plc"),
+    )
+    assert lamp["count"] >= 1
+    mat = run_job(
+        action="extract-same-material",
+        boxes="0,0,0.5,0.4;2,0,0.52,0.41;8,0,1.6,1.6",
+        lib_value="0.5,0.4",
+        out=str(tmp_path / "mat.plc"),
+    )
+    assert mat["count"] == 2
+    prog = write_ysup_program(load_plc_ex(plc), tmp_path / "direct.ysup", machine="1-yg200")
+    assert "$$ YSUP" in prog.read_text(encoding="utf-8")
+

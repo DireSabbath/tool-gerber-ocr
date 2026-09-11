@@ -130,6 +130,17 @@ def extract_pad_centers(pads, *, prefix: str = "PAD") -> list[Placement]:
     return placements_from_pad_groups(groups, pads, prefix=prefix)
 
 
+def extract_same_material(pads, seed=None, *, prefix: str = "P") -> list[Placement]:
+    """GerView SAME_MATERIAL_PAD_ALGO: pads whose quantized W/H match the seed."""
+    if not pads:
+        return []
+    if seed is None:
+        seed = pads[0]
+    key = same_material_pad_key(seed[2], seed[3])
+    hits = [i for i, pad in enumerate(pads) if same_material_pad_key(pad[2], pad[3]) == key]
+    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+
+
 def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: str = "P") -> list[Placement]:
     """GerView \u63d0\u53d6\u76f8\u540c\u5c3a\u5bf8\u710a\u76d8: pads whose W/H match the seed within prim tol."""
     from .gerview import PRIM_TOL_MM

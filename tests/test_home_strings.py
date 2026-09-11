@@ -233,6 +233,13 @@ def test_home_and_gerview_commands_live_in_winforms():
         "上料表",
         "含样品",
         "图元，容差",
+        "YsupExport",
+        "JobDbForm",
+        "extract-isolated",
+        "extract-lamp",
+        "extract-same-material",
+        "ExtractSameMaterial",
+        "JobDb",
     ):
         assert s in CS, s
 
@@ -325,6 +332,19 @@ def test_remaining_python_feature_hooks():
     assert "def extract_pad_centers" in Path(board_ops.__file__).read_text(encoding="utf-8")
     assert "def write_feeder_setup" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "AM_SAMPLE_COUNT" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "ysup-export" in job_src
+    assert "siemens-group" in job_src
+    assert "mes-report" in job_src
+    assert "db-save" in job_src
+    assert "extract-isolated" in job_src
+    assert "extract-same-material" in job_src
+    assert "def write_ysup_program" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "def write_siemens_group" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "def write_mes_report" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def save_job_db" in Path(archive.__file__).read_text(encoding="utf-8")
+    assert "def extract_same_material" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "SR_RE" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
+    assert "looks_like_excellon" in Path(ROOT / "gerber_ocr" / "excellon.py").read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

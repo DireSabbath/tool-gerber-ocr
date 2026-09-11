@@ -240,6 +240,12 @@ def test_winforms_project_is_gerview_stack():
     assert "ExtractPadCenters" in src
     assert "extract-centers" in src
     assert "feeder-setup" in src
+    assert "ysup-export" in src
+    assert "JobDbForm" in src
+    assert "extract-isolated" in src
+    assert "extract-same-material" in src
+    assert "_board.ProductionLine" in src
+    assert "Q(_line" not in src
     assert "AllGraphicBoxes" in src
     assert "MesWipForm" in src
     assert r"\u95f4\u8dddX" in src

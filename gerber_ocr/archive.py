@@ -183,3 +183,101 @@ def relink_archive_files(data: dict, search_dirs) -> list[str]:
             linked.append(str(path))
     data["files"] = linked
     return missing
+
+
+def job_db_path(root: str | Path | None = None) -> Path:
+    if root is not None:
+        path = Path(root)
+        if path.suffix.lower() in {".sqlite", ".db"}:
+            return path
+        return path / "jobs.sqlite"
+    return Path.home() / ".gerber_ocr" / "jobs.sqlite"
+
+
+def _job_conn(path: str | Path):
+    import sqlite3
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS jobs ("
+        "id INTEGER PRIMARY KEY,"
+        "name TEXT,"
+        "side TEXT,"
+        "machine TEXT,"
+        "program TEXT,"
+        "created TEXT,"
+        "count INTEGER,"
+        "payload TEXT)"
+    )
+    return conn
+
+
+def save_job_db(
+    path: str | Path,
+    placements,
+    *,
+    name: str = "",
+    side: str = "T",
+    machine: str = "",
+    program: str = "",
+    files=None,
+) -> dict:
+    from datetime import datetime
+
+    conn = _job_conn(path)
+    payload = {
+        "placements": [_place_to_dict(p) for p in placements or []],
+        "files": [str(f) for f in (files or [])],
+    }
+    cur = conn.execute(
+        "INSERT INTO jobs(name, side, machine, program, created, count, payload) VALUES (?,?,?,?,?,?,?)",
+        (
+            str(name or program or "job"),
+            str(side or "T"),
+            str(machine or ""),
+            str(program or name or ""),
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            len(placements or []),
+            json.dumps(payload, ensure_ascii=False),
+        ),
+    )
+    conn.commit()
+    job_id = int(cur.lastrowid or 0)
+    conn.close()
+    return {"id": job_id, "count": len(placements or []), "out": str(job_db_path(path))}
+
+
+def list_job_db(path: str | Path) -> list[dict]:
+    conn = _job_conn(path)
+    rows = conn.execute(
+        "SELECT id, name, side, machine, program, created, count FROM jobs ORDER BY id DESC"
+    ).fetchall()
+    conn.close()
+    out = []
+    for row in rows:
+        out.append(
+            {
+                "id": int(row[0]),
+                "name": str(row[1] or ""),
+                "side": str(row[2] or ""),
+                "machine": str(row[3] or ""),
+                "program": str(row[4] or ""),
+                "created": str(row[5] or ""),
+                "count": int(row[6] or 0),
+            }
+        )
+    return out
+
+
+def load_job_db(path: str | Path, job_id: int) -> dict:
+    conn = _job_conn(path)
+    row = conn.execute("SELECT payload FROM jobs WHERE id=?", (int(job_id),)).fetchone()
+    conn.close()
+    if not row:
+        return {"placements": [], "files": []}
+    data = json.loads(row[0] or "{}")
+    places = [_place_from_dict(d) for d in data.get("placements") or [] if isinstance(d, dict)]
+    return {"placements": places, "files": list(data.get("files") or [])}
+

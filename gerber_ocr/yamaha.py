@@ -1129,10 +1129,14 @@ def ysup_placement_line(index: int, p, *, current: bool = False, back: bool = Fa
         tail += f" {mat}"
     table = ysup_work_table(p, back=back)
     ntype = ysup_nozzle_type(p)
-    return (
+    ref = str(getattr(p, "refdes", "") or "")
+    line = (
         f"{n} {star}{n} {float(p.x):.3f} {float(p.y):.3f} "
         f"{float(getattr(p, 'rotation', 0) or 0):.3f} {machine}{tail} {table} {ntype}"
     )
+    if ref:
+        line += f" {ref}"
+    return line
 
 
 def ysup_count_line(items, *, machine: str = "", placed: int | None = None) -> str:
@@ -1148,3 +1152,41 @@ def ysup_count_line(items, *, machine: str = "", placed: int | None = None) -> s
     if not mach:
         mach = "1-yg200"
     return f"机器{mach}贴装点数[{p}]合计点数[{n}]"
+
+
+def write_ysup_program(placements, path, *, machine: str = "", back: bool = False, current: int = -1) -> Path:
+    """Yamaha YSUP machine program: count line + placement rows (sort chips first)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = sort_for_run(placements)
+    lines = ["$$ YSUP"]
+    lines.append(ysup_count_line(rows, machine=machine))
+    for i, p in enumerate(rows):
+        lines.append(ysup_placement_line(i, p, current=(i == int(current)), back=back))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_siemens_group(placements, path, *, group: str = "") -> Path:
+    """Siemens SIPLACE group file (GerView SIEMENS_GROUP = YH_System)."""
+    from .gerview import SIEMENS_GROUP, sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    name = str(group or SIEMENS_GROUP).strip() or SIEMENS_GROUP
+    lines = ["$$ " + name, "P,NAME,X,Y,R,PART"]
+    for p in sort_for_run(placements):
+        lines.append(
+            "P,{0},{1:.4f},{2:.4f},{3:.3f},{4}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+

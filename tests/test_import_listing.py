@@ -16,7 +16,7 @@ GERBER_HEAD = b"%FSLAX24Y24*%\n%ADD10C,0.2*%\nM02*\n"
 
 
 def test_is_gerber_suffix_covers_missing_and_inner_layers():
-    for suf in (".gbo", ".gbp", ".art", ".gm1", ".gd1", ".g1", ".g12", ".GBR", ".gtl"):
+    for suf in (".gbo", ".gbp", ".art", ".gm1", ".gd1", ".g1", ".g12", ".GBR", ".gtl", ".drl", ".xln"):
         assert is_gerber_suffix(suf), suf
     assert not is_gerber_suffix(".pyc")
     assert not is_gerber_suffix(".txt")
@@ -37,6 +37,7 @@ def test_list_import_entries_skips_noise_keeps_gerber(tmp_path):
     (tmp_path / "board.art").write_bytes(GERBER_HEAD)
     (tmp_path / "outline.gm1").write_bytes(GERBER_HEAD)
     (tmp_path / "inner.g1").write_bytes(GERBER_HEAD)
+    (tmp_path / "holes.drl").write_text("M48\nMETRIC,TZ\nT01C0.8\n%\nT01\nX1.0Y2.0\nM30\n", encoding="ascii")
     (tmp_path / "notes.txt").write_text("nope\n", encoding="ascii")
     (tmp_path / "to").write_bytes(GERBER_HEAD)
     (tmp_path / "b_cu").write_bytes(GERBER_HEAD)
@@ -54,7 +55,7 @@ def test_list_import_entries_skips_noise_keeps_gerber(tmp_path):
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.25, elapsed
     assert dirs == ["sub"]
-    for name in ("keep.gtl", "silk.gbo", "board.art", "outline.gm1", "inner.g1", "to", "b_cu"):
+    for name in ("keep.gtl", "silk.gbo", "board.art", "outline.gm1", "inner.g1", "to", "b_cu", "holes.drl"):
         assert name in files, name
     assert "notes.txt" not in files
     assert "junk" not in files
@@ -73,7 +74,7 @@ def test_workspace_import_list_shows_jobs_not_git():
         assert "111" in dirs
     if (root / "DS2L02196A").is_dir():
         assert "DS2L02196A" in dirs
-    if (root / "灯板.gbx").is_file():
+    if (root / "睯板.gbx").is_file():
         assert any(n.endswith(".gbx") for n in files)
 
 

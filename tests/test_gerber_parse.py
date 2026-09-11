@@ -25,3 +25,44 @@ def test_parse_gerbers_two_files(tmp_path: Path):
     parsed = parse_gerbers([str(a), str(b)])
     assert len(parsed) == 2
     assert all(v.decimals == 6 for v in parsed.values())
+
+
+def test_step_repeat_expands_flashes():
+    g = parse_gerber_text(
+        "%FSLAX26Y26*%"
+        "%ADD10C,0.2*%"
+        "%SRX2Y2I1.0J2.0*%"
+        "D10*"
+        "X0Y0D03*"
+        "%SRX1Y1I0J0*%"
+    )
+    assert len(g.flashes) == 4
+    pts = {(round(f.x, 3), round(f.y, 3)) for f in g.flashes}
+    assert pts == {(0.0, 0.0), (1.0, 0.0), (0.0, 2.0), (1.0, 2.0)}
+
+
+def test_excellon_holes_become_flashes(tmp_path: Path):
+    from gerber_ocr.excellon import parse_excellon_text
+    from gerber_ocr.gerber import parse_gerber
+
+    text = "\n".join(
+        [
+            "M48",
+            "METRIC,TZ",
+            "T01C0.800",
+            "%",
+            "T01",
+            "X1.0Y2.0",
+            "X3.0Y2.0",
+            "M30",
+            "",
+        ]
+    )
+    g = parse_excellon_text(text, path="holes.drl")
+    assert len(g.flashes) == 2
+    assert abs(g.flashes[0].width - 0.8) < 1e-6
+    drl = tmp_path / "board.drl"
+    drl.write_text(text, encoding="ascii")
+    parsed = parse_gerber(drl)
+    assert len(parsed.flashes) == 2
+    assert parsed.source_names[-1] == "drill" or "drill" in parsed.source_names

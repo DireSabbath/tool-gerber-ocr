@@ -104,11 +104,21 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     selected = _idx_list(kw.get("selected") or "", len(placements))
     dest = Path(out) if out else (src.with_suffix(".out.plc") if src else Path("job.plc"))
 
-    if action in ("extract-centers", "extract-same-size", "extract-bga"):
+    if action in (
+        "extract-centers",
+        "extract-same-size",
+        "extract-bga",
+        "extract-isolated",
+        "extract-lamp",
+        "extract-same-material",
+    ):
         from .board_ops import (
             extract_bga_from_pads,
+            extract_isolated,
+            extract_lamp,
             extract_matching_size,
             extract_pad_centers,
+            extract_same_material,
             filter_sample_pads,
             pads_from_box_text,
         )
@@ -132,6 +142,20 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             rows = extract_pad_centers(pads)
         elif action == "extract-bga":
             rows = extract_bga_from_pads(pads)
+        elif action == "extract-isolated":
+            rows = extract_isolated(pads)
+        elif action == "extract-lamp":
+            rows = extract_lamp(pads)
+        elif action == "extract-same-material":
+            seed = None
+            raw = str(kw.get("lib_value") or "")
+            bits = [b.strip() for b in raw.replace(";", ",").split(",") if b.strip()]
+            if len(bits) >= 2:
+                try:
+                    seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
+                except ValueError:
+                    seed = None
+            rows = extract_same_material(pads, seed)
         else:
             seed = None
             raw = str(kw.get("lib_value") or "")
@@ -896,6 +920,90 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         )
         report["out"] = str(dest)
         return report
+
+    if action == "ysup-export":
+        from .yamaha import write_ysup_program
+
+        back = str(kw.get("side") or "T").upper().startswith("B")
+        path = write_ysup_program(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".ysup"),
+            machine=kw.get("line") or "",
+            back=back,
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "count": len(placements)}
+
+    if action == "siemens-group":
+        from .yamaha import write_siemens_group
+        from .gerview import SIEMENS_GROUP
+
+        path = write_siemens_group(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            group=kw.get("lib_value") or SIEMENS_GROUP,
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "mes-report":
+        from .job_ops import write_mes_report
+
+        placed = None
+        try:
+            placed = int(float(kw.get("nx") or 0)) or None
+        except (TypeError, ValueError):
+            placed = None
+        xlsx = dest.with_suffix(".xlsx")
+        path = write_mes_report(
+            placements,
+            xlsx,
+            machine=kw.get("line") or "",
+            side=kw.get("side") or "T",
+            program=kw.get("stem") or "",
+            placed=placed,
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "xlsx": str(path)}
+
+    if action == "db-save":
+        from .archive import job_db_path, save_job_db
+
+        db = job_db_path(kw.get("input") or dest)
+        info = save_job_db(
+            db,
+            placements,
+            name=kw.get("stem") or dest.stem,
+            side=kw.get("side") or "T",
+            machine=kw.get("line") or "",
+            program=kw.get("stem") or "",
+        )
+        dest.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+        dest.with_suffix(".notes").write_text("id={0}\n".format(info["id"]), encoding="utf-8")
+        info["action"] = action
+        return info
+
+    if action == "db-list":
+        from .archive import job_db_path, list_job_db
+
+        db = job_db_path(kw.get("input") or dest)
+        rows = list_job_db(db)
+        lines = ["id\tname\tside\tmachine\tcount\tcreated"]
+        for row in rows:
+            lines.append(
+                "{id}\t{name}\t{side}\t{machine}\t{count}\t{created}".format(**row)
+            )
+        dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return {"action": action, "count": len(rows), "out": str(dest), "db": str(db)}
+
+    if action == "db-load":
+        from .archive import job_db_path, load_job_db
+
+        db = job_db_path(kw.get("input") or dest)
+        data = load_job_db(db, int(kw.get("lib_row") or 0))
+        dump_plc(data["placements"], dest)
+        dest.with_suffix(".notes").write_text("n={0}\n".format(len(data["placements"])), encoding="utf-8")
+        return {"action": action, "count": len(data["placements"]), "out": str(dest), "files": data.get("files") or []}
 
     raise SystemExit("unknown job action %s" % action)
 

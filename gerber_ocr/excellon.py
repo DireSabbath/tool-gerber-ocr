@@ -1,0 +1,129 @@
+"""Excellon / IPC-NC-349 drill: holes become circular Gerber flashes.
+
+Industrial CAM (GerView / ODB++ viewers) treat PTH/NPTH as a pad layer.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from .gerber import Aperture, Flash, GerberLayer
+
+DRILL_EXTS = {".drl", ".xln", ".exc"}
+_TOOL = re.compile(r"^T(\d+)(?:[^C\n]+)?C([0-9.]+)", re.I)
+_TOOL_ONLY = re.compile(r"^T(\d+)\s*$", re.I)
+_XY = re.compile(r"(?:X([+-]?\d*\.?\d+))?(?:Y([+-]?\d*\.?\d+))?", re.I)
+_FMT = re.compile(r"(\d+)\.(\d+)")
+
+
+def looks_like_excellon(text: str, path: str = "") -> bool:
+    suf = Path(path).suffix.lower()
+    if suf in DRILL_EXTS:
+        return True
+    head = (text or "")[:2500].upper()
+    if "%FS" in head or "%ADD" in head:
+        return False
+    if "M48" in head and re.search(r"T\d+C[0-9.]+", head):
+        return True
+    if "METRIC" in head and re.search(r"T\d+C", head) and "M30" in (text or "").upper():
+        return True
+    return False
+
+
+def _coord(raw: str | None, *, scale: float, decimals: int) -> float | None:
+    if raw is None or raw == "" or raw == "+" or raw == "-":
+        return None
+    if "." in raw:
+        return float(raw) * scale
+    sign = -1.0 if raw.startswith("-") else 1.0
+    digits = raw[1:] if raw[:1] in "+-" else raw
+    if not digits:
+        return 0.0
+    return sign * int(digits) / (10 ** decimals) * scale
+
+
+def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
+    """Parse Excellon drill into circular flashes (mm)."""
+    unit = "MM"
+    scale = 1.0
+    decimals = 3
+    tools: dict[int, float] = {}
+    current = 0
+    x = y = 0.0
+    flashes: list[Flash] = []
+    layer_name = Path(path).stem or "drill"
+    header = True
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith(";"):
+            continue
+        up = line.upper()
+        if up.startswith("M30"):
+            break
+        if up.startswith("M48"):
+            header = True
+            continue
+        if line == "%":
+            header = False
+            continue
+        if "INCH" in up and "METRIC" not in up:
+            unit = "IN"
+            scale = 25.4
+            decimals = 4
+        if "METRIC" in up:
+            unit = "MM"
+            scale = 1.0
+            decimals = 3
+        fmt = _FMT.search(line.replace(" ", ""))
+        if fmt and ("METRIC" in up or "INCH" in up or "FMAT" in up):
+            decimals = int(fmt.group(2))
+        m = _TOOL.match(line)
+        if m:
+            tools[int(m.group(1))] = float(m.group(2)) * scale
+            current = int(m.group(1))
+            if header:
+                continue
+        tonly = _TOOL_ONLY.match(line)
+        if tonly:
+            current = int(tonly.group(1))
+            header = False
+            continue
+        if header and not up.startswith("X") and not up.startswith("Y"):
+            continue
+        xy = _XY.match(line.replace(" ", ""))
+        if not xy or (xy.group(1) is None and xy.group(2) is None):
+            continue
+        nx = _coord(xy.group(1), scale=scale, decimals=decimals)
+        ny = _coord(xy.group(2), scale=scale, decimals=decimals)
+        if nx is not None:
+            x = nx
+        if ny is not None:
+            y = ny
+        dia = tools.get(current, 0.3)
+        flashes.append(
+            Flash(layer_name, x, y, dia, dia, "C", current or 1)
+        )
+    apertures = {
+        d: Aperture(d, "C", dia, dia)
+        for d, dia in tools.items()
+    }
+    if not apertures:
+        apertures[1] = Aperture(1, "C", 0.3, 0.3)
+    return GerberLayer(
+        path=str(path),
+        unit=unit,
+        decimals=decimals,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "drill"],
+    )
+
+
+def parse_excellon(path: str | Path) -> GerberLayer:
+    path = Path(path)
+    text = path.read_text(encoding="latin-1", errors="replace")
+    return parse_excellon_text(text, path=str(path))

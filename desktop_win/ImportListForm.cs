@@ -17,7 +17,7 @@ sealed class ImportListForm : Form
     {
         ".gbr", ".ger", ".gbl", ".gtl", ".gto", ".gbo", ".gtp", ".gbp", ".pho",
         ".gts", ".gbs", ".gko", ".gbx", ".art", ".gm1", ".gd1", ".gml", ".dxf",
-        ".dwg", ".kcjson", ".kc",
+        ".dwg", ".kcjson", ".kc", ".drl", ".xln", ".exc",
     };
 
     static readonly HashSet<string> NoExt = new(StringComparer.OrdinalIgnoreCase)

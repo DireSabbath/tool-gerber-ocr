@@ -300,6 +300,10 @@ sealed class MainForm : Form
         item(file, Gv.YamahaCad, () => ExportYamaha("yamaha-cad"));
         item(file, Gv.YamahaBom, () => ExportYamaha("yamaha-bom"));
         item(file, Gv.YamahaExport, () => ExportYamaha("yamaha-export"));
+        item(file, Gv.YsupExport, ExportYsup);
+        item(file, Gv.SiemensGroup, ExportSiemens);
+        item(file, Gv.JobDb, SaveJobDb);
+        item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
         item(file, Gv.BackupDir, BackupDir);
         item(file, Gv.ImportLib, ImportDeviceLib);
@@ -336,8 +340,9 @@ sealed class MainForm : Form
         item(graphic, Gv.AltGraphic, () => { _board.GraphicMode = true; Flash(Gv.AltGraphic); });
         item(graphic, Gv.ExtractPadCenter, ExtractPadCenters);
         item(graphic, Gv.ExtractSameSize, ExtractSameSizePads);
-        item(graphic, Gv.ExtractIsolated, () => Extract("isolated"));
-        item(graphic, Gv.ExtractLamp, () => Extract("lamp"));
+        item(graphic, Gv.ExtractIsolated, ExtractIsolatedPads);
+        item(graphic, Gv.ExtractLamp, ExtractLampPads);
+        item(graphic, Gv.ExtractSameMaterial, ExtractSameMaterialPads);
         item(graphic, Gv.RandomBga, ExtractRandomBga);
         item(graphic, Gv.SamplesOn, ToggleSamples);
         item(graphic, Gv.PrimTol, AskPrimTol);
@@ -404,6 +409,7 @@ sealed class MainForm : Form
         item(job, Gv.MesJob, ExportMesJob);
         item(job, Gv.FeederSetup, ExportFeederSetup);
         item(job, Gv.FeederCheck, CheckFeederSetup);
+        item(job, Gv.MesReport, ExportMesReport);
         item(job, Gv.BlockCopy, () => Method2());
         item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
         item(job, Gv.TeachCheck, TeachInspect);
@@ -908,6 +914,135 @@ sealed class MainForm : Form
         if (string.IsNullOrEmpty(boxes)) boxes = AllGraphicBoxes();
         if (string.IsNullOrEmpty(boxes)) { Flash(Gv.NeedGraphic); return; }
         ExtractPadsJob("extract-bga", "--boxes " + Q(boxes), Gv.RandomBga);
+    }
+
+    void ExtractIsolatedPads()
+    {
+        string boxes = SelectedGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) { Extract("isolated"); return; }
+        string extra = "--boxes " + Q(boxes);
+        if (!_includeSamples) extra += " --visible 0";
+        ExtractPadsJob("extract-isolated", extra, Gv.ExtractIsolated);
+    }
+
+    void ExtractLampPads()
+    {
+        string boxes = SelectedGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) { Extract("lamp"); return; }
+        string extra = "--boxes " + Q(boxes);
+        if (!_includeSamples) extra += " --visible 0";
+        ExtractPadsJob("extract-lamp", extra, Gv.ExtractLamp);
+    }
+
+    void ExtractSameMaterialPads()
+    {
+        string all = AllGraphicBoxes();
+        if (string.IsNullOrEmpty(all)) { Flash(Gv.NeedGraphic); return; }
+        string extra = "--boxes " + Q(all)
+            + " --pitch " + _primTol.ToString(CultureInfo.InvariantCulture);
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
+                + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
+            break;
+        }
+        if (!_includeSamples) extra += " --visible 0";
+        ExtractPadsJob("extract-same-material", extra, Gv.ExtractSameMaterial);
+    }
+
+    void ExportYsup()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.YsupExport, Filter = "YSUP|*.ysup;*.txt|*.*|*.*", FileName = "program.ysup" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action ysup-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " --line " + Q(_board.ProductionLine ?? "")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.YsupExport, () => Flash(Gv.YsupExport));
+    }
+
+    void ExportSiemens()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.SiemensGroup, Filter = "CSV|*.csv|*.*|*.*", FileName = "YH_System.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action siemens-group --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.SiemensGroup, () => Flash(Gv.SiemensGroup));
+    }
+
+    void ExportMesReport()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new SaveFileDialog { Title = Gv.MesReport, Filter = "Excel|*.xlsx", FileName = "report.xlsx" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action mes-report --plc " + Q(plc)
+            + " --side " + opt.Side
+            + " --line " + Q(opt.Machine)
+            + " --stem " + Q(opt.Program)
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.MesReport, () => Flash(Gv.MesReport + " " + opt.Machine));
+    }
+
+    void SaveJobDb()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        string? name = AskText(Gv.JobDb, string.IsNullOrEmpty(_source) ? "job" : Path.GetFileName(_source));
+        if (name == null) return;
+        using var dlg = new SaveFileDialog { Title = Gv.JobDb, Filter = "SQLite|*.sqlite;*.db|*.*|*.*", FileName = "jobs.sqlite" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-db.json");
+        string args = "-m gerber_ocr job --action db-save --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName)
+            + " --stem " + Q(name)
+            + " --side " + (_side ?? "T")
+            + " --line " + Q(_board.ProductionLine ?? "")
+            + " -o " + Q(outp);
+        StartPython(args, Gv.JobDb, () =>
+        {
+            string notes = Path.ChangeExtension(outp, ".notes");
+            Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : Gv.JobDb);
+        });
+    }
+
+    void LoadJobDb()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.LoadJobDb, Filter = "SQLite|*.sqlite;*.db|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string listp = Path.Combine(Path.GetTempPath(), "gerber-ocr-db-list.txt");
+        string args = "-m gerber_ocr job --action db-list --input " + Q(dlg.FileName) + " -o " + Q(listp);
+        StartPython(args, Gv.LoadJobDb, () =>
+        {
+            if (!File.Exists(listp)) { Flash(Gv.LoadJobDb); return; }
+            var form = new JobDbForm(JobDbForm.FromPath(listp));
+            form.Picked += id =>
+            {
+                string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
+                string load = "-m gerber_ocr job --action db-load --input " + Q(dlg.FileName)
+                    + " --lib-row " + id.ToString(CultureInfo.InvariantCulture)
+                    + " -o " + Q(outp);
+                StartPython(load, Gv.LoadJobDb, () =>
+                {
+                    if (File.Exists(outp)) LoadParts(outp);
+                    _board.ShowMarkers = true;
+                    RefreshCoordList();
+                    _board.Invalidate();
+                    Flash(Gv.LoadJobDb);
+                });
+            };
+            form.Show(this);
+        });
     }
 
     void ToggleSamples()
@@ -2671,10 +2806,16 @@ sealed class MainForm : Form
     {
         if (keyData == Keys.F5)
         {
+            double dx = _moveMm, dy = 0;
+            double e = _board.BoardEntryDeg;
+            if (Math.Abs(e - 90) < 0.5) { dx = 0; dy = _moveMm; }
+            else if (Math.Abs(e - 180) < 0.5) { dx = -_moveMm; dy = 0; }
+            else if (Math.Abs(e - 270) < 0.5) { dx = 0; dy = -_moveMm; }
             foreach (var part in _board.Parts)
             {
                 if (!part.Selected) continue;
-                part.X += _moveMm;
+                part.X += dx;
+                part.Y += dy;
             }
             RefreshCoordList();
             _board.Invalidate();

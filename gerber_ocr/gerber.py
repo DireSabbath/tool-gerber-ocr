@@ -27,6 +27,10 @@ ADD_MACRO_RE = re.compile(
 )
 AM_BLOCK_RE = re.compile(r"%AM([^*%]+)([^%]*)%", re.I)
 G04_FILE_RE = re.compile(r'G04[^\n]*"([^"]+)"')
+SR_RE = re.compile(
+    r"^SR(?:X(\d+))?(?:Y(\d+))?(?:I([+-]?\d*\.?\d+))?(?:J([+-]?\d*\.?\d+))?",
+    re.I,
+)
 LAYER_EXT_RE = re.compile(
     r"(?:^|[.\s_\"/\\-])(gto|gbo|gtp|gbp|gtl|gbl|gts|gbs|gko|gm1)(?:[.\s\"_]|$)",
     re.I,
@@ -486,6 +490,15 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
     op = "2"
     x_scale = to_mm / (10 ** decimals)
     y_scale = to_mm / (10 ** y_dec)
+    sr_nx, sr_ny, sr_i, sr_j = 1, 1, 0.0, 0.0
+
+    def sr_xy(px: float, py: float):
+        if sr_nx <= 1 and sr_ny <= 1:
+            yield px, py
+            return
+        for iy in range(max(sr_ny, 1)):
+            for ix in range(max(sr_nx, 1)):
+                yield px + ix * sr_i, py + iy * sr_j
 
     def aperture_width() -> float:
         ap = apertures.get(current_d or -1)
@@ -495,26 +508,21 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
 
     def emit_flash() -> None:
         ap = apertures.get(current_d or -1)
-        if ap is None:
-            flashes.append(Flash(current_layer, x, y, 0.2, 0.2, "C", current_d or 0))
-        else:
-            flashes.append(
-                Flash(
-                    current_layer,
-                    x,
-                    y,
-                    ap.width_mm,
-                    ap.height_mm,
-                    ap.kind,
-                    ap.dcode,
-                    ap.outline,
-                )
-            )
+        w = ap.width_mm if ap is not None else 0.2
+        h = ap.height_mm if ap is not None else 0.2
+        kind = ap.kind if ap is not None else "C"
+        dcode = ap.dcode if ap is not None else (current_d or 0)
+        outline = ap.outline if ap is not None else ()
+        for px, py in sr_xy(x, y):
+            flashes.append(Flash(current_layer, px, py, w, h, kind, dcode, outline))
 
     def emit_draw(x0: float, y0: float, x1: float, y1: float) -> None:
         if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:
             return
-        draws.append(Draw(current_layer, x0, y0, x1, y1, aperture_width(), polarity))
+        w = aperture_width()
+        dx, dy = x1 - x0, y1 - y0
+        for px, py in sr_xy(x0, y0):
+            draws.append(Draw(current_layer, px, py, px + dx, py + dy, w, polarity))
 
     def emit_arc(x0: float, y0: float, x1: float, y1: float, i: float, j: float, clockwise: bool) -> None:
         cx, cy = x0 + i, y0 + j
@@ -551,6 +559,17 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                     layer_names.append(current_layer)
             elif body.startswith("LP") and len(body) >= 3:
                 polarity = body[2]
+            elif body.startswith("SR"):
+                m = SR_RE.match(body)
+                if not m or body.strip().upper() in {"SR", "SRX1Y1", "SRX1Y1I0J0", "SRX1Y1I0.0J0.0"}:
+                    sr_nx, sr_ny, sr_i, sr_j = 1, 1, 0.0, 0.0
+                else:
+                    sr_nx = max(1, int(m.group(1) or 1))
+                    sr_ny = max(1, int(m.group(2) or 1))
+                    sr_i = float(m.group(3) or 0) * to_mm
+                    sr_j = float(m.group(4) or 0) * to_mm
+                    if sr_nx == 1 and sr_ny == 1:
+                        sr_i = sr_j = 0.0
             continue
         cmd = raw[:-1] if raw.endswith("*") else raw
         if not cmd:
@@ -581,7 +600,9 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                     region_pts = []
                 elif num == 37:
                     if region_pts:
-                        regions.append(Region(current_layer, polarity, region_pts[:]))
+                        for px, py in sr_xy(0.0, 0.0):
+                            pts = [(ax + px, ay + py) for ax, ay in region_pts]
+                            regions.append(Region(current_layer, polarity, pts))
                     in_region = False
                     region_pts = []
                 elif num == 4:
@@ -662,7 +683,12 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     if hit is not None:
         return hit
     text = path.read_text(encoding="latin-1", errors="replace")
-    layer = parse_gerber_text(text, path=str(path))
+    from .excellon import looks_like_excellon, parse_excellon_text
+
+    if looks_like_excellon(text, str(path)):
+        layer = parse_excellon_text(text, path=str(path))
+    else:
+        layer = parse_gerber_text(text, path=str(path))
     _PARSE_CACHE[key] = layer
     if len(_PARSE_CACHE) > 512:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
@@ -722,7 +748,7 @@ def _suffix(name: str) -> str:
     n = name.lower()
     # LV46260.gtl.gbx → gtl；foo.gto → gto
     parts = Path(n).name.split(".")
-    for ext in ("gto", "gbo", "gtp", "gbp", "gtl", "gbl", "gts", "gbs", "gko", "gm1", "gbr", "gbx", "ger"):
+    for ext in ("gto", "gbo", "gtp", "gbp", "gtl", "gbl", "gts", "gbs", "gko", "gm1", "gbr", "gbx", "ger", "drl", "xln", "exc"):
         if ext in parts:
             return ext
     return parts[-1] if parts else ""
@@ -783,6 +809,9 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
         layers = " ".join(g.layers).lower()
         ext = _suffix(name)
         emb = _embedded_exts(g)
+        if ext in ("drl", "xln", "exc") or "drill" in low or "excellon" in low or "npth" in low:
+            roles["pads"].append(p)
+            continue
         if "solderpaste" in layers or "paste" in layers:
             roles["paste"].append(p)
             continue

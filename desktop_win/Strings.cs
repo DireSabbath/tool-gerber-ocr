@@ -212,5 +212,11 @@ static class Gv
     public const string FeederCheck = "上料核对";
     public const string ExtractedPads = "已提取焊盘";
     public const string NeedGraphic = "请先框选光绘焊盘";
+    public const string YsupExport = "导出YSUP程式";
+    public const string SiemensGroup = "西门子YH_System";
+    public const string JobDb = "档案数据库";
+    public const string LoadJobDb = "读数据库";
+    public const string MesReport = "产量报表";
+    public const string ExtractSameMaterial = "提取同材料焊盘";
 }
 
