@@ -362,6 +362,8 @@ def test_remaining_python_feature_hooks():
     assert "def is_skipped" in Path(gerview.__file__).read_text(encoding="utf-8")
     assert "def scale_named_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
     assert "file_function" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
+    assert "_x2_named_pads" in Path(ROOT / "gerber_ocr" / "pads.py").read_text(encoding="utf-8")
+    assert "current_c" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
     assert "def write_juki_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def extract_fiducials" in Path(board_ops.__file__).read_text(encoding="utf-8")
 

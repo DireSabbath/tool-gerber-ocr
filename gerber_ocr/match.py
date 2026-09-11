@@ -433,19 +433,20 @@ def match_hits_to_components(
 
     placements: list[Placement] = []
     for ci, comp in enumerate(components):
+        x2 = str(getattr(comp, "refdes", "") or "").strip()
         if ci in chosen:
             h = unused[chosen[ci]]
             placements.append(
                 Placement(
-                    refdes=_refdes_for_comp(h.text, comp),
+                    refdes=x2 or _refdes_for_comp(h.text, comp),
                     x=comp.x,
                     y=comp.y,
                     rotation=snap_angle(comp.rotation),
                     pad_count=comp.pad_count,
                     width=comp.width,
                     height=comp.height,
-                    score=h.score,
-                    match=h.source,
+                    score=h.score if not x2 else max(h.score, 0.9),
+                    match="X2" if x2 else h.source,
                     ocr_text=h.text,
                     source=comp.source,
                     pads=list(comp.pads or ()),
@@ -454,15 +455,15 @@ def match_hits_to_components(
         else:
             placements.append(
                 Placement(
-                    refdes="",
+                    refdes=x2,
                     x=comp.x,
                     y=comp.y,
                     rotation=snap_angle(comp.rotation),
                     pad_count=comp.pad_count,
                     width=comp.width,
                     height=comp.height,
-                    score=0.0,
-                    match="坐标未匹配",
+                    score=0.9 if x2 else 0.0,
+                    match="X2" if x2 else "坐标未匹配",
                     source=comp.source,
                     pads=list(comp.pads or ()),
                 )

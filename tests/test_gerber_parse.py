@@ -142,3 +142,28 @@ def test_incremental_coords_accumulate():
     )
     xs = sorted(round(f.x, 6) for f in g.flashes)
     assert xs == [0.0, 1.0, 2.0]
+
+
+def test_x2_to_c_names_components():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.pads import components_from_layers
+
+    g = parse_gerber_text(
+        "%FSLAX26Y26*%"
+        "%MOMM*%"
+        "%ADD10R,0.5X0.4*%"
+        "%TO.C,R12*%"
+        "D10*"
+        "X0Y0D03*"
+        "X1000000Y0D03*"
+        "%TO.C*%"
+        "X5000000Y0D03*%"
+    )
+    assert [f.refdes for f in g.flashes] == ["R12", "R12", ""]
+    comps = components_from_layers([g], source="pads")
+    named = [c for c in comps if c.refdes == "R12"]
+    assert len(named) == 1
+    assert named[0].pad_count == 2
+    rows = match_hits_to_components(comps, [])
+    assert any(p.refdes == "R12" and p.match == "X2" for p in rows)

@@ -57,6 +57,7 @@ class Flash:
     dcode: int
     outline: tuple[tuple[float, float], ...] = ()
     function: str = ""
+    refdes: str = ""
 
 
 @dataclass
@@ -502,6 +503,7 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
     file_function = ""
     current_ta = ""
     aper_fn: dict[int, str] = {}
+    current_c = ""
 
     def sr_xy(px: float, py: float):
         if sr_nx <= 1 and sr_ny <= 1:
@@ -543,7 +545,7 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
         if out and (abs(ls_x - 1.0) > 1e-12 or abs(ls_y - 1.0) > 1e-12):
             out = tuple((ox * ls_x, oy * ls_y) for ox, oy in out)
         for px, py in sr_xy(gx, gy):
-            flashes.append(Flash(current_layer, px, py, aw, ah, kind, dcode, out, fn))
+            flashes.append(Flash(current_layer, px, py, aw, ah, kind, dcode, out, fn, current_c))
 
     def emit_draw(x0: float, y0: float, x1: float, y1: float) -> None:
         if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:
@@ -646,6 +648,13 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                 tf = body[2:]
                 if "FileFunction" in tf or tf.upper().startswith(".FILEFUNCTION"):
                     file_function = tf
+            elif body.startswith("TO"):
+                rest = body[2:]
+                if rest.startswith("."):
+                    rest = rest[1:]
+                key, _, val = rest.partition(",")
+                if key.strip().upper() == "C":
+                    current_c = val.split(",")[0].strip()
             continue
         cmd = raw[:-1] if raw.endswith("*") else raw
         if not cmd:
@@ -683,6 +692,11 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                     in_region = False
                     region_pts = []
                 elif num == 4:
+                    up = cmd.upper()
+                    if "TO.C" in up or "TO.C," in up:
+                        m = re.search(r"TO\.C(?:,([^,*]*))?", cmd, re.I)
+                        if m:
+                            current_c = (m.group(1) or "").strip()
                     break
                 continue
             if uc == "X":
@@ -1030,6 +1044,9 @@ def pad_features(layer: GerberLayer) -> list[tuple[float, float, float, float]]:
         if any(k in f.layer.lower() for k in skip):
             continue
         if "fiducial" in f.layer.lower() or "fiducial" in str(getattr(f, "function", "") or "").lower():
+            continue
+        rd = str(getattr(f, "refdes", "") or "").upper()
+        if rd.startswith(("FID", "FM", "MARK", "MK", "BM", "BAD")):
             continue
         out.append((f.x, f.y, f.width, f.height))
     for r in layer.regions:
