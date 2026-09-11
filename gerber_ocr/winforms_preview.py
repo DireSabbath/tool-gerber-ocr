@@ -126,3 +126,30 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
         )
     out_png.with_suffix(".plc").write_text("\n".join(plc) + "\n", encoding="utf-8")
     return meta
+
+
+def write_aa_tile(
+    src_png: Path,
+    out_png: Path,
+    src: tuple[float, float, float, float],
+    dest_size: tuple[int, int],
+) -> None:
+    """LANCZOS the visible board crop to client pixels (zoom edge anti-alias)."""
+    from PIL import Image
+
+    im = Image.open(src_png).convert("RGB")
+    sx, sy, sw, sh = src
+    x0 = max(0, int(sx))
+    y0 = max(0, int(sy))
+    x1 = min(im.width, int(round(sx + max(sw, 1))))
+    y1 = min(im.height, int(round(sy + max(sh, 1))))
+    if x1 <= x0 or y1 <= y0:
+        Image.new("RGB", (max(1, dest_size[0]), max(1, dest_size[1])), (0, 0, 0)).save(out_png)
+        return
+    crop = im.crop((x0, y0, x1, y1))
+    dw = max(1, int(dest_size[0]))
+    dh = max(1, int(dest_size[1]))
+    tile = crop.resize((dw, dh), Image.LANCZOS)
+    out_png = Path(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    tile.save(out_png)

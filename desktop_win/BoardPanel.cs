@@ -18,6 +18,10 @@ namespace GerberOcr.Desktop;
 sealed class BoardPanel : Panel
 {
     Bitmap? _board;
+    Bitmap? _aa;
+    RectangleF _aaSrc;
+    float _aaSx;
+    float _aaSy;
     Point _last;
     bool _crossOn;
     bool _xorVisible;
@@ -71,6 +75,7 @@ sealed class BoardPanel : Panel
     public readonly List<BoardPart> Parts = new();
     public event Action<Point>? CrossMoved;
     public event Action<RectangleF>? MarqueeDone;
+    public event Action? ViewIdle;
     static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
     const int DstInvert = 0x00550009;
 
@@ -126,6 +131,7 @@ sealed class BoardPanel : Panel
     public void SetBoard(Bitmap? bmp)
     {
         HideCross();
+        DropAa();
         var old = _board;
         _board = bmp;
         old?.Dispose();
@@ -135,6 +141,45 @@ sealed class BoardPanel : Panel
         Parts.Clear();
         FitView();
         Invalidate();
+    }
+
+    void DropAa()
+    {
+        var old = _aa;
+        _aa = null;
+        old?.Dispose();
+    }
+
+    public void SetAaTile(Bitmap? bmp, RectangleF srcBoard)
+    {
+        var old = _aa;
+        _aa = bmp;
+        old?.Dispose();
+        _aaSrc = srcBoard;
+        _aaSx = ScaleFactorX;
+        _aaSy = ScaleFactorY;
+        if (IsHandleCreated)
+            Invalidate();
+    }
+
+    public bool VisibleBoard(out RectangleF src, out Size dest)
+    {
+        src = RectangleF.Empty;
+        dest = Size.Empty;
+        if (_board == null || ClientSize.Width < 8 || ClientSize.Height < 8)
+            return false;
+        int dx = ViewDx();
+        int dy = ViewDy();
+        int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
+        int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
+        var vis = Rectangle.Intersect(new Rectangle(dx, dy, dw, dh), ClientRectangle);
+        if (vis.Width < 8 || vis.Height < 8)
+            return false;
+        float sx = Math.Max(ScaleFactorX, 1e-4f);
+        float sy = Math.Max(ScaleFactorY, 1e-4f);
+        src = new RectangleF((vis.X - dx) / sx, (vis.Y - dy) / sy, vis.Width / sx, vis.Height / sy);
+        dest = vis.Size;
+        return true;
     }
 
     public void SyncScrollSize()
@@ -275,11 +320,25 @@ sealed class BoardPanel : Panel
         {
             float sx = Math.Max(ScaleFactorX, 1e-4f);
             float sy = Math.Max(ScaleFactorY, 1e-4f);
-            float srcX = (vis.X - dx) / sx;
-            float srcY = (vis.Y - dy) / sy;
-            float srcW = vis.Width / sx;
-            float srcH = vis.Height / sy;
-            g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
+            bool aa = _aa != null
+                && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f
+                && Math.Abs(_aaSy - ScaleFactorY) < 1e-4f;
+            if (aa)
+            {
+                int ax = dx + (int)Math.Round(_aaSrc.X * sx);
+                int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
+                g.PixelOffsetMode = PixelOffsetMode.None;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImageUnscaled(_aa!, ax, ay);
+            }
+            else
+            {
+                float srcX = (vis.X - dx) / sx;
+                float srcY = (vis.Y - dy) / sy;
+                float srcW = vis.Width / sx;
+                float srcH = vis.Height / sy;
+                g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
+            }
         }
         if (_showMarkers && Parts.Count > 0)
         {
@@ -409,9 +468,11 @@ sealed class BoardPanel : Panel
         ScaleFactorX = ScaleFactorY = next;
         SyncScrollSize();
         KeepBoardUnderClient(board, client);
+        DropAa();
         Invalidate();
         ShowCrossAt(client);
         NotifyCross();
+        ViewIdle?.Invoke();
     }
 
     void PcbImagePanel_Resize(object? sender, EventArgs e)
@@ -485,6 +546,7 @@ sealed class BoardPanel : Panel
             Invalidate();
             Update();
             ShowCrossAt(e.Location);
+            ViewIdle?.Invoke();
             return;
         }
         if (_marquee && e.Button == MouseButtons.Left)

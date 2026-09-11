@@ -117,6 +117,11 @@ def test_winforms_project_is_gerview_stack():
     assert "OwnerDraw" in src
     assert "FlatStyle.Flat" in src
     assert "OnRenderButtonBackground" in src
+    assert "ViewIdle" in src
+    assert "SetAaTile" in src
+    assert "write_aa_tile" in Path(winforms_preview.__file__).read_text(encoding="utf-8")
+    assert "LANCZOS" in Path(winforms_preview.__file__).read_text(encoding="utf-8")
+    assert "gerber_ocr tile" in src
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "ScaleFactorX" in src
@@ -252,6 +257,25 @@ def test_winforms_preview_writes_bitmap(tmp_path):
     plc = png.with_suffix(".plc").read_text(encoding="utf-8")
     assert plc.splitlines()[0].startswith("refdes")
     assert meta["placements"] >= 1
+
+
+def test_winforms_aa_tile_lanczos(tmp_path):
+    from PIL import Image
+
+    src = Image.new("RGB", (64, 64), (0, 0, 0))
+    src.paste((220, 80, 40), (8, 8, 24, 24))
+    png = tmp_path / "src.png"
+    src.save(png)
+    out = tmp_path / "tile.png"
+    winforms_preview.write_aa_tile(png, out, (0, 0, 64, 64), (256, 64))
+    tile = Image.open(out)
+    assert tile.size == (256, 64)
+    pix = tile.load()
+    # LANCZOS of a hard edge must produce intermediate samples (not only 0/220).
+    reds = {pix[x, 16][0] for x in range(tile.size[0])}
+    assert min(reds) < 20
+    assert max(reds) > 180
+    assert any(20 < r < 180 for r in reds)
 
 
 def test_winforms_preview_111_and_lamp(tmp_path):

@@ -27,7 +27,9 @@ sealed class MainForm : Form
     readonly ListView _coords = new();
     readonly Label _moveHint = new();
     bool _busy;
+    bool _tileBusy;
     string? _source;
+    string? _previewPng;
     double _moveMm = 0.010;
 
     public MainForm(Args args)
@@ -81,6 +83,7 @@ sealed class MainForm : Form
         _layers.Columns.Add("图层", 140);
         _layers.Columns.Add("数量", 50);
         _layers.Dock = DockStyle.Fill;
+        _layers.HeaderStyle = ColumnHeaderStyle.None;
 
         StyleList(_coords);
         _coords.LabelEdit = true;
@@ -88,6 +91,7 @@ sealed class MainForm : Form
         _coords.Columns.Add("X", 70);
         _coords.Columns.Add("Y", 70);
         _coords.Dock = DockStyle.Fill;
+        _coords.HeaderStyle = ColumnHeaderStyle.None;
         _coords.SelectedIndexChanged += (_, _) =>
         {
             if (_coords.SelectedItems.Count == 0) return;
@@ -100,16 +104,43 @@ sealed class MainForm : Form
             }
         };
 
-        var tabs = new TabControl { Dock = DockStyle.Fill, DrawMode = TabDrawMode.OwnerDrawFixed };
-        tabs.SizeMode = TabSizeMode.Fixed;
-        tabs.ItemSize = new Size(72, 22);
-        tabs.BackColor = UiChrome.Panel;
-        tabs.DrawItem += PaintTab;
-        tabs.TabPages.Add(Tab("图层", _layers));
-        tabs.TabPages.Add(Tab("坐标", _coords));
+        var tabBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 28,
+            BackColor = UiChrome.Bar,
+            Padding = new Padding(4, 2, 4, 2),
+        };
+        var tabLayers = DarkTab("图层", true);
+        var tabCoords = DarkTab("坐标", false);
+        var layerPage = WrapList("图层", "数量", _layers);
+        var coordPage = WrapList("位号", "X / Y", _coords);
+        coordPage.Visible = false;
+        tabLayers.Click += (_, _) =>
+        {
+            layerPage.Visible = true;
+            coordPage.Visible = false;
+            tabLayers.BackColor = UiChrome.Header;
+            tabLayers.ForeColor = UiChrome.Yellow;
+            tabCoords.BackColor = UiChrome.FlatBtn;
+            tabCoords.ForeColor = UiChrome.Text;
+        };
+        tabCoords.Click += (_, _) =>
+        {
+            layerPage.Visible = false;
+            coordPage.Visible = true;
+            tabCoords.BackColor = UiChrome.Header;
+            tabCoords.ForeColor = UiChrome.Yellow;
+            tabLayers.BackColor = UiChrome.FlatBtn;
+            tabLayers.ForeColor = UiChrome.Text;
+        };
+        tabBar.Controls.Add(tabLayers);
+        tabBar.Controls.Add(tabCoords);
 
         var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = UiChrome.Panel };
-        left.Controls.Add(tabs);
+        left.Controls.Add(layerPage);
+        left.Controls.Add(coordPage);
+        left.Controls.Add(tabBar);
 
         Controls.Add(_board);
         Controls.Add(left);
@@ -120,6 +151,7 @@ sealed class MainForm : Form
 
         _board.CrossMoved += OnCross;
         _board.MarqueeDone += _ => RefreshCoordList();
+        _board.ViewIdle += RequestAaTile;
         AllowDrop = true;
         DragEnter += pcbImagePanel_DragEnter;
         DragDrop += pcbImagePanel_DragDrop;
@@ -156,31 +188,24 @@ sealed class MainForm : Form
         UiChrome.DropVisualTheme(lv);
     }
 
-    static void PaintTab(object? sender, DrawItemEventArgs e)
+    static Button DarkTab(string text, bool on)
     {
-        var tabs = (TabControl)sender!;
-        var page = tabs.TabPages[e.Index];
-        bool sel = e.Index == tabs.SelectedIndex;
-        using var bg = new SolidBrush(sel ? UiChrome.Header : UiChrome.Panel);
-        e.Graphics.FillRectangle(bg, e.Bounds);
-        TextRenderer.DrawText(
-            e.Graphics,
-            page.Text,
-            tabs.Font,
-            e.Bounds,
-            sel ? UiChrome.Yellow : UiChrome.Text,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var b = FlatButton(text);
+        b.BackColor = on ? UiChrome.Header : UiChrome.FlatBtn;
+        b.ForeColor = on ? UiChrome.Yellow : UiChrome.Text;
+        return b;
     }
 
-    static TabPage Tab(string title, Control child)
+    static Panel WrapList(string a, string b, ListView lv)
     {
-        var page = new TabPage(title)
-        {
-            BackColor = UiChrome.Panel,
-            ForeColor = Color.White,
-            UseVisualStyleBackColor = false,
-        };
-        page.Controls.Add(child);
+        var page = new Panel { Dock = DockStyle.Fill, BackColor = UiChrome.Panel };
+        var hdr = new Panel { Dock = DockStyle.Top, Height = 22, BackColor = UiChrome.Header };
+        var la = new Label { Text = a, ForeColor = UiChrome.Yellow, BackColor = UiChrome.Header, AutoSize = true, Left = 8, Top = 3 };
+        var lb = new Label { Text = b, ForeColor = UiChrome.Yellow, BackColor = UiChrome.Header, AutoSize = true, Left = 120, Top = 3 };
+        hdr.Controls.Add(la);
+        hdr.Controls.Add(lb);
+        page.Controls.Add(lv);
+        page.Controls.Add(hdr);
         return page;
     }
 
@@ -388,8 +413,10 @@ sealed class MainForm : Form
     {
         if (!string.IsNullOrWhiteSpace(_args.Image) && File.Exists(_args.Image))
         {
+            _previewPng = _args.Image;
             LoadBitmap(_args.Image!);
             ApplySidecar(Path.ChangeExtension(_args.Image!, ".meta"), _args.Image!);
+            RequestAaTile();
             return;
         }
         string root = Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory();
@@ -517,8 +544,12 @@ sealed class MainForm : Form
         StartPython(sb.ToString(), busyText: ocr ? "识别中" : "数据准备中", after: () =>
         {
             if (File.Exists(png))
+            {
+                _previewPng = png;
                 LoadBitmap(png);
+            }
             ApplySidecar(Path.ChangeExtension(png, ".meta"), files[0]);
+            RequestAaTile();
             after?.Invoke();
         });
     }
@@ -743,6 +774,56 @@ sealed class MainForm : Form
                 item.Selected = true;
             _coords.Items.Add(item);
         }
+    }
+
+    void RequestAaTile()
+    {
+        if (_tileBusy || _busy)
+            return;
+        if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng))
+            return;
+        if (_board.ScaleFactorX <= 1.02f)
+        {
+            _board.SetAaTile(null, RectangleF.Empty);
+            return;
+        }
+        if (!_board.VisibleBoard(out RectangleF src, out Size dest))
+            return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-aa.png");
+        string arguments = string.Format(
+            CultureInfo.InvariantCulture,
+            "-m gerber_ocr tile --image {0} -o {1} --src {2},{3},{4},{5} --size {6},{7}",
+            Q(_previewPng!),
+            Q(outp),
+            src.X,
+            src.Y,
+            src.Width,
+            src.Height,
+            dest.Width,
+            dest.Height);
+        _tileBusy = true;
+        var worker = new BackgroundWorker();
+        worker.DoWork += (_, e) =>
+        {
+            e.Result = RunPython(arguments, _ => { });
+        };
+        worker.RunWorkerCompleted += (_, e) =>
+        {
+            _tileBusy = false;
+            var rc = e.Result as PyResult;
+            if (rc == null || rc.Code != 0 || !File.Exists(outp))
+                return;
+            try
+            {
+                using var fs = File.OpenRead(outp);
+                using var tmp = new Bitmap(fs);
+                _board.SetAaTile(new Bitmap(tmp), src);
+            }
+            catch (Exception)
+            {
+            }
+        };
+        worker.RunWorkerAsync();
     }
 
     void LoadBitmap(string path)
