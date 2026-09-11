@@ -42,6 +42,8 @@ sealed class BoardPanel : Panel
     Point _marqueeA;
     Rectangle _marqueeScreen;
     Size _lastClient;
+    Size _virt = new Size(1, 1);
+    Point _scroll;
     int _hudTick;
     bool _hidingBars;
     public float ScaleFactorX = 1f;
@@ -105,7 +107,7 @@ sealed class BoardPanel : Panel
         Dock = DockStyle.Fill;
         TabStop = true;
         DoubleBuffered = true;
-        AutoScroll = true;
+        AutoScroll = false;
         SetStyle(
             ControlStyles.UserPaint
                 | ControlStyles.AllPaintingInWmPaint
@@ -258,18 +260,28 @@ sealed class BoardPanel : Panel
             w = Math.Max(1, (int)Math.Ceiling(_board.Width * (double)ScaleFactorX));
             h = Math.Max(1, (int)Math.Ceiling(_board.Height * (double)ScaleFactorY));
         }
-        AutoScrollMinSize = new Size(w, h);
+        _virt = new Size(w, h);
+        ClampScroll();
         HideScrollBars();
+    }
+
+    void ClampScroll()
+    {
+        int maxX = Math.Max(0, _virt.Width - Math.Max(ClientSize.Width, 1));
+        int maxY = Math.Max(0, _virt.Height - Math.Max(ClientSize.Height, 1));
+        _scroll = new Point(
+            Math.Max(0, Math.Min(_scroll.X, maxX)),
+            Math.Max(0, Math.Min(_scroll.Y, maxY)));
     }
 
     int ViewDx()
     {
-        return _panning ? -_panNx : AutoScrollPosition.X;
+        return _panning ? -_panNx : -_scroll.X;
     }
 
     int ViewDy()
     {
-        return _panning ? -_panNy : AutoScrollPosition.Y;
+        return _panning ? -_panNy : -_scroll.Y;
     }
 
     public void FitView()
@@ -290,7 +302,7 @@ sealed class BoardPanel : Panel
             float s = Math.Max(0.05f, Math.Min(sx, sy));
             ScaleFactorX = ScaleFactorY = s;
             SyncScrollSize();
-            AutoScrollPosition = Point.Empty;
+            _scroll = Point.Empty;
         }
         finally
         {
@@ -302,7 +314,7 @@ sealed class BoardPanel : Panel
     {
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
-        return new PointF((client.X - AutoScrollPosition.X) / sx, (client.Y - AutoScrollPosition.Y) / sy);
+        return new PointF((client.X - ViewDx()) / sx, (client.Y - ViewDy()) / sy);
     }
 
     public void MmAtClient(Point client, out double x, out double y)
@@ -325,7 +337,8 @@ sealed class BoardPanel : Panel
     {
         int sx = (int)Math.Round(board.X * ScaleFactorX - client.X);
         int sy = (int)Math.Round(board.Y * ScaleFactorY - client.Y);
-        AutoScrollPosition = new Point(sx, sy);
+        _scroll = new Point(sx, sy);
+        ClampScroll();
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -639,9 +652,9 @@ sealed class BoardPanel : Panel
             HideMarquee();
             _panning = true;
             _panMouse = e.Location;
-            _panScroll = AutoScrollPosition;
-            _panNx = -_panScroll.X;
-            _panNy = -_panScroll.Y;
+            _panScroll = new Point(-_scroll.X, -_scroll.Y);
+            _panNx = _scroll.X;
+            _panNy = _scroll.Y;
             DropAa();
             HideCross();
             Cursor = Cursors.SizeAll;
@@ -662,7 +675,8 @@ sealed class BoardPanel : Panel
         {
             _panning = false;
             Cursor = Cursors.Default;
-            AutoScrollPosition = new Point(_panNx, _panNy);
+            _scroll = new Point(_panNx, _panNy);
+            ClampScroll();
             Invalidate();
             Update();
             ShowCrossAt(e.Location);
@@ -699,6 +713,10 @@ sealed class BoardPanel : Panel
             int ody = ViewDy();
             _panNx = -_panScroll.X - (e.X - _panMouse.X);
             _panNy = -_panScroll.Y - (e.Y - _panMouse.Y);
+            int maxX = Math.Max(0, _virt.Width - Math.Max(ClientSize.Width, 1));
+            int maxY = Math.Max(0, _virt.Height - Math.Max(ClientSize.Height, 1));
+            _panNx = Math.Max(0, Math.Min(_panNx, maxX));
+            _panNy = Math.Max(0, Math.Min(_panNy, maxY));
             if (IsHandleCreated)
             {
                 int sdx = ViewDx() - odx;
@@ -713,7 +731,8 @@ sealed class BoardPanel : Panel
                 }
                 catch (Exception)
                 {
-                    AutoScrollPosition = new Point(_panNx, _panNy);
+                    _scroll = new Point(_panNx, _panNy);
+                    ClampScroll();
                 }
             }
             return;

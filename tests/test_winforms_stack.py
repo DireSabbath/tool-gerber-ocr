@@ -128,7 +128,8 @@ def test_winforms_project_is_gerview_stack():
     assert "ScheduleAaTile" in src
     assert "Interval = 150" in src
     assert "--gerber" in src
-    assert "--cache" in src
+    assert "--cache=" in src
+    assert "--origin=" in src
     preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
     assert "write_aa_tile" in preview
     assert "LANCZOS" in preview
@@ -366,6 +367,36 @@ def test_winforms_aa_tile_vector_window(tmp_path):
     assert vec_stair < lz_stair
     assert vec_unique > lz_unique
     assert vec_unique >= 40
+
+
+def test_tile_cli_accepts_negative_origin(tmp_path):
+    import subprocess
+    import sys
+
+    from PIL import Image
+
+    png = tmp_path / "s.png"
+    Image.new("RGB", (16, 16), (10, 20, 30)).save(png)
+    out = tmp_path / "t.png"
+    rc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "gerber_ocr",
+            "tile",
+            "--image={0}".format(png),
+            "-o={0}".format(out),
+            "--src=0,0,16,16",
+            "--size=32,32",
+            "--origin=-1.5,-2,3,4",
+            "--ppm=7.08",
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert rc.returncode == 0, rc.stderr + rc.stdout
+    assert out.is_file() and out.stat().st_size > 50
 
 
 def test_winforms_preview_111_and_lamp(tmp_path):

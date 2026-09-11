@@ -672,7 +672,14 @@ sealed class MainForm : Form
         return new PyResult { Code = proc.HasExited ? proc.ExitCode : 1, Error = err.ToString().Trim() };
     }
 
-    static string Q(string s) => "\"" + (s ?? "").Replace("\"", "\\\"") + "\"";
+    static string Q(string s)
+    {
+        if (string.IsNullOrEmpty(s))
+            return "\"\"";
+        if (s.IndexOfAny(new[] { ' ', '\t', '"' }) < 0)
+            return s;
+        return "\"" + s.Replace("\"", "\\\"") + "\"";
+    }
 
     string AppRoot()
     {
@@ -829,7 +836,7 @@ sealed class MainForm : Form
         var sb = new StringBuilder();
         sb.AppendFormat(
             CultureInfo.InvariantCulture,
-            "-m gerber_ocr tile --image {0} -o {1} --src {2},{3},{4},{5} --size {6},{7} --origin {8},{9},{10},{11} --ppm {12}",
+            "-m gerber_ocr tile --image={0} -o={1} --src={2},{3},{4},{5} --size={6},{7} --origin={8},{9},{10},{11} --ppm={12}",
             Q(_previewPng!),
             Q(outp),
             src.X,
@@ -844,13 +851,14 @@ sealed class MainForm : Form
             _board.Origin[3],
             _board.Ppm);
         if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
-            sb.Append(" --gerber ").Append(Q(_source!));
+            sb.Append(" --gerber=").Append(Q(_source!));
         string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
         if (File.Exists(cache))
-            sb.Append(" --cache ").Append(Q(cache));
+            sb.Append(" --cache=").Append(Q(cache));
         string arguments = sb.ToString();
         _tileBusy = true;
         _aaPending = false;
+        _meta.Text = "抗锯齿中";
         var worker = new BackgroundWorker();
         worker.DoWork += (_, e) =>
         {
@@ -874,12 +882,16 @@ sealed class MainForm : Form
                 return;
             }
             if (rc == null || rc.Code != 0 || !File.Exists(outp))
+            {
+                _meta.Text = "抗锯齿失败 " + (rc == null ? "" : (rc.Code + " " + rc.Error));
                 return;
+            }
             try
             {
                 using var fs = File.OpenRead(outp);
                 using var tmp = new Bitmap(fs);
                 _board.SetAaTile(new Bitmap(tmp), src);
+                _meta.Text = "抗锯齿 " + dest.Width + "x" + dest.Height;
             }
             catch (Exception)
             {
