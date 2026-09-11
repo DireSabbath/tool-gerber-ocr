@@ -267,6 +267,17 @@ def _parse_am_primitive(
         hx, hy = _rotate_xy(dia / 2.0, dia / 2.0, rot)
         xs.extend([cx - abs(hx), cx + abs(hx)])
         ys.extend([cy - abs(hy), cy + abs(hy)])
+        try:
+            from .gerview import AM_SAMPLE_COUNT, INCLUDE_SAMPLES
+            n = int(AM_SAMPLE_COUNT if INCLUDE_SAMPLES else 4)
+        except Exception:
+            n = 16
+        n = max(4, n)
+        rad = dia / 2.0
+        for i in range(n):
+            ang = (360.0 * i / n) + rot
+            px, py = _rotate_xy(rad, 0.0, ang)
+            outline.append((cx + px, cy + py))
     elif kind == 4 and len(nums) >= 7:
         n = int(nums[2])
         pts: list[tuple[float, float]] = []

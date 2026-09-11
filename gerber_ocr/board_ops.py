@@ -96,6 +96,111 @@ def extract_same_size(pads, n: int) -> list[Placement]:
     return placements_from_pad_groups(groups, pads, prefix="P")
 
 
+def pads_from_box_text(raw: str) -> list[tuple[float, float, float, float]]:
+    """Parse `x,y,w,h;...` graphic pad boxes (center + size)."""
+    out: list[tuple[float, float, float, float]] = []
+    for chunk in str(raw or "").replace("|", ";").split(";"):
+        bits = [b.strip() for b in chunk.replace(" ", ",").split(",") if b.strip()]
+        if len(bits) < 4:
+            continue
+        try:
+            out.append((float(bits[0]), float(bits[1]), float(bits[2]), float(bits[3])))
+        except ValueError:
+            continue
+    return out
+
+
+def looks_like_sample_pad(pad) -> bool:
+    """Fiducial / coupon: round pad about 1mm+ (GerView \u542b\u6837\u54c1)."""
+    if len(pad) < 4:
+        return False
+    w, h = abs(float(pad[2])), abs(float(pad[3]))
+    return abs(w - h) <= 0.15 and max(w, h) >= 1.0
+
+
+def filter_sample_pads(pads, *, include_samples: bool = True):
+    if include_samples:
+        return list(pads)
+    return [p for p in pads if not looks_like_sample_pad(p)]
+
+
+def extract_pad_centers(pads, *, prefix: str = "PAD") -> list[Placement]:
+    """GerView \u63d0\u53d6\u9009\u4e2d\u710a\u76d8\u4e2d\u5fc3: one placement per pad."""
+    groups = [[i] for i in range(len(pads))]
+    return placements_from_pad_groups(groups, pads, prefix=prefix)
+
+
+def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: str = "P") -> list[Placement]:
+    """GerView \u63d0\u53d6\u76f8\u540c\u5c3a\u5bf8\u710a\u76d8: pads whose W/H match the seed within prim tol."""
+    from .gerview import PRIM_TOL_MM
+
+    if not pads:
+        return []
+    tol = PRIM_TOL_MM if tol is None else float(tol)
+    if seed is None:
+        seed = pads[0]
+    sw, sh = abs(float(seed[2])), abs(float(seed[3]))
+    hits = []
+    for i, pad in enumerate(pads):
+        w, h = abs(float(pad[2])), abs(float(pad[3]))
+        if (abs(w - sw) <= tol and abs(h - sh) <= tol) or (abs(w - sh) <= tol and abs(h - sw) <= tol):
+            hits.append(i)
+    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+
+
+def extract_bga_from_pads(pads, *, min_balls: int = 8, prefix: str = "U") -> list[Placement]:
+    """GerView \u968f\u673a\u7403\u6805: JEDEC grid + missing balls from selected flashes."""
+    from .packages import bga_ball_label, bga_from_pads
+
+    if not pads:
+        return []
+    grid = bga_from_pads(list(pads), min_balls=min_balls)
+    if grid is None:
+        return extract_pad_centers(pads, prefix="BALL")
+    labels = [bga_ball_label(x, y, grid, fallback="BALL{0}".format(i + 1)) for i, (x, y) in enumerate(grid.balls)]
+    missing = ["{0},{1}".format(r, c) for r, c in (grid.missing or [])]
+    extra = {
+        "bga_kind": "BGA",
+        "rows": str(grid.rows),
+        "cols": str(grid.cols),
+        "pitch_x": str(grid.pitch_x),
+        "pitch_y": str(grid.pitch_y),
+        "missing": ";".join(missing),
+        "balls": ";".join(labels),
+    }
+    p = Placement(
+        refdes=prefix + "1",
+        x=grid.x,
+        y=grid.y,
+        rotation=0,
+        pad_count=len(grid.balls),
+        width=max(grid.pitch_x * max(grid.cols - 1, 0), 0.5),
+        height=max(grid.pitch_y * max(grid.rows - 1, 0), 0.5),
+        score=0.7,
+        match="BGA",
+        pads=[(x, y, 0.45, 0.45) for x, y in grid.balls],
+        extra=extra,
+    )
+    balls = []
+    for i, ((x, y), name) in enumerate(zip(grid.balls, labels), start=1):
+        balls.append(
+            Placement(
+                refdes=name,
+                x=float(x),
+                y=float(y),
+                rotation=0,
+                pad_count=1,
+                width=0.45,
+                height=0.45,
+                score=0.7,
+                match="BGA",
+                pads=[(float(x), float(y), 0.45, 0.45)],
+                extra={"bga_kind": "ball", "parent": p.refdes},
+            )
+        )
+    return [p] + balls
+
+
 def same_material_buckets(pads) -> dict[tuple, list[int]]:
     buckets: dict[tuple, list[int]] = defaultdict(list)
     for i, pad in enumerate(pads):

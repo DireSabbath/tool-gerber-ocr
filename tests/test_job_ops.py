@@ -776,3 +776,67 @@ def test_dwg_converter_commands():
     oda = dwg_converter_commands("/opt/ODAFileConverter", dwg, dest)
     assert oda[0][3:6] == ["ACAD2018", "DXF", "0"]
 
+
+def test_extract_pads_bga_and_feeder_setup(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+    from gerber_ocr.board_ops import extract_matching_size, extract_pad_centers, filter_sample_pads
+    from openpyxl import load_workbook
+
+    pads = [(0.0, 0.0, 0.5, 0.4), (2.0, 0.0, 0.5, 0.4), (4.0, 0.0, 1.2, 1.2)]
+    cents = extract_pad_centers(pads)
+    assert len(cents) == 3
+    match = extract_matching_size(pads, (0, 0, 0.5, 0.4), tol=0.02)
+    assert len(match) == 2
+    skipped = filter_sample_pads(pads, include_samples=False)
+    assert len(skipped) == 2
+
+    boxes = "0,0,0.5,0.4;2,0,0.5,0.4;4,0,1.2,1.2"
+    report = run_job(action="extract-centers", boxes=boxes, out=str(tmp_path / "c.plc"))
+    assert report["count"] == 3
+    same = run_job(
+        action="extract-same-size",
+        boxes=boxes,
+        lib_value="0.5,0.4",
+        pitch=0.02,
+        visible="0",
+        out=str(tmp_path / "s.plc"),
+    )
+    assert same["count"] == 2
+
+    balls = []
+    for r in range(3):
+        for c in range(3):
+            if r == 2 and c == 2:
+                continue
+            balls.append("{0},{1},0.4,0.4".format(c * 1.0, r * 1.0))
+    bga = run_job(action="extract-bga", boxes=";".join(balls), out=str(tmp_path / "b.plc"))
+    assert bga["count"] >= 1
+    assert Path(tmp_path / "b.balls").is_file() or Path(bga["out"]).with_suffix(".balls").is_file()
+    rows = load_plc_ex(bga["out"])
+    assert rows[0].extra.get("bga_kind") == "BGA"
+
+    plc = dump_plc(
+        [
+            _p("R1", 1, 2, extra={"feeder": "8mm"}, part="10k"),
+            _p("R2", 3, 4, extra={"feeder": "8mm"}, part="10k"),
+        ],
+        tmp_path / "in.plc",
+    )
+    setup = run_job(
+        action="feeder-setup",
+        plc=str(plc),
+        out=str(tmp_path / "f.xlsx"),
+        line="S1NPM",
+        side="T",
+        stem="P1",
+    )
+    xlsx = Path(setup["xlsx"])
+    assert xlsx.is_file()
+    ws = load_workbook(xlsx).active
+    assert ws["C5"].value == "S1NPM"
+    assert ws.cell(8, 6).value == 2
+    chk = run_job(action="feeder-check", plc=str(plc), out=str(tmp_path / "chk.json"))
+    assert chk["ok"] is True
+    assert chk["stations"] >= 1
+

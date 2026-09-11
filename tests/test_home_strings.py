@@ -224,6 +224,15 @@ def test_home_and_gerview_commands_live_in_winforms():
         "Keys.Delete",
         "基准角[{6}]",
         "应用到选中",
+        "ExtractPadCenters",
+        "ExtractRandomBga",
+        "FeederSetup",
+        "extract-centers",
+        "extract-bga",
+        "随机球栅",
+        "上料表",
+        "含样品",
+        "图元，容差",
     ):
         assert s in CS, s
 
@@ -310,6 +319,12 @@ def test_remaining_python_feature_hooks():
     assert "def dwg_converter_commands" in Path(dxf_io.__file__).read_text(encoding="utf-8")
     assert "dwgread" in Path(dxf_io.__file__).read_text(encoding="utf-8")
     assert '"-O"' in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert 'action == "extract-centers"' in job_src or "extract-centers" in job_src
+    assert "extract-bga" in job_src
+    assert "feeder-setup" in job_src
+    assert "def extract_pad_centers" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_feeder_setup" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "AM_SAMPLE_COUNT" in Path(gerview.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

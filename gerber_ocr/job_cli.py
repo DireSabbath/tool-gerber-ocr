@@ -34,6 +34,8 @@ from .job_ops import (
     write_station_list,
     write_mes_wip,
     write_mes_job,
+    write_feeder_setup,
+    check_feeder_setup,
 )
 from .cam_ops import (
     apply_export_profile,
@@ -101,6 +103,54 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     placements: list[Placement] = load_plc_ex(src) if src and src.is_file() else []
     selected = _idx_list(kw.get("selected") or "", len(placements))
     dest = Path(out) if out else (src.with_suffix(".out.plc") if src else Path("job.plc"))
+
+    if action in ("extract-centers", "extract-same-size", "extract-bga"):
+        from .board_ops import (
+            extract_bga_from_pads,
+            extract_matching_size,
+            extract_pad_centers,
+            filter_sample_pads,
+            pads_from_box_text,
+        )
+        from .gerview import INCLUDE_SAMPLES, PRIM_TOL_MM
+
+        pads = pads_from_box_text(kw.get("boxes") or "")
+        if not pads:
+            idxs = selected if selected is not None else list(range(len(placements)))
+            for i in idxs:
+                if 0 <= i < len(placements):
+                    pads.extend(list(placements[i].pads or ()))
+        include = INCLUDE_SAMPLES
+        vis = str(kw.get("visible") or "").strip()
+        if vis in ("0", "false", "False", "off"):
+            include = False
+        elif vis in ("1", "true", "True", "on"):
+            include = True
+        pads = filter_sample_pads(pads, include_samples=include)
+        tol = float(kw.get("pitch") or 0) or PRIM_TOL_MM
+        if action == "extract-centers":
+            rows = extract_pad_centers(pads)
+        elif action == "extract-bga":
+            rows = extract_bga_from_pads(pads)
+        else:
+            seed = None
+            raw = str(kw.get("lib_value") or "")
+            bits = [b.strip() for b in raw.replace(";", ",").split(",") if b.strip()]
+            if len(bits) >= 2:
+                try:
+                    seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
+                except ValueError:
+                    seed = None
+            rows = extract_matching_size(pads, seed, tol=tol)
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text(
+            "{0} n={1}\n".format(action, len(rows)), encoding="utf-8"
+        )
+        if action == "extract-bga" and rows:
+            dest.with_suffix(".balls").write_text(
+                "\n".join(p.refdes for p in rows[1:]) + "\n", encoding="utf-8"
+            )
+        return {"action": action, "count": len(rows), "out": str(dest)}
 
     if action == "measure":
         pts = _floats(kw.get("points") or "", 4)
@@ -804,6 +854,30 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return payload
+
+    if action == "feeder-setup":
+        path = write_feeder_setup(
+            placements,
+            dest.with_suffix(".xlsx"),
+            program=kw.get("stem") or "",
+            side=kw.get("side") or "T",
+            machine=kw.get("line") or "",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "xlsx": str(path)}
+
+    if action == "feeder-check":
+        report = check_feeder_setup(placements)
+        dest.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        dest.with_suffix(".notes").write_text(
+            "ok={0} stations={1} issues={2}\n".format(
+                report.get("ok"), report.get("stations"), len(report.get("issues") or [])
+            ),
+            encoding="utf-8",
+        )
+        report["action"] = action
+        report["out"] = str(dest)
+        return report
 
     if action == "precheck-bom":
         from .yamaha import parse_table, precheck_bom

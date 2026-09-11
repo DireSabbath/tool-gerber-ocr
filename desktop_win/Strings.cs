@@ -207,5 +207,10 @@ static class Gv
     public const string PrecheckBom = "BOM预检";
     public const string MarkHelpBody = "Mark1 / Mark2 为光学基准，拼板1 为拼块原点。从拼块填入后写入标记表；元件 fid / bad 为部基准与坏板标记。";
     public const string CompHelpBody = "F4 定位，F5 按移动量平移，F9 两点对齐光绘，Insert 插入，Delete 删除选中或十字下元件。元件库应用到选中把供料器、类别和尺寸写回坐标。";
+    public const string RandomBga = "随机球栅";
+    public const string FeederSetup = "上料表";
+    public const string FeederCheck = "上料核对";
+    public const string ExtractedPads = "已提取焊盘";
+    public const string NeedGraphic = "请先框选光绘焊盘";
 }
 

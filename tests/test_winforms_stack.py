@@ -237,6 +237,10 @@ def test_winforms_project_is_gerview_stack():
     assert "DeleteUnderCross" in src
     assert "TileForm" in src
     assert "ApplyRow" in src
+    assert "ExtractPadCenters" in src
+    assert "extract-centers" in src
+    assert "feeder-setup" in src
+    assert "AllGraphicBoxes" in src
     assert "MesWipForm" in src
     assert r"\u95f4\u8dddX" in src
     assert "GraphicPads" in src

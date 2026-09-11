@@ -48,6 +48,8 @@ sealed class MainForm : Form
     double _crossX;
     double _crossY;
     string _tileTable = "";
+    bool _includeSamples = true;
+    double _primTol = 0.02;
 
     public MainForm(Args args)
     {
@@ -332,10 +334,13 @@ sealed class MainForm : Form
         item(graphic, Gv.InvertGraphic, InvertGraphics);
         item(graphic, Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
         item(graphic, Gv.AltGraphic, () => { _board.GraphicMode = true; Flash(Gv.AltGraphic); });
-        item(graphic, Gv.ExtractPadCenter, () => Extract("same-size"));
-        item(graphic, Gv.ExtractSameSize, () => Extract("same-size"));
+        item(graphic, Gv.ExtractPadCenter, ExtractPadCenters);
+        item(graphic, Gv.ExtractSameSize, ExtractSameSizePads);
         item(graphic, Gv.ExtractIsolated, () => Extract("isolated"));
         item(graphic, Gv.ExtractLamp, () => Extract("lamp"));
+        item(graphic, Gv.RandomBga, ExtractRandomBga);
+        item(graphic, Gv.SamplesOn, ToggleSamples);
+        item(graphic, Gv.PrimTol, AskPrimTol);
         item(graphic, Gv.AlignPad, AlignPads);
         item(graphic, Gv.DeleteGraphic, DeleteGraphic);
         item(graphic, Gv.UndoPads, UndoDeletedPads);
@@ -397,6 +402,8 @@ sealed class MainForm : Form
         item(job, Gv.StationList, ExportStation);
         item(job, Gv.MesWip, ExportMesWip);
         item(job, Gv.MesJob, ExportMesJob);
+        item(job, Gv.FeederSetup, ExportFeederSetup);
+        item(job, Gv.FeederCheck, CheckFeederSetup);
         item(job, Gv.BlockCopy, () => Method2());
         item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
         item(job, Gv.TeachCheck, TeachInspect);
@@ -861,6 +868,114 @@ sealed class MainForm : Form
             bits.Add(string.Format(CultureInfo.InvariantCulture, "{0:0.####},{1:0.####},{2:0.####},{3:0.####}", gp.X, gp.Y, gp.W, gp.H));
         }
         return string.Join(";", bits);
+    }
+
+    string AllGraphicBoxes()
+    {
+        var bits = new List<string>();
+        foreach (var gp in _board.GraphicPads)
+            bits.Add(string.Format(CultureInfo.InvariantCulture, "{0:0.####},{1:0.####},{2:0.####},{3:0.####}", gp.X, gp.Y, gp.W, gp.H));
+        return string.Join(";", bits);
+    }
+
+    void ExtractPadCenters()
+    {
+        string boxes = SelectedGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) { Flash(Gv.NeedGraphic); return; }
+        ExtractPadsJob("extract-centers", "--boxes " + Q(boxes), Gv.ExtractPadCenter);
+    }
+
+    void ExtractSameSizePads()
+    {
+        string all = AllGraphicBoxes();
+        if (string.IsNullOrEmpty(all)) { Extract("same-size"); return; }
+        string extra = "--boxes " + Q(all)
+            + " --pitch " + _primTol.ToString(CultureInfo.InvariantCulture);
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
+                + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
+            break;
+        }
+        if (!_includeSamples) extra += " --visible 0";
+        ExtractPadsJob("extract-same-size", extra, Gv.ExtractSameSize);
+    }
+
+    void ExtractRandomBga()
+    {
+        string boxes = SelectedGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) boxes = AllGraphicBoxes();
+        if (string.IsNullOrEmpty(boxes)) { Flash(Gv.NeedGraphic); return; }
+        ExtractPadsJob("extract-bga", "--boxes " + Q(boxes), Gv.RandomBga);
+    }
+
+    void ToggleSamples()
+    {
+        _includeSamples = !_includeSamples;
+        Flash(Gv.SamplesOn + " " + (_includeSamples ? "1" : "0"));
+    }
+
+    void AskPrimTol()
+    {
+        string? raw = AskText(Gv.PrimTol, _primTol.ToString(CultureInfo.InvariantCulture));
+        if (raw == null) return;
+        double v;
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return;
+        if (v < 0) v = 0;
+        _primTol = v;
+        Flash(Gv.PrimTol + " " + _primTol.ToString("0.###", CultureInfo.InvariantCulture));
+    }
+
+    void ExtractPadsJob(string action, string extra, string done)
+    {
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-extract.plc");
+        string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc) + " -o " + Q(outp);
+        if (!string.IsNullOrEmpty(extra)) args += " " + extra;
+        StartPython(args, done, () =>
+        {
+            if (File.Exists(outp)) AppendParts(outp);
+            _board.ShowMarkers = true;
+            RefreshCoordList();
+            _board.Invalidate();
+            string notes = Path.ChangeExtension(outp, ".notes");
+            Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : done);
+        });
+    }
+
+    void AppendParts(string path)
+    {
+        var keep = new List<BoardPart>(_board.Parts);
+        LoadParts(path);
+        keep.AddRange(_board.Parts);
+        _board.Parts.Clear();
+        _board.Parts.AddRange(keep);
+        RefreshCoordList();
+    }
+
+    void ExportFeederSetup()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new SaveFileDialog { Title = Gv.FeederSetup, Filter = "Excel|*.xlsx", FileName = "feeder.xlsx" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action feeder-setup --plc " + Q(plc)
+            + " --side " + opt.Side
+            + " --line " + Q(opt.Machine)
+            + " --stem " + Q(opt.Program)
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.FeederSetup, () => Flash(Gv.FeederSetup + " " + opt.Machine));
+    }
+
+    void CheckFeederSetup()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("feeder-check", "", Gv.FeederCheck);
     }
 
     void DeleteGraphic()

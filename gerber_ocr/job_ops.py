@@ -851,6 +851,110 @@ def write_mes_job(
     return path
 
 
+def write_feeder_setup(
+    placements,
+    path: str | Path,
+    *,
+    machine: str = "",
+    side: str = "T",
+    program: str = "",
+) -> Path:
+    """SMT feeder setup sheet (\u4e0a\u6599\u8868): slot / feeder / material / qty / nozzle."""
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    groups: dict[tuple[str, str], list[Placement]] = {}
+    order = []
+    for p in placements:
+        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668") or "8mm\u5e26\u5f0f"
+        mat = p.material or p.part or p.refdes or "-"
+        key = (feeder, mat)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(p)
+    order.sort(key=lambda key: min(placement_run_key(p) for p in groups[key]))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "\u4e0a\u6599\u8868"[:31]
+    ws["A1"] = "\u4e0a\u6599\u8868"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or ""
+    ws["C5"] = machine
+    ws["E3"] = side_u
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    ws["F5"] = len(order)
+    headers = [
+        "\u7ad9\u4f4d",
+        "\u69fd\u4f4d",
+        "\u4f9b\u6599\u5668",
+        "\u7269\u6599\u7f16\u7801",
+        "\u89c4\u683c\u578b\u53f7",
+        "\u7528\u91cf",
+        "\u5438\u5634",
+        "\u9762\u522b",
+        "\u673a\u53f0",
+        "\u7a0b\u5f0f",
+        "\u4f4d\u53f7",
+    ]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(7, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    for n, key in enumerate(order, start=1):
+        feeder, mat = key
+        rows = groups[key]
+        nozzle = extra_get(rows[0], "nozzle", "\u5438\u5634")
+        refs = ",".join(p.refdes or "" for p in rows)
+        ws.cell(7 + n, 1, n)
+        ws.cell(7 + n, 2, n)
+        ws.cell(7 + n, 3, feeder)
+        ws.cell(7 + n, 4, mat)
+        ws.cell(7 + n, 5, rows[0].part or mat)
+        ws.cell(7 + n, 6, len(rows))
+        ws.cell(7 + n, 7, nozzle)
+        ws.cell(7 + n, 8, side_u)
+        ws.cell(7 + n, 9, machine)
+        ws.cell(7 + n, 10, program or "")
+        ws.cell(7 + n, 11, refs)
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 16
+    wb.save(path)
+    return path
+
+
+def check_feeder_setup(placements) -> dict:
+    """\u4e0a\u6599\u6838\u5bf9: each station needs feeder + material + qty."""
+    issues = []
+    seen = {}
+    for i, p in enumerate(placements or []):
+        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668")
+        mat = p.material or p.part or ""
+        if not feeder:
+            issues.append({"i": i, "refdes": p.refdes, "err": "feeder"})
+        if not mat:
+            issues.append({"i": i, "refdes": p.refdes, "err": "material"})
+        key = (feeder or "-", mat or "-")
+        seen[key] = seen.get(key, 0) + 1
+    return {
+        "ok": not issues,
+        "stations": len(seen),
+        "count": len(placements or []),
+        "issues": issues,
+    }
+
+
 def yamaha_export_files(placements, folder, *, stem: str = "out", which: str = "yamaha-export") -> dict:
     from .yamaha import write_yamaha_bom, write_yamaha_cad, write_yamaha_fdx
 
