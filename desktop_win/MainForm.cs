@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -683,6 +685,17 @@ sealed class MainForm : Form
     {
         using var fs = File.OpenRead(path);
         using var tmp = new Bitmap(fs);
-        _board.SetBoard(new Bitmap(tmp));
+        // GerView board bitmap is 24bpp RGB. Cloning PNG as 32bppArgb
+        // (GDI+ default) can DrawImage as a black board on Win11 DWM.
+        var bmp = new Bitmap(tmp.Width, tmp.Height, PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.Black);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.PixelOffsetMode = PixelOffsetMode.None;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.DrawImage(tmp, new Rectangle(0, 0, tmp.Width, tmp.Height));
+        }
+        _board.SetBoard(bmp);
     }
 }

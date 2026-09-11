@@ -2,37 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px XOR hair.
-/// Windows hair is GerView DrawMouseCross: hwnd-DC PatBlt DSTINVERT.
-/// Protocol is 1:1 with GerView.dll — EraseMouseCross before paint,
-/// paint the board only, DrawMouseCross after paint; mouse move is
-/// XOR-off then XOR-on. Never blit-erase the hair (that flashes and
-/// can stamp a stale/black cache over copper layers).
-/// Mouse move never Invalidates and never DrawParts.
-/// Viewport cache is only for pan/zoom, not for the hair.
-/// Pan uses ScrollWindowEx on Windows (only the uncovered strip is painted).
-/// Mono has no XOR: 1px FillRectangle after blit-restore.
+/// GerView pcbImagePanel 1:1: AutoScroll + ScaleFactor, Paint is
+/// Clear(Black) + DrawImage(_board, scroll×scale). Hair is hwnd-DC
+/// PatBlt DSTINVERT (EraseMouseCross, paint board, DrawMouseCross).
+/// Never copy a 32bpp viewport cache onto the window DC (Win11 DWM
+/// presents that as a black board). Mouse move never Invalidates.
 /// </summary>
 sealed class BoardPanel : Panel
 {
     Bitmap? _board;
-    Bitmap? _scaled;
-    Bitmap? _overlay;
-    Bitmap? _view;
-    Graphics? _viewG;
-    bool _overlayDirty = true;
-    bool _viewDirty = true;
-    int _viewDx;
-    int _viewDy;
-    float _viewSx;
-    float _viewSy;
     Point _last;
     bool _crossOn;
     bool _xorVisible;
@@ -67,8 +51,6 @@ sealed class BoardPanel : Panel
             if (_showMarkers == value)
                 return;
             _showMarkers = value;
-            _overlayDirty = true;
-            _viewDirty = true;
             if (IsHandleCreated)
                 Invalidate();
         }
@@ -81,8 +63,6 @@ sealed class BoardPanel : Panel
             if (_showLabels == value)
                 return;
             _showLabels = value;
-            _overlayDirty = true;
-            _viewDirty = true;
             if (IsHandleCreated)
                 Invalidate();
         }
@@ -91,17 +71,10 @@ sealed class BoardPanel : Panel
     public event Action<Point>? CrossMoved;
     public event Action<RectangleF>? MarqueeDone;
     static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
-    const int SrcCopy = 0x00CC0020;
     const int DstInvert = 0x00550009;
 
     [DllImport("gdi32.dll")]
-    static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
-
-    [DllImport("gdi32.dll")]
     static extern bool PatBlt(IntPtr hdc, int x, int y, int w, int h, int rop);
-
-    [DllImport("user32.dll")]
-    static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
 
     [DllImport("user32.dll")]
     static extern IntPtr GetDC(IntPtr hWnd);
@@ -152,7 +125,6 @@ sealed class BoardPanel : Panel
         var old = _board;
         _board = bmp;
         old?.Dispose();
-        DropScaled();
         _userZoom = false;
         ShowMarkers = false;
         ShowLabels = false;
@@ -161,103 +133,16 @@ sealed class BoardPanel : Panel
         Invalidate();
     }
 
-    void DropScaled()
-    {
-        DropScaledBitmap();
-        DropView();
-    }
-
-    void DropScaledBitmap()
-    {
-        DropOverlay();
-        var old = _scaled;
-        _scaled = null;
-        old?.Dispose();
-    }
-
-    void DropView()
-    {
-        var g = _viewG;
-        _viewG = null;
-        g?.Dispose();
-        var old = _view;
-        _view = null;
-        old?.Dispose();
-        _viewDirty = true;
-    }
-
-    void DropOverlay()
-    {
-        var old = _overlay;
-        _overlay = null;
-        old?.Dispose();
-    }
-
-    void DestSize(out int w, out int h)
-    {
-        w = 1;
-        h = 1;
-        if (_board == null)
-            return;
-        w = Math.Max(1, (int)Math.Floor(_board.Width * (double)ScaleFactorX));
-        h = Math.Max(1, (int)Math.Floor(_board.Height * (double)ScaleFactorY));
-    }
-
-    void RebuildScaled()
-    {
-        if (_board == null)
-        {
-            DropScaled();
-            return;
-        }
-        DestSize(out int w, out int h);
-        if (_scaled != null && _scaled.Width == w && _scaled.Height == h)
-            return;
-        DropScaledBitmap();
-        _viewDirty = true;
-        int cw = Math.Max(ClientSize.Width, 1);
-        int ch = Math.Max(ClientSize.Height, 1);
-        if (w > 4096 || h > 4096 || (long)w * h > Math.Max((long)cw * ch * 2, 1))
-            return;
-        try
-        {
-            var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.Clear(Color.Black);
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(_board, new Rectangle(0, 0, w, h));
-            }
-            _scaled = bmp;
-            _overlayDirty = true;
-            _viewDirty = true;
-        }
-        catch (Exception)
-        {
-            _scaled = null;
-        }
-    }
-
-    void EnsureOverlay()
-    {
-        if (!_overlayDirty)
-            return;
-        _overlayDirty = false;
-        RebuildOverlay();
-    }
-
-    void RebuildOverlay()
-    {
-        DropOverlay();
-        // Pads are baked into the viewport cache in EnsureView / RenderBoard.
-    }
-
     public void SyncScrollSize()
     {
-        DestSize(out int w, out int h);
+        int w = 1;
+        int h = 1;
+        if (_board != null)
+        {
+            w = Math.Max(1, (int)Math.Ceiling(_board.Width * (double)ScaleFactorX));
+            h = Math.Max(1, (int)Math.Ceiling(_board.Height * (double)ScaleFactorY));
+        }
         AutoScrollMinSize = new Size(w, h);
-        RebuildScaled();
     }
 
     int ViewDx()
@@ -332,7 +217,6 @@ sealed class BoardPanel : Panel
 
     /// <summary>
     /// GerView OnPaint: EraseMouseCross, paint board (no hair), DrawMouseCross.
-    /// XOR-off first so a partial clip cannot leave an inverted hair in the copper.
     /// </summary>
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -347,87 +231,18 @@ sealed class BoardPanel : Panel
 
     void PcbImagePanel_Paint(object? sender, PaintEventArgs e)
     {
-        PaintVisible(e.Graphics, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
+        PaintBoard(e.Graphics, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
     }
 
-    bool ViewReady()
+    /// <summary>
+    /// GerView pcbImagePanel_Paint: Clear black + DrawImage(_board) at scroll×scale.
+    /// </summary>
+    void PaintBoard(Graphics g)
     {
-        int cw = Math.Max(ClientSize.Width, 1);
-        int ch = Math.Max(ClientSize.Height, 1);
-        return _view != null
-            && !_viewDirty
-            && _view.Width == cw
-            && _view.Height == ch
-            && _viewDx == ViewDx()
-            && _viewDy == ViewDy()
-            && _viewSx == ScaleFactorX
-            && _viewSy == ScaleFactorY;
+        PaintBoard(g, ClientRectangle);
     }
 
-    void EnsureView()
-    {
-        if (ViewReady())
-            return;
-        int cw = Math.Max(ClientSize.Width, 1);
-        int ch = Math.Max(ClientSize.Height, 1);
-        if (_view == null || _view.Width != cw || _view.Height != ch)
-        {
-            DropView();
-            try
-            {
-                _view = new Bitmap(cw, ch, PixelFormat.Format32bppPArgb);
-                _viewG = Graphics.FromImage(_view);
-            }
-            catch (Exception)
-            {
-                DropView();
-                return;
-            }
-        }
-        else if (_viewG == null)
-        {
-            try
-            {
-                _viewG = Graphics.FromImage(_view);
-            }
-            catch (Exception)
-            {
-                DropView();
-                return;
-            }
-        }
-        if (_viewG == null)
-            return;
-        RenderBoard(_viewG, new Rectangle(0, 0, cw, ch), withParts: true);
-        _viewDirty = false;
-        _viewDx = ViewDx();
-        _viewDy = ViewDy();
-        _viewSx = ScaleFactorX;
-        _viewSy = ScaleFactorY;
-    }
-
-    void PaintVisible(Graphics g, Rectangle clip, bool blitOnly = false)
-    {
-        clip = Rectangle.Intersect(clip, ClientRectangle);
-        if (clip.Width <= 0 || clip.Height <= 0)
-            return;
-        if (_board == null)
-        {
-            using (var bg = new SolidBrush(Color.Black))
-                g.FillRectangle(bg, clip);
-            return;
-        }
-        if (!blitOnly)
-            EnsureView();
-        if (ViewReady())
-        {
-            BlitCache(g, _view!, clip, clip.X, clip.Y);
-            return;
-        }
-        RenderBoard(g, clip, withParts: !blitOnly);
-    }
-
-    void RenderBoard(Graphics g, Rectangle clip, bool withParts)
+    void PaintBoard(Graphics g, Rectangle clip)
     {
         clip = Rectangle.Intersect(clip, ClientRectangle);
         if (clip.Width <= 0 || clip.Height <= 0)
@@ -435,193 +250,30 @@ sealed class BoardPanel : Panel
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
         g.SmoothingMode = SmoothingMode.None;
-        g.CompositingMode = CompositingMode.SourceCopy;
+        if (clip.Contains(ClientRectangle))
+            g.Clear(Color.Black);
+        else
+        {
+            using var bg = new SolidBrush(Color.Black);
+            g.FillRectangle(bg, clip);
+        }
         if (_board == null)
-        {
-            using (var bg = new SolidBrush(Color.Black))
-                g.FillRectangle(bg, clip);
             return;
-        }
-        if (withParts)
-            EnsureOverlay();
-        Bitmap? visBmp = _overlay ?? _scaled;
-        DestSize(out int dw, out int dh);
-        if (visBmp != null)
-        {
-            dw = visBmp.Width;
-            dh = visBmp.Height;
-        }
+        var oldClip = g.Clip;
+        g.SetClip(clip, CombineMode.Intersect);
         int dx = ViewDx();
         int dy = ViewDy();
-        var dest = new Rectangle(dx, dy, dw, dh);
-        Rectangle vis = Rectangle.Intersect(dest, clip);
-        bool cacheCovers = visBmp != null && vis.Contains(clip);
-        if (!cacheCovers)
+        int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
+        int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
+        g.DrawImage(_board, new Rectangle(dx, dy, dw, dh));
+        if (_showMarkers && Parts.Count > 0)
         {
-            using (var bg = new SolidBrush(Color.Black))
-                g.FillRectangle(bg, clip);
-        }
-        if (vis.Width > 0 && vis.Height > 0)
-        {
-            if (visBmp != null)
-            {
-                int srcX = vis.X - dx;
-                int srcY = vis.Y - dy;
-                BlitCache(g, visBmp, vis, srcX, srcY);
-            }
-            else
-            {
-                g.CompositingMode = CompositingMode.SourceOver;
-                float sx = Math.Max(ScaleFactorX, 1e-4f);
-                float sy = Math.Max(ScaleFactorY, 1e-4f);
-                float srcX = (vis.X - dx) / sx;
-                float srcY = (vis.Y - dy) / sy;
-                float srcW = vis.Width / sx;
-                float srcH = vis.Height / sy;
-                g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
-            }
-        }
-        if (withParts && _showMarkers && _overlay == null && Parts.Count > 0)
-        {
-            g.CompositingMode = CompositingMode.SourceOver;
-            g.SetClip(clip);
             g.TranslateTransform(dx, dy);
             g.ScaleTransform(ScaleFactorX, ScaleFactorY);
             DrawParts(g);
             g.ResetTransform();
-            g.ResetClip();
         }
-    }
-
-    void BlitCache(Graphics dest, Bitmap src, Rectangle vis, int srcX, int srcY)
-    {
-        // Never GetHdc on _viewG here: RenderBoard is already drawing into it.
-        // Nested GetHdc left the viewport cache black ("layers gone").
-        if (!OnMono && !ReferenceEquals(dest, _viewG))
-        {
-            try
-            {
-                IntPtr hdcD = dest.GetHdc();
-                try
-                {
-                    Graphics sg;
-                    bool own = false;
-                    if (ReferenceEquals(src, _view) && _viewG != null)
-                        sg = _viewG;
-                    else
-                    {
-                        sg = Graphics.FromImage(src);
-                        own = true;
-                    }
-                    IntPtr hdcS = sg.GetHdc();
-                    try
-                    {
-                        BitBlt(hdcD, vis.X, vis.Y, vis.Width, vis.Height, hdcS, srcX, srcY, SrcCopy);
-                        return;
-                    }
-                    finally
-                    {
-                        sg.ReleaseHdc(hdcS);
-                        if (own)
-                            sg.Dispose();
-                    }
-                }
-                finally
-                {
-                    dest.ReleaseHdc(hdcD);
-                }
-            }
-            catch (Exception)
-            {
-            }
-        }
-        dest.PixelOffsetMode = PixelOffsetMode.None;
-        dest.InterpolationMode = InterpolationMode.NearestNeighbor;
-        dest.DrawImage(src, vis, srcX, srcY, vis.Width, vis.Height, GraphicsUnit.Pixel);
-    }
-
-    bool PanByScrollWindow(int sdx, int sdy)
-    {
-        if (sdx == 0 && sdy == 0)
-            return true;
-        try
-        {
-            if (ScrollWindowEx(Handle, sdx, sdy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0) == 0)
-                return false;
-            ScrollView(sdx, sdy);
-            using var g = CreateGraphics();
-            PaintUncovered(g, sdx, sdy);
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    void ScrollView(int sdx, int sdy)
-    {
-        if (_view == null || _viewG == null)
-        {
-            _viewDirty = true;
-            return;
-        }
-        try
-        {
-            if (!OnMono)
-            {
-                IntPtr hdc = _viewG.GetHdc();
-                try
-                {
-                    BitBlt(hdc, sdx, sdy, _view.Width, _view.Height, hdc, 0, 0, SrcCopy);
-                }
-                finally
-                {
-                    _viewG.ReleaseHdc(hdc);
-                }
-            }
-            else
-            {
-                using var tmp = (Bitmap)_view.Clone();
-                _viewG.CompositingMode = CompositingMode.SourceCopy;
-                _viewG.PixelOffsetMode = PixelOffsetMode.None;
-                _viewG.DrawImageUnscaled(tmp, sdx, sdy);
-            }
-            _viewDx = ViewDx();
-            _viewDy = ViewDy();
-        }
-        catch (Exception)
-        {
-            _viewDirty = true;
-        }
-    }
-
-    void PaintUncovered(Graphics hwnd, int sdx, int sdy)
-    {
-        int w = ClientSize.Width;
-        int h = ClientSize.Height;
-        if (sdx > 0)
-            FillViewStrip(hwnd, new Rectangle(0, 0, sdx, h));
-        else if (sdx < 0)
-            FillViewStrip(hwnd, new Rectangle(w + sdx, 0, -sdx, h));
-        if (sdy > 0)
-            FillViewStrip(hwnd, new Rectangle(0, 0, w, sdy));
-        else if (sdy < 0)
-            FillViewStrip(hwnd, new Rectangle(0, h + sdy, w, -sdy));
-    }
-
-    void FillViewStrip(Graphics hwnd, Rectangle strip)
-    {
-        strip = Rectangle.Intersect(strip, ClientRectangle);
-        if (strip.Width <= 0 || strip.Height <= 0)
-            return;
-        if (_view != null && _viewG != null && ViewReady())
-        {
-            RenderBoard(_viewG, strip, withParts: true);
-            BlitCache(hwnd, _view, strip, strip.X, strip.Y);
-            return;
-        }
-        PaintVisible(hwnd, strip);
+        g.Clip = oldClip;
     }
 
     void DrawGdiHair(Graphics g)
@@ -815,36 +467,14 @@ sealed class BoardPanel : Panel
     {
         if (_panning)
         {
-            int odx = ViewDx();
-            int ody = ViewDy();
             _panNx = -_panScroll.X - (e.X - _panMouse.X);
             _panNy = -_panScroll.Y - (e.Y - _panMouse.Y);
             if (IsHandleCreated)
             {
-                if (!OnMono && PanByScrollWindow(ViewDx() - odx, ViewDy() - ody))
-                    return;
-                int sdx = ViewDx() - odx;
-                int sdy = ViewDy() - ody;
                 try
                 {
-                    ScrollView(sdx, sdy);
                     using var g = CreateGraphics();
-                    if (ViewReady() && _view != null)
-                    {
-                        int w = ClientSize.Width;
-                        int h = ClientSize.Height;
-                        if (sdx > 0)
-                            FillViewStrip(g, new Rectangle(0, 0, sdx, h));
-                        else if (sdx < 0)
-                            FillViewStrip(g, new Rectangle(w + sdx, 0, -sdx, h));
-                        if (sdy > 0)
-                            FillViewStrip(g, new Rectangle(0, 0, w, sdy));
-                        else if (sdy < 0)
-                            FillViewStrip(g, new Rectangle(0, h + sdy, w, -sdy));
-                        BlitCache(g, _view, ClientRectangle, 0, 0);
-                    }
-                    else
-                        PaintVisible(g, ClientRectangle);
+                    PaintBoard(g);
                 }
                 catch (Exception)
                 {
@@ -898,29 +528,23 @@ sealed class BoardPanel : Panel
         }
         foreach (var p in Parts)
             p.Selected = hit != null && ReferenceEquals(p, hit);
-        _overlayDirty = true;
-        _viewDirty = true;
     }
 
     public void SelectInMm(RectangleF mm)
     {
         foreach (var p in Parts)
             p.Selected = mm.Contains((float)p.X, (float)p.Y);
-        _overlayDirty = true;
-        _viewDirty = true;
     }
 
     public void SelectAll()
     {
         foreach (var p in Parts)
             p.Selected = true;
-        InvalidateOverlay();
+        Invalidate();
     }
 
     public void InvalidateOverlay()
     {
-        _overlayDirty = true;
-        _viewDirty = true;
         if (IsHandleCreated)
             Invalidate();
     }
@@ -1030,18 +654,16 @@ sealed class BoardPanel : Panel
         }
     }
 
-    /// <summary>Mono only: blit the cached board back over the old 1px hair.</summary>
+    /// <summary>Mono only: redraw board strips under the old 1px hair.</summary>
     void RestoreHair(Graphics g, Point p)
     {
-        if (!ViewReady())
-            EnsureView();
         int w = Math.Max(ClientSize.Width, 1);
         int h = Math.Max(ClientSize.Height, 1);
-        PaintVisible(g, new Rectangle(0, p.Y - 1, w, 3), blitOnly: true);
-        PaintVisible(g, new Rectangle(p.X - 1, 0, 3, h), blitOnly: true);
+        PaintBoard(g, new Rectangle(0, p.Y - 1, w, 3));
+        PaintBoard(g, new Rectangle(p.X - 1, 0, 3, h));
     }
 
-    /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space (viewport, not a child widget).</summary>
+    /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space.</summary>
     public void DrawMouseCross(Point client, bool show)
     {
         if (show)
