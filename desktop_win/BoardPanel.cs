@@ -17,6 +17,8 @@ sealed class BoardPanel : Panel
 {
     Bitmap? _board;
     Bitmap? _scaled;
+    Bitmap? _overlay;
+    bool _overlayDirty = true;
     Point _last;
     bool _crossOn;
     bool _userZoom;
@@ -39,8 +41,30 @@ sealed class BoardPanel : Panel
     public double Ppm = 7.086614173228346;
     public double[] Origin = new double[] { 0, 0, 1, 1 };
     public string HudText = "(0.00, 0.00)";
-    public bool ShowMarkers;
-    public bool ShowLabels;
+    bool _showMarkers;
+    bool _showLabels;
+    public bool ShowMarkers
+    {
+        get => _showMarkers;
+        set
+        {
+            if (_showMarkers == value)
+                return;
+            _showMarkers = value;
+            _overlayDirty = true;
+        }
+    }
+    public bool ShowLabels
+    {
+        get => _showLabels;
+        set
+        {
+            if (_showLabels == value)
+                return;
+            _showLabels = value;
+            _overlayDirty = true;
+        }
+    }
     public readonly List<BoardPart> Parts = new();
     public event Action<Point>? CrossMoved;
     public event Action<RectangleF>? MarqueeDone;
@@ -89,8 +113,16 @@ sealed class BoardPanel : Panel
 
     void DropScaled()
     {
+        DropOverlay();
         var old = _scaled;
         _scaled = null;
+        old?.Dispose();
+    }
+
+    void DropOverlay()
+    {
+        var old = _overlay;
+        _overlay = null;
         old?.Dispose();
     }
 
@@ -128,10 +160,43 @@ sealed class BoardPanel : Panel
                 g.DrawImage(_board, new Rectangle(0, 0, w, h));
             }
             _scaled = bmp;
+            _overlayDirty = true;
         }
         catch (Exception)
         {
             _scaled = null;
+        }
+    }
+
+    void EnsureOverlay()
+    {
+        if (!_overlayDirty)
+            return;
+        _overlayDirty = false;
+        RebuildOverlay();
+    }
+
+    void RebuildOverlay()
+    {
+        DropOverlay();
+        if (_scaled == null || !_showMarkers || Parts.Count == 0)
+            return;
+        try
+        {
+            var bmp = (Bitmap)_scaled.Clone();
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.None;
+                g.PixelOffsetMode = PixelOffsetMode.None;
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.ScaleTransform(ScaleFactorX, ScaleFactorY);
+                DrawParts(g);
+            }
+            _overlay = bmp;
+        }
+        catch (Exception)
+        {
+            _overlay = null;
         }
     }
 
@@ -227,11 +292,13 @@ sealed class BoardPanel : Panel
             g.FillRectangle(bg, clip);
         if (_board == null)
             return;
+        EnsureOverlay();
+        Bitmap? visBmp = _overlay ?? _scaled;
         DestSize(out int dw, out int dh);
-        if (_scaled != null)
+        if (visBmp != null)
         {
-            dw = _scaled.Width;
-            dh = _scaled.Height;
+            dw = visBmp.Width;
+            dh = visBmp.Height;
         }
         int dx = ViewDx();
         int dy = ViewDy();
@@ -239,12 +306,12 @@ sealed class BoardPanel : Panel
         Rectangle vis = Rectangle.Intersect(dest, clip);
         if (vis.Width > 0 && vis.Height > 0)
         {
-            if (_scaled != null)
+            if (visBmp != null)
             {
                 int srcX = vis.X - dx;
                 int srcY = vis.Y - dy;
                 g.PixelOffsetMode = PixelOffsetMode.None;
-                g.DrawImage(_scaled, vis, srcX, srcY, vis.Width, vis.Height, GraphicsUnit.Pixel);
+                g.DrawImage(visBmp, vis, srcX, srcY, vis.Width, vis.Height, GraphicsUnit.Pixel);
             }
             else
             {
@@ -257,16 +324,6 @@ sealed class BoardPanel : Panel
                 float srcH = vis.Height / sy;
                 g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
-        }
-        if (ShowMarkers)
-        {
-            g.CompositingMode = CompositingMode.SourceOver;
-            g.SetClip(clip);
-            g.TranslateTransform(dx, dy);
-            g.ScaleTransform(ScaleFactorX, ScaleFactorY);
-            DrawParts(g);
-            g.ResetTransform();
-            g.ResetClip();
         }
     }
 
@@ -494,18 +551,21 @@ sealed class BoardPanel : Panel
         }
         foreach (var p in Parts)
             p.Selected = hit != null && ReferenceEquals(p, hit);
+        _overlayDirty = true;
     }
 
     public void SelectInMm(RectangleF mm)
     {
         foreach (var p in Parts)
             p.Selected = mm.Contains((float)p.X, (float)p.Y);
+        _overlayDirty = true;
     }
 
     public void SelectAll()
     {
         foreach (var p in Parts)
             p.Selected = true;
+        _overlayDirty = true;
         Invalidate();
     }
 
