@@ -18,23 +18,29 @@ def test_winforms_project_is_gerview_stack():
     assert "UseWindowsForms" in csproj
     src = _cs()
     assert "DrawMouseCross" in src
-    assert "DrawReversibleLine" in src
-    assert "WmPaint" in src or "0x000F" in src
-    assert "_xorVisible = false" in src
+    assert "DrawGdiHair" in src
+    assert "InvalidateHair" in src
+    assert "_lastClient" in src
+    assert "RebuildScaled" in src
     assert "NotifyCross" in src
     assert "TickCount" in src
     assert "Graphics.Clear" in src or "g.Clear" in src
-    assert "OnMono" in src
     assert "DrawReversibleFrame" in src
     assert "pcbImagePanel" in src
     assert "PcbImagePanel_Paint" in src
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawParts")]
-    assert "DrawMouseCross" not in paint
+    assert "DrawGdiHair" in paint
     assert "DrawReversibleLine" not in paint
+    assert "ControlPaint.DrawReversibleLine" not in src
     assert "PcbImagePanel_MouseMove" in src
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
     assert "Invalidate()" not in move
     assert "ShowCrossAt" in move
+    assert "_rel.AutoSize = false" in src
+    assert "_scale.AutoSize = false" in src
+    resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
+    assert "_lastClient" in resize
+    assert "FitView" in resize
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "ScaleFactorX" in src

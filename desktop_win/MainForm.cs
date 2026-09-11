@@ -46,14 +46,21 @@ sealed class MainForm : Form
         move.Dock = DockStyle.Top;
 
         _status.SizingGrip = false;
+        _status.LayoutStyle = ToolStripLayoutStyle.Table;
         _status.BackColor = Color.FromArgb(17, 17, 17);
         _rel.Name = "xLocationToolStripStatusLabel";
+        _rel.AutoSize = false;
+        _rel.Width = 360;
         _rel.ForeColor = Color.FromArgb(221, 221, 221);
         _rel.Text = "相对坐标: (0.000, 0.000) [基准（0.000,0.000）]";
         _scale.Name = "scaleToolStripStatusLabel";
+        _scale.AutoSize = false;
+        _scale.Width = 100;
         _scale.ForeColor = Color.FromArgb(180, 220, 180);
         _scale.Text = "缩放 1.00x";
         _layerName.Name = "LayerNameToolStripStatusLabel";
+        _layerName.AutoSize = false;
+        _layerName.Width = 160;
         _layerName.ForeColor = Color.FromArgb(200, 200, 200);
         _layerName.Text = "";
         _meta.Name = "toolStripStatusLabel2";
@@ -218,20 +225,24 @@ sealed class MainForm : Form
     {
         _board.MmAtClient(p, out double x, out double y);
         _board.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
-        _rel.Text = string.Format(
+        string rel = string.Format(
             CultureInfo.InvariantCulture,
             "相对坐标: ({0:0.000}, {1:0.000}) [基准（{2:0.000},{3:0.000}）]",
             x, y, _board.Origin[0], _board.Origin[1]);
+        if (_rel.Text != rel)
+            _rel.Text = rel;
         string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
         if (_scale.Text != scale)
             _scale.Text = scale;
         var hit = SelectedOrNearest(x, y);
         if (hit != null)
         {
-            _meta.Text = string.Format(
+            string meta = string.Format(
                 CultureInfo.InvariantCulture,
                 "元件定位1/{0}:库号码[{1}]物料编码[{2}]规格型号[{3}]角度[{4:0}] [焊盘{5}]基准角[]放置角[]",
                 _board.Parts.Count, hit.Lib, hit.Mat, hit.Part, hit.Rot, hit.Pads);
+            if (_meta.Text != meta)
+                _meta.Text = meta;
         }
     }
 
