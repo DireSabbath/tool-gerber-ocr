@@ -227,3 +227,33 @@ def test_cam_delete_merge_color_and_export_profile(tmp_path: Path):
     assert gbr.name in files_side.read_text(encoding="utf-8")
     assert prof["count"] == 1
     assert arch["out"]
+
+
+def test_write_face_pngs_and_mes_wip(tmp_path: Path):
+    import numpy as np
+
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc
+    from gerber_ocr.view_layers import ViewLayer
+    from gerber_ocr.winforms_preview import write_face_pngs
+
+    h, w = 24, 24
+    front_m = np.zeros((h, w), dtype=bool)
+    front_m[2:6, 2:6] = True
+    back_m = np.zeros((h, w), dtype=bool)
+    back_m[14:20, 14:20] = True
+    layers = [
+        ViewLayer("c", "coord", "coord", (1, 1, 1)),
+        ViewLayer("t", "board.gtl", "gerber", (255, 0, 0), mask=front_m, view_kind="copper", path="board.gtl"),
+        ViewLayer("b", "board.gbl", "gerber", (0, 255, 0), mask=back_m, view_kind="copper", path="board.gbl"),
+    ]
+    png = tmp_path / "board.png"
+    png.write_bytes(b"")
+    assert write_face_pngs(layers, png) is True
+    assert (tmp_path / "board.T.png").is_file()
+    assert (tmp_path / "board.B.png").is_file()
+    plc = dump_plc([_p("R1", 1, 2, extra={"station": "1"})], tmp_path / "w.plc")
+    report = run_job(action="mes-wip", plc=str(plc), out=str(tmp_path / "wip.json"), side="T")
+    assert report["count"] == 1
+    assert "S1NPM" in report["machines"]
+    assert (tmp_path / "wip.json").is_file()

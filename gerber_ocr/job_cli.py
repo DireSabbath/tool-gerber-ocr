@@ -343,6 +343,25 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         info.update({"action": action, "out": str(dest)})
         return info
 
+    if action == "mes-wip":
+        from .gerview import MES_MACHINES, MES_SIDES, extra_get
+
+        groups: dict[str, int] = {}
+        for p in placements:
+            key = extra_get(p, "station", "feeder") or p.material or p.part or p.refdes or "-"
+            groups[key] = groups.get(key, 0) + 1
+        payload = {
+            "action": action,
+            "machines": list(MES_MACHINES),
+            "sides": list(MES_SIDES),
+            "side": kw.get("side") or "T",
+            "count": len(placements),
+            "groups": groups,
+            "out": str(dest),
+        }
+        dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return payload
+
     raise SystemExit("unknown job action %s" % action)
 
 

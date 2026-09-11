@@ -18,6 +18,10 @@ sealed class MainForm : Form
 
     readonly Args _args;
     readonly BoardPanel _board = new();
+    readonly BoardPanel _sub = new();
+    readonly SplitContainer _split = new();
+    readonly Label _mainFace = new();
+    readonly Label _subFace = new();
     readonly StatusStrip _status = new();
     readonly ToolStripStatusLabel _rel = new();
     readonly ToolStripStatusLabel _scale = new();
@@ -148,7 +152,36 @@ sealed class MainForm : Form
         left.Controls.Add(coordPage);
         left.Controls.Add(tabBar);
 
-        Controls.Add(_board);
+        _board.Dock = DockStyle.Fill;
+        _sub.Name = "pcbImagePanelBack";
+        _sub.Dock = DockStyle.Fill;
+        _sub.LockCross = true;
+        _sub.ShowMarkers = false;
+        _split.Dock = DockStyle.Fill;
+        _split.Orientation = Orientation.Horizontal;
+        _split.BackColor = Color.Black;
+        _split.SplitterWidth = 6;
+        _split.Panel2MinSize = 80;
+        _split.Panel2Collapsed = true;
+        _mainFace.Text = Gv.FrontView;
+        _mainFace.Dock = DockStyle.Top;
+        _mainFace.Height = 18;
+        _mainFace.ForeColor = UiChrome.Yellow;
+        _mainFace.BackColor = UiChrome.Header;
+        _subFace.Text = Gv.BackView;
+        _subFace.Dock = DockStyle.Top;
+        _subFace.Height = 18;
+        _subFace.ForeColor = UiChrome.Yellow;
+        _subFace.BackColor = UiChrome.Header;
+        var mainWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
+        mainWrap.Controls.Add(_board);
+        mainWrap.Controls.Add(_mainFace);
+        var subWrap = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
+        subWrap.Controls.Add(_sub);
+        subWrap.Controls.Add(_subFace);
+        _split.Panel1.Controls.Add(mainWrap);
+        _split.Panel2.Controls.Add(subWrap);
+        Controls.Add(_split);
         Controls.Add(left);
         Controls.Add(move);
         Controls.Add(toolbar);
@@ -184,6 +217,8 @@ sealed class MainForm : Form
             {
                 _board.FitView();
                 _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
+                if (!_split.Panel2Collapsed && ClientSize.Height > 280)
+                    _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
             }));
         };
     }
@@ -325,6 +360,7 @@ sealed class MainForm : Form
         item(job, Gv.FillFromTile, () => RunJob("fill-tiles", "", Gv.FillFromTile));
         item(job, Gv.Method1, Method1);
         item(job, Gv.Method2, Method2);
+        item(job, Gv.StationList, ExportStation);
         item(job, Gv.BlockCopy, () => Method2());
         item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
         item(job, Gv.TeachCheck, TeachInspect);
@@ -408,6 +444,12 @@ sealed class MainForm : Form
             });
             return;
         }
+        if (!string.IsNullOrEmpty(_previewPng) && File.Exists(FacePng("T")) && File.Exists(FacePng("B")))
+        {
+            LoadFaceBitmaps();
+            Flash(_side == "B" ? Gv.BackView : Gv.FrontView);
+            return;
+        }
         if (!string.IsNullOrEmpty(_previewPng))
         {
             string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
@@ -488,16 +530,36 @@ sealed class MainForm : Form
 
     void Method1()
     {
-        string? dx = AskText(Gv.Method1, "10");
-        if (dx == null) return;
-        RunJob("method1", "--dx " + dx + " --nx 2 --ny 1", Gv.Expanded);
+        using var dlg = new ArrayForm(Gv.Method1);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunJob("method1", ArrayArgs(dlg), Gv.Expanded);
     }
 
     void Method2()
     {
-        string? dx = AskText(Gv.Method2, "10");
-        if (dx == null) return;
-        RunJob("method2", SelectedArg() + " --dx " + dx + " --nx 2 --ny 1", Gv.BlockCopied);
+        using var dlg = new ArrayForm(Gv.Method2);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunJob("method2", SelectedArg() + " " + ArrayArgs(dlg), Gv.BlockCopied);
+    }
+
+    static string ArrayArgs(ArrayForm dlg)
+    {
+        return "--dx " + dlg.Dx.ToString(CultureInfo.InvariantCulture)
+            + " --dy " + dlg.Dy.ToString(CultureInfo.InvariantCulture)
+            + " --nx " + dlg.Nx.ToString(CultureInfo.InvariantCulture)
+            + " --ny " + dlg.Ny.ToString(CultureInfo.InvariantCulture);
+    }
+
+    void ExportStation()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.StationList, Filter = "Excel|*.xlsx", FileName = "station.xlsx" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action station-list --plc " + Q(plc)
+            + " --side " + _side + " --stem " + Q(ExportStem()) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.StationList, () => Flash(Gv.StationList));
     }
 
     void ApplyFrontBack()
@@ -1555,6 +1617,7 @@ sealed class MainForm : Form
         LoadLayers(Path.ChangeExtension(metaPath, ".layers"), layerName);
         LoadParts(Path.ChangeExtension(metaPath, ".plc"));
         LoadGraphics(Path.ChangeExtension(metaPath, ".pads"));
+        LoadFaceBitmaps();
         _board.Invalidate();
     }
 
@@ -1787,7 +1850,35 @@ sealed class MainForm : Form
         worker.RunWorkerAsync();
     }
 
-    void LoadBitmap(string path)
+    string FacePng(string side)
+    {
+        if (string.IsNullOrEmpty(_previewPng)) return "";
+        string dir = Path.GetDirectoryName(_previewPng!) ?? "";
+        string stem = Path.GetFileNameWithoutExtension(_previewPng!);
+        return Path.Combine(dir, stem + "." + side + ".png");
+    }
+
+    void LoadFaceBitmaps()
+    {
+        string t = FacePng("T");
+        string b = FacePng("B");
+        bool dual = File.Exists(t) && File.Exists(b);
+        _split.Panel2Collapsed = !dual;
+        _mainFace.Text = _side == "B" ? Gv.BackView : Gv.FrontView;
+        _subFace.Text = _side == "B" ? Gv.FrontView : Gv.BackView;
+        if (!dual) return;
+        string mainPath = _side == "B" ? b : t;
+        string subPath = _side == "B" ? t : b;
+        LoadBoardBitmap(_board, mainPath);
+        LoadBoardBitmap(_sub, subPath);
+        _sub.FitView();
+        if (ClientSize.Height > 280)
+            _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
+    }
+
+    void LoadBitmap(string path) => LoadBoardBitmap(_board, path);
+
+    static void LoadBoardBitmap(BoardPanel panel, string path)
     {
         using var fs = File.OpenRead(path);
         using var tmp = new Bitmap(fs);
@@ -1802,7 +1893,7 @@ sealed class MainForm : Form
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
             g.DrawImage(tmp, new Rectangle(0, 0, tmp.Width, tmp.Height));
         }
-        _board.SetBoard(bmp);
+        panel.SetBoard(bmp);
     }
 }
 

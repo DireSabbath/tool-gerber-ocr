@@ -182,5 +182,6 @@ static class Gv
     public const string PickColor = "选择颜色";
     public const string CoordLayer = "坐标层";
     public const string Rs274 = "RS274X 或 DXF 文件";
+    public const string StationList = "导出站位表";
 }
 

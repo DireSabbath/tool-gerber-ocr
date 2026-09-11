@@ -153,6 +153,10 @@ def test_home_and_gerview_commands_live_in_winforms():
         "pdf-info",
         "--boxes",
         "side-view",
+        "ArrayForm",
+        "pcbImagePanelBack",
+        "导出站位表",
+        "SplitContainer",
     ):
         assert s in CS, s
 

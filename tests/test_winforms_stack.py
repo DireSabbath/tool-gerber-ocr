@@ -163,6 +163,7 @@ def test_winforms_project_is_gerview_stack():
     assert "compose_window" in preview
     assert "write_job_cache" in preview
     assert "save_preview_outputs" in preview
+    assert "write_face_pngs" in preview
     assert "layer_vector_window" in preview
     assert "_tile_lit" in preview
     assert "im.height - 1 - iy1" in preview
@@ -179,6 +180,10 @@ def test_winforms_project_is_gerview_stack():
     assert "RunCam" in src
     assert "side-view" in src
     assert "check-coords" in src
+    assert "SplitContainer" in src
+    assert "pcbImagePanelBack" in src
+    assert "ArrayForm" in src
+    assert "LoadFaceBitmaps" in src
     assert "PreviewSide" in src
     assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src

@@ -171,7 +171,25 @@ def save_preview_outputs(
         write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin_l, ppm)
     except Exception as exc:
         sys.stderr.write("job-cache: {0}\n".format(exc))
+    meta["dual"] = write_face_pngs(layers, out_png)
     return meta
+
+
+def write_face_pngs(layers, out_png) -> bool:
+    """GerView 主视图/子视图: write .T.png and .B.png when both faces exist."""
+    from .view_layers import compose_side, layer_side
+
+    sides = set()
+    for layer in layers or []:
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        sides.add(layer_side(layer))
+    if "front" not in sides or "back" not in sides:
+        return False
+    out_png = Path(out_png)
+    compose_side(layers, "front").save(out_png.with_name(out_png.stem + ".T.png"))
+    compose_side(layers, "back").save(out_png.with_name(out_png.stem + ".B.png"))
+    return True
 
 
 def write_job_cache(path, layers, origin, ppm) -> None:
