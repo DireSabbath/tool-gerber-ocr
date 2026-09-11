@@ -4214,3 +4214,43 @@ def test_coord_markers_use_red_stipple_outline():
     assert app.canvas.itemcget(sample, "outline").lower() == COORD_MARKER_HEX
     assert app.canvas.itemcget(sample, "stipple") == "gray50"
     app.root.destroy()
+
+
+
+def test_move_entry_bar_is_above_status_not_overlapping():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.geometry("1280x800+20+20")
+    app.root.update()
+    assert app._move_lbl is not None
+    assert app._rel_lbl is not None
+    host = app._toolbar_host
+    cur = app._move_lbl
+    found = False
+    for _ in range(8):
+        cur = cur.nametowidget(cur.winfo_parent())
+        if cur is host:
+            found = True
+            break
+    assert found
+    assert int(app._rel_lbl.winfo_rooty()) - int(app._move_lbl.winfo_rooty()) > 24
+    texts = []
+    foot = app._rel_lbl.nametowidget(app._rel_lbl.winfo_parent())
+    for w in foot.winfo_children():
+        try:
+            texts.append(str(w.cget("text")))
+        except tk.TclError:
+            pass
+    assert not any(t.startswith("0.010") or t == "90" + chr(176) for t in texts)
+    meta = app._status_meta
+    assert meta is not None
+    rel_r = int(app._rel_lbl.winfo_rootx()) + int(app._rel_lbl.winfo_width())
+    meta_l = int(meta.winfo_rootx())
+    assert meta_l >= rel_r - 2, (rel_r, meta_l)
+    app.root.geometry("960x600+20+20")
+    app.root.update()
+    rel_r = int(app._rel_lbl.winfo_rootx()) + int(app._rel_lbl.winfo_width())
+    meta_l = int(meta.winfo_rootx())
+    assert meta_l >= rel_r - 2, (rel_r, meta_l, app._rel_lbl.winfo_width(), meta.winfo_width())
+    app.root.destroy()

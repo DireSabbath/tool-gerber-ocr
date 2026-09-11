@@ -341,7 +341,6 @@ class ViewerToolsMixin:
             font=FONT_MONO,
             anchor="w",
         )
-        self._rel_lbl.pack(side=tk.LEFT, padx=8)
         self._status_meta = tk.Label(
             foot,
             text="库号码[] 物料编码[] 规格型号[] 角度[] [焊盘]基准角[]放置角[]",
@@ -350,7 +349,10 @@ class ViewerToolsMixin:
             font=FONT_MONO,
             anchor="e",
         )
+        # Pack RIGHT first (GerView: coords left, meta right). LEFT+RIGHT
+        # packed the other way collide in the middle when the bar is tight.
         self._status_meta.pack(side=tk.RIGHT, padx=8)
+        self._rel_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8)
 
     def _build_mark_table(self, parent) -> None:
         box = tk.Frame(parent, bg="#1a1a1a")
@@ -3101,11 +3103,11 @@ class ViewerToolsMixin:
             if st.get("hair_h") is not None:
                 return
             cv = st["canvas"]
-            st["hair_h"] = tk.Frame(cv, bg="#ffffff")
-            st["hair_v"] = tk.Frame(cv, bg="#ffffff")
-            st["hair_dot"] = tk.Frame(cv, bg="#ffe14a")
+            hair_kw = dict(highlightthickness=0, bd=0, relief="flat", cursor="none", takefocus=0)
+            st["hair_h"] = tk.Canvas(cv, bg="#f2e14a", width=1, height=1, **hair_kw)
+            st["hair_v"] = tk.Canvas(cv, bg="#f2e14a", width=1, height=1, **hair_kw)
+            st["hair_dot"] = tk.Canvas(cv, bg="#ff3030", width=3, height=3, **hair_kw)
             for w in (st["hair_h"], st["hair_v"], st["hair_dot"]):
-                w.configure(cursor="none", takefocus=0, bd=0, highlightthickness=0)
                 w.bind("<Motion>", lambda e, s=st: _hover(e, s))
                 w.bind("<Enter>", lambda e, s=st: _hover(e, s))
                 w.bind("<ButtonPress-1>", lambda e, s=st: _lpress(e, s))
@@ -3142,9 +3144,12 @@ class ViewerToolsMixin:
             _bind_dual_hair(st)
             want = (x, y, int(w), int(h))
             if st.get("hair_placed") != want:
+                st["hair_h"].configure(width=int(w), height=1, bg="#f2e14a")
+                st["hair_v"].configure(width=1, height=int(h), bg="#f2e14a")
+                st["hair_dot"].configure(width=3, height=3)
                 st["hair_h"].place(x=0, y=y, width=int(w), height=1)
                 st["hair_v"].place(x=x, y=0, width=1, height=int(h))
-                st["hair_dot"].place(x=x - 3, y=y - 3, width=7, height=7)
+                st["hair_dot"].place(x=x - 1, y=y - 1, width=3, height=3)
                 st["hair_placed"] = want
             ids = cv.find_withtag("cross")
             if len(ids) >= 3:

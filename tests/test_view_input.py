@@ -97,6 +97,31 @@ def test_event_overlay_xy_falls_back_without_x_root():
     assert event_overlay_xy(cv, evt) == (33, 44)
 
 
+def test_event_overlay_xy_qq_x_root_is_missing():
+    cv = _FakeCanvas((999, 999), (100, 80), (800, 600))
+    evt = _FakeEvt(x=33, y=44, num=0)
+    evt.x_root = "??"
+    evt.y_root = "??"
+    assert event_overlay_xy(cv, evt) == (33, 44)
+
+
+class _FakeHair:
+    def winfo_x(self):
+        return 0
+
+    def winfo_y(self):
+        return 10
+
+
+def test_event_overlay_xy_hair_without_root_uses_pointer():
+    cv = _FakeCanvas((150, 220), (100, 80), (800, 600))
+    evt = _FakeEvt(x=1, y=2, num=0)
+    evt.x_root = "??"
+    evt.y_root = "??"
+    evt.widget = _FakeHair()
+    assert event_overlay_xy(cv, evt) == (50, 140)
+
+
 def test_button4_ignores_leftover_delta():
     assert wheel_notches(120, 4) == 1.0
     assert abs(wheel_zoom_factor(120, 4) - 1.12) < 1e-9

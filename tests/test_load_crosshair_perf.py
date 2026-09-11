@@ -243,8 +243,10 @@ def test_sync_cross_uses_overlay_frames_not_full_canvas_line():
     assert "0, y, w, y" not in body
     assert "x, 0, x, h" not in body
     chrome = src[src.find("def _ensure_chrome") : src.find("def _sync_cross")]
-    assert "tk.Frame" in chrome
+    assert "tk.Canvas" in chrome
+    assert "tk.Frame" not in chrome
     assert 'state="hidden"' in chrome
+    assert "highlightthickness=0" in chrome
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
     i = tools.find("def _draw_cross")
     j = tools.find("def _paint_mq")
@@ -288,3 +290,26 @@ def test_layer_panel_add_uses_import_dialog_not_native_filter():
     assert "askopenfilenames" not in src
     assert "ImportDialog" in src
     assert "添加层" in src
+
+
+def test_hair_overlay_is_one_pixel_canvas():
+    from gerber_ocr.desktop import CadApp
+
+    class _Evt:
+        def __init__(self, x, y):
+            self.x = x
+            self.y = y
+
+    app = CadApp(Path("/workspace"))
+    app.root.update()
+    app._on_move(_Evt(240, 180))
+    app.root.update()
+    assert app._hair_h.winfo_class() == "Canvas"
+    info = app._hair_h.place_info()
+    assert int(float(info["height"])) == 1
+    assert int(app._hair_h.winfo_height()) <= 2
+    info_v = app._hair_v.place_info()
+    assert int(float(info_v["width"])) == 1
+    assert int(app._hair_v.winfo_width()) <= 2
+    assert str(app._hair_h.cget("bg")).lower() == "#f2e14a"
+    app.root.destroy()

@@ -1075,6 +1075,7 @@ class CadApp(ViewerToolsMixin):
         self._build_hud()
         self._build_array_panel()
         self._build_demo_toolbar()
+        self._build_move_entry_bar()
         self._bind_demo_keys()
         self.layer_panel = LayerPanel(self, parent=self._body)
         self._alive = True
@@ -1148,39 +1149,43 @@ class CadApp(ViewerToolsMixin):
         )
         self.layer_lbl.pack(side=tk.LEFT)
 
-        tools = tk.Frame(getattr(self, "_status_host", cluster), bg="#111111")
-        tools.pack(side=tk.TOP, fill=tk.X, padx=6, pady=2)
-        row4 = tk.Frame(tools, bg="#111111")
-        row4.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(row4, text="移动量", fg=YELLOW, bg="#111111", font=FONT_MONO).pack(side=tk.LEFT)
+        self.side = getattr(self, "_toolbar_host", self.root)
+
+    def _build_move_entry_bar(self) -> None:
+        """GerView: 命令在顶栏，底栏只留坐标，避免叠在相对坐标上。"""
+        host = getattr(self, "_toolbar_host", None) or self.root
+        tools = tk.Frame(host, bg="#1c1c1c")
+        tools.pack(side=tk.TOP, fill=tk.X, padx=4, pady=2)
+        row4 = tk.Frame(tools, bg="#1c1c1c")
+        row4.pack(side=tk.LEFT)
+        tk.Label(row4, text="移动量", fg=YELLOW, bg="#1c1c1c", font=FONT_MONO).pack(side=tk.LEFT)
         for step in MOVE_STEPS:
             _btn(row4, f"{step:.3f}", lambda s=step: self.set_move_step(s), width=6).pack(
                 side=tk.LEFT, padx=1
             )
         _btn(row4, "90度R", lambda: self._nudge_angle(90), width=6).pack(side=tk.LEFT, padx=2)
         self._move_lbl = tk.Label(
-            row4, text="移动量 0.010 mm", fg="#7dff7d", bg="#111111", font=FONT_MONO
+            row4, text="移动量 0.010 mm", fg="#7dff7d", bg="#1c1c1c", font=FONT_MONO
         )
         self._move_lbl.pack(side=tk.LEFT, padx=6)
         _btn(row4, "跟随鼠标旋转", self.toggle_follow_rotate, width=12).pack(side=tk.LEFT, padx=2)
 
-        row5 = tk.Frame(tools, bg="#111111")
-        row5.pack(side=tk.LEFT)
-        tk.Label(row5, text="进板方式", fg=YELLOW, bg="#111111", font=FONT_MONO).pack(side=tk.LEFT)
+        row5 = tk.Frame(tools, bg="#1c1c1c")
+        row5.pack(side=tk.LEFT, padx=(12, 0))
+        tk.Label(row5, text="进板方式", fg=YELLOW, bg="#1c1c1c", font=FONT_MONO).pack(side=tk.LEFT)
         self._board_entry_btns = {}
         for deg in (0, 90, 180, 270):
             btn = _btn(row5, f"{deg}" + chr(176), lambda d=deg: self.set_board_entry(d), width=5)
             btn.pack(side=tk.LEFT, padx=1)
             self._board_entry_btns[deg] = btn
         self._board_entry_lbl = tk.Label(
-            row5, text="进板 0" + chr(176), fg="#7dff7d", bg="#111111", font=FONT_MONO
+            row5, text="进板 0" + chr(176), fg="#7dff7d", bg="#1c1c1c", font=FONT_MONO
         )
         self._board_entry_lbl.pack(side=tk.LEFT, padx=6)
         self._sync_board_entry_lbl()
 
-        self.side = getattr(self, "_toolbar_host", self.root)
-
     def placements(self):
+
         return [] if self.result is None else self.result.placements
 
     def _layer_caption(self) -> str:
@@ -2315,20 +2320,21 @@ class CadApp(ViewerToolsMixin):
         if self._id_h is not None:
             return
         # Hidden 1px canvas items keep find_withtag("cross") and coords tests.
-        # Visible hairs are overlay Frames: GerView MouseMove XOR, not a
-        # full-canvas line bbox that forces a whole-board + label redraw.
+        # Visible hairs are 1px overlay canvases (GerView XOR width). Windows
+        # Frame cannot stay 1px and becomes two thick overlapping bands.
         self._id_h = self.canvas.create_line(
-            0, 0, 1, 0, fill="#ffffff", tags="cross", state="hidden"
+            0, 0, 1, 0, fill=YELLOW, tags="cross", state="hidden"
         )
         self._id_v = self.canvas.create_line(
-            0, 0, 0, 1, fill="#ffffff", tags="cross", state="hidden"
+            0, 0, 0, 1, fill=YELLOW, tags="cross", state="hidden"
         )
         self._id_dot = self.canvas.create_oval(
             0, 0, 1, 1, fill="#ff3030", outline="", tags="cross", state="hidden"
         )
-        self._hair_h = tk.Frame(self.canvas, bg="#ffffff")
-        self._hair_v = tk.Frame(self.canvas, bg="#ffffff")
-        self._hair_dot = tk.Frame(self.canvas, bg="#ff3030")
+        hair_kw = dict(highlightthickness=0, bd=0, relief="flat", cursor="none", takefocus=0)
+        self._hair_h = tk.Canvas(self.canvas, bg=YELLOW, width=1, height=1, **hair_kw)
+        self._hair_v = tk.Canvas(self.canvas, bg=YELLOW, width=1, height=1, **hair_kw)
+        self._hair_dot = tk.Canvas(self.canvas, bg="#ff3030", width=3, height=3, **hair_kw)
         for w in (self._hair_h, self._hair_v, self._hair_dot):
             self._bind_hair(w)
 
@@ -2339,9 +2345,12 @@ class CadApp(ViewerToolsMixin):
         w, h = self._canvas_size()
         want = (ix, iy, int(w), int(h))
         if getattr(self, "_hair_placed", None) != want:
+            self._hair_h.configure(width=int(w), height=1, bg=YELLOW)
+            self._hair_v.configure(width=1, height=int(h), bg=YELLOW)
+            self._hair_dot.configure(width=3, height=3)
             self._hair_h.place(x=0, y=iy, width=int(w), height=1)
             self._hair_v.place(x=ix, y=0, width=1, height=int(h))
-            self._hair_dot.place(x=ix - 3, y=iy - 3, width=7, height=7)
+            self._hair_dot.place(x=ix - 1, y=iy - 1, width=3, height=3)
             self._hair_placed = want
             hud = getattr(self, "hud", None)
             if hud is not None:
