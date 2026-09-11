@@ -209,7 +209,7 @@ sealed class BoardPanel : Panel
         DropOverlay();
         if (_scaled == null || !_showMarkers || Parts.Count == 0)
             return;
-        if ((long)_scaled.Width * _scaled.Height > 2_000_000)
+        if ((long)_scaled.Width * _scaled.Height > 12_000_000)
             return;
         try
         {
@@ -368,7 +368,9 @@ sealed class BoardPanel : Panel
                 g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
-        if (!blitOnly && _showMarkers && _overlay == null && Parts.Count > 0)
+        // Hair restore is blitOnly so Windows XOR never DrawParts. Mono still
+        // redraws clipped pads in the 3px strip when overlay was not baked.
+        if (_showMarkers && _overlay == null && Parts.Count > 0 && (!blitOnly || OnMono))
         {
             g.CompositingMode = CompositingMode.SourceOver;
             g.SetClip(clip);
