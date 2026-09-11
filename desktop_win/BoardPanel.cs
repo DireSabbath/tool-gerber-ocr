@@ -14,6 +14,7 @@ namespace GerberOcr.Desktop;
 /// invert the board into a residual grid). Draw is hwnd-DC PatBlt DSTINVERT
 /// on Windows (GerView XOR) or 1px FillRectangle on Mono.
 /// Mouse move never Invalidates and never DrawParts.
+/// A client-sized viewport bitmap is the restore source (no full-board resample).
 /// Pan uses ScrollWindowEx on Windows (only the uncovered strip is painted).
 /// </summary>
 sealed class BoardPanel : Panel
@@ -21,7 +22,13 @@ sealed class BoardPanel : Panel
     Bitmap? _board;
     Bitmap? _scaled;
     Bitmap? _overlay;
+    Bitmap? _view;
     bool _overlayDirty = true;
+    bool _viewDirty = true;
+    int _viewDx;
+    int _viewDy;
+    float _viewSx;
+    float _viewSy;
     Point _last;
     bool _crossOn;
     bool _userZoom;
@@ -55,6 +62,7 @@ sealed class BoardPanel : Panel
                 return;
             _showMarkers = value;
             _overlayDirty = true;
+            _viewDirty = true;
             if (IsHandleCreated)
                 Invalidate();
         }
@@ -68,6 +76,7 @@ sealed class BoardPanel : Panel
                 return;
             _showLabels = value;
             _overlayDirty = true;
+            _viewDirty = true;
             if (IsHandleCreated)
                 Invalidate();
         }
@@ -142,9 +151,18 @@ sealed class BoardPanel : Panel
     void DropScaled()
     {
         DropOverlay();
+        DropView();
         var old = _scaled;
         _scaled = null;
         old?.Dispose();
+    }
+
+    void DropView()
+    {
+        var old = _view;
+        _view = null;
+        old?.Dispose();
+        _viewDirty = true;
     }
 
     void DropOverlay()
@@ -189,6 +207,7 @@ sealed class BoardPanel : Panel
             }
             _scaled = bmp;
             _overlayDirty = true;
+            _viewDirty = true;
         }
         catch (Exception)
         {
@@ -314,7 +333,70 @@ sealed class BoardPanel : Panel
             DrawHairOn(e.Graphics);
     }
 
+    bool ViewReady()
+    {
+        int cw = Math.Max(ClientSize.Width, 1);
+        int ch = Math.Max(ClientSize.Height, 1);
+        return _view != null
+            && !_viewDirty
+            && _view.Width == cw
+            && _view.Height == ch
+            && _viewDx == ViewDx()
+            && _viewDy == ViewDy()
+            && _viewSx == ScaleFactorX
+            && _viewSy == ScaleFactorY;
+    }
+
+    void EnsureView()
+    {
+        if (ViewReady())
+            return;
+        int cw = Math.Max(ClientSize.Width, 1);
+        int ch = Math.Max(ClientSize.Height, 1);
+        if (_view == null || _view.Width != cw || _view.Height != ch)
+        {
+            DropView();
+            try
+            {
+                _view = new Bitmap(cw, ch, PixelFormat.Format32bppPArgb);
+            }
+            catch (Exception)
+            {
+                _view = null;
+                return;
+            }
+        }
+        using (var g = Graphics.FromImage(_view))
+            RenderBoard(g, new Rectangle(0, 0, cw, ch), withParts: true);
+        _viewDirty = false;
+        _viewDx = ViewDx();
+        _viewDy = ViewDy();
+        _viewSx = ScaleFactorX;
+        _viewSy = ScaleFactorY;
+    }
+
     void PaintVisible(Graphics g, Rectangle clip, bool blitOnly = false)
+    {
+        clip = Rectangle.Intersect(clip, ClientRectangle);
+        if (clip.Width <= 0 || clip.Height <= 0)
+            return;
+        if (_board == null)
+        {
+            using (var bg = new SolidBrush(Color.Black))
+                g.FillRectangle(bg, clip);
+            return;
+        }
+        if (!blitOnly)
+            EnsureView();
+        if (ViewReady())
+        {
+            BlitCache(g, _view!, clip, clip.X, clip.Y);
+            return;
+        }
+        RenderBoard(g, clip, withParts: !blitOnly);
+    }
+
+    void RenderBoard(Graphics g, Rectangle clip, bool withParts)
     {
         clip = Rectangle.Intersect(clip, ClientRectangle);
         if (clip.Width <= 0 || clip.Height <= 0)
@@ -329,7 +411,7 @@ sealed class BoardPanel : Panel
                 g.FillRectangle(bg, clip);
             return;
         }
-        if (!blitOnly)
+        if (withParts)
             EnsureOverlay();
         Bitmap? visBmp = _overlay ?? _scaled;
         DestSize(out int dw, out int dh);
@@ -368,9 +450,7 @@ sealed class BoardPanel : Panel
                 g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
-        // Hair restore is blitOnly so Windows XOR never DrawParts. Mono still
-        // redraws clipped pads in the 3px strip when overlay was not baked.
-        if (_showMarkers && _overlay == null && Parts.Count > 0 && (!blitOnly || OnMono))
+        if (withParts && _showMarkers && _overlay == null && Parts.Count > 0)
         {
             g.CompositingMode = CompositingMode.SourceOver;
             g.SetClip(clip);
@@ -425,23 +505,67 @@ sealed class BoardPanel : Panel
         {
             if (ScrollWindowEx(Handle, sdx, sdy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0) == 0)
                 return false;
+            ScrollView(sdx, sdy);
             using var g = CreateGraphics();
-            int w = ClientSize.Width;
-            int h = ClientSize.Height;
-            if (sdx > 0)
-                PaintVisible(g, new Rectangle(0, 0, sdx, h));
-            else if (sdx < 0)
-                PaintVisible(g, new Rectangle(w + sdx, 0, -sdx, h));
-            if (sdy > 0)
-                PaintVisible(g, new Rectangle(0, 0, w, sdy));
-            else if (sdy < 0)
-                PaintVisible(g, new Rectangle(0, h + sdy, w, -sdy));
+            PaintUncovered(g, sdx, sdy);
             return true;
         }
         catch (Exception)
         {
             return false;
         }
+    }
+
+    void ScrollView(int sdx, int sdy)
+    {
+        if (_view == null)
+        {
+            _viewDirty = true;
+            return;
+        }
+        try
+        {
+            using var tmp = (Bitmap)_view.Clone();
+            using var g = Graphics.FromImage(_view);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.PixelOffsetMode = PixelOffsetMode.None;
+            g.DrawImageUnscaled(tmp, sdx, sdy);
+            _viewDx = ViewDx();
+            _viewDy = ViewDy();
+        }
+        catch (Exception)
+        {
+            _viewDirty = true;
+        }
+    }
+
+    void PaintUncovered(Graphics hwnd, int sdx, int sdy)
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (sdx > 0)
+            FillViewStrip(hwnd, new Rectangle(0, 0, sdx, h));
+        else if (sdx < 0)
+            FillViewStrip(hwnd, new Rectangle(w + sdx, 0, -sdx, h));
+        if (sdy > 0)
+            FillViewStrip(hwnd, new Rectangle(0, 0, w, sdy));
+        else if (sdy < 0)
+            FillViewStrip(hwnd, new Rectangle(0, h + sdy, w, -sdy));
+    }
+
+    void FillViewStrip(Graphics hwnd, Rectangle strip)
+    {
+        strip = Rectangle.Intersect(strip, ClientRectangle);
+        if (strip.Width <= 0 || strip.Height <= 0)
+            return;
+        if (_view != null && ViewReady())
+        {
+            using (var vg = Graphics.FromImage(_view))
+                RenderBoard(vg, strip, withParts: true);
+            BlitCache(hwnd, _view, strip, strip.X, strip.Y);
+            return;
+        }
+        PaintVisible(hwnd, strip);
     }
 
     void DrawHairOn(Graphics g)
@@ -759,6 +883,7 @@ sealed class BoardPanel : Panel
         foreach (var p in Parts)
             p.Selected = hit != null && ReferenceEquals(p, hit);
         _overlayDirty = true;
+        _viewDirty = true;
     }
 
     public void SelectInMm(RectangleF mm)
@@ -766,6 +891,7 @@ sealed class BoardPanel : Panel
         foreach (var p in Parts)
             p.Selected = mm.Contains((float)p.X, (float)p.Y);
         _overlayDirty = true;
+        _viewDirty = true;
     }
 
     public void SelectAll()
@@ -778,6 +904,7 @@ sealed class BoardPanel : Panel
     public void InvalidateOverlay()
     {
         _overlayDirty = true;
+        _viewDirty = true;
         if (IsHandleCreated)
             Invalidate();
     }

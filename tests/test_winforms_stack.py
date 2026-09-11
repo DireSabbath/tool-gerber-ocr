@@ -37,6 +37,9 @@ def test_winforms_project_is_gerview_stack():
     assert "PatBlt" in src
     assert "DstInvert" in src
     assert "XorHair" in src
+    assert "EnsureView" in src
+    assert "ViewReady" in src
+    assert "RenderBoard" in src
     assert "cacheCovers" in src
     assert "blitOnly" in src
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void PaintVisible")]
