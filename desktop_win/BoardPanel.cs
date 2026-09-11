@@ -254,6 +254,16 @@ sealed class BoardPanel : Panel
         {
             Invalidate();
             Update();
+            try
+            {
+                using var g = CreateGraphics();
+                PaintBoard(g);
+                if (_crossOn)
+                    DrawGdiHair(g);
+            }
+            catch (Exception)
+            {
+            }
         }
         return true;
     }
