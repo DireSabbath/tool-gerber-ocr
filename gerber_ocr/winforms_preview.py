@@ -171,6 +171,15 @@ def _parse_job(gerber):
     return layers, origin, float(ppm)
 
 
+def _tile_lit(im) -> bool:
+    ext = im.getextrema()
+    if not ext:
+        return False
+    if isinstance(ext[0], tuple):
+        return any(band[1] > 16 for band in ext)
+    return ext[1] > 16
+
+
 def write_aa_tile(
     src_png: Path,
     out_png: Path,
@@ -183,12 +192,33 @@ def write_aa_tile(
     cache=None,
 ) -> None:
     """Visible window at client pixels. Prefer vector compose_window (2x + LANCZOS)."""
+    import math
+
     from PIL import Image
+
+    from .view_layers import compose_window, layer_vector_window
 
     dw = max(1, int(dest_size[0]))
     dh = max(1, int(dest_size[1]))
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
+    im = Image.open(src_png).convert("RGB")
+    sx, sy, sw, sh = src
+    ix0 = int(math.floor(sx))
+    iy0 = int(math.floor(sy))
+    ix1 = int(math.ceil(sx + max(sw, 1.0)))
+    iy1 = int(math.ceil(sy + max(sh, 1.0)))
+
+    def png_fallback() -> None:
+        x0 = max(0, ix0)
+        y0 = max(0, iy0)
+        x1 = min(im.width, max(ix1, x0 + 1))
+        y1 = min(im.height, max(iy1, y0 + 1))
+        if x1 <= x0 or y1 <= y0:
+            Image.new("RGB", (dw, dh), (0, 0, 0)).save(out_png)
+            return
+        im.crop((x0, y0, x1, y1)).resize((dw, dh), Image.LANCZOS).save(out_png)
+
     layers = None
     if cache:
         try:
@@ -210,23 +240,17 @@ def write_aa_tile(
         except Exception as exc:
             sys.stderr.write("aa-gerber: {0}\n".format(exc))
             layers = None
-    if layers and origin is not None and ppm:
+    if layers and origin is not None and ppm and any(layer_vector_window(L) for L in layers):
         try:
-            from .view_layers import compose_window
-
-            sx, sy, sw, sh = src
             ppm = float(ppm)
-            xmin = float(origin[0]) + float(sx) / ppm
-            ymax = float(origin[3]) - float(sy) / ppm
-            xmax = float(origin[0]) + (float(sx) + float(sw)) / ppm
-            ymin = float(origin[3]) - (float(sy) + float(sh)) / ppm
+            # Match desktop._raster_viewport: origin ymin + bitmap Y-down.
+            xmin = float(origin[0]) + float(ix0) / ppm
+            ymin = float(origin[1]) + (im.height - 1 - iy1) / ppm
+            xmax = float(origin[0]) + float(ix1) / ppm
+            ymax = float(origin[1]) + (im.height - 1 - iy0) / ppm
             bounds = (xmin, ymin, xmax, ymax)
             span_x = max(xmax - xmin, 1e-9)
             dpi = float(dw) / span_x * 25.4
-            ix0 = int(sx)
-            iy0 = int(sy)
-            ix1 = int(round(sx + max(sw, 1)))
-            iy1 = int(round(sy + max(sh, 1)))
             hi = compose_window(
                 layers,
                 bounds,
@@ -234,20 +258,13 @@ def write_aa_tile(
                 src_px=(ix0, iy0, ix1, iy1),
                 size=(dw * 2, dh * 2),
             )
+            if hi.size == (8, 8) and (dw > 8 or dh > 8):
+                raise RuntimeError("aa-vector-empty")
             if hi.size[0] >= 8 and hi.size[1] >= 8:
                 tile = hi.resize((dw, dh), Image.LANCZOS)
-                tile.save(out_png)
-                return
+                if _tile_lit(tile):
+                    tile.save(out_png)
+                    return
         except Exception as exc:
             sys.stderr.write("aa-vector: {0}\n".format(exc))
-    im = Image.open(src_png).convert("RGB")
-    sx, sy, sw, sh = src
-    x0 = max(0, int(sx))
-    y0 = max(0, int(sy))
-    x1 = min(im.width, int(round(sx + max(sw, 1))))
-    y1 = min(im.height, int(round(sy + max(sh, 1))))
-    if x1 <= x0 or y1 <= y0:
-        Image.new("RGB", (dw, dh), (0, 0, 0)).save(out_png)
-        return
-    crop = im.crop((x0, y0, x1, y1))
-    crop.resize((dw, dh), Image.LANCZOS).save(out_png)
+    png_fallback()

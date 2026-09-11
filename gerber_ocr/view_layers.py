@@ -485,8 +485,12 @@ def compose_window(
     """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。F9/叠加层从 display_mask 采样以保留对齐。"""
     visible = [L for L in layers if L.kind == "gerber" and L.visible]
     if not visible:
+        if size is not None:
+            return Image.new("RGB", (max(1, int(size[0])), max(1, int(size[1]))), BG)
         return Image.new("RGB", (8, 8), BG)
     if not any(L.parsed is not None or L.mask is not None for L in visible):
+        if size is not None:
+            return Image.new("RGB", (max(1, int(size[0])), max(1, int(size[1]))), BG)
         return Image.new("RGB", (8, 8), BG)
     ppm = float(dpi) / 25.4
     xmin, ymin, xmax, ymax = bounds_mm

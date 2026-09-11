@@ -9,12 +9,10 @@ using System.Windows.Forms;
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// GerView pcbImagePanel 1:1: AutoScroll + ScaleFactor, Paint is
-/// Clear(Black) + DrawImage(_board). Zoom uses HighQualityBicubic so
-/// copper edges are anti-aliased. Pan ScrollWindowEx then only paints
-/// the uncovered strip (no full-board DrawImage, no 32bpp window blit).
-/// Hair is 1px FillRectangle; mouse RestoreHair never Invalidates
-/// (hwnd XOR on DWM strobes).
+/// GerView pcbImagePanel 1:1: Paint is Clear(Black) + DrawImage(_board).
+/// Fit downsamples onto the hwnd DC. Zoom upsamples into a 24bpp frame
+/// then PresentFrame 1:1. Vector AA tiles are LockBits-copied (libgdiplus
+/// DrawImage 32→24 paints black). Hair is 1px FillRectangle.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -138,11 +136,12 @@ sealed class BoardPanel : Panel
 
     public Image? BoardImage => _board;
 
-    protected override void WndProc(ref Message m)
+    bool UseFrameCache()
     {
-        base.WndProc(ref m);
-        if (m.Msg == 0x0005 || m.Msg == 0x0083 || m.Msg == 0x0085)
-            HideScrollBars();
+        // libgdiplus: downsample into a 24bpp Bitmap paints black; blit to the
+        // hwnd DC works. Upsample to the hwnd DC paints black; 24bpp frame +
+        // 1:1 PresentFrame works. Vector AA is copied with LockBits, never DrawImage.
+        return ScaleFactorX > 1.02f || (_aa != null && !_panning);
     }
 
     void HideScrollBars()
@@ -219,30 +218,128 @@ sealed class BoardPanel : Panel
         old?.Dispose();
     }
 
-    public void SetAaTile(Bitmap? bmp, RectangleF srcBoard)
+    public bool SetAaTile(Bitmap? bmp, RectangleF srcBoard)
     {
-        var old = _aa;
-        if (bmp != null && bmp.PixelFormat != PixelFormat.Format24bppRgb)
+        if (bmp == null)
         {
-            var rgb = new Bitmap(bmp.Width, bmp.Height, PixelFormat.Format24bppRgb);
-            using (var g = Graphics.FromImage(rgb))
-            {
-                g.CompositingMode = CompositingMode.SourceCopy;
-                g.DrawImage(bmp, 0, 0, bmp.Width, bmp.Height);
-            }
-            bmp.Dispose();
-            bmp = rgb;
+            DropAa();
+            if (IsHandleCreated)
+                Invalidate();
+            return false;
         }
-        _aa = bmp;
+        Bitmap copy;
+        try
+        {
+            copy = CopyRgb24(bmp);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        if (!Rgb24HasSignal(copy))
+        {
+            copy.Dispose();
+            DropAa();
+            if (IsHandleCreated)
+                Invalidate();
+            return false;
+        }
+        var old = _aa;
+        _aa = copy;
         old?.Dispose();
         _aaSrc = srcBoard;
         _aaSx = ScaleFactorX;
         _aaSy = ScaleFactorY;
-        DropFrame();
         if (IsHandleCreated)
         {
             Invalidate();
             Update();
+        }
+        return true;
+    }
+
+    static Bitmap CopyRgb24(Bitmap src)
+    {
+        var dst = new Bitmap(src.Width, src.Height, PixelFormat.Format24bppRgb);
+        BlitRgb24(src, dst, 0, 0, new Rectangle(0, 0, src.Width, src.Height));
+        return dst;
+    }
+
+    static bool Rgb24HasSignal(Bitmap bmp)
+    {
+        var data = bmp.LockBits(
+            new Rectangle(0, 0, bmp.Width, bmp.Height),
+            ImageLockMode.ReadOnly,
+            PixelFormat.Format24bppRgb);
+        try
+        {
+            int w = bmp.Width;
+            int h = bmp.Height;
+            byte[] row = new byte[Math.Max(Math.Abs(data.Stride), w * 3)];
+            for (int y = 0; y < h; y++)
+            {
+                Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), row, 0, w * 3);
+                for (int i = 0; i < w * 3; i++)
+                {
+                    if (row[i] > 16)
+                        return true;
+                }
+            }
+            return false;
+        }
+        finally
+        {
+            bmp.UnlockBits(data);
+        }
+    }
+
+    static void BlitRgb24(Bitmap src, Bitmap dst, int dx, int dy, Rectangle clip)
+    {
+        var dest = Rectangle.Intersect(
+            Rectangle.Intersect(new Rectangle(dx, dy, src.Width, src.Height), clip),
+            new Rectangle(0, 0, dst.Width, dst.Height));
+        if (dest.Width <= 0 || dest.Height <= 0)
+            return;
+        int sx0 = dest.X - dx;
+        int sy0 = dest.Y - dy;
+        PixelFormat srcFmt = src.PixelFormat;
+        int srcBpp = Image.GetPixelFormatSize(srcFmt) / 8;
+        if (srcBpp < 3)
+            return;
+        var srcData = src.LockBits(
+            new Rectangle(sx0, sy0, dest.Width, dest.Height),
+            ImageLockMode.ReadOnly,
+            srcFmt);
+        var dstData = dst.LockBits(dest, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+        try
+        {
+            int copySrc = dest.Width * srcBpp;
+            int copyDst = dest.Width * 3;
+            byte[] sbuf = new byte[Math.Max(Math.Abs(srcData.Stride), copySrc)];
+            byte[] dbuf = new byte[copyDst];
+            for (int y = 0; y < dest.Height; y++)
+            {
+                IntPtr sRow = IntPtr.Add(srcData.Scan0, y * srcData.Stride);
+                IntPtr dRow = IntPtr.Add(dstData.Scan0, y * dstData.Stride);
+                Marshal.Copy(sRow, sbuf, 0, copySrc);
+                if (srcBpp == 3)
+                    Marshal.Copy(sbuf, 0, dRow, copyDst);
+                else
+                {
+                    for (int x = 0; x < dest.Width; x++)
+                    {
+                        dbuf[x * 3] = sbuf[x * srcBpp];
+                        dbuf[x * 3 + 1] = sbuf[x * srcBpp + 1];
+                        dbuf[x * 3 + 2] = sbuf[x * srcBpp + 2];
+                    }
+                    Marshal.Copy(dbuf, 0, dRow, copyDst);
+                }
+            }
+        }
+        finally
+        {
+            src.UnlockBits(srcData);
+            dst.UnlockBits(dstData);
         }
     }
 
@@ -318,6 +415,7 @@ sealed class BoardPanel : Panel
             ScaleFactorX = ScaleFactorY = s;
             SyncScrollSize();
             _scroll = Point.Empty;
+            DropFrame();
         }
         finally
         {
@@ -413,9 +511,56 @@ sealed class BoardPanel : Panel
         clip = Rectangle.Intersect(clip, ClientRectangle);
         if (clip.Width <= 0 || clip.Height <= 0)
             return;
+        if (!UseFrameCache())
+        {
+            PaintBoardInto(g, clip);
+            return;
+        }
         EnsureFrame();
-        PaintBoardInto(_frameG!, clip);
+        bool aa = !_panning && _aa != null && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f;
+        if (aa)
+            PaintAaFrame(clip);
+        else
+            PaintBoardInto(_frameG!, clip);
         PresentFrame(g, clip);
+    }
+
+    void PaintAaFrame(Rectangle clip)
+    {
+        if (_frame == null || _aa == null)
+            return;
+        int dx = ViewDx();
+        int dy = ViewDy();
+        float sx = Math.Max(ScaleFactorX, 1e-4f);
+        float sy = Math.Max(ScaleFactorY, 1e-4f);
+        int ax = dx + (int)Math.Round(_aaSrc.X * sx);
+        int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
+        _frameG?.Dispose();
+        _frameG = null;
+        using (var g = Graphics.FromImage(_frame))
+        {
+            if (clip.Contains(ClientRectangle))
+                g.Clear(Color.Black);
+            else
+            {
+                using var bg = new SolidBrush(Color.Black);
+                g.FillRectangle(bg, clip);
+            }
+        }
+        BlitRgb24(_aa, _frame, ax, ay, clip);
+        _frameG = Graphics.FromImage(_frame);
+        if (_showMarkers && Parts.Count > 0)
+        {
+            var oldClip = _frameG.Clip;
+            _frameG.SetClip(clip, CombineMode.Intersect);
+            _frameG.SmoothingMode = SmoothingMode.AntiAlias;
+            _frameG.TranslateTransform(dx, dy);
+            _frameG.ScaleTransform(ScaleFactorX, ScaleFactorY);
+            DrawParts(_frameG);
+            _frameG.ResetTransform();
+            _frameG.SmoothingMode = SmoothingMode.None;
+            _frameG.Clip = oldClip;
+        }
     }
 
     void PaintBoardInto(Graphics g, Rectangle clip)
@@ -448,21 +593,14 @@ sealed class BoardPanel : Panel
         {
             float sx = Math.Max(ScaleFactorX, 1e-4f);
             float sy = Math.Max(ScaleFactorY, 1e-4f);
-            bool aa = !_panning && _aa != null;
+            bool aa = !_panning && _aa != null && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f;
             if (aa)
             {
                 int ax = dx + (int)Math.Round(_aaSrc.X * sx);
                 int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
                 g.PixelOffsetMode = PixelOffsetMode.None;
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.DrawImage(
-                    _aa!,
-                    new Rectangle(ax, ay, _aa!.Width, _aa.Height),
-                    0,
-                    0,
-                    _aa.Width,
-                    _aa.Height,
-                    GraphicsUnit.Pixel);
+                g.DrawImageUnscaled(_aa!, ax, ay);
             }
             else
             {
@@ -470,13 +608,6 @@ sealed class BoardPanel : Panel
                 float srcY = (vis.Y - dy) / sy;
                 float srcW = vis.Width / sx;
                 float srcH = vis.Height / sy;
-                // libgdiplus HighQualityBicubic of a large downsample paints black.
-                // GerView uses NearestNeighbor+Half; zoom AA comes from the vector tile.
-                bool down = srcW >= vis.Width - 0.5f && srcH >= vis.Height - 0.5f;
-                g.InterpolationMode = down
-                    ? InterpolationMode.NearestNeighbor
-                    : InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = down ? PixelOffsetMode.Half : PixelOffsetMode.HighQuality;
                 g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
@@ -496,6 +627,8 @@ sealed class BoardPanel : Panel
     {
         if (sdx == 0 && sdy == 0)
             return true;
+        if (!UseFrameCache() || ScaleFactorX <= 1.02f)
+            return false;
         int w = ClientSize.Width;
         int h = ClientSize.Height;
         if (Math.Abs(sdx) >= w || Math.Abs(sdy) >= h)
@@ -625,6 +758,8 @@ sealed class BoardPanel : Panel
         SyncScrollSize();
         KeepBoardUnderClient(board, client);
         DropAa();
+        if (next <= 1.02f)
+            DropFrame();
         Invalidate();
         ShowCrossAt(client);
         NotifyCross();
@@ -920,7 +1055,7 @@ sealed class BoardPanel : Panel
         int h = Math.Max(ClientSize.Height, 1);
         var hz = new Rectangle(0, p.Y - 1, w, 3);
         var vt = new Rectangle(p.X - 1, 0, 3, h);
-        if (_frame != null)
+        if (_frame != null && UseFrameCache())
         {
             PresentFrame(g, hz);
             PresentFrame(g, vt);

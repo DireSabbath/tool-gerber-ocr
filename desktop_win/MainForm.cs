@@ -424,8 +424,7 @@ sealed class MainForm : Form
             _previewPng = _args.Image;
             LoadBitmap(_args.Image!);
             ApplySidecar(Path.ChangeExtension(_args.Image!, ".meta"), _args.Image!);
-            if (string.IsNullOrEmpty(_source))
-                _source = GuessSampleGerber();
+            _source = GuessSampleGerber();
             ScheduleAaTile();
             return;
         }
@@ -438,6 +437,15 @@ sealed class MainForm : Form
 
     string? GuessSampleGerber()
     {
+        var names = new List<string>();
+        string prefer = _layerName.Text.Trim();
+        if (!string.IsNullOrEmpty(prefer))
+            names.Add(prefer);
+        foreach (var n in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
+        {
+            if (!names.Contains(n))
+                names.Add(n);
+        }
         foreach (var root in new[]
         {
             Args.CleanPath(_args.Samples),
@@ -447,7 +455,7 @@ sealed class MainForm : Form
         {
             if (string.IsNullOrWhiteSpace(root))
                 continue;
-            foreach (var name in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
+            foreach (var name in names)
             {
                 string p;
                 try
@@ -892,8 +900,10 @@ sealed class MainForm : Form
                 {
                     using var fs = File.OpenRead(outp);
                     using var tmp = new Bitmap(fs);
-                    _board.SetAaTile(new Bitmap(tmp), src);
-                    _meta.Text = "抗锯齿 " + dest.Width + "x" + dest.Height;
+                    if (_board.SetAaTile(tmp, src))
+                        _meta.Text = "抗锯齿 " + dest.Width + "x" + dest.Height;
+                    else
+                        _meta.Text = "抗锯齿跳过";
                 }
                 catch (Exception)
                 {

@@ -125,6 +125,14 @@ def test_winforms_project_is_gerview_stack():
     assert "OnRenderButtonBackground" in src
     assert "ViewIdle" in src
     assert "SetAaTile" in src
+    assert "LockBits" in src
+    assert "CopyRgb24" in src
+    assert "BlitRgb24" in src
+    assert "UseFrameCache" in src
+    assert "PaintAaFrame" in src
+    assert "GuessSampleGerber" in src
+    assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")]
+    assert "抗锯齿跳过" in src
     assert "ScheduleAaTile" in src
     assert "Interval = 150" in src
     assert "--gerber" in src
@@ -135,6 +143,9 @@ def test_winforms_project_is_gerview_stack():
     assert "LANCZOS" in preview
     assert "compose_window" in preview
     assert "write_job_cache" in preview
+    assert "layer_vector_window" in preview
+    assert "_tile_lit" in preview
+    assert "im.height - 1 - iy1" in preview
     main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "--gerber" in main_py
     assert "--cache" in main_py
@@ -367,6 +378,46 @@ def test_winforms_aa_tile_vector_window(tmp_path):
     assert vec_stair < lz_stair
     assert vec_unique > lz_unique
     assert vec_unique >= 40
+
+
+def test_aa_tile_wrong_origin_falls_back_to_png(tmp_path):
+    from PIL import Image
+
+    gbx = tmp_path / "pad.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = winforms_preview.write_preview(gbx, png)
+    img = Image.open(png)
+    pix = img.load()
+    hits = [
+        (x, y)
+        for y in range(img.height)
+        for x in range(img.width)
+        if pix[x, y][0] > 40
+    ]
+    xs = [p[0] for p in hits]
+    ys = [p[1] for p in hits]
+    src = (float(min(xs)), float(min(ys)), float(max(xs) - min(xs) + 1), float(max(ys) - min(ys) + 1))
+    dest = (120, 120)
+    bad_origin = [v + 5000.0 for v in meta["origin"]]
+    out = tmp_path / "fallback.png"
+    winforms_preview.write_aa_tile(
+        png,
+        out,
+        src,
+        dest,
+        gerber=gbx,
+        origin=bad_origin,
+        ppm=meta["ppm"],
+        cache=png.with_suffix(".job.pkl"),
+    )
+    tile = Image.open(out)
+    assert tile.size == dest
+    reds = {tile.getpixel((x, dest[1] // 2))[0] for x in range(tile.size[0])}
+    assert max(reds) > 80
 
 
 def test_tile_cli_accepts_negative_origin(tmp_path):
