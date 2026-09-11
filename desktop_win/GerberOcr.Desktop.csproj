@@ -9,5 +9,6 @@
     <AssemblyName>GerberOcr.Desktop</AssemblyName>
     <RootNamespace>GerberOcr.Desktop</RootNamespace>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 </Project>

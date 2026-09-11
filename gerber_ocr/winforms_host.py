@@ -1,4 +1,4 @@
-"""Launch the WinForms viewer (GerView stack: System.Windows.Forms + GDI XOR)."""
+"""Launch the WinForms viewer (GerView stack: System.Windows.Forms + GDI 1px hair)."""
 
 from __future__ import annotations
 

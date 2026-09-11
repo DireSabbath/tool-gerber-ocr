@@ -18,12 +18,96 @@ def test_winforms_project_is_gerview_stack():
     assert "UseWindowsForms" in csproj
     src = _cs()
     assert "DrawMouseCross" in src
-    assert "DrawReversibleLine" in src
-    assert "Graphics.Clear" in src or "g.Clear" in src
-    assert "OnMono" in src
+    assert "DrawGdiHair" in src
+    assert "RestoreHair" in src
+    assert "CreateGraphics" in src
+    assert "_lastClient" in src
+    assert "RebuildScaled" in src
+    assert "NotifyCross" in src
+    assert "TickCount" in src
+    assert "FillRectangle" in src
+    assert "RestoreHair" in src
     assert "DrawReversibleFrame" in src
     assert "pcbImagePanel" in src
+    assert "PcbImagePanel_Paint" in src
+    assert "RebuildOverlay" in src
+    assert "EnsureOverlay" in src
+    assert "BlitCache" in src
+    blit = src[src.find("void BlitCache") : src.find("bool PanByScrollWindow")]
+    assert "_viewG" in blit
+    assert "BitBlt" in src
+    assert "PatBlt" in src
+    assert "DstInvert" in src
+    assert "XorHair" in src
+    assert "EnsureView" in src
+    assert "ViewReady" in src
+    assert "RenderBoard" in src
+    assert "cacheCovers" in src
+    assert "blitOnly" in src
+    paint = src[src.find("void PcbImagePanel_Paint") : src.find("void PaintVisible")]
+    assert "DrawHairOn" in paint
+    assert "DrawReversibleLine" not in paint
+    assert "ControlPaint.DrawReversibleLine" not in src
+    hair = src[src.find("void DrawGdiHair") : src.find("bool XorHair(")]
+    assert "FillRectangle" in hair
+    assert "SmoothingMode.None" in hair
+    assert "DrawLine" not in hair
     assert "PcbImagePanel_MouseMove" in src
+    move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
+    assert "Invalidate()" not in move
+    assert "ShowCrossAt" in move
+    show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
+    assert "CreateGraphics" in show
+    assert "RestoreHair" in show
+    assert "RestoreHairHdc" in show
+    assert "GetDC" in show
+    assert "XorHair" in show
+    assert "PresentViewHdc" in show
+    hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
+    assert "RestoreHair" in hide
+    assert "PresentViewHdc" in hide
+    assert "XorHairHwnd" not in hide
+    restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
+    assert "blitOnly" in restore
+    assert "RestoreHairHdc" in restore
+    assert "_viewG" in restore
+    assert "DrawParts" not in restore
+    assert "GdiFlush" not in src
+    assert "0x0020" in src
+    assert "CS_OWNDC" in src
+    manifest = (ROOT / "desktop_win" / "app.manifest").read_text(encoding="utf-8")
+    assert "dpiAware" in manifest
+    assert "true/pm" not in manifest
+    assert "PerMonitorV2" not in manifest
+    cfg = (ROOT / "desktop_win" / "App.config").read_text(encoding="utf-8")
+    assert "DpiAwareness" in cfg
+    assert "System" in cfg
+    assert "SetProcessDPIAware" in src
+    assert "ApplicationManifest" in (ROOT / "desktop_win" / "GerberOcr.Desktop.csproj").read_text(encoding="utf-8")
+    hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
+    assert "RestoreHair" in hide
+    assert "XorHairHwnd" not in hide
+    restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
+    assert "blitOnly" in restore
+    assert "DrawParts" not in restore
+    assert "_rel.AutoSize = false" in src
+    assert "_scale.AutoSize = false" in src
+    assert "_meta.AutoSize = false" in src
+    assert "DoubleBuffered = false" in src
+    assert "SetStyle(ControlStyles.OptimizedDoubleBuffer, false)" in src
+    resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
+    assert "_lastClient" in resize
+    assert "FitView" in resize
+    scroll = src[src.find("void PcbImagePanel_Scroll") : src.find("void pcbImagePanel_MouseEnter")]
+    assert "_panning" in scroll
+    assert "Invalidate()" not in scroll
+    move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
+    assert "PaintVisible" in move
+    assert "PanByScrollWindow" in move
+    assert "ScrollWindowEx" in src
+    panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
+    assert "SW_INVALIDATE" not in panfn
+    assert "PaintVisible" in panfn
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "ScaleFactorX" in src

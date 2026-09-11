@@ -317,7 +317,15 @@ def copy_winforms(folder: Path) -> None:
     csproj = ROOT / "desktop_win" / "GerberOcr.Desktop.csproj"
     pub = ROOT / "desktop_win" / "publish"
     exe = pub / "GerberOcr.Desktop.exe"
-    if not exe.is_file():
+
+    def _winforms_sources_newer(built: Path) -> bool:
+        latest = 0.0
+        for p in (ROOT / "desktop_win").glob("*.cs"):
+            latest = max(latest, p.stat().st_mtime)
+        csproj_t = csproj.stat().st_mtime if csproj.is_file() else 0
+        return max(latest, csproj_t) > built.stat().st_mtime
+
+    if not exe.is_file() or _winforms_sources_newer(exe):
         subprocess.check_call(
             [
                 "dotnet",
