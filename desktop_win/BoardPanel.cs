@@ -9,10 +9,11 @@ namespace GerberOcr.Desktop;
 
 /// <summary>
 /// GerView pcbImagePanel 1:1: AutoScroll + ScaleFactor, Paint is
-/// Clear(Black) + DrawImage(_board, scroll×scale). Hair is hwnd-DC
-/// PatBlt DSTINVERT (EraseMouseCross, paint board, DrawMouseCross).
-/// Never copy a 32bpp viewport cache onto the window DC (Win11 DWM
-/// presents that as a black board). Mouse move never Invalidates.
+/// Clear(Black) + DrawImage(_board). Zoom uses HighQualityBicubic so
+/// copper edges are anti-aliased. Pan ScrollWindowEx then only paints
+/// the uncovered strip (no full-board DrawImage, no 32bpp window blit).
+/// Hair is 1px FillRectangle; mouse RestoreHair never Invalidates
+/// (hwnd XOR on DWM strobes).
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -77,6 +78,9 @@ sealed class BoardPanel : Panel
     static extern bool PatBlt(IntPtr hdc, int x, int y, int w, int h, int rop);
 
     [DllImport("user32.dll")]
+    static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
+
+    [DllImport("user32.dll")]
     static extern IntPtr GetDC(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -88,14 +92,14 @@ sealed class BoardPanel : Panel
         BackColor = Color.Black;
         Dock = DockStyle.Fill;
         TabStop = true;
-        DoubleBuffered = false;
+        DoubleBuffered = true;
         AutoScroll = true;
         SetStyle(
             ControlStyles.UserPaint
                 | ControlStyles.AllPaintingInWmPaint
-                | ControlStyles.Opaque,
+                | ControlStyles.Opaque
+                | ControlStyles.OptimizedDoubleBuffer,
             true);
-        SetStyle(ControlStyles.OptimizedDoubleBuffer, false);
         UpdateStyles();
         MouseMove += PcbImagePanel_MouseMove;
         MouseLeave += pcbImagePanel_MouseLeave;
@@ -216,16 +220,14 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// GerView OnPaint: EraseMouseCross, paint board (no hair), DrawMouseCross.
+    /// GerView paint: board then 1px hair in the same Graphics.
+    /// Hair is drawn here (not hwnd XOR) so double-buffer present cannot strobe.
     /// </summary>
     protected override void OnPaint(PaintEventArgs e)
     {
-        if (!OnMono)
-            EraseMouseCross();
+        _xorVisible = false;
         base.OnPaint(e);
-        if (!OnMono && _crossOn)
-            PaintMouseCross(_last);
-        else if (OnMono && _crossOn)
+        if (_crossOn)
             DrawGdiHair(e.Graphics);
     }
 
@@ -235,7 +237,8 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// GerView pcbImagePanel_Paint: Clear black + DrawImage(_board) at scroll×scale.
+    /// GerView pcbImagePanel_Paint: fill black + DrawImage(_board) at scroll×scale.
+    /// HighQualityBicubic anti-aliases copper edges when zoomed.
     /// </summary>
     void PaintBoard(Graphics g)
     {
@@ -247,8 +250,9 @@ sealed class BoardPanel : Panel
         clip = Rectangle.Intersect(clip, ClientRectangle);
         if (clip.Width <= 0 || clip.Height <= 0)
             return;
-        g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
         g.SmoothingMode = SmoothingMode.None;
         if (clip.Contains(ClientRectangle))
             g.Clear(Color.Black);
@@ -265,15 +269,57 @@ sealed class BoardPanel : Panel
         int dy = ViewDy();
         int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
         int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
-        g.DrawImage(_board, new Rectangle(dx, dy, dw, dh));
+        var dest = new Rectangle(dx, dy, dw, dh);
+        Rectangle vis = Rectangle.Intersect(dest, clip);
+        if (vis.Width > 0 && vis.Height > 0)
+        {
+            float sx = Math.Max(ScaleFactorX, 1e-4f);
+            float sy = Math.Max(ScaleFactorY, 1e-4f);
+            float srcX = (vis.X - dx) / sx;
+            float srcY = (vis.Y - dy) / sy;
+            float srcW = vis.Width / sx;
+            float srcH = vis.Height / sy;
+            g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
+        }
         if (_showMarkers && Parts.Count > 0)
         {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TranslateTransform(dx, dy);
             g.ScaleTransform(ScaleFactorX, ScaleFactorY);
             DrawParts(g);
             g.ResetTransform();
+            g.SmoothingMode = SmoothingMode.None;
         }
         g.Clip = oldClip;
+    }
+
+    bool PanByScrollWindow(int sdx, int sdy)
+    {
+        if (sdx == 0 && sdy == 0)
+            return true;
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (OnMono || Math.Abs(sdx) >= w || Math.Abs(sdy) >= h)
+            return false;
+        try
+        {
+            if (ScrollWindowEx(Handle, sdx, sdy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0) == 0)
+                return false;
+            using var g = CreateGraphics();
+            if (sdx > 0)
+                PaintBoard(g, new Rectangle(0, 0, sdx, h));
+            else if (sdx < 0)
+                PaintBoard(g, new Rectangle(w + sdx, 0, -sdx, h));
+            if (sdy > 0)
+                PaintBoard(g, new Rectangle(0, 0, w, sdy));
+            else if (sdy < 0)
+                PaintBoard(g, new Rectangle(0, h + sdy, w, -sdy));
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     void DrawGdiHair(Graphics g)
@@ -467,14 +513,21 @@ sealed class BoardPanel : Panel
     {
         if (_panning)
         {
+            int odx = ViewDx();
+            int ody = ViewDy();
             _panNx = -_panScroll.X - (e.X - _panMouse.X);
             _panNy = -_panScroll.Y - (e.Y - _panMouse.Y);
             if (IsHandleCreated)
             {
+                int sdx = ViewDx() - odx;
+                int sdy = ViewDy() - ody;
                 try
                 {
-                    using var g = CreateGraphics();
-                    PaintBoard(g);
+                    if (!PanByScrollWindow(sdx, sdy))
+                    {
+                        using var g = CreateGraphics();
+                        PaintBoard(g);
+                    }
                 }
                 catch (Exception)
                 {
@@ -560,7 +613,7 @@ sealed class BoardPanel : Panel
 
     void ShowCrossAt(Point client)
     {
-        if (_crossOn && client == _last && (OnMono || _xorVisible))
+        if (_crossOn && client == _last)
             return;
         Point old = _last;
         bool was = _crossOn;
@@ -570,15 +623,10 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            if (OnMono)
-            {
-                using var g = CreateGraphics();
-                if (was)
-                    RestoreHair(g, old);
-                DrawGdiHair(g);
-                return;
-            }
-            PaintMouseCross(_last);
+            using var g = CreateGraphics();
+            if (was)
+                RestoreHair(g, old);
+            DrawGdiHair(g);
         }
         catch (Exception)
         {
@@ -595,13 +643,8 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            if (OnMono)
-            {
-                using var g = CreateGraphics();
-                RestoreHair(g, _last);
-                return;
-            }
-            EraseMouseCross();
+            using var g = CreateGraphics();
+            RestoreHair(g, _last);
         }
         catch (Exception)
         {
@@ -631,27 +674,16 @@ sealed class BoardPanel : Panel
         _xorVisible = false;
     }
 
-    /// <summary>GerView DrawMouseCross: XOR-off if live, then 1px XOR-on at client.</summary>
+    /// <summary>1px hair: restore board under the old line, then FillRectangle.</summary>
     void PaintMouseCross(Point p)
     {
-        EraseMouseCross();
-        if (!IsHandleCreated || ClientSize.Width < 2 || ClientSize.Height < 2)
+        if (!IsHandleCreated)
             return;
-        IntPtr hdc = GetDC(Handle);
-        if (hdc == IntPtr.Zero)
-            return;
-        try
-        {
-            if (XorHair(hdc, p))
-            {
-                _xorAt = p;
-                _xorVisible = true;
-            }
-        }
-        finally
-        {
-            ReleaseDC(Handle, hdc);
-        }
+        using var g = CreateGraphics();
+        RestoreHair(g, _xorAt);
+        _last = p;
+        DrawGdiHair(g);
+        _xorAt = p;
     }
 
     /// <summary>Mono only: redraw board strips under the old 1px hair.</summary>

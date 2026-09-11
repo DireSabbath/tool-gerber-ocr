@@ -49,25 +49,26 @@ sealed class MainForm : Form
 
         _status.SizingGrip = false;
         _status.LayoutStyle = ToolStripLayoutStyle.Table;
-        _status.BackColor = Color.FromArgb(17, 17, 17);
+        _status.BackColor = UiChrome.Status;
+        _status.Renderer = new DarkToolStripRenderer();
         _rel.Name = "xLocationToolStripStatusLabel";
         _rel.AutoSize = false;
         _rel.Width = 520;
-        _rel.ForeColor = Color.FromArgb(221, 221, 221);
+        _rel.ForeColor = UiChrome.Text;
         _rel.Text = "相对坐标: (0.000, 0.000) [基准（0.000,0.000）]";
         _scale.Name = "scaleToolStripStatusLabel";
         _scale.AutoSize = false;
         _scale.Width = 100;
-        _scale.ForeColor = Color.FromArgb(180, 220, 180);
+        _scale.ForeColor = UiChrome.Green;
         _scale.Text = "缩放 1.00x";
         _layerName.Name = "LayerNameToolStripStatusLabel";
         _layerName.AutoSize = false;
         _layerName.Width = 160;
-        _layerName.ForeColor = Color.FromArgb(200, 200, 200);
+        _layerName.ForeColor = UiChrome.Text;
         _layerName.Text = "";
         _meta.Name = "toolStripStatusLabel2";
         _meta.AutoSize = false;
-        _meta.ForeColor = Color.FromArgb(200, 200, 200);
+        _meta.ForeColor = UiChrome.Text;
         _meta.Spring = true;
         _meta.TextAlign = ContentAlignment.MiddleRight;
         _meta.Text = "元件定位0/0:库号码[]物料编码[]规格型号[]角度[] [焊盘]基准角[]放置角[]";
@@ -76,25 +77,17 @@ sealed class MainForm : Form
         _status.Items.Add(_layerName);
         _status.Items.Add(_meta);
 
-        _layers.View = View.Details;
-        _layers.FullRowSelect = true;
-        _layers.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        StyleList(_layers);
         _layers.Columns.Add("图层", 140);
         _layers.Columns.Add("数量", 50);
         _layers.Dock = DockStyle.Fill;
-        _layers.BackColor = Color.FromArgb(28, 28, 28);
-        _layers.ForeColor = Color.White;
 
-        _coords.View = View.Details;
-        _coords.FullRowSelect = true;
-        _coords.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        StyleList(_coords);
         _coords.LabelEdit = true;
         _coords.Columns.Add("位号", 70);
         _coords.Columns.Add("X", 70);
         _coords.Columns.Add("Y", 70);
         _coords.Dock = DockStyle.Fill;
-        _coords.BackColor = Color.FromArgb(28, 28, 28);
-        _coords.ForeColor = Color.White;
         _coords.SelectedIndexChanged += (_, _) =>
         {
             if (_coords.SelectedItems.Count == 0) return;
@@ -107,11 +100,15 @@ sealed class MainForm : Form
             }
         };
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
+        var tabs = new TabControl { Dock = DockStyle.Fill, DrawMode = TabDrawMode.OwnerDrawFixed };
+        tabs.SizeMode = TabSizeMode.Fixed;
+        tabs.ItemSize = new Size(72, 22);
+        tabs.BackColor = UiChrome.Panel;
+        tabs.DrawItem += PaintTab;
         tabs.TabPages.Add(Tab("图层", _layers));
         tabs.TabPages.Add(Tab("坐标", _coords));
 
-        var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = Color.FromArgb(28, 28, 28) };
+        var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = UiChrome.Panel };
         left.Controls.Add(tabs);
 
         Controls.Add(_board);
@@ -144,16 +141,59 @@ sealed class MainForm : Form
         };
     }
 
+    static void StyleList(ListView lv)
+    {
+        lv.View = View.Details;
+        lv.FullRowSelect = true;
+        lv.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        lv.BackColor = UiChrome.Panel;
+        lv.ForeColor = Color.White;
+        lv.BorderStyle = BorderStyle.None;
+        lv.OwnerDraw = true;
+        lv.DrawColumnHeader += UiChrome.PaintListHeader;
+        lv.DrawItem += UiChrome.PaintListItem;
+        lv.DrawSubItem += UiChrome.PaintListSubItem;
+        UiChrome.DropVisualTheme(lv);
+    }
+
+    static void PaintTab(object? sender, DrawItemEventArgs e)
+    {
+        var tabs = (TabControl)sender!;
+        var page = tabs.TabPages[e.Index];
+        bool sel = e.Index == tabs.SelectedIndex;
+        using var bg = new SolidBrush(sel ? UiChrome.Header : UiChrome.Panel);
+        e.Graphics.FillRectangle(bg, e.Bounds);
+        TextRenderer.DrawText(
+            e.Graphics,
+            page.Text,
+            tabs.Font,
+            e.Bounds,
+            sel ? UiChrome.Yellow : UiChrome.Text,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+    }
+
     static TabPage Tab(string title, Control child)
     {
-        var page = new TabPage(title);
+        var page = new TabPage(title)
+        {
+            BackColor = UiChrome.Panel,
+            ForeColor = Color.White,
+            UseVisualStyleBackColor = false,
+        };
         page.Controls.Add(child);
         return page;
     }
 
     ToolStrip BuildToolbar()
     {
-        var bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, BackColor = Color.FromArgb(28, 28, 28) };
+        var bar = new ToolStrip
+        {
+            GripStyle = ToolStripGripStyle.Hidden,
+            BackColor = UiChrome.Bar,
+            ForeColor = Color.White,
+            Renderer = new DarkToolStripRenderer(),
+            Padding = new Padding(4, 2, 4, 2),
+        };
         bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
         bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard));
         bar.Items.Add(Btn("合并", Color.FromArgb(58, 138, 74), MergeGerber));
@@ -168,7 +208,14 @@ sealed class MainForm : Form
 
     static ToolStripButton Btn(string text, Color bg, Action click)
     {
-        var b = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.Text, BackColor = bg, ForeColor = Color.White };
+        var b = new ToolStripButton(text)
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            BackColor = bg,
+            ForeColor = Color.White,
+            AutoSize = true,
+            Padding = new Padding(8, 2, 8, 2),
+        };
         b.Click += (_, _) => click();
         return b;
     }
@@ -178,15 +225,15 @@ sealed class MainForm : Form
         var row = new FlowLayoutPanel
         {
             AutoSize = true,
-            BackColor = Color.FromArgb(28, 28, 28),
+            BackColor = UiChrome.Bar,
             Padding = new Padding(6, 2, 6, 2),
             WrapContents = true,
         };
-        void addLbl(string t, Color c) => row.Controls.Add(new Label { Text = t, ForeColor = c, AutoSize = true, Margin = new Padding(4, 6, 4, 0) });
-        addLbl("移动量", Color.FromArgb(242, 225, 74));
+        void addLbl(string t, Color c) => row.Controls.Add(new Label { Text = t, ForeColor = c, BackColor = UiChrome.Bar, AutoSize = true, Margin = new Padding(4, 6, 4, 0) });
+        addLbl("移动量", UiChrome.Yellow);
         foreach (var s in new[] { "0.010", "0.100", "1.000" })
         {
-            var btn = new Button { Text = s, AutoSize = true };
+            var btn = FlatButton(s);
             double mm = double.Parse(s, CultureInfo.InvariantCulture);
             btn.Click += (_, _) =>
             {
@@ -195,20 +242,37 @@ sealed class MainForm : Form
             };
             row.Controls.Add(btn);
         }
-        var rot = new Button { Text = "90度R", AutoSize = true };
+        var rot = FlatButton("90度R");
         rot.Click += (_, _) => RotateSelected(90);
         row.Controls.Add(rot);
         _moveHint.Text = "移动量 0.010 mm";
-        _moveHint.ForeColor = Color.FromArgb(125, 255, 125);
+        _moveHint.ForeColor = UiChrome.Green;
+        _moveHint.BackColor = UiChrome.Bar;
         _moveHint.AutoSize = true;
         _moveHint.Margin = new Padding(4, 6, 4, 0);
         row.Controls.Add(_moveHint);
-        row.Controls.Add(new Button { Text = "跟随鼠标旋转", AutoSize = true });
-        addLbl("进板方式", Color.FromArgb(242, 225, 74));
+        row.Controls.Add(FlatButton("跟随鼠标旋转"));
+        addLbl("进板方式", UiChrome.Yellow);
         foreach (var s in new[] { "0°", "90°", "180°", "270°" })
-            row.Controls.Add(new Button { Text = s, AutoSize = true });
-        addLbl("进板 0°", Color.FromArgb(125, 255, 125));
+            row.Controls.Add(FlatButton(s));
+        addLbl("进板 0°", UiChrome.Green);
         return row;
+    }
+
+    static Button FlatButton(string text)
+    {
+        var btn = new Button
+        {
+            Text = text,
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = UiChrome.FlatBtn,
+            ForeColor = Color.White,
+            Margin = new Padding(2, 2, 2, 2),
+        };
+        btn.FlatAppearance.BorderColor = UiChrome.Border;
+        btn.FlatAppearance.MouseOverBackColor = UiChrome.Select;
+        return btn;
     }
 
     void RotateSelected(double deg)

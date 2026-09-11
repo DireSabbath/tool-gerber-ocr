@@ -30,13 +30,12 @@ def test_winforms_project_is_gerview_stack():
     assert "PcbImagePanel_Paint" in src
     assert "PaintBoard" in src
     assert "g.Clear(Color.Black)" in src
-    assert "g.DrawImage(_board, new Rectangle(dx, dy, dw, dh))" in src
+    assert "HighQualityBicubic" in src
+    assert "GraphicsUnit.Pixel" in src
     assert "BitBlt" not in src
     assert "BlitCache" not in src
     assert "EnsureView" not in src
     assert "PaintVisible" not in src
-    assert "PanByScrollWindow" not in src
-    assert "ScrollWindowEx" not in src
     assert "Format32bppPArgb" not in src
     assert "PatBlt" in src
     assert "DstInvert" in src
@@ -44,13 +43,13 @@ def test_winforms_project_is_gerview_stack():
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "PaintBoard" in paint
     assert "DrawImage" in paint
+    assert "HighQualityBicubic" in paint
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint
     assert "ControlPaint.DrawReversibleLine" not in src
     onpaint = src[src.find("void OnPaint(PaintEventArgs") : src.find("void PcbImagePanel_Paint")]
-    assert "EraseMouseCross" in onpaint
-    assert "PaintMouseCross" in onpaint
+    assert "DrawGdiHair" in onpaint
     hair = src[src.find("void DrawGdiHair") : src.find("bool XorHair(")]
     assert "FillRectangle" in hair
     assert "SmoothingMode.None" in hair
@@ -60,15 +59,15 @@ def test_winforms_project_is_gerview_stack():
     assert "Invalidate()" not in move
     assert "ShowCrossAt" in move
     assert "PaintBoard" in move
+    assert "PanByScrollWindow" in move
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
-    assert "PaintMouseCross" in show
+    assert "DrawGdiHair" in show
     assert "RestoreHairHdc" not in show
     assert "PresentViewHdc" not in show
     hide = src[src.find("void HideCross") : src.find("void EraseMouseCross")]
     assert "RestoreHair" in hide
-    assert "EraseMouseCross" in hide
     assert "XorHairHwnd" not in hide
     assert "PresentViewHdc" not in hide
     restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
@@ -92,15 +91,14 @@ def test_winforms_project_is_gerview_stack():
     assert "ApplicationManifest" in (ROOT / "desktop_win" / "GerberOcr.Desktop.csproj").read_text(encoding="utf-8")
     hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
     assert "RestoreHair" in hide
-    assert "XorHairHwnd" not in hide
     restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
     assert "PaintBoard" in restore
     assert "DrawParts" not in restore
     assert "_rel.AutoSize = false" in src
     assert "_scale.AutoSize = false" in src
     assert "_meta.AutoSize = false" in src
-    assert "DoubleBuffered = false" in src
-    assert "SetStyle(ControlStyles.OptimizedDoubleBuffer, false)" in src
+    assert "DoubleBuffered = true" in src
+    assert "OptimizedDoubleBuffer" in src
     resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
     assert "_lastClient" in resize
     assert "FitView" in resize
@@ -111,6 +109,14 @@ def test_winforms_project_is_gerview_stack():
     load = src[src.find("void LoadBitmap") :]
     assert "Format24bppRgb" in load
     assert "SetBoard" in load
+    assert "ScrollWindowEx" in src
+    panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
+    assert "SW_INVALIDATE" not in panfn
+    assert "PaintBoard" in panfn
+    assert "DarkToolStripRenderer" in src
+    assert "OwnerDraw" in src
+    assert "FlatStyle.Flat" in src
+    assert "OnRenderButtonBackground" in src
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "ScaleFactorX" in src
