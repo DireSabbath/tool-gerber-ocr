@@ -202,7 +202,7 @@ class ViewerToolsMixin:
         self._follow_rotate = False
         self._follow_job = None
         self._follow_ang = None
-        self._arr_hidden = False
+        self._arr_hidden = True
         self._bga_clip = []
         self._back_placements = None
         self._back_result = None
@@ -2715,7 +2715,7 @@ class ViewerToolsMixin:
         box = getattr(self, "_arr_box", None)
         if box is None:
             return
-        self._arr_hidden = not getattr(self, "_arr_hidden", False)
+        self._arr_hidden = not getattr(self, "_arr_hidden", True)
         if self._arr_hidden:
             box.place_forget()
         else:

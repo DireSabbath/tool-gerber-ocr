@@ -17,7 +17,7 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".pdf"}
 
 COORD_KEY = "coord"
 COORD_NAME = "坐标层"
-COORD_COLOR = (122, 72, 42)
+COORD_COLOR = (255, 0, 0)
 BG = (0, 0, 0)
 
 _PALETTE = [
@@ -42,7 +42,7 @@ def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
     if ext in ("gts", "gbs"):
         return _PALETTE[2]
     if ext in ("gto", "gbo") or "sy" in low or "silk" in low:
-        return _PALETTE[3]
+        return (64, 192, 232)
     if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in low:
         return _PALETTE[4]
     return _PALETTE[index % len(_PALETTE)]

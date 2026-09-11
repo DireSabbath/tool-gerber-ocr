@@ -219,12 +219,31 @@ def test_ocr_zoom_boxes_nearby_components():
     app.root.update()
     dlg = OcrCorrectionWindow(app)
     app.root.update()
-    boxes = [
-        i
-        for i in dlg.view.find_all()
-        if dlg.view.type(i) in ("rectangle", "polygon")
-    ]
-    assert len(boxes) >= 3
+    reds = []
+    full = []
+    short = []
+    for i in dlg.view.find_all():
+        kind = dlg.view.type(i)
+        if kind in ("rectangle", "polygon"):
+            try:
+                if str(dlg.view.itemcget(i, "outline")).lower() in ("#ff4040", "red"):
+                    reds.append(i)
+            except tk.TclError:
+                pass
+        if kind != "line":
+            continue
+        coords = [float(x) for x in dlg.view.coords(i)]
+        if len(coords) < 4:
+            continue
+        span = max(abs(coords[2] - coords[0]), abs(coords[3] - coords[1]))
+        if span >= 400:
+            full.append(i)
+        elif span >= 6:
+            short.append(i)
+    assert reds, "current pad should be a red outline"
+    assert not full, "demo OCR uses a small plus, not a window-filling cross"
+    assert len(short) >= 2
+    assert dlg.size_scale.winfo_manager() == ""
     dlg.win.destroy()
     app.root.destroy()
 
@@ -643,13 +662,16 @@ def test_f10_toggles_array_panel():
 
     app = CadApp(SAMPLES)
     app.root.update()
-    assert getattr(app, "_arr_hidden", False) is False
-    app.root.event_generate("<F10>")
-    app.root.update()
-    assert app._arr_hidden is True
+    assert getattr(app, "_arr_hidden", True) is True
+    assert not app._arr_box.winfo_ismapped()
     app.root.event_generate("<F10>")
     app.root.update()
     assert app._arr_hidden is False
+    assert app._arr_box.winfo_ismapped()
+    app.root.event_generate("<F10>")
+    app.root.update()
+    assert app._arr_hidden is True
+    assert not app._arr_box.winfo_ismapped()
     app.root.destroy()
 
 
@@ -2298,13 +2320,13 @@ def test_f10_hides_tile_info_then_array_panel():
 
     app = CadApp(SAMPLES)
     app.root.update()
-    assert app._arr_hidden is False
-    app.root.event_generate("<F10>")
-    app.root.update()
     assert app._arr_hidden is True
     app.root.event_generate("<F10>")
     app.root.update()
     assert app._arr_hidden is False
+    app.root.event_generate("<F10>")
+    app.root.update()
+    assert app._arr_hidden is True
     app.result.placements = _panel_grid_placements()
     app._show_panel_info()
     app.root.update()
@@ -2313,7 +2335,7 @@ def test_f10_hides_tile_info_then_array_panel():
     app.root.event_generate("<F10>")
     app.root.update()
     assert not win.winfo_viewable()
-    assert app._arr_hidden is False
+    assert app._arr_hidden is True
     win.destroy()
     app.root.destroy()
 
@@ -4149,3 +4171,46 @@ def test_f9_flash_keeps_align_and_rotate_phrases():
         assert hud.cget("text") == rotated
     finally:
         app.root.destroy()
+
+
+def test_ocr_show_keeps_main_pan():
+    from gerber_ocr.desktop import CadApp, OcrCorrectionWindow
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    before = tuple(app.pan)
+    dlg = OcrCorrectionWindow(app)
+    app.root.update()
+    dlg.show(min(8, len(dlg.order) - 1))
+    app.root.update()
+    assert tuple(app.pan) == before
+    dlg.win.destroy()
+    app.root.destroy()
+
+
+def test_mouse_move_does_not_move_origin():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.origin_mm = (3.0, 4.0)
+    for i in range(40):
+        app._on_move(_Evt(120 + i, 180))
+    assert app.origin_mm == (3.0, 4.0)
+    app.root.destroy()
+
+
+def test_coord_markers_use_red_stipple_outline():
+    from gerber_ocr.desktop import COORD_MARKER_HEX, CadApp
+
+    app = CadApp(SAMPLES)
+    app.root.update()
+    app.grab_coords()
+    app.root.update()
+    assert app.marker_color.lower() == COORD_MARKER_HEX
+    rects = [i for i in app.canvas.find_withtag("labels") if app.canvas.type(i) == "rectangle"]
+    assert rects
+    sample = rects[0]
+    assert app.canvas.itemcget(sample, "outline").lower() == COORD_MARKER_HEX
+    assert app.canvas.itemcget(sample, "stipple") == "gray50"
+    app.root.destroy()
