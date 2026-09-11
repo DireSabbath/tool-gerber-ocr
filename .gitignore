@@ -19,6 +19,9 @@ SMT生产管理系统/
 demo.mp4
 video/
 video/*.mp4
+111/
+DS2L02196A/
+灯板.gbx
 
 # deps / build
 node_modules/

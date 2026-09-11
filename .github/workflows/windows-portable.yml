@@ -11,8 +11,6 @@ on:
     paths:
       - "gerber_ocr/**"
       - "pack/**"
-      - "DS2L02196A/**"
-      - "111/**"
       - ".github/workflows/windows-portable.yml"
 
 # Do not use Actions artifacts (quota). Publish the zip as a rolling

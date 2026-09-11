@@ -1,3 +1,5 @@
+import pytest
+
 from gerber_ocr.pads import (
     _split_round_discretes,
     _component_from_pads,
@@ -93,6 +95,7 @@ def test_merge_stray_singles_into_capacitor():
     assert abs(twos[0].x - 9.925) < 0.05
 
 
+@pytest.mark.gerber_data
 def test_ds2_is_not_radial_array():
     from pathlib import Path
     from gerber_ocr.pipeline import run_pipeline
@@ -173,6 +176,7 @@ def test_merge_large_resistor_singles():
     assert abs(twos[0].x + 28.275) < 0.1
 
 
+@pytest.mark.gerber_data
 def test_ds2_soic_and_ec_bodies():
     from pathlib import Path
     from gerber_ocr.pipeline import run_pipeline

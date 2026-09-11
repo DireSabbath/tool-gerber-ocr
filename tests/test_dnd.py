@@ -54,6 +54,7 @@ def test_x11_xdnd_aware_and_drop(tmp_path):
     not os.environ.get("DISPLAY") or not sys.platform.startswith("linux"),
     reason="needs X11 DISPLAY",
 )
+@pytest.mark.gerber_data
 def test_x11_xdnd_drops_111_folder_onto_cadapp():
     from gerber_ocr.desktop import CadApp
     from gerber_ocr.dnd import drain_xdnd_queue, send_xdnd_drop
