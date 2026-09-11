@@ -64,6 +64,7 @@ sealed class MainForm : Form
         _layerName.ForeColor = Color.FromArgb(200, 200, 200);
         _layerName.Text = "";
         _meta.Name = "toolStripStatusLabel2";
+        _meta.AutoSize = false;
         _meta.ForeColor = Color.FromArgb(200, 200, 200);
         _meta.Spring = true;
         _meta.TextAlign = ContentAlignment.MiddleRight;
@@ -100,7 +101,7 @@ sealed class MainForm : Form
             {
                 foreach (var p in _board.Parts) p.Selected = false;
                 _board.Parts[i].Selected = true;
-                _board.Invalidate();
+                _board.InvalidateOverlay();
             }
         };
 

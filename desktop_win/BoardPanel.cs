@@ -9,9 +9,11 @@ using System.Windows.Forms;
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px GDI hair in client space.
-/// No double-buffer: GerView draws hair on the screen DC. A back buffer present
-/// would wipe CreateGraphics lines. Mouse move never Invalidates the board.
+/// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px hair in client space.
+/// Windows: hwnd-DC PatBlt DSTINVERT (GerView XOR). Not screen DrawReversibleLine.
+/// Mono: 1px FillRectangle + blit-restore from the scale cache.
+/// No double-buffer: a back buffer present would wipe XOR/CreateGraphics hair.
+/// Mouse move never Invalidates and never DrawParts.
 /// Pan uses ScrollWindowEx on Windows (only the uncovered strip is painted).
 /// </summary>
 sealed class BoardPanel : Panel
@@ -53,6 +55,8 @@ sealed class BoardPanel : Panel
                 return;
             _showMarkers = value;
             _overlayDirty = true;
+            if (IsHandleCreated)
+                Invalidate();
         }
     }
     public bool ShowLabels
@@ -64,6 +68,8 @@ sealed class BoardPanel : Panel
                 return;
             _showLabels = value;
             _overlayDirty = true;
+            if (IsHandleCreated)
+                Invalidate();
         }
     }
     public readonly List<BoardPart> Parts = new();
@@ -71,12 +77,25 @@ sealed class BoardPanel : Panel
     public event Action<RectangleF>? MarqueeDone;
     static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
     const int SrcCopy = 0x00CC0020;
+    const int DstInvert = 0x00550009;
 
     [DllImport("gdi32.dll")]
     static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
 
+    [DllImport("gdi32.dll")]
+    static extern bool PatBlt(IntPtr hdc, int x, int y, int w, int h, int rop);
+
+    [DllImport("gdi32.dll")]
+    static extern int GdiFlush();
+
     [DllImport("user32.dll")]
     static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
     public BoardPanel()
     {
@@ -190,6 +209,8 @@ sealed class BoardPanel : Panel
         DropOverlay();
         if (_scaled == null || !_showMarkers || Parts.Count == 0)
             return;
+        if ((long)_scaled.Width * _scaled.Height > 2_000_000)
+            return;
         try
         {
             var bmp = (Bitmap)_scaled.Clone();
@@ -282,13 +303,18 @@ sealed class BoardPanel : Panel
         AutoScrollPosition = new Point(sx, sy);
     }
 
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+    }
+
     void PcbImagePanel_Paint(object? sender, PaintEventArgs e)
     {
         PaintVisible(e.Graphics, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
-        DrawGdiHair(e.Graphics);
+        if (_crossOn)
+            DrawHairOn(e.Graphics);
     }
 
-    void PaintVisible(Graphics g, Rectangle clip)
+    void PaintVisible(Graphics g, Rectangle clip, bool blitOnly = false)
     {
         clip = Rectangle.Intersect(clip, ClientRectangle);
         if (clip.Width <= 0 || clip.Height <= 0)
@@ -303,7 +329,8 @@ sealed class BoardPanel : Panel
                 g.FillRectangle(bg, clip);
             return;
         }
-        EnsureOverlay();
+        if (!blitOnly)
+            EnsureOverlay();
         Bitmap? visBmp = _overlay ?? _scaled;
         DestSize(out int dw, out int dh);
         if (visBmp != null)
@@ -341,7 +368,7 @@ sealed class BoardPanel : Panel
                 g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
-        if (_showMarkers && _overlay == null && Parts.Count > 0)
+        if (!blitOnly && _showMarkers && _overlay == null && Parts.Count > 0)
         {
             g.CompositingMode = CompositingMode.SourceOver;
             g.SetClip(clip);
@@ -415,17 +442,84 @@ sealed class BoardPanel : Panel
         }
     }
 
+    void DrawHairOn(Graphics g)
+    {
+        if (OnMono)
+        {
+            DrawGdiHair(g);
+            return;
+        }
+        try
+        {
+            IntPtr hdc = g.GetHdc();
+            try
+            {
+                XorHair(hdc, _last);
+            }
+            finally
+            {
+                g.ReleaseHdc(hdc);
+            }
+        }
+        catch (Exception)
+        {
+            DrawGdiHair(g);
+        }
+    }
+
     void DrawGdiHair(Graphics g)
     {
         if (!_crossOn || ClientSize.Width < 2 || ClientSize.Height < 2)
             return;
-        g.CompositingMode = CompositingMode.SourceOver;
-        var oldMode = g.PixelOffsetMode;
+        var oldSmooth = g.SmoothingMode;
+        var oldOffset = g.PixelOffsetMode;
+        var oldComp = g.CompositingMode;
+        g.SmoothingMode = SmoothingMode.None;
         g.PixelOffsetMode = PixelOffsetMode.None;
-        using var hair = new Pen(Color.White, 1f);
-        g.DrawLine(hair, 0, _last.Y, ClientSize.Width, _last.Y);
-        g.DrawLine(hair, _last.X, 0, _last.X, ClientSize.Height);
-        g.PixelOffsetMode = oldMode;
+        g.CompositingMode = CompositingMode.SourceCopy;
+        g.FillRectangle(Brushes.White, 0, _last.Y, ClientSize.Width, 1);
+        g.FillRectangle(Brushes.White, _last.X, 0, 1, ClientSize.Height);
+        g.SmoothingMode = oldSmooth;
+        g.PixelOffsetMode = oldOffset;
+        g.CompositingMode = oldComp;
+    }
+
+    /// <summary>
+    /// GerView 1px XOR: invert one client scanline + one column.
+    /// Skip the crossing pixel on the vertical so it is not inverted twice.
+    /// </summary>
+    void XorHair(IntPtr hdc, Point p)
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (hdc == IntPtr.Zero || w < 2 || h < 2)
+            return;
+        if (p.Y >= 0 && p.Y < h)
+            PatBlt(hdc, 0, p.Y, w, 1, DstInvert);
+        if (p.X >= 0 && p.X < w)
+        {
+            if (p.Y > 0)
+                PatBlt(hdc, p.X, 0, 1, p.Y, DstInvert);
+            int y1 = p.Y + 1;
+            if (y1 < h)
+                PatBlt(hdc, p.X, y1, 1, h - y1, DstInvert);
+        }
+        GdiFlush();
+    }
+
+    void XorHairHwnd(Point p)
+    {
+        IntPtr hdc = GetDC(Handle);
+        if (hdc == IntPtr.Zero)
+            throw new InvalidOperationException("GetDC");
+        try
+        {
+            XorHair(hdc, p);
+        }
+        finally
+        {
+            ReleaseDC(Handle, hdc);
+        }
     }
 
     void DrawParts(Graphics g)
@@ -657,8 +751,14 @@ sealed class BoardPanel : Panel
     {
         foreach (var p in Parts)
             p.Selected = true;
+        InvalidateOverlay();
+    }
+
+    public void InvalidateOverlay()
+    {
         _overlayDirty = true;
-        Invalidate();
+        if (IsHandleCreated)
+            Invalidate();
     }
 
     void NotifyCross()
@@ -682,10 +782,19 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            using var g = CreateGraphics();
-            if (was)
-                RestoreHair(g, old);
-            DrawGdiHair(g);
+            if (OnMono)
+            {
+                using var g = CreateGraphics();
+                if (was)
+                    RestoreHair(g, old);
+                DrawGdiHair(g);
+            }
+            else
+            {
+                if (was)
+                    XorHairHwnd(old);
+                XorHairHwnd(_last);
+            }
         }
         catch (Exception)
         {
@@ -702,8 +811,13 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            using var g = CreateGraphics();
-            RestoreHair(g, _last);
+            if (OnMono)
+            {
+                using var g = CreateGraphics();
+                RestoreHair(g, _last);
+            }
+            else
+                XorHairHwnd(_last);
         }
         catch (Exception)
         {
@@ -711,13 +825,13 @@ sealed class BoardPanel : Panel
         }
     }
 
-    /// <summary>Blit the cached board back over the old 1px hair. No Invalidate.</summary>
+    /// <summary>Blit the cached board back over the old 1px hair. No Invalidate, no DrawParts.</summary>
     void RestoreHair(Graphics g, Point p)
     {
         int w = Math.Max(ClientSize.Width, 1);
         int h = Math.Max(ClientSize.Height, 1);
-        PaintVisible(g, new Rectangle(0, p.Y - 1, w, 3));
-        PaintVisible(g, new Rectangle(p.X - 1, 0, 3, h));
+        PaintVisible(g, new Rectangle(0, p.Y - 1, w, 3), blitOnly: true);
+        PaintVisible(g, new Rectangle(p.X - 1, 0, 3, h), blitOnly: true);
     }
 
     /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space (viewport, not a child widget).</summary>

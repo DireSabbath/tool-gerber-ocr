@@ -34,12 +34,19 @@ def test_winforms_project_is_gerview_stack():
     assert "EnsureOverlay" in src
     assert "BlitCache" in src
     assert "BitBlt" in src
+    assert "PatBlt" in src
+    assert "DstInvert" in src
+    assert "XorHair" in src
     assert "cacheCovers" in src
-    paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
-    assert "DrawGdiHair" in paint
-    assert "BlitCache" in paint
+    assert "blitOnly" in src
+    paint = src[src.find("void PcbImagePanel_Paint") : src.find("void PaintVisible")]
+    assert "DrawHairOn" in paint
     assert "DrawReversibleLine" not in paint
     assert "ControlPaint.DrawReversibleLine" not in src
+    hair = src[src.find("void DrawGdiHair") : src.find("void XorHair(")]
+    assert "FillRectangle" in hair
+    assert "SmoothingMode.None" in hair
+    assert "DrawLine" not in hair
     assert "PcbImagePanel_MouseMove" in src
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
     assert "Invalidate()" not in move
@@ -47,8 +54,13 @@ def test_winforms_project_is_gerview_stack():
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
+    assert "XorHairHwnd" in show
+    restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
+    assert "blitOnly" in restore
+    assert "DrawParts" not in restore
     assert "_rel.AutoSize = false" in src
     assert "_scale.AutoSize = false" in src
+    assert "_meta.AutoSize = false" in src
     assert "DoubleBuffered = false" in src
     assert "SetStyle(ControlStyles.OptimizedDoubleBuffer, false)" in src
     resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
