@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -357,6 +357,60 @@ def _quoted_source_names(text: str) -> list[str]:
     return names
 
 
+
+def _scan_int(s: str, i: int, n: int) -> tuple[int | None, int]:
+    """Parse an optional-sign integer starting at i. Returns (value, new_index)."""
+    if i >= n:
+        return None, i
+    sign = 1
+    if s[i] in "+-":
+        if s[i] == "-":
+            sign = -1
+        i += 1
+        if i >= n or not ("0" <= s[i] <= "9"):
+            return None, i - 1
+    j = i
+    while j < n and "0" <= s[j] <= "9":
+        j += 1
+    if j == i:
+        return None, i
+    return sign * int(s[i:j]), j
+
+
+_EXT_PREFIX = frozenset({
+    "FS", "MO", "AD", "AM", "LP", "LR", "LS", "SR", "TF", "TA", "TO", "TD",
+    "IR", "IN", "IP", "OF", "SF", "MI", "AS", "LN", "AB", "LM", "IC", "IO",
+})
+
+
+def iter_gerber_commands(text: str):
+    """Yield RS-274X commands split on %...% and * (not newlines)."""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r\n":
+            i += 1
+            continue
+        if ch == "%":
+            nxt = i + 1
+            while nxt < n and text[nxt] in " \t":
+                nxt += 1
+            code = text[nxt : nxt + 2].upper()
+            if code in _EXT_PREFIX:
+                j = text.find("%", i + 1)
+                if j < 0:
+                    return
+                yield text[i : j + 1]
+                i = j + 1
+                continue
+        j = text.find("*", i)
+        if j < 0:
+            return
+        yield text[i : j + 1]
+        i = j + 1
+
+
 _PARSE_CACHE: dict[tuple[str, int, int], GerberLayer] = {}
 
 
@@ -364,25 +418,22 @@ def clear_parse_cache() -> None:
     _PARSE_CACHE.clear()
 
 
-def parse_gerber(path: str | Path) -> GerberLayer:
-    path = Path(path)
+
+def _cache_key(path: Path) -> tuple[str, int, int]:
     try:
         st = path.stat()
-        key = (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+        return (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
     except OSError:
-        key = (str(path), 0, 0)
-    hit = _PARSE_CACHE.get(key)
-    if hit is not None:
-        return hit
-    text = path.read_text(encoding="latin-1", errors="replace")
+        return (str(path), 0, 0)
+
+
+def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
+    """Parse RS-274X from an already-read latin-1 string (star-terminated commands)."""
     fs = re.search(r"%FS([LT])([AI])X(\d)(\d)Y(\d)(\d)\*%", text)
     if not fs:
-        raise ValueError(f"无法解析坐标格式: {path}")
+        raise ValueError(f"\u65e0\u6cd5\u89e3\u6790\u5750\u6807\u683c\u5f0f: {path}")
     x_dec = int(fs.group(4))
     y_dec = int(fs.group(6))
-    if x_dec != y_dec:
-        # 仍按 X 小数位处理，实际样本均为 X25Y25
-        pass
     decimals = x_dec
     unit = "IN" if "%MOIN*%" in text else "MM"
     to_mm = 25.4 if unit == "IN" else 1.0
@@ -414,14 +465,16 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     regions: list[Region] = []
     draws: list[Draw] = []
     layer_names: list[str] = []
-    current_layer = path.stem
+    current_layer = Path(path).stem
     polarity = "D"
     current_d: int | None = None
     x = y = 0.0
     in_region = False
     region_pts: list[tuple[float, float]] = []
-    interp = "1"  # G01 linear
-    op = "2"  # D02 move is default until D01/D03
+    interp = "1"
+    op = "2"
+    x_scale = to_mm / (10 ** decimals)
+    y_scale = to_mm / (10 ** y_dec)
 
     def aperture_width() -> float:
         ap = apertures.get(current_d or -1)
@@ -450,9 +503,7 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     def emit_draw(x0: float, y0: float, x1: float, y1: float) -> None:
         if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:
             return
-        draws.append(
-            Draw(current_layer, x0, y0, x1, y1, aperture_width(), polarity)
-        )
+        draws.append(Draw(current_layer, x0, y0, x1, y1, aperture_width(), polarity))
 
     def emit_arc(x0: float, y0: float, x1: float, y1: float, i: float, j: float, clockwise: bool) -> None:
         cx, cy = x0 + i, y0 + j
@@ -478,102 +529,109 @@ def parse_gerber(path: str | Path) -> GerberLayer:
             px, py = nx, ny
         emit_draw(px, py, x1, y1)
 
-    for nline, raw in enumerate(text.splitlines()):
-        if nline & 8191 == 0:
-            time.sleep(0)
-        line = raw.strip()
-        if not line:
+    for raw in iter_gerber_commands(text):
+        if raw.startswith("%"):
+            body = raw[1:-1] if raw.endswith("%") else raw[1:]
+            if body.endswith("*"):
+                body = body[:-1]
+            if body.startswith("LN"):
+                current_layer = body[2:]
+                if current_layer not in layer_names:
+                    layer_names.append(current_layer)
+            elif body.startswith("LP") and len(body) >= 3:
+                polarity = body[2]
             continue
-        if line.startswith("%LN") and line.endswith("*%"):
-            current_layer = line[3:-2]
-            if current_layer not in layer_names:
-                layer_names.append(current_layer)
+        cmd = raw[:-1] if raw.endswith("*") else raw
+        if not cmd:
             continue
-        if line.startswith("%LP") and line.endswith("*%"):
-            polarity = line[3]
-            continue
-        if line.startswith("%"):
-            continue
-        if line.startswith("G04"):
-            continue
-        if line in ("G74*", "G75*", "M02*", "M00*", "G90*", "G71*", "G70*"):
-            continue
-        if line in ("G01*", "G1*"):
-            interp = "1"
-            continue
-        if line in ("G02*", "G2*"):
-            interp = "2"
-            continue
-        if line in ("G03*", "G3*"):
-            interp = "3"
-            continue
-        if line.startswith("G36"):
-            in_region = True
-            region_pts = []
-            continue
-        if line.startswith("G37"):
-            if region_pts:
-                regions.append(Region(current_layer, polarity, region_pts[:]))
-            in_region = False
-            region_pts = []
-            continue
-
-        # D01/D02/D03 是操作码，不是孔径
-        mop = re.match(r"D0([123])\*$", line)
-        if mop:
-            op = mop.group(1)
-            if not in_region and op == "3":
-                emit_flash()
-            continue
-
-        m54 = re.match(r"(?:G54)?D(\d+)\*$", line)
-        if m54:
-            code = int(m54.group(1))
-            if code >= 10:
-                current_d = code
-            elif code in (1, 2, 3):
-                op = str(code)
-                if not in_region and code == 3:
-                    emit_flash()
-            else:
-                current_d = code
-            continue
-
-        m = COORD_RE.match(line)
-        if not m:
-            continue
-        if m.group("interp"):
-            interp = m.group("interp")
+        n = len(cmd)
+        i = 0
+        saw_coord = False
+        i_off = 0.0
+        j_off = 0.0
+        saw_ij = False
         ox, oy = x, y
-        if m.group("x") is not None:
-            x = _decode_coord(m.group("x"), decimals) * to_mm
-        if m.group("y") is not None:
-            y = _decode_coord(m.group("y"), y_dec) * to_mm
-        i_off = (
-            _decode_coord(m.group("i"), decimals) * to_mm if m.group("i") is not None else 0.0
-        )
-        j_off = (
-            _decode_coord(m.group("j"), y_dec) * to_mm if m.group("j") is not None else 0.0
-        )
-        if m.group("d"):
-            op = m.group("d")
+        d_op: str | None = None
+        while i < n:
+            c = cmd[i]
+            if c in " \t":
+                i += 1
+                continue
+            uc = c.upper()
+            if uc == "G":
+                num, i = _scan_int(cmd, i + 1, n)
+                if num is None:
+                    i += 1
+                    continue
+                if num in (1, 2, 3):
+                    interp = str(num)
+                elif num == 36:
+                    in_region = True
+                    region_pts = []
+                elif num == 37:
+                    if region_pts:
+                        regions.append(Region(current_layer, polarity, region_pts[:]))
+                    in_region = False
+                    region_pts = []
+                elif num == 4:
+                    break
+                continue
+            if uc == "X":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    x = val * x_scale
+                    saw_coord = True
+                continue
+            if uc == "Y":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    y = val * y_scale
+                    saw_coord = True
+                continue
+            if uc == "I":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    i_off = val * x_scale
+                    saw_ij = True
+                continue
+            if uc == "J":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    j_off = val * y_scale
+                    saw_ij = True
+                continue
+            if uc == "D":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is None:
+                    i += 1
+                    continue
+                if val in (1, 2, 3):
+                    op = str(val)
+                    d_op = op
+                elif val >= 10:
+                    current_d = val
+                else:
+                    current_d = val
+                continue
+            i += 1
         if in_region:
-            region_pts.append((x, y))
+            if saw_coord:
+                region_pts.append((x, y))
             continue
-        if op == "3":
+        if op == "3" and (saw_coord or d_op == "3"):
             emit_flash()
-        elif op == "1":
-            if interp in ("2", "3") and (m.group("i") is not None or m.group("j") is not None):
+        elif op == "1" and saw_coord:
+            if interp in ("2", "3") and saw_ij:
                 emit_arc(ox, oy, x, y, i_off, j_off, clockwise=interp == "2")
             else:
                 emit_draw(ox, oy, x, y)
 
-    layers = layer_names or [path.stem]
+    layers = layer_names or [Path(path).stem]
     source_names = _quoted_source_names(text)
     for ln in layers:
         if ln not in source_names:
             source_names.append(ln)
-    layer = GerberLayer(
+    return GerberLayer(
         path=str(path),
         unit=unit,
         decimals=decimals,
@@ -584,10 +642,37 @@ def parse_gerber(path: str | Path) -> GerberLayer:
         layers=layers,
         source_names=source_names,
     )
+
+
+def parse_gerber(path: str | Path) -> GerberLayer:
+    path = Path(path)
+    key = _cache_key(path)
+    hit = _PARSE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    text = path.read_text(encoding="latin-1", errors="replace")
+    layer = parse_gerber_text(text, path=str(path))
     _PARSE_CACHE[key] = layer
     if len(_PARSE_CACHE) > 512:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
     return layer
+
+
+def parse_gerbers(paths, *, workers: int | None = None) -> dict[str, GerberLayer]:
+    """Parse many Gerber files (GerView-style parallel read). Cache-aware."""
+    items = [str(p) for p in paths]
+    if not items:
+        return {}
+    workers = max(1, int(workers or min(8, len(items))))
+    if len(items) == 1 or workers == 1:
+        return {items[0]: parse_gerber(items[0])}
+    out: dict[str, GerberLayer] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(parse_gerber, p): p for p in items}
+        for fut in as_completed(futs):
+            p = futs[fut]
+            out[p] = fut.result()
+    return out
 
 
 PASTE_HINTS = (
@@ -671,9 +756,13 @@ def has_stroke_silk(layer: GerberLayer) -> bool:
     return False
 
 
-def guess_roles(paths: list[str]) -> dict[str, list[str]]:
+def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[str]]:
     """根据文件名、层注释与内容把 Gerber 分成 silk / paste / pads。"""
-    parsed = [(p, parse_gerber(p)) for p in paths]
+    parsed_map = {str(k): v for k, v in dict(parsed or {}).items()}
+    missing = [p for p in paths if str(p) not in parsed_map]
+    if missing:
+        parsed_map.update(parse_gerbers(missing))
+    parsed = [(p, parsed_map[str(p)]) for p in paths if str(p) in parsed_map]
     roles: dict[str, list[str]] = {"silk": [], "paste": [], "pads": [], "outline": []}
     remaining: list[tuple[str, GerberLayer]] = []
     by_path = {p: g for p, g in parsed}

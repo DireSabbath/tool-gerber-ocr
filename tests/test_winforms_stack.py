@@ -216,23 +216,21 @@ def test_winforms_host_title_and_launch_hook():
     assert "cad与bom" not in host
     assert "by_QQ" not in host
     assert "launch_winforms" in desk
-    assert "CadApp(" in desk[desk.find("def launch") :]
+    assert "CadApp(" not in desk
+    assert "class CadApp" not in desk
+    assert "tkinter" not in desk
     assert "--root" in host
     assert "net472" in host
+    assert "GerberOcr.Desktop.exe" in desk
     assert "缺少 GerberOcr.Desktop.exe" in desk
     assert "winforms_argv" in host
     assert "shutil.which" in host
     assert "mono" in host
+    assert "GERBER_OCR_TK" not in host
     assert 'GERBER_OCR_WINFORMS")' not in host
-    chrome = desk[desk.find("def _ensure_chrome") : desk.find("def _sync_cross")]
-    assert "tk.Canvas(self.canvas" not in chrome
-    assert "0, iy, w, iy" in desk[desk.find("def _sync_cross") : desk.find("def _on_configure")]
-    from gerber_ocr import home
-    home_src = Path(home.__file__).read_text(encoding="utf-8")
-    launch_cad = home_src[home_src.find("def _launch_cad") : home_src.find("def _open_drawings")]
-    assert "launch_winforms" in launch_cad
-    assert "winforms_argv" in launch_cad
-    assert "if overlay is None" in launch_cad
+    cs = "\n".join(q.read_text(encoding="utf-8") for q in (ROOT / "desktop_win").glob("*.cs"))
+    assert "HomeForm" in cs
+    assert "--home" in cs
 
 
 def test_autoload_cleans_cmd_escaped_quote_samples_path():
@@ -254,7 +252,6 @@ def test_autoload_cleans_cmd_escaped_quote_samples_path():
 def test_winforms_argv_uses_mono_off_windows(monkeypatch):
     import sys
 
-    monkeypatch.delenv("GERBER_OCR_TK", raising=False)
     cmd = winforms_host.winforms_argv(ROOT)
     exe = winforms_host.find_desktop_exe()
     if exe is None:
@@ -266,36 +263,15 @@ def test_winforms_argv_uses_mono_off_windows(monkeypatch):
         assert cmd is not None
         assert "mono" in cmd[0]
         assert cmd[1] == str(exe)
-    monkeypatch.setenv("GERBER_OCR_TK", "1")
-    assert winforms_host.winforms_argv(ROOT) is None
 
 
 def test_home_open_drawings_prefers_winforms(monkeypatch):
-    import os
-    import pytest
-    from gerber_ocr.home import HomeWindow
-
-    if not os.environ.get("DISPLAY"):
-        pytest.skip("needs DISPLAY")
-
-    called = {}
-
-    def fake_argv(root, python=None):
-        called["argv"] = str(root)
-        return ["mono", "GerberOcr.Desktop.exe"]
-
-    def fake_launch(root, python=None):
-        called["launch"] = str(root)
-        return True
-
-    monkeypatch.setattr("gerber_ocr.winforms_host.winforms_argv", fake_argv)
-    monkeypatch.setattr("gerber_ocr.winforms_host.launch_winforms", fake_launch)
-    win = HomeWindow(ROOT)
-    win.root.update_idletasks()
-    win._open_drawings()
-    assert called.get("launch")
-    assert getattr(win, "_cad_app", None) is None
-    win.root.destroy()
+    src = (ROOT / "desktop_win" / "Program.cs").read_text(encoding="utf-8")
+    assert "HomeForm" in src
+    assert "--home" in src
+    assert "MainForm" in src
+    host = Path(winforms_host.__file__).read_text(encoding="utf-8")
+    assert "home" in host
 
 
 def test_winforms_preview_writes_bitmap(tmp_path):

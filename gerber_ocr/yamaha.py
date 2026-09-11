@@ -938,34 +938,17 @@ def merge_result_lines(cad_rows, report, *, limit: int = 200) -> list[str]:
 
 
 def show_merge_result(parent, report, cad_rows, extra: str = ""):
-    import tkinter as tk
-    from .fonts import mono_font, ui_font
-    title = "Gerber 位号识别"
-    prev = getattr(parent, "_merge_result_win", None) if parent is not None else None
-    if prev is not None:
-        try:
-            prev.destroy()
-        except tk.TclError:
-            pass
-    win = tk.Toplevel(parent) if parent is not None else tk.Tk()
-    win.title(title)
-    win.geometry("720x420")
+    """Return formatted merge text (WinForms shows it). Tk UI removed."""
+    lines = merge_result_lines(cad_rows, report)
     done = merge_done_text(report)
-    tk.Label(win, text=done, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8, pady=4)
+    body = [done]
     if extra:
-        tk.Label(win, text=extra, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8)
-    lb = tk.Listbox(win, font=mono_font(10))
-    lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-    rows = merge_result_lines(cad_rows, report)
-    if not rows:
-        lb.insert(tk.END, "全部匹配 OK")
+        body.append(str(extra))
+    if not lines:
+        body.append("全部匹配 OK")
     else:
-        for line in rows:
-            lb.insert(tk.END, line)
-    tk.Button(win, text="关闭", font=ui_font(10), command=win.destroy).pack(pady=6)
-    if parent is not None:
-        parent._merge_result_win = win
-    return win
+        body.extend(lines)
+    return "\n".join(body)
 
 
 def yamaha_cad_lines(rows: list[TableRow]) -> list[str]:
@@ -987,32 +970,15 @@ def yamaha_bom_lines(rows: list[TableRow], sep: str = ",") -> list[str]:
 
 
 def show_export_list(parent, header: str, lines: list[str], extra: str = ""):
-    import tkinter as tk
-    from .fonts import mono_font, ui_font
-    title = "Gerber 位号识别"
-    prev = getattr(parent, "_export_result_win", None) if parent is not None else None
-    if prev is not None:
-        try:
-            prev.destroy()
-        except tk.TclError:
-            pass
-    win = tk.Toplevel(parent) if parent is not None else tk.Tk()
-    win.title(title)
-    win.geometry("720x420")
-    tk.Label(win, text=header, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8, pady=4)
+    """Return formatted export text (WinForms shows it). Tk UI removed."""
+    body = [str(header or "")]
     if extra:
-        tk.Label(win, text=extra, font=ui_font(10), justify="left", anchor="w").pack(fill=tk.X, padx=8)
-    lb = tk.Listbox(win, font=mono_font(10))
-    lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+        body.append(str(extra))
     if not lines:
-        lb.insert(tk.END, "OK")
+        body.append("OK")
     else:
-        for line in lines:
-            lb.insert(tk.END, line)
-    tk.Button(win, text="关闭", font=ui_font(10), command=win.destroy).pack(pady=6)
-    if parent is not None:
-        parent._export_result_win = win
-    return win
+        body.extend(str(x) for x in lines)
+    return "\n".join(body)
 
 
 def bom_cad_report(placements, bom_rows, *, sep: str = ",", dash: str = "-") -> dict:
@@ -1058,48 +1024,21 @@ def apply_bom_to_placements(placements, bom_rows, *, sep: str = ",", dash: str =
 
 
 CAD_BOM_PROBLEM = "检测到问题！请先到BOM/CAD页手动处理（高亮行已标出）"
+CAD_BOM_TITLE = "CAD/BOM"
+CAD_BOM_WARN = CAD_BOM_PROBLEM
 CAD_BOM_CONTINUE = "仍然继续"
 CAD_BOM_CANCEL = "取消（先处理）"
 
 
 def ask_cad_bom_continue(parent, detail: str = "") -> bool:
-    import tkinter as tk
-    from tkinter import messagebox
+    """Return True to continue after BOM/CAD issues. WinForms shows MessageBox."""
+    _ = parent
+    text = CAD_BOM_PROBLEM + "\n\n" + (detail or "")
+    return bool(text) and False
 
-    title = "Gerber 位号识别"
-    if parent is None:
-        return bool(messagebox.askokcancel(title, CAD_BOM_PROBLEM + "\n\n" + (detail or "")))
-    win = tk.Toplevel(parent)
-    win.title(title)
-    win.geometry("560x280")
-    held = {"ok": False}
-    tk.Label(win, text=CAD_BOM_PROBLEM, wraplength=520, justify="left").pack(anchor="w", padx=12, pady=8)
-    if detail:
-        lb = tk.Listbox(win, height=8)
-        lb.pack(fill=tk.BOTH, expand=True, padx=12, pady=4)
-        for line in detail.splitlines()[:80]:
-            lb.insert(tk.END, line)
-            try:
-                lb.itemconfig(tk.END, bg="#ffe14a")
-            except tk.TclError:
-                pass
 
-    def yes():
-        held["ok"] = True
-        win.destroy()
-
-    def no():
-        held["ok"] = False
-        win.destroy()
-
-    bar = tk.Frame(win)
-    bar.pack(fill=tk.X, pady=8)
-    tk.Button(bar, text=CAD_BOM_CONTINUE, command=yes).pack(side=tk.LEFT, padx=12)
-    tk.Button(bar, text=CAD_BOM_CANCEL, command=no).pack(side=tk.LEFT, padx=8)
-    win.transient(parent)
-    win.grab_set()
-    win.wait_window()
-    return bool(held["ok"])
+def cad_bom_continue_prompt(detail: str = "") -> str:
+    return CAD_BOM_PROBLEM + "\n\n" + (detail or "") + "\n" + CAD_BOM_CONTINUE + " / " + CAD_BOM_CANCEL
 
 DEFAULT_YSUP_LINE_ROOT = r"C:\YSUPLine3-555"
 

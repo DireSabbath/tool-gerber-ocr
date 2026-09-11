@@ -22,12 +22,7 @@ SKIP_GERBER = (
 
 # Whole modules that autoload or parse those boards.
 GERBER_DATA_FILES = {
-    "test_desktop_app.py",
-    "test_desktop_feel.py",
-    "test_viewport_pads.py",
     "test_zoom_crisp.py",
-    "test_layer_panel.py",
-    "test_layer_pad_select.py",
     "test_view_layers.py",
 }
 

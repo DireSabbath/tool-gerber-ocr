@@ -84,28 +84,32 @@ def test_group_key_is_footprint_not_refdes():
 
 
 def test_desktop_window_strings():
-    from gerber_ocr import desktop
+    from gerber_ocr import desktop, ocr
 
     assert desktop.APP_TITLE == "Gerber 位号识别"
     src = Path(desktop.__file__).read_text(encoding="utf-8")
     assert "cad与bom" not in src
     assert "by_QQ" not in src
-    assert "位号OCR实时校正" in src
-    assert "上一个（F1）" in src
-    assert "下一个（F2）" in src
-    assert "def toggle_ocr_correction" in src
-    assert "def ocr_index_caption" in src
-    assert "def ocr_split_char_boxes" in src
-    assert "def pick_char_at" in src
-    assert "请选择坐标所属面别" in src
-    assert "抓坐标" in src
-    assert "自动标注" in src
-    assert "文件导入" in src
-    assert "RS274X 或 DXF 文件" in src
-    assert "导入 Gerber" in src
-    assert "坐标层" in src
-    assert "正片" in src and "负片" in src
-    assert "选择颜色" in src
+    assert "tkinter" not in src
+    ocr_src = Path(ocr.__file__).read_text(encoding="utf-8")
+    assert "def ocr_index_caption" in ocr_src
+    assert "def ocr_split_char_boxes" in ocr_src
+    assert "def pick_char_at" in ocr_src
+    root = Path(__file__).resolve().parents[1]
+    cs = "\n".join(p.read_text(encoding="utf-8") for p in (root / "desktop_win").glob("*.cs"))
+    assert "位号OCR实时校正" in cs
+    assert "上一个(F1)" in cs
+    assert "下一个(F2)" in cs
+    assert "请选择坐标所属面别" in cs
+    assert "抓坐标" in cs
+    assert "自动标注" in cs
+    assert "文件导入" in cs
+    assert "RS274X 或 DXF 文件" in cs
+    assert "导入 Gerber" in cs
+    assert "坐标层" in cs
+    assert "正片" in cs and "负片" in cs
+    assert "选择颜色" in cs
+    assert "OcrForm" in cs
 
 
 @pytest.mark.slow
@@ -303,7 +307,7 @@ def test_ds2_and_111_still_separate_roles():
 
 
 def test_ocr_split_char_boxes_keeps_glyph_order():
-    from gerber_ocr.desktop import ocr_split_char_boxes
+    from gerber_ocr.ocr import ocr_split_char_boxes
 
     boxes = ocr_split_char_boxes(0, 0, 40, 10, "R5P6")
     assert len(boxes) == 4

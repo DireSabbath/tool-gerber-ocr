@@ -1,0 +1,31 @@
+from gerber_ocr.gerview import (
+    ANGLE_ERROR_DEG,
+    ARRAY_ANGLE_ERROR_DEG,
+    CHIP_PREFIX,
+    PACKAGE_OPTIMIZE_LED_FIRST,
+    SAME_MATERIAL_PAD_ALGO,
+    array_angle_ok,
+    is_chip_refdes,
+    looks_like_led_package,
+    same_material_pad_key,
+    snap_angle,
+)
+
+
+def test_gerview_config_constants():
+    assert CHIP_PREFIX == "LCR"
+    assert PACKAGE_OPTIMIZE_LED_FIRST is True
+    assert SAME_MATERIAL_PAD_ALGO == 3
+    assert ANGLE_ERROR_DEG == 0.02
+    assert ARRAY_ANGLE_ERROR_DEG == 0.002
+    assert array_angle_ok(0.001)
+    assert not array_angle_ok(1.0)
+
+
+def test_chip_led_and_snap():
+    assert is_chip_refdes("R12")
+    assert not is_chip_refdes("U1")
+    assert looks_like_led_package(pad_count=2, width=3.5, height=2.8)
+    assert not looks_like_led_package(pad_count=2, width=1.0, height=0.5)
+    assert snap_angle(0.019) == 0.0
+    assert same_material_pad_key(0.81, 0.79) == same_material_pad_key(0.80, 0.80)

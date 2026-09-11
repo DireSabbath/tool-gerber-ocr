@@ -148,6 +148,9 @@ sealed class MainForm : Form
         Controls.Add(left);
         Controls.Add(move);
         Controls.Add(toolbar);
+        var menu = BuildGerViewMenu();
+        menu.Dock = DockStyle.Top;
+        Controls.Add(menu);
         Controls.Add(_status);
         _status.Dock = DockStyle.Bottom;
 
@@ -214,6 +217,340 @@ sealed class MainForm : Form
         page.Controls.Add(lv);
         page.Controls.Add(hdr);
         return page;
+    }
+
+    MenuStrip BuildGerViewMenu()
+    {
+        var menu = new MenuStrip { BackColor = UiChrome.Bar, ForeColor = Color.White };
+        ToolStripMenuItem top(string t)
+        {
+            return new ToolStripMenuItem(t) { ForeColor = Color.White };
+        }
+        void item(ToolStripMenuItem parent, string t, Action click)
+        {
+            var it = new ToolStripMenuItem(t);
+            it.Click += (_, _) => click();
+            parent.DropDownItems.Add(it);
+        }
+
+        var file = top("文件");
+        item(file, Gv.OpenFile, OpenGerber);
+        item(file, Gv.FileImport, OpenGerber);
+        item(file, Gv.ImportGerber, OpenGerber);
+        item(file, Gv.ClearLayers, ClearBoard);
+        item(file, Gv.Merge, MergeGerber);
+        item(file, Gv.Archive, SaveArchive);
+        item(file, Gv.LoadArchive, LoadArchive);
+        item(file, Gv.ImportOverlay, OpenGerber);
+        item(file, Gv.ImportBom, ImportBom);
+        item(file, Gv.ImportPdf, ExportPdf);
+        item(file, Gv.Export, ExportAll);
+        item(file, Gv.CopyView, CopyView);
+        item(file, Gv.ToClip, CopyCoords);
+        menu.Items.Add(file);
+
+        var view = top("视图");
+        item(view, Gv.Positive, () => SetPolarity(false));
+        item(view, Gv.Negative, () => SetPolarity(true));
+        item(view, Gv.PositiveDark, () => SetPolarity(false));
+        item(view, Gv.FrontView, () => Flash(Gv.FrontView));
+        item(view, Gv.BackView, () => Flash(Gv.BackView));
+        item(view, Gv.LockCross, () => Flash(Gv.LockCross));
+        item(view, Gv.CrossFollow, () => Flash(Gv.CrossFollow));
+        item(view, Gv.AbsStatus, () => Flash(Gv.AbsStatus));
+        item(view, Gv.HideArray, () => Flash(Gv.HideArray));
+        item(view, Gv.Measure, () => Flash(Gv.Measure));
+        item(view, Gv.PickColor, PickLayerColor);
+        item(view, Gv.CoordLayer, () => Flash(Gv.CoordLayer));
+        menu.Items.Add(view);
+
+        var graphic = top(Gv.GraphicAct);
+        item(graphic, Gv.GraphicSelectAll, () => Flash(Gv.AllSelected));
+        item(graphic, Gv.InvertGraphic, InvertGraphics);
+        item(graphic, Gv.GraphicMarquee, () => Flash(Gv.GraphicMarquee));
+        item(graphic, Gv.AltGraphic, () => Flash(Gv.AltGraphic));
+        item(graphic, Gv.ExtractPadCenter, () => Extract("same-size"));
+        item(graphic, Gv.ExtractSameSize, () => Extract("same-size"));
+        item(graphic, Gv.ExtractIsolated, () => Extract("isolated"));
+        item(graphic, Gv.ExtractLamp, () => Extract("lamp"));
+        item(graphic, Gv.AlignPad, () => Flash(Gv.AlignPad));
+        item(graphic, Gv.DeleteGraphic, () => Flash(Gv.DeleteGraphic));
+        item(graphic, Gv.LayerMerge, () => Flash(Gv.LayerMerge));
+        item(graphic, Gv.XorMerge, () => Flash(Gv.XorMerge));
+        menu.Items.Add(graphic);
+
+        var comp = top(Gv.CompAct);
+        item(comp, Gv.SelectAllComp, () => { _board.SelectAll(); RefreshCoordList(); Flash(Gv.AllSelected); });
+        item(comp, Gv.InvertPick, InvertParts);
+        item(comp, Gv.SameKind, SelectSameKind);
+        item(comp, Gv.SameRef, () => SelectSame("Refdes"));
+        item(comp, Gv.SameCode, () => SelectSame("Mat"));
+        item(comp, Gv.SameSpec, () => SelectSame("Part"));
+        item(comp, Gv.SameStation, () => Flash(Gv.SameStation));
+        item(comp, Gv.SameFid, () => Flash(Gv.SameFid));
+        item(comp, Gv.SameBad, () => Flash(Gv.SameBad));
+        item(comp, Gv.SameWidth, () => Flash(Gv.SameSizeDone));
+        item(comp, Gv.DeleteEmpty, DeleteEmpty);
+        item(comp, Gv.DupRef, MarkDup);
+        item(comp, Gv.DeleteSel, DeleteSelected);
+        item(comp, Gv.EditComp, EditComp);
+        item(comp, Gv.FindComp, FindComp);
+        item(comp, Gv.JumpIndex, JumpIndex);
+        item(comp, Gv.ReversePad, () => Extract("isolated"));
+        item(comp, Gv.TeachAny, () => Flash(Gv.TaughtAny));
+        item(comp, Gv.FollowRot, () => Flash(Gv.FollowRot));
+        item(comp, Gv.CancelFollow, () => Flash(Gv.CancelFollow));
+        item(comp, Gv.CustomRot, () => RotateSelected(15));
+        item(comp, Gv.Rot90, () => RotateSelected(90));
+        item(comp, Gv.MachineCtrl, OpenMachineControl);
+        item(comp, Gv.UserDb, () => Flash(Gv.UserDb));
+        item(comp, Gv.CommonDb, () => Flash(Gv.CommonDb));
+        menu.Items.Add(comp);
+
+        var job = top("作业");
+        item(job, Gv.Grab, GrabCoords);
+        item(job, Gv.Recognize, Recognize);
+        item(job, Gv.AutoMark, Recognize);
+        item(job, Gv.FrontBack, () => Flash(Gv.ApplyFrontBack));
+        item(job, Gv.Independent, () => Flash(Gv.Independent));
+        item(job, Gv.F9Align, () => Flash(Gv.F9Align));
+        item(job, Gv.FillFromTile, () => Flash(Gv.FillFromTile));
+        item(job, Gv.Method1, () => Flash(Gv.Expanded));
+        item(job, Gv.Method2, () => Flash(Gv.BlockCopied));
+        item(job, Gv.BlockCopy, () => Flash(Gv.BlockCopy));
+        item(job, Gv.GeomMatch, () => Flash(Gv.GeomMatch));
+        item(job, Gv.TeachCheck, TeachInspect);
+        item(job, Gv.ImportBalls, () => Flash(Gv.ImportBalls));
+        item(job, Gv.ExportBalls, () => Flash(Gv.ExportBalls));
+        item(job, Gv.Line, () => Flash(Gv.Line));
+        item(job, Gv.BoardEntry, () => Flash(Gv.BoardEntry));
+        menu.Items.Add(job);
+
+        _board.ContextMenuStrip = BoardContext();
+        return menu;
+    }
+
+    ContextMenuStrip BoardContext()
+    {
+        var m = new ContextMenuStrip();
+        void add(string t, Action c)
+        {
+            var it = new ToolStripMenuItem(t);
+            it.Click += (_, _) => c();
+            m.Items.Add(it);
+        }
+        add(Gv.PickComp, () => Flash(Gv.Selected));
+        add(Gv.CompMarquee, () => Flash(Gv.CompMarquee));
+        add(Gv.CtrlMarquee, () => Flash(Gv.CtrlMarquee));
+        add(Gv.GraphicMarquee, () => Flash(Gv.GraphicMarquee));
+        add(Gv.SameKind, SelectSameKind);
+        item(m, Gv.DeleteSel, DeleteSelected);
+        add(Gv.MachineCtrl, OpenMachineControl);
+        add(Gv.ToClip, CopyCoords);
+        return m;
+
+        void item(ContextMenuStrip p, string t, Action c) => add(t, c);
+    }
+
+    void Flash(string msg) => _meta.Text = msg;
+
+    static string? AskText(string title, string value)
+    {
+        using var f = new Form
+        {
+            Text = Gv.Title,
+            Width = 360,
+            Height = 140,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent,
+        };
+        var box = new TextBox { Text = value, Left = 12, Top = 16, Width = 320 };
+        var ok = new Button { Text = "确定", DialogResult = DialogResult.OK, Left = 160, Top = 56 };
+        var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Left = 250, Top = 56 };
+        f.Controls.Add(box);
+        f.Controls.Add(new Label { Text = title, Left = 12, Top = 0, AutoSize = true });
+        f.Controls.Add(ok);
+        f.Controls.Add(cancel);
+        f.AcceptButton = ok;
+        f.CancelButton = cancel;
+        return f.ShowDialog() == DialogResult.OK ? box.Text : null;
+    }
+
+    void SetPolarity(bool neg)
+    {
+        _board.Negative = neg;
+        _board.Invalidate();
+        Flash(neg ? Gv.Negative : Gv.Positive);
+    }
+
+    void InvertParts()
+    {
+        foreach (var p in _board.Parts)
+            p.Selected = !p.Selected;
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.InvertPick);
+    }
+
+    void InvertGraphics() => Flash(Gv.InvertGraphic);
+
+    void SelectSameKind()
+    {
+        BoardPart? seed = null;
+        foreach (var p in _board.Parts)
+            if (p.Selected) { seed = p; break; }
+        if (seed == null && _board.Parts.Count > 0) seed = _board.Parts[0];
+        if (seed == null) return;
+        foreach (var p in _board.Parts)
+            p.Selected = p.Pads == seed.Pads;
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.SameKindDone);
+    }
+
+    void SelectSame(string field)
+    {
+        BoardPart? seed = null;
+        foreach (var p in _board.Parts)
+            if (p.Selected) { seed = p; break; }
+        if (seed == null) return;
+        string val = field == "Refdes" ? seed.Refdes : field == "Mat" ? seed.Mat : seed.Part;
+        foreach (var p in _board.Parts)
+        {
+            string cur = field == "Refdes" ? p.Refdes : field == "Mat" ? p.Mat : p.Part;
+            p.Selected = string.Equals(cur, val, StringComparison.OrdinalIgnoreCase) && val.Length > 0;
+        }
+        RefreshCoordList();
+        _board.Invalidate();
+    }
+
+    void DeleteEmpty()
+    {
+        _board.Parts.RemoveAll(p => string.IsNullOrWhiteSpace(p.Refdes));
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.EmptyDeleted);
+    }
+
+    void MarkDup()
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var p in _board.Parts)
+            if (!string.IsNullOrEmpty(p.Refdes))
+                counts[p.Refdes] = counts.TryGetValue(p.Refdes, out int n) ? n + 1 : 1;
+        foreach (var p in _board.Parts)
+            if (!string.IsNullOrEmpty(p.Refdes) && counts[p.Refdes] > 1)
+                p.Match = Gv.DupMarked;
+        Flash(Gv.DupMarked);
+    }
+
+    void DeleteSelected()
+    {
+        _board.Parts.RemoveAll(p => p.Selected);
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.DeleteSel);
+    }
+
+    void CopyView()
+    {
+        if (_board.BoardImage != null)
+            Clipboard.SetImage(_board.BoardImage);
+        Flash(Gv.CopiedView);
+    }
+
+    void CopyCoords()
+    {
+        var sb = new StringBuilder();
+        foreach (var p in _board.Parts)
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, p.X, p.Y));
+        Clipboard.SetText(sb.ToString());
+        Flash(Gv.CopiedClip);
+    }
+
+    void ImportBom()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|全部|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        Flash(Gv.BomImported);
+    }
+
+    void EditComp()
+    {
+        BoardPart? p = null;
+        foreach (var x in _board.Parts) if (x.Selected) { p = x; break; }
+        if (p == null) { Flash(Gv.NoParts); return; }
+        string? name = AskText(Gv.EditComp, p.Refdes);
+        if (!string.IsNullOrEmpty(name))
+        {
+            p.Refdes = name!;
+            RefreshCoordList();
+            Flash(Gv.EditedComp);
+        }
+    }
+
+    void FindComp()
+    {
+        string? name = AskText(Gv.FindComp, "");
+        if (string.IsNullOrEmpty(name)) return;
+        foreach (var p in _board.Parts)
+            p.Selected = string.Equals(p.Refdes, name, StringComparison.OrdinalIgnoreCase);
+        RefreshCoordList();
+        _board.Invalidate();
+    }
+
+    void JumpIndex()
+    {
+        string? raw = AskText(Gv.JumpIndex, "1");
+        if (!int.TryParse(raw, out int i) || i < 1 || i > _board.Parts.Count) return;
+        foreach (var p in _board.Parts) p.Selected = false;
+        _board.Parts[i - 1].Selected = true;
+        RefreshCoordList();
+        _board.Invalidate();
+    }
+
+    void OpenMachineControl()
+    {
+        using var dlg = new MachineControlForm();
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected && _board.Parts.Exists(x => x.Selected)) continue;
+            foreach (var kv in dlg.Values)
+                p.Extra[kv.Key] = kv.Value;
+        }
+        Flash(Gv.MachineSet);
+    }
+
+    void TeachInspect()
+    {
+        using var dlg = new TeachForm(_board);
+        dlg.ShowDialog(this);
+        Flash(Gv.TeachCheck);
+    }
+
+    void PickLayerColor()
+    {
+        using var dlg = new ColorDialog();
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            Flash(Gv.PickColor);
+    }
+
+    void Extract(string action)
+    {
+        if (string.IsNullOrEmpty(_source) || !File.Exists(_source!))
+        {
+            Flash(Gv.NoGerber);
+            return;
+        }
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-ops.plc");
+        string args = "-m gerber_ocr ops --action " + action + " --gerber " + Q(_source!) + " -o " + Q(plc);
+        StartPython(args, Gv.Parse, () =>
+        {
+            LoadParts(plc);
+            _board.ShowMarkers = true;
+            Flash(Gv.Extracted + " " + _board.Parts.Count);
+        });
     }
 
     ToolStrip BuildToolbar()
@@ -381,14 +718,9 @@ sealed class MainForm : Form
 
     void OpenGerber()
     {
-        using var dlg = new OpenFileDialog
-        {
-            Title = "打开文件",
-            Filter = "RS274X 或 DXF 文件|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.*|所有文件|*.*",
-            Multiselect = true,
-        };
-        if (dlg.ShowDialog(this) == DialogResult.OK)
-            StartPreview(dlg.FileNames, ocr: false);
+        using var dlg = new ImportListForm(Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory());
+        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
+            StartPreview(new[] { dlg.SelectedPath! }, ocr: false);
     }
 
     void MergeGerber()
@@ -516,6 +848,9 @@ sealed class MainForm : Form
                 if (!string.IsNullOrEmpty(p.Refdes)) named++;
             }
             _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count;
+            using var ocr = new OcrForm(_board);
+            ocr.ShowDialog(this);
+            RefreshCoordList();
         });
     }
 

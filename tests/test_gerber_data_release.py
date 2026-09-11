@@ -27,3 +27,5 @@ def test_readme_documents_business_gerber_release():
     assert "refs-media" in text
     assert "business-gerber-data.zip" in text
     assert "gh release download refs-media" in text
+    assert "yuhua-smt-install.zip" in text
+    assert "windows-portable" in text

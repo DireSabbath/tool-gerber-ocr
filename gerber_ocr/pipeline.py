@@ -188,6 +188,11 @@ def list_import_entries(folder: str | Path) -> tuple[list[str], list[str]]:
     return dirs, files
 
 
+def format_import_list(dirs, files) -> list[str]:
+    """Same labels the old ImportDialog used: .., [DIR] name, files."""
+    return [".."] + [f"[DIR] {d}" for d in dirs] + list(files)
+
+
 def collect_gerbers(folder: str | Path) -> list[str]:
     folder = Path(folder)
     if folder.is_file():
@@ -347,7 +352,7 @@ def run_pipeline(
         notes: list[str] = []
         coord_layers = paste or pads or silk
     else:
-        roles = guess_roles(list(files))
+        roles = guess_roles(list(files), parsed=parsed_map)
         silk = [_parsed_layer(p) for p in roles.get("silk", [])]
         paste = [_parsed_layer(p) for p in roles.get("paste", [])]
         pads = [_parsed_layer(p) for p in roles.get("pads", [])]

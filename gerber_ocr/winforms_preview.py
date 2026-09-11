@@ -39,6 +39,8 @@ def _progress(i: int, n: int, name: str) -> None:
 
 
 def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     from .load_job import assemble_loaded_job, parse_import_path
     from .view_layers import compose_view
 
@@ -46,9 +48,19 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
     parsed: dict = {}
     dxf_parsed: dict = {}
     n = max(len(files), 1)
-    for i, path in enumerate(files, start=1):
+    workers = min(8, max(1, len(files)))
+    if len(files) <= 1:
+        jobs = [(1, files[0], parse_import_path(files[0]))] if files else []
+    else:
+        jobs = []
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = {pool.submit(parse_import_path, path): (i, path) for i, path in enumerate(files, start=1)}
+            for fut in as_completed(futs):
+                i, path = futs[fut]
+                jobs.append((i, path, fut.result()))
+        jobs.sort(key=lambda row: row[0])
+    for i, path, (kind, value) in jobs:
         _progress(i, n, Path(path).name)
-        kind, value = parse_import_path(path)
         if kind == "gerber":
             parsed[path] = value
         elif kind == "dxf":

@@ -134,6 +134,7 @@ sealed class BoardPanel : Panel
         }
     }
 
+    public bool Negative;
     public Image? BoardImage => _board;
 
     bool UseFrameCache()
@@ -616,7 +617,21 @@ sealed class BoardPanel : Panel
                 float srcY = (vis.Y - dy) / sy;
                 float srcW = vis.Width / sx;
                 float srcH = vis.Height / sy;
-                g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
+                if (Negative)
+                {
+                    using var ia = new ImageAttributes();
+                    ia.SetColorMatrix(new ColorMatrix(new float[][]
+                    {
+                        new float[] { -1, 0, 0, 0, 0 },
+                        new float[] { 0, -1, 0, 0, 0 },
+                        new float[] { 0, 0, -1, 0, 0 },
+                        new float[] { 0, 0, 0, 1, 0 },
+                        new float[] { 1, 1, 1, 0, 1 },
+                    }));
+                    g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel, ia);
+                }
+                else
+                    g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
         if (_showMarkers && Parts.Count > 0)
@@ -1156,4 +1171,5 @@ sealed class BoardPart
     public string Lib = "";
     public string Mat = "";
     public bool Selected;
+    public Dictionary<string, string> Extra = new(StringComparer.OrdinalIgnoreCase);
 }

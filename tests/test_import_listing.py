@@ -138,10 +138,7 @@ def test_collect_gerbers_samples_still_found():
 
 
 def test_import_dialog_refresh_lists_gbo_and_scrollbar(tmp_path):
-    if not os.environ.get("DISPLAY"):
-        return
-    import tkinter as tk
-    from gerber_ocr.desktop import ImportDialog
+    from gerber_ocr.pipeline import format_import_list, list_import_entries
 
     (tmp_path / "bot.gbo").write_bytes(GERBER_HEAD)
     (tmp_path / "top.gtl").write_bytes(GERBER_HEAD)
@@ -150,52 +147,18 @@ def test_import_dialog_refresh_lists_gbo_and_scrollbar(tmp_path):
     nested = tmp_path / "job"
     nested.mkdir()
     (nested / "paste.gbp").write_bytes(GERBER_HEAD)
-    tk_root = tk.Tk()
-    tk_root.withdraw()
-
-    class App:
-        pass
-
-    app = App()
-    app.samples_root = tmp_path
-    app.root = tk_root
-
-    dlg = ImportDialog.__new__(ImportDialog)
-    dlg.app = app
-    dlg.folder = tmp_path
-    dlg.win = tk.Toplevel(tk_root)
-    list_fr = tk.Frame(dlg.win)
-    list_fr.pack(fill=tk.BOTH, expand=True)
-    dlg.scroll_y = tk.Scrollbar(list_fr, orient=tk.VERTICAL)
-    dlg.listbox = tk.Listbox(list_fr, yscrollcommand=dlg.scroll_y.set)
-    dlg.scroll_y.config(command=dlg.listbox.yview)
-    dlg.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-    dlg.scroll_y.pack(side=tk.RIGHT, fill=tk.Y)
-    dlg.path_var = tk.StringVar(value=str(tmp_path))
-    dlg._refresh()
-    names = list(dlg.listbox.get(0, tk.END))
+    dirs, files = list_import_entries(tmp_path)
+    names = format_import_list(dirs, files)
     assert ".." in names
     assert "bot.gbo" in names
     assert "top.gtl" in names
     assert "inner.g2" in names
     assert "[DIR] job" in names
     assert "noise.bin" not in names
-    assert dlg.listbox.cget("yscrollcommand")
-
-    dlg.path_var.set(str(nested))
-    dlg._go_typed_path()
-    nested_names = list(dlg.listbox.get(0, tk.END))
+    nested_dirs, nested_files = list_import_entries(nested)
+    nested_names = format_import_list(nested_dirs, nested_files)
     assert "paste.gbp" in nested_names
     assert "bot.gbo" not in nested_names
-
-    dlg.folder = tmp_path
-    dlg._refresh()
-    dlg.path_var.set("/does/not/exist")
-    dlg.listbox.selection_clear(0, tk.END)
-    names = list(dlg.listbox.get(0, tk.END))
-    dlg.listbox.selection_set(names.index("[DIR] job"))
-    dlg._ok()
-    assert dlg.folder == nested
-    assert "paste.gbp" in list(dlg.listbox.get(0, tk.END))
-    assert dlg.path_var.get() == str(nested)
-    tk_root.destroy()
+    src = Path("desktop_win/ImportListForm.cs").read_text(encoding="utf-8")
+    assert "class ImportListForm" in src
+    assert "[DIR] " in src

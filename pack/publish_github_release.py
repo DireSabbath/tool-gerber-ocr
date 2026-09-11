@@ -150,10 +150,23 @@ def delete_asset(repo: str, token: str, asset_id: int) -> None:
         raise RuntimeError(f"delete asset {asset_id} HTTP {status}: {raw[:400]!r}")
 
 
-def upload_asset(repo: str, token: str, release_id: int, zip_path: Path, name: str) -> dict:
+def upload_asset(
+    repo: str,
+    token: str,
+    release_id: int,
+    zip_path: Path,
+    name: str,
+    *,
+    content_type: str | None = None,
+    min_size: int | None = None,
+) -> dict:
     blob = zip_path.read_bytes()
-    if len(blob) < 1000:
-        raise RuntimeError(f"zip too small: {zip_path} {len(blob)} bytes")
+    if min_size is None:
+        min_size = 1000 if name.lower().endswith(".zip") else 20
+    if len(blob) < min_size:
+        raise RuntimeError(f"asset too small: {zip_path} {len(blob)} bytes")
+    if content_type is None:
+        content_type = "application/zip" if name.lower().endswith(".zip") else "application/octet-stream"
     query = urllib.parse.urlencode({"name": name})
     url = f"{UPLOADS}/repos/{repo}/releases/{release_id}/assets?{query}"
     status, raw = _request(
@@ -163,7 +176,7 @@ def upload_asset(repo: str, token: str, release_id: int, zip_path: Path, name: s
         data=blob,
         extra_headers={
             "Accept": "application/vnd.github+json",
-            "Content-Type": "application/zip",
+            "Content-Type": content_type,
             "Content-Length": str(len(blob)),
         },
         timeout=600,
