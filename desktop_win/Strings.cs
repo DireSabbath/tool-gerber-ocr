@@ -201,5 +201,11 @@ static class Gv
     public const string MapPt2 = "已记下映射点2";
     public const string MapPt3 = "已记下映射点3";
     public const string Mapped = "已两点映射";
+    public const string YamahaExport = "导出Yamaha CAD/BOM/FDX";
+    public const string ApplyLib = "应用到选中";
+    public const string MesJob = "MES 工单";
+    public const string PrecheckBom = "BOM预检";
+    public const string MarkHelpBody = "Mark1 / Mark2 为光学基准，拼板1 为拼块原点。从拼块填入后写入标记表；元件 fid / bad 为部基准与坏板标记。";
+    public const string CompHelpBody = "F4 定位，F5 按移动量平移，F9 两点对齐光绘，Insert 插入，Delete 删除选中或十字下元件。元件库应用到选中把供料器、类别和尺寸写回坐标。";
 }
 

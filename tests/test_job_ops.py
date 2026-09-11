@@ -691,3 +691,88 @@ def test_f9_two_point_layers_yamaha_and_mes_wip(tmp_path: Path):
     assert issues.is_file()
     assert issues.read_text(encoding="utf-8").split("\t", 1)[0] == "0"
 
+
+def test_apply_lib_mes_job_simplify_and_fill_tiles(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.library import LibPart, save_db
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+    from openpyxl import load_workbook
+
+    save_db(
+        [LibPart(name="R0603", kind="chip", feeder="8mm", width=0.8, height=1.6, library="L1", material="10k")],
+        "user",
+        tmp_path,
+    )
+    plc = dump_plc([_p("R1", 1, 2, part="old")], tmp_path / "in.plc")
+    report = run_job(
+        action="apply-lib",
+        plc=str(plc),
+        out=str(tmp_path / "lib.plc"),
+        selected="0",
+        line="user",
+        lib_root=str(tmp_path),
+        lib_row=0,
+    )
+    got = load_plc_ex(report["out"])
+    assert report["count"] == 1
+    assert got[0].library == "L1"
+    assert abs(got[0].width - 0.8) < 1e-9
+    assert got[0].extra.get("feeder") == "8mm"
+    assert got[0].part == "R0603"
+
+    job = run_job(
+        action="mes-job",
+        plc=str(plc),
+        out=str(tmp_path / "job.json"),
+        line="S2NPM",
+        side="T",
+        stem="P9",
+    )
+    assert Path(job["xlsx"]).is_file()
+    ws = load_workbook(job["xlsx"]).active
+    assert ws["C5"].value == "S2NPM"
+    assert ws["F3"].value == "P9"
+    assert ws.cell(8, 2).value == "\u5f85\u751f\u4ea7"
+    assert job["status"] == "\u5f85\u751f\u4ea7"
+
+    bom = tmp_path / "bom.csv"
+    bom.write_text("\u4f4d\u53f7,\u89c4\u683c\u578b\u53f7\nR1-R2,10k\n", encoding="utf-8")
+    simple = run_job(action="simplify-bom", input=str(bom), out=str(tmp_path / "s.plc"), stem="bom")
+    assert simple["groups"] >= 1
+    assert Path(simple["out"]).is_file()
+    chk = run_job(action="precheck-bom", input=str(bom), out=str(tmp_path / "pre.json"))
+    assert chk["ok"] is True
+
+    src_dir = tmp_path / "jobdir"
+    src_dir.mkdir()
+    (src_dir / "a.txt").write_text("x", encoding="utf-8")
+    bak = run_job(action="backup-dir", input=str(src_dir), out=str(tmp_path / "bak.json"))
+    assert Path(bak["out"]).is_dir()
+
+    rows = []
+    for i in range(2):
+        for j in range(4):
+            rows.append(_p("R{0}{1}".format(i, j), i * 40.0 + 1.0, j * 2.0 + 1.0))
+    tiles = run_job(
+        action="fill-tiles",
+        plc=str(dump_plc(rows, tmp_path / "tiles.plc")),
+        out=str(tmp_path / "filled.plc"),
+    )
+    assert Path(tiles["tiles"]).is_file()
+    assert "index" in Path(tiles["tiles"]).read_text(encoding="utf-8")
+    assert Path(tmp_path / "filled.notes").is_file() or Path(tiles["out"]).with_suffix(".notes").is_file()
+
+
+def test_dwg_converter_commands():
+    from pathlib import Path as P
+    from gerber_ocr.dxf_io import dwg_converter_commands
+
+    dwg = P("/tmp/a.dwg")
+    dest = P("/tmp/a.dxf")
+    read = dwg_converter_commands("/usr/bin/dwgread", dwg, dest)
+    assert read[0][1:5] == ["-O", "DXF", "-o", str(dest)]
+    dxf = dwg_converter_commands("/usr/bin/dwg2dxf", dwg, dest)
+    assert dxf[0][1:3] == ["-o", str(dest)]
+    oda = dwg_converter_commands("/opt/ODAFileConverter", dwg, dest)
+    assert oda[0][3:6] == ["ACAD2018", "DXF", "0"]
+

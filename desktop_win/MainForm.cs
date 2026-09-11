@@ -45,6 +45,9 @@ sealed class MainForm : Form
     double _moveMm = 0.010;
     ArrayForm? _array;
     bool _coordSync;
+    double _crossX;
+    double _crossY;
+    string _tileTable = "";
 
     public MainForm(Args args)
     {
@@ -294,6 +297,12 @@ sealed class MainForm : Form
         item(file, Gv.ImportCoordCheck, ImportCoordCheck);
         item(file, Gv.YamahaCad, () => ExportYamaha("yamaha-cad"));
         item(file, Gv.YamahaBom, () => ExportYamaha("yamaha-bom"));
+        item(file, Gv.YamahaExport, () => ExportYamaha("yamaha-export"));
+        item(file, Gv.SimplifyBom, SimplifyBomFile);
+        item(file, Gv.BackupDir, BackupDir);
+        item(file, Gv.ImportLib, ImportDeviceLib);
+        item(file, Gv.YamahaDb, () => OpenLibrary("common"));
+        item(file, Gv.PrecheckBom, PrecheckBom);
         item(file, Gv.Export, ExportAll);
         item(file, Gv.SaveS, QuickSave);
         item(file, Gv.CopyView, CopyView);
@@ -367,6 +376,7 @@ sealed class MainForm : Form
         item(comp, Gv.UserDb, () => OpenLibrary("user"));
         item(comp, Gv.CommonDb, () => OpenLibrary("common"));
         item(comp, Gv.CopyAndSetMenu, CopyAndSetLib);
+        item(comp, Gv.ApplyLib, () => OpenLibrary("user"));
         item(comp, Gv.FeederKinds, OpenFeederKinds);
         menu.Items.Add(comp);
 
@@ -380,11 +390,13 @@ sealed class MainForm : Form
         item(job, Gv.TwoPoint, BeginTwoPoint);
         item(job, Gv.SetOrigin, SetAutoOrigin);
         item(job, Gv.Locate, LocateSelected);
-        item(job, Gv.FillFromTile, () => RunJob("fill-tiles", "", Gv.FillFromTile));
+        item(job, Gv.FillFromTile, FillFromTiles);
+        item(job, Gv.TileInfo, ShowTileInfo);
         item(job, Gv.Method1, Method1);
         item(job, Gv.Method2, Method2);
         item(job, Gv.StationList, ExportStation);
         item(job, Gv.MesWip, ExportMesWip);
+        item(job, Gv.MesJob, ExportMesJob);
         item(job, Gv.BlockCopy, () => Method2());
         item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
         item(job, Gv.TeachCheck, TeachInspect);
@@ -394,6 +406,11 @@ sealed class MainForm : Form
         item(job, Gv.BoardEntry, AskBoardEntry);
         item(job, Gv.CoordCheck, CheckCoords);
         menu.Items.Add(job);
+
+        var help = top("帮助");
+        item(help, Gv.MarkHelp, () => ShowHelp(Gv.MarkHelp, Gv.MarkHelpBody));
+        item(help, Gv.CompHelp, () => ShowHelp(Gv.CompHelp, Gv.CompHelpBody));
+        menu.Items.Add(help);
 
         _board.ContextMenuStrip = BoardContext();
         return menu;
@@ -414,6 +431,7 @@ sealed class MainForm : Form
         add(Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
         add(Gv.SameKind, SelectSameKind);
         item(m, Gv.DeleteSel, DeleteSelected);
+        add(Gv.DeletedUnder, DeleteUnderCross);
         add(Gv.MachineCtrl, OpenMachineControl);
         add(Gv.ToClip, CopyCoords);
         return m;
@@ -742,7 +760,20 @@ sealed class MainForm : Form
     {
         using var dlg = new LibForm(which);
         dlg.ShowDialog(this);
+        if (dlg.ApplyRow >= 0)
+        {
+            ApplyLibRow(which, dlg.ApplyRow);
+            return;
+        }
         Flash(which == "common" ? Gv.CommonDb : Gv.UserDb);
+    }
+
+    void ApplyLibRow(string which, int row)
+    {
+        string sel = SelectedArg();
+        if (string.IsNullOrEmpty(sel)) { Flash(Gv.NeedSelect); return; }
+        RunJob("apply-lib", sel + " --line " + which
+            + " --lib-row " + row.ToString(CultureInfo.InvariantCulture), Gv.ApplyLib);
     }
 
     void OpenFeederKinds()
@@ -1053,7 +1084,7 @@ sealed class MainForm : Form
         string outp = Path.Combine(folder, ExportStem() + ".plc");
         string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc)
             + " --stem " + Q(ExportStem()) + " -o " + Q(outp);
-        StartPython(args, action == "yamaha-bom" ? Gv.YamahaBom : Gv.YamahaCad, () =>
+        StartPython(args, action == "yamaha-bom" ? Gv.YamahaBom : (action == "yamaha-export" ? Gv.YamahaExport : Gv.YamahaCad), () =>
         {
             if (File.Exists(outp)) LoadParts(outp);
             string notes = Path.ChangeExtension(outp, ".notes");
@@ -1186,6 +1217,119 @@ sealed class MainForm : Form
         RefreshCoordList();
         _board.Invalidate();
         Flash(Gv.DeleteSel);
+    }
+
+    void DeleteUnderCross()
+    {
+        var hit = SelectedOrNearest(_crossX, _crossY);
+        if (hit == null) { Flash(Gv.NoParts); return; }
+        _board.Parts.Remove(hit);
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.DeletedUnder);
+    }
+
+    void FillFromTiles()
+    {
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
+        StartPython("-m gerber_ocr job --action fill-tiles --plc " + Q(plc) + " -o " + Q(outp), Gv.FillFromTile, () =>
+        {
+            if (File.Exists(outp)) LoadParts(outp);
+            ApplyPlcSelection(outp);
+            _board.ShowMarkers = true;
+            RefreshCoordList();
+            _board.Invalidate();
+            _tileTable = Path.ChangeExtension(outp, ".tiles");
+            if (File.Exists(_tileTable))
+            {
+                var dlg = new TileForm(TileForm.FromPath(_tileTable));
+                dlg.Show(this);
+            }
+            string notes = Path.ChangeExtension(outp, ".notes");
+            Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : Gv.FillFromTile);
+        });
+    }
+
+    void ShowTileInfo()
+    {
+        string path = _tileTable;
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        {
+            string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
+            path = Path.ChangeExtension(outp, ".tiles");
+        }
+        if (!File.Exists(path)) { Flash(Gv.TileInfo); return; }
+        var dlg = new TileForm(TileForm.FromPath(path));
+        dlg.Show(this);
+        Flash(Gv.TileInfo);
+    }
+
+    void SimplifyBomFile()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.SimplifyBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-simple.plc");
+        StartPython("-m gerber_ocr job --action simplify-bom --input " + Q(dlg.FileName) + " -o " + Q(outp) + " --stem simple", Gv.SimplifyBom, () =>
+        {
+            string notes = Path.ChangeExtension(outp, ".notes");
+            Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : Gv.SimplifyBom);
+        });
+    }
+
+    void BackupDir()
+    {
+        using var dlg = new FolderBrowserDialog { Description = Gv.BackupDir };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-backup.json");
+        StartPython("-m gerber_ocr job --action backup-dir --input " + Q(dlg.SelectedPath) + " -o " + Q(outp), Gv.BackupDir, () =>
+        {
+            string notes = Path.ChangeExtension(outp, ".notes");
+            Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : Gv.BackupDir);
+        });
+    }
+
+    void ImportDeviceLib()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportLib, Filter = "FDX|*.fdx;*.csv|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-lib.txt");
+        StartPython("-m gerber_ocr job --action lib-import --input " + Q(dlg.FileName) + " --line user -o " + Q(outp), Gv.ImportLib, () => Flash(Gv.ImportLib));
+    }
+
+    void PrecheckBom()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.PrecheckBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-precheck.json");
+        StartPython("-m gerber_ocr job --action precheck-bom --input " + Q(dlg.FileName) + " -o " + Q(outp), Gv.PrecheckBom, () =>
+        {
+            string notes = Path.ChangeExtension(outp, ".notes");
+            Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : Gv.PrecheckBom);
+        });
+    }
+
+    void ExportMesJob()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new SaveFileDialog { Title = Gv.MesJob, Filter = "JSON|*.json", FileName = "job.json" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action mes-job --plc " + Q(plc)
+            + " --side " + opt.Side
+            + " --line " + Q(opt.Machine)
+            + " --stem " + Q(opt.Program)
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.MesJob, () => Flash(Gv.MesJob + " " + opt.Machine));
+    }
+
+    void ShowHelp(string title, string body)
+    {
+        MessageBox.Show(this, body, title);
     }
 
     void CopyView()
@@ -1585,13 +1729,31 @@ sealed class MainForm : Form
         var hit = SelectedOrNearest(x, y);
         if (hit != null)
         {
+            string baseA = ExtraGet(hit, "pick_angle", "base_angle");
+            if (baseA.Length == 0) baseA = "0";
+            string placeA = ExtraGet(hit, "place_angle");
+            if (placeA.Length == 0)
+                placeA = hit.Rot.ToString("0.###", CultureInfo.InvariantCulture);
             string meta = string.Format(
                 CultureInfo.InvariantCulture,
-                "元件定位1/{0}:库号码[{1}]物料编码[{2}]规格型号[{3}]角度[{4:0}] [焊盘{5}]基准角[]放置角[]",
-                _board.Parts.Count, hit.Lib, hit.Mat, hit.Part, hit.Rot, hit.Pads);
+                "元件定位1/{0}:库号码[{1}]物料编码[{2}]规格型号[{3}]角度[{4:0}] [焊盘{5}]基准角[{6}]放置角[{7}]",
+                _board.Parts.Count, hit.Lib, hit.Mat, hit.Part, hit.Rot, hit.Pads, baseA, placeA);
             if (_meta.Text != meta)
                 _meta.Text = meta;
         }
+        _crossX = x;
+        _crossY = y;
+    }
+
+    static string ExtraGet(BoardPart p, params string[] keys)
+    {
+        foreach (var k in keys)
+        {
+            string v;
+            if (p.Extra != null && p.Extra.TryGetValue(k, out v) && !string.IsNullOrEmpty(v))
+                return v;
+        }
+        return "";
     }
 
     BoardPart? SelectedOrNearest(double x, double y)
@@ -2422,6 +2584,17 @@ sealed class MainForm : Form
         if (keyData == Keys.F9)
         {
             BeginF9();
+            return true;
+        }
+        if (keyData == Keys.Delete)
+        {
+            bool any = false;
+            foreach (var part in _board.Parts)
+            {
+                if (part.Selected) { any = true; break; }
+            }
+            if (any) DeleteSelected();
+            else DeleteUnderCross();
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);

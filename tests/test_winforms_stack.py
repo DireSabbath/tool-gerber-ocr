@@ -231,6 +231,12 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportCoordCheck" in src
     assert "f9-done:" in src
     assert "yamaha-export" in (ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
+    assert "yamaha-export" in src
+    assert "apply-lib" in src
+    assert "mes-job" in src
+    assert "DeleteUnderCross" in src
+    assert "TileForm" in src
+    assert "ApplyRow" in src
     assert "MesWipForm" in src
     assert r"\u95f4\u8dddX" in src
     assert "GraphicPads" in src

@@ -308,7 +308,20 @@ def fill_from_tiles(placements: list[Placement]) -> dict:
             extra["tile_marks"] = marks
             p.extra = extra
             break
-    return {"tiles": tiles, "marks": marks, "count": len(tiles)}
+    rows = []
+    for i, t in enumerate(tiles):
+        rows.append(
+            {
+                "index": int(getattr(t, "index", i)),
+                "x": float(t.x),
+                "y": float(t.y),
+                "count": int(t.count),
+                "pitch_x": float(t.pitch_x),
+                "pitch_y": float(t.pitch_y),
+                "mark": marks[i]["name"] if i < len(marks) else "",
+            }
+        )
+    return {"tiles": tiles, "marks": marks, "count": len(tiles), "rows": rows}
 
 
 def geom_match(placements: list[Placement], seed: int) -> list[int]:
@@ -520,6 +533,8 @@ def teach_any_angle(placements: list[Placement], indices=None) -> int:
         p.rotation = snap_angle(ang, ARRAY_ANGLE_ERROR_DEG if abs(ang) < 1 else 0.02)
         extra = dict(p.extra or {})
         extra["taught"] = "any"
+        extra["pick_angle"] = "{0:.3f}".format(float(p.rotation or 0))
+        extra["place_angle"] = "{0:.3f}".format(float(p.rotation or 0))
         p.extra = extra
         n += 1
     return n
@@ -747,6 +762,89 @@ def write_mes_wip(
         ws.cell(7 + n, 4, machine)
         ws.cell(7 + n, 5, side_u)
         ws.cell(7 + n, 6, program or "")
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 16
+    wb.save(path)
+    return path
+
+
+def write_mes_job(
+    placements,
+    path: str | Path,
+    *,
+    machine: str = "",
+    side: str = "T",
+    program: str = "",
+    job_no: str = "",
+    status: str = "",
+) -> Path:
+    """SMT MES production job sheet (work order + station materials)."""
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    from .gerview import MES_JOB_STATUS
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    status = str(status or MES_JOB_STATUS).strip() or MES_JOB_STATUS
+    job_no = str(job_no or program or "JOB1").strip() or "JOB1"
+    groups: dict[str, list[Placement]] = {}
+    order = []
+    for p in placements:
+        key = extra_get(p, "station", "feeder") or p.material or p.part or p.refdes or "-"
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(p)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = (job_no or machine)[:31]
+    ws["A1"] = "\u5de5\u5355"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or job_no
+    ws["C5"] = machine
+    ws["E3"] = side_u
+    ws["F3"] = job_no
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    ws["F5"] = status
+    headers = [
+        "\u5de5\u5355\u53f7",
+        "\u72b6\u6001",
+        "\u673a\u53f0",
+        "\u9762\u522b",
+        "\u7a0b\u5f0f",
+        "\u7ad9\u4f4d",
+        "\u4f9b\u6599\u5668",
+        "\u7269\u6599",
+        "\u4f4d\u53f7",
+        "\u7528\u91cf",
+    ]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(7, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    for n, key in enumerate(order, start=1):
+        refs = ",".join(p.refdes or "" for p in groups[key])
+        mat = extra_get(groups[key][0], "material") or groups[key][0].material or groups[key][0].part
+        ws.cell(7 + n, 1, job_no)
+        ws.cell(7 + n, 2, status)
+        ws.cell(7 + n, 3, machine)
+        ws.cell(7 + n, 4, side_u)
+        ws.cell(7 + n, 5, program or "")
+        ws.cell(7 + n, 6, n)
+        ws.cell(7 + n, 7, key)
+        ws.cell(7 + n, 8, mat)
+        ws.cell(7 + n, 9, refs)
+        ws.cell(7 + n, 10, len(groups[key]))
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = 16
     wb.save(path)

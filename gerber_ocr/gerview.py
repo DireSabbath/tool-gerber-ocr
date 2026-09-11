@@ -46,6 +46,8 @@ BOM_ARRANGE_MARK_AFTER = False
 # MaterialListConfig_Config.xml (SMT \u751f\u4ea7\u7ba1\u7406\u7cfb\u7edf \u7ad9\u4f4d\u8868)
 MES_MACHINES = ("S1NPM", "S2NPM")
 MES_SIDES = ("T", "B", "TB")
+MES_JOB_STATUSES = ("\u5f85\u751f\u4ea7", "\u751f\u4ea7\u4e2d", "\u5b8c\u6210")
+MES_JOB_STATUS = MES_JOB_STATUSES[0]
 STATION_COMPANY = "\u6df1\u5733\u5e02\u7fbd\u534e\u6570\u5b57\u79d1\u6280\u6709\u9650\u516c\u53f8"
 STATION_HEADER = {
     "company_cell": "A1",

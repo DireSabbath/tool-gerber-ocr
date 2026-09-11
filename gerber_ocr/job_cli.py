@@ -33,6 +33,7 @@ from .job_ops import (
     two_point_map,
     write_station_list,
     write_mes_wip,
+    write_mes_job,
 )
 from .cam_ops import (
     apply_export_profile,
@@ -257,11 +258,25 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     if action == "fill-tiles":
         info = fill_from_tiles(placements)
         dump_plc(placements, dest)
+        rows = info.get("rows") or []
+        lines = ["index\tx\ty\tcount\tpitch_x\tpitch_y\tmark"]
+        for row in rows:
+            lines.append(
+                "{index}\t{x:.4f}\t{y:.4f}\t{count}\t{pitch_x:.4f}\t{pitch_y:.4f}\t{mark}".format(**row)
+            )
+        dest.with_suffix(".tiles").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        note = "\u62fc\u5757 {0}".format(info["count"])
+        if rows:
+            note += " " + ",".join("{0}={1:.3f},{2:.3f}".format(r["mark"], r["x"], r["y"]) for r in rows if r.get("mark"))
+        dest.with_suffix(".notes").write_text(note + "\n", encoding="utf-8")
         return {
             "action": action,
             "count": info["count"],
             "marks": info["marks"],
+            "rows": rows,
             "out": str(dest),
+            "tiles": str(dest.with_suffix(".tiles")),
+            "notes": note,
         }
 
     if action == "board-entry":
@@ -430,6 +445,23 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         n, dbp = copy_and_set_many(placements, which, root, selected)
         dump_plc(placements, dest)
         return {"action": action, "count": n, "out": str(dest), "db": str(dbp)}
+
+    if action == "apply-lib":
+        from .library import apply_lib_to_selected
+
+        which = kw.get("line") or "user"
+        root = kw.get("lib_root") or None
+        n, name = apply_lib_to_selected(
+            placements,
+            which,
+            root,
+            selected,
+            row=int(kw.get("lib_row") or 0),
+            name=str(kw.get("lib_value") or ""),
+        )
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("{0} {1}\n".format(n, name), encoding="utf-8")
+        return {"action": action, "count": n, "name": name, "out": str(dest)}
 
     if action == "feeder-list":
         from .library import load_feeder_types, load_part_kinds
@@ -699,6 +731,97 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             "{0} {1} xlsx={2}\n".format(machine, side, xlsx), encoding="utf-8"
         )
         return payload
+
+    if action == "mes-job":
+        from .gerview import MES_JOB_STATUS, MES_MACHINES, MES_SIDES, extra_get
+
+        machine = str(kw.get("line") or MES_MACHINES[0]).strip() or MES_MACHINES[0]
+        if machine not in MES_MACHINES:
+            machine = MES_MACHINES[0]
+        side = str(kw.get("side") or "T").upper()
+        if side not in MES_SIDES:
+            side = "T"
+        program = str(kw.get("stem") or "")
+        job_no = str(kw.get("lib_value") or program or "JOB1")
+        status = str(kw.get("color") or MES_JOB_STATUS) or MES_JOB_STATUS
+        groups: dict[str, int] = {}
+        for p in placements:
+            key = extra_get(p, "station", "feeder") or p.material or p.part or p.refdes or "-"
+            groups[key] = groups.get(key, 0) + 1
+        payload = {
+            "action": action,
+            "machine": machine,
+            "program": program,
+            "job_no": job_no,
+            "status": status,
+            "side": side,
+            "count": len(placements),
+            "groups": groups,
+            "out": str(dest),
+        }
+        dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        xlsx = dest.with_suffix(".xlsx")
+        write_mes_job(
+            placements,
+            xlsx,
+            machine=machine,
+            side=side,
+            program=program,
+            job_no=job_no,
+            status=status,
+        )
+        payload["xlsx"] = str(xlsx)
+        dest.with_suffix(".notes").write_text(
+            "{0} {1} {2} xlsx={3}\n".format(job_no, status, machine, xlsx), encoding="utf-8"
+        )
+        return payload
+
+    if action == "simplify-bom":
+        from .yamaha import parse_table, simplify_bom, write_yamaha_bom
+
+        srcp = Path(kw.get("input") or kw.get("bom") or plc or "")
+        rows = parse_table(srcp)
+        simple = simplify_bom(rows)
+        stem = str(kw.get("stem") or dest.stem or "bom") or "bom"
+        csvp = write_yamaha_bom(rows, dest.parent / "{0}_simpleBOM.csv".format(stem))
+        dest.with_suffix(".notes").write_text(
+            "groups={0} out={1}\n".format(len(simple), csvp), encoding="utf-8"
+        )
+        return {
+            "action": action,
+            "count": len(simple),
+            "out": str(csvp),
+            "groups": len(simple),
+        }
+
+    if action == "backup-dir":
+        from .yamaha import backup_directory
+
+        srcp = Path(kw.get("input") or plc or "")
+        dest_root = dest.parent if dest.suffix else dest
+        path = backup_directory(srcp, dest_root)
+        payload = {"action": action, "out": str(path), "src": str(srcp)}
+        dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return payload
+
+    if action == "precheck-bom":
+        from .yamaha import parse_table, precheck_bom
+
+        srcp = Path(kw.get("input") or kw.get("bom") or plc or "")
+        report = precheck_bom(parse_table(srcp))
+        report["action"] = action
+        dest.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        dest.with_suffix(".notes").write_text(
+            "ok={0} dup={1} mismatch={2}\n".format(
+                report.get("ok"),
+                len(report.get("duplicates") or []),
+                len(report.get("mismatch") or []),
+            ),
+            encoding="utf-8",
+        )
+        report["out"] = str(dest)
+        return report
 
     raise SystemExit("unknown job action %s" % action)
 

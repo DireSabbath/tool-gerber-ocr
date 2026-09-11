@@ -210,6 +210,20 @@ def test_home_and_gerview_commands_live_in_winforms():
         "f9-done:",
         "Picked",
         ".issues",
+        "ApplyLib",
+        "ApplyLibRow",
+        "DeleteUnderCross",
+        "FillFromTiles",
+        "TileForm",
+        "ExtraGet",
+        "YamahaExport",
+        "MesJob",
+        "simplify-bom",
+        "apply-lib",
+        "mes-job",
+        "Keys.Delete",
+        "基准角[{6}]",
+        "应用到选中",
     ):
         assert s in CS, s
 
@@ -286,6 +300,16 @@ def test_remaining_python_feature_hooks():
     assert "def rotate_align" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def shift_named_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
     assert "def rotate_layers_about" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert 'action == "apply-lib"' in job_src
+    assert 'action == "mes-job"' in job_src
+    assert 'action == "simplify-bom"' in job_src
+    assert 'action == "backup-dir"' in job_src
+    assert 'action == "precheck-bom"' in job_src
+    assert "def apply_lib_to_selected" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "def write_mes_job" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def dwg_converter_commands" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert "dwgread" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert '"-O"' in Path(dxf_io.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

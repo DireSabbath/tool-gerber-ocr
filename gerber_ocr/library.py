@@ -402,7 +402,7 @@ def part_from_placement(p, *, kind: str = "标准片式元件") -> LibPart:
     )
 
 
-def apply_part(placement, part: LibPart) -> None:
+def apply_part(placement, part: LibPart, *, overwrite: bool = False) -> None:
     if part.width:
         placement.width = float(part.width)
     if part.height:
@@ -416,11 +416,51 @@ def apply_part(placement, part: LibPart) -> None:
         extra["feeder"] = part.feeder
     if part.kind:
         extra["kind"] = part.kind
-    if part.extra.get("part") and not getattr(placement, "part", ""):
-        placement.part = str(part.extra["part"])
+    name = str(part.extra.get("part") or "")
+    if overwrite:
+        name = name or str(part.name or "")
+    if name and (overwrite or not getattr(placement, "part", "")):
+        placement.part = name
     pads = part.extra.get("pads")
     if pads:
         extra["pads"] = [tuple(x) for x in pads]
         placement.pads = [tuple(x) for x in pads]
         placement.pad_count = len(placement.pads)
     placement.extra = extra
+
+
+def apply_lib_to_selected(
+    placements,
+    which: str = "user",
+    root: str | Path | None = None,
+    selected=None,
+    row: int = 0,
+    name: str = "",
+) -> tuple[int, str]:
+    """Stamp one COMMON/user library row onto selected board parts."""
+    parts = load_db(which, root, fill_defaults=_which_common(which))
+    part = None
+    want = str(name or "").strip()
+    if want:
+        for item in parts:
+            if str(item.name or "") == want:
+                part = item
+                break
+    if part is None and parts:
+        idx = int(row or 0)
+        if idx < 0 or idx >= len(parts):
+            raise ValueError("lib row out of range")
+        part = parts[idx]
+    if part is None:
+        return 0, ""
+    if selected is None:
+        idxs = list(range(len(placements or [])))
+    else:
+        idxs = [int(i) for i in selected]
+    n = 0
+    for i in idxs:
+        if i < 0 or i >= len(placements):
+            continue
+        apply_part(placements[i], part, overwrite=True)
+        n += 1
+    return n, str(part.name or "")

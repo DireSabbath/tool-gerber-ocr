@@ -13,6 +13,7 @@ sealed class LibForm : Form
     readonly ListView _list = new();
     string[] _feeders = DefaultFeeders;
     string[] _kinds = DefaultKinds;
+    public int ApplyRow { get; private set; } = -1;
 
     static readonly string[] DefaultFeeders =
     {
@@ -53,8 +54,17 @@ sealed class LibForm : Form
             dlg.ShowDialog(this);
             LoadCatalog();
         };
+        var apply = new Button { Text = Gv.ApplyLib, AutoSize = true };
+        apply.Click += (_, _) =>
+        {
+            if (_list.SelectedItems.Count == 0) return;
+            ApplyRow = _list.SelectedItems[0].Index;
+            DialogResult = DialogResult.OK;
+            Close();
+        };
         bar.Controls.Add(imp);
         bar.Controls.Add(feed);
+        bar.Controls.Add(apply);
         var hint = new Label
         {
             Text = Gv.LibHint,
