@@ -34,6 +34,7 @@ def test_winforms_project_is_gerview_stack():
     assert "EnsureOverlay" in src
     assert "BlitCache" in src
     assert "BitBlt" in src
+    assert "cacheCovers" in src
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "DrawGdiHair" in paint
     assert "BlitCache" in paint

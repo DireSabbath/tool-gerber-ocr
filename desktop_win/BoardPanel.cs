@@ -294,10 +294,12 @@ sealed class BoardPanel : Panel
         g.PixelOffsetMode = PixelOffsetMode.Half;
         g.SmoothingMode = SmoothingMode.None;
         g.CompositingMode = CompositingMode.SourceCopy;
-        using (var bg = new SolidBrush(Color.Black))
-            g.FillRectangle(bg, clip);
         if (_board == null)
+        {
+            using (var bg = new SolidBrush(Color.Black))
+                g.FillRectangle(bg, clip);
             return;
+        }
         EnsureOverlay();
         Bitmap? visBmp = _overlay ?? _scaled;
         DestSize(out int dw, out int dh);
@@ -310,6 +312,12 @@ sealed class BoardPanel : Panel
         int dy = ViewDy();
         var dest = new Rectangle(dx, dy, dw, dh);
         Rectangle vis = Rectangle.Intersect(dest, clip);
+        bool cacheCovers = visBmp != null && vis.Contains(clip);
+        if (!cacheCovers)
+        {
+            using (var bg = new SolidBrush(Color.Black))
+                g.FillRectangle(bg, clip);
+        }
         if (vis.Width > 0 && vis.Height > 0)
         {
             if (visBmp != null)
