@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from pathlib import Path
-from tkinter import colorchooser, filedialog
+from tkinter import colorchooser
 
 from .fonts import ui_font
 from .view_layers import ViewLayer, color_for_filename
@@ -19,10 +19,15 @@ FONT = ui_font(9)
 
 
 class LayerPanel:
-    def __init__(self, app: object) -> None:
+    def __init__(self, app: object, parent=None) -> None:
         self.app = app
-        self.frame = tk.Frame(app.root, bg=PANEL_BG, bd=1, highlightthickness=0)
-        self.frame.place(x=6, y=156)
+        host = parent if parent is not None else app.root
+        self.frame = tk.Frame(host, bg=PANEL_BG, bd=0, highlightthickness=0, width=248)
+        if parent is not None:
+            self.frame.pack(side=tk.LEFT, fill=tk.Y)
+            self.frame.pack_propagate(False)
+        else:
+            self.frame.place(x=6, y=156)
         bar = tk.Frame(self.frame, bg=PANEL_BG)
         bar.pack(fill=tk.X, padx=4, pady=3)
         tools = (
@@ -245,14 +250,12 @@ class LayerPanel:
         self.rebuild()
 
     def _add(self) -> None:
-        paths = filedialog.askopenfilenames(
-            parent=self.app.root,
-            title="添加层",
-            initialdir=str(getattr(self.app, "samples_root", Path.cwd())),
-        )
-        if not paths:
+        from .desktop import ImportDialog
+
+        dlg = ImportDialog(self.app, title="添加层")
+        if not dlg.choice:
             return
-        self.app._add_view_files([str(p) for p in paths])
+        self.app._add_view_files([str(p) for p in dlg.choice])
         self.rebuild()
 
     def _remove(self) -> None:

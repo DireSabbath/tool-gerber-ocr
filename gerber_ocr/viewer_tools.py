@@ -281,8 +281,13 @@ class ViewerToolsMixin:
         self.canvas.bind("<ButtonRelease-3>", self._right_release)
 
     def _build_demo_toolbar(self) -> None:
-        bar = tk.Frame(self.root, bg="#1c1c1c")
-        bar.place(relx=1.0, x=-8, y=4, anchor="ne")
+        host = getattr(self, "_toolbar_host", None) or self.root
+        bar = tk.Frame(host, bg="#1c1c1c")
+        if host is self.root:
+            bar.place(relx=1.0, x=-8, y=4, anchor="ne")
+        else:
+            bar.pack(fill=tk.X)
+        self.side = bar
         items = (
             ("打开文件", self.open_import, "#3a6ea5"),
             ("清空图层", self.clear_layers, "#c46a2b"),
@@ -290,9 +295,13 @@ class ViewerToolsMixin:
             ("PDF", self.export_dialog, "#8a4a8a"),
             ("存档", self.save_archive, "#2a6a9a"),
             ("读档", self.load_archive, "#2a6a6a"),
+            ("抓坐标", self.grab_coords, "#6a4a2a"),
+            ("识别", self.recognize, "#4a6a2a"),
+            ("导出", self.export_dialog, "#5a4a6a"),
         )
+        self.btn_open = self.btn_grab = self.btn_rec = self.btn_exp = None
         for text, cmd, bg in items:
-            tk.Button(
+            btn = tk.Button(
                 bar,
                 text=text,
                 command=cmd,
@@ -303,14 +312,27 @@ class ViewerToolsMixin:
                 bd=1,
                 padx=6,
                 pady=1,
-            ).pack(side=tk.LEFT, padx=2)
+            )
+            btn.pack(side=tk.LEFT, padx=2)
+            if text == "打开文件":
+                self.btn_open = btn
+            elif text == "抓坐标":
+                self.btn_grab = btn
+            elif text == "识别":
+                self.btn_rec = btn
+            elif text == "导出":
+                self.btn_exp = btn
         self._sel_pad_lbl = tk.Label(bar, text="已选焊盘:0", fg="#ff9a3a", bg="#1c1c1c", font=FONT_MONO)
         self._sel_pad_lbl.pack(side=tk.LEFT, padx=8)
         self._sel_comp_lbl = tk.Label(bar, text="已选元件:0", fg="#7dff7d", bg="#1c1c1c", font=FONT_MONO)
         self._sel_comp_lbl.pack(side=tk.LEFT, padx=4)
 
-        foot = tk.Frame(self.root, bg="#111111")
-        foot.place(relx=0.0, rely=1.0, y=-22, relwidth=1.0, height=22)
+        foot_host = getattr(self, "_status_host", None) or self.root
+        foot = tk.Frame(foot_host, bg="#111111")
+        if foot_host is self.root:
+            foot.place(relx=0.0, rely=1.0, y=-22, relwidth=1.0, height=22)
+        else:
+            foot.pack(fill=tk.X)
         self._rel_lbl = tk.Label(
             foot,
             text="相对坐标: (0.000, 0.000) [基准（0.000,0.000）]",

@@ -230,3 +230,11 @@ def test_crosshair_after_ds2_load_is_cheap():
     assert abs(app.canvas.coords(app._id_h)[1] - 200) < 1.5
     app.root.destroy()
 
+
+def test_layer_panel_add_uses_import_dialog_not_native_filter():
+    from gerber_ocr import layer_panel
+
+    src = Path(layer_panel.__file__).read_text(encoding="utf-8")
+    assert "askopenfilenames" not in src
+    assert "ImportDialog" in src
+    assert "添加层" in src
