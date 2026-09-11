@@ -1,6 +1,8 @@
 from gerber_ocr.view_input import (
+    apply_overlay_xy,
     decode_wm_mousewheel_wparam,
     event_canvas_xy,
+    event_overlay_xy,
     event_wheel_parts,
     field_int,
     wheel_notches,
@@ -77,6 +79,22 @@ def test_event_xy_falls_back_when_pointer_off_canvas():
     cv = _FakeCanvas((10, 20), (100, 80), (800, 600))
     evt = _FakeEvt(x=33, y=44, num=0)
     assert event_canvas_xy(cv, evt) == (33, 44)
+
+
+def test_event_overlay_xy_uses_x_root_not_widget_xy():
+    cv = _FakeCanvas((999, 999), (100, 80), (800, 600))
+    evt = _FakeEvt(x=1, y=2, num=0)
+    evt.x_root = 100 + 240
+    evt.y_root = 80 + 150
+    assert event_overlay_xy(cv, evt) == (240, 150)
+    apply_overlay_xy(cv, evt)
+    assert (evt.x, evt.y) == (240, 150)
+
+
+def test_event_overlay_xy_falls_back_without_x_root():
+    cv = _FakeCanvas((999, 999), (100, 80), (800, 600))
+    evt = _FakeEvt(x=33, y=44, num=0)
+    assert event_overlay_xy(cv, evt) == (33, 44)
 
 
 def test_button4_ignores_leftover_delta():

@@ -26,7 +26,7 @@ from .packages import MOVE_STEPS, rotate_item
 from .panel import PanelSpec, extend_array
 from .viewer_tools import ViewerToolsMixin, evt_alt, evt_ctrl, evt_shift
 from .load_job import assemble_loaded_job, parse_import_path
-from .view_input import event_canvas_xy, event_wheel_parts, wheel_zoom_factor
+from .view_input import apply_overlay_xy, event_canvas_xy, event_wheel_parts, wheel_zoom_factor
 from .view_layers import (
     COORD_KEY,
     build_view_layers,
@@ -175,18 +175,33 @@ def _btn(parent, text, cmd, **kw):
 class ImportDialog:
     """文件导入：选择 RS-274X Gerber 图层。"""
 
-    def __init__(self, app: "CadApp"):
+    def __init__(self, app: "CadApp", title: str | None = None):
         self.app = app
         self.win = tk.Toplevel(app.root)
-        self.win.title("文件导入")
-        self.win.geometry("760x480")
+        self.win.title(title or "文件导入")
+        self.win.geometry("860x520")
         self.win.transient(app.root)
         self.win.grab_set()
         self.folder = Path(app.samples_root)
         self.choice: list[str] | None = None
+        self._kinds: list[str] = []
 
         body = tk.Frame(self.win)
         body.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+
+        nav = tk.Frame(body, width=148, bg="#f7f7f7")
+        nav.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6))
+        nav.pack_propagate(False)
+        tk.Label(nav, text="快速访问", bg="#f7f7f7", font=FONT_UI, anchor="w").pack(
+            fill=tk.X, padx=8, pady=(8, 2)
+        )
+        self.nav = tk.Listbox(nav, font=FONT_UI, exportselection=False)
+        self.nav.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self._nav_paths: list[Path] = []
+        for label, path in self._shortcut_paths():
+            self.nav.insert(tk.END, label)
+            self._nav_paths.append(path)
+        self.nav.bind("<<ListboxSelect>>", self._on_nav)
 
         left = tk.Frame(body)
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
@@ -218,6 +233,9 @@ class ImportDialog:
         list_fr.grid_columnconfigure(0, weight=1)
         self.listbox.bind("<Double-Button-1>", lambda e: self._ok())
         self.listbox.bind("<Return>", lambda e: self._ok())
+        self.listbox.bind("<<ListboxSelect>>", self._on_pick)
+        self.meta_lbl = tk.Label(left, text="RS274X 或 DXF 文件 (*.*)", font=FONT_UI, anchor="w")
+        self.meta_lbl.pack(fill=tk.X)
 
         right = tk.Frame(body, width=210, bg="#f3f3f3")
         right.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
@@ -243,6 +261,75 @@ class ImportDialog:
         self.win.update_idletasks()
         self._refresh()
         self.win.wait_window()
+
+    def _shortcut_paths(self) -> list[tuple[str, Path]]:
+        home = Path.home()
+        seen: set[str] = set()
+        out: list[tuple[str, Path]] = []
+        root = Path(getattr(self.app, "samples_root", Path.cwd()))
+        candidates = [
+            ("工作目录", root),
+            ("桌面", home / "Desktop"),
+            ("桌面", home / "桌面"),
+            ("下载", home / "Downloads"),
+            ("下载", home / "下载"),
+            ("此电脑", home),
+        ]
+        for label, path in candidates:
+            try:
+                ok = path.is_dir()
+            except OSError:
+                ok = False
+            if not ok:
+                continue
+            try:
+                key = str(path.resolve())
+            except OSError:
+                key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append((label, path))
+        return out or [("工作目录", Path.cwd())]
+
+    def _on_nav(self, _evt=None) -> None:
+        sel = self.nav.curselection()
+        if not sel:
+            return
+        i = int(sel[0])
+        if not (0 <= i < len(self._nav_paths)):
+            return
+        path = self._nav_paths[i]
+        if path.is_dir():
+            self.folder = path
+            self.path_var.set(str(self.folder))
+            self._refresh()
+
+    def _on_pick(self, _evt=None) -> None:
+        if getattr(self, "name_var", None) is None:
+            return
+        sel = list(self.listbox.curselection())
+        if not sel:
+            return
+        name = str(self.listbox.get(sel[0]))
+        meta = getattr(self, "meta_lbl", None)
+        if name == ".." or name.startswith("[DIR] "):
+            self.name_var.set("")
+            if meta is not None:
+                self.meta_lbl.config(text="文件夹")
+            return
+        self.name_var.set(name)
+        path = Path(self.folder) / name
+        try:
+            st = path.stat()
+            mtime = time.strftime("%Y/%m/%d %H:%M", time.localtime(st.st_mtime))
+            size = int(st.st_size)
+            sz = f"{size / 1024:.0f} KB" if size >= 1024 else f"{size} B"
+            kind = "DXF 文件" if path.suffix.lower() in {".dxf", ".dwg"} else "Gerber 文件"
+            if meta is not None:
+                self.meta_lbl.config(text=f"{kind}    {mtime}    {sz}")
+        except OSError:
+            pass
 
     def _browse(self) -> None:
         d = filedialog.askdirectory(
@@ -843,6 +930,7 @@ class CadApp(ViewerToolsMixin):
         self.ppm = 1.0
         self.tk_board = None
         self._photo_cache: dict = {}
+        self._label_pool: list = []
         self._board_item = None
         self._frame_item = None
         self._viewport_xy = (0.0, 0.0)
@@ -856,6 +944,10 @@ class CadApp(ViewerToolsMixin):
         self._id_h = None
         self._id_v = None
         self._id_dot = None
+        self._hair_h = None
+        self._hair_v = None
+        self._hair_dot = None
+        self._hair_placed = None
         self.view_zoom = 1.0
         self.pan = [80, 90]
         self.cross = (200, 200)
@@ -909,8 +1001,14 @@ class CadApp(ViewerToolsMixin):
         self.root.minsize(960, 600)
         self.root.configure(bg="#000000")
 
-        self.canvas = tk.Canvas(self.root, bg="#000000", highlightthickness=0, cursor="none")
-        self.canvas.pack(fill=tk.BOTH, expand=True)
+        self._toolbar_host = tk.Frame(self.root, bg="#1c1c1c")
+        self._toolbar_host.pack(side=tk.TOP, fill=tk.X)
+        self._status_host = tk.Frame(self.root, bg="#111111")
+        self._status_host.pack(side=tk.BOTTOM, fill=tk.X)
+        self._body = tk.Frame(self.root, bg="#000000")
+        self._body.pack(fill=tk.BOTH, expand=True)
+        self.canvas = tk.Canvas(self._body, bg="#000000", highlightthickness=0, cursor="none")
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.canvas.bind("<Motion>", self._on_move)
         self.canvas.bind("<ButtonPress-1>", self._pointer_press)
         self.canvas.bind("<B1-Motion>", self._pointer_move)
@@ -956,14 +1054,14 @@ class CadApp(ViewerToolsMixin):
         self._build_array_panel()
         self._build_demo_toolbar()
         self._bind_demo_keys()
-        self.layer_panel = LayerPanel(self)
+        self.layer_panel = LayerPanel(self, parent=self._body)
         self._alive = True
         self._drain_job = self.root.after(40, self._drain)
         self._try_autoload()
         self._focus_canvas()
 
     def _build_hud(self) -> None:
-        self.hud = tk.Frame(self.root, bg=HUD_BG)
+        self.hud = tk.Frame(self.canvas, bg=HUD_BG)
         self.hud.place(x=6, y=4)
 
         cluster = tk.Frame(self.hud, bg=HUD_BG)
@@ -1024,7 +1122,7 @@ class CadApp(ViewerToolsMixin):
         row3 = tk.Frame(cluster, bg=HUD_BG)
         row3.pack(anchor="w", pady=(4, 0))
         self.layer_lbl = tk.Label(
-            row3, text=self.layer_name, fg="#f4f4f4", bg="#111111", font=FONT_MONO, padx=6
+            row3, text=self.layer_name, fg="#f4f4f4", bg="#111111", font=FONT_UI, padx=6
         )
         self.layer_lbl.pack(side=tk.LEFT)
 
@@ -1056,21 +1154,7 @@ class CadApp(ViewerToolsMixin):
         self._board_entry_lbl.pack(side=tk.LEFT, padx=6)
         self._sync_board_entry_lbl()
 
-        self.side = tk.Frame(self.root, bg=HUD_BG)
-        self.side.place(relx=1.0, x=-10, y=10, anchor="ne")
-        self.btn_open = _btn(self.side, "打开", self.open_import, width=8, pady=2)
-        self.btn_open.pack(pady=2, anchor="e")
-        self.btn_grab = _btn(self.side, "抓坐标", self.grab_coords, width=8, pady=2)
-        self.btn_grab.pack(pady=2, anchor="e")
-        self.btn_rec = _btn(self.side, "识别", self.recognize, width=8, pady=2)
-        self.btn_rec.pack(pady=2, anchor="e")
-        self.btn_exp = _btn(self.side, "导出", self.export_dialog, width=8, pady=2)
-        self.btn_exp.pack(pady=2, anchor="e")
-        _btn(self.side, "正片", lambda: self._set_polarity(False), width=8, pady=2).pack(pady=2, anchor="e")
-        _btn(self.side, "负片", lambda: self._set_polarity(True), width=8, pady=2).pack(pady=2, anchor="e")
-        _btn(self.side, "选色", lambda: self._pick_color("pad"), width=8, pady=2).pack(
-            pady=2, anchor="e"
-        )
+        self.side = getattr(self, "_toolbar_host", self.root)
 
     def placements(self):
         return [] if self.result is None else self.result.placements
@@ -1834,6 +1918,7 @@ class CadApp(ViewerToolsMixin):
         self.canvas.delete("board")
         self.canvas.delete("frame")
         self.canvas.delete("labels")
+        self._label_pool = []
         self.canvas.delete("boxed")
         self.canvas.delete("marquee")
         self.canvas.delete("hl")
@@ -2123,10 +2208,10 @@ class CadApp(ViewerToolsMixin):
         except tk.TclError:
             pass
         if hires:
-            self.hud.lift()
-            self.side.lift()
-            if self.layer_panel is not None:
-                self.layer_panel.lift()
+            try:
+                self.hud.lift()
+            except tk.TclError:
+                pass
 
     def _sync_frame(self) -> None:
         if self.board_image is None:
@@ -2172,22 +2257,67 @@ class CadApp(ViewerToolsMixin):
                 self._canvas_wh = (w, h)
         return max(w, 2), max(h, 2)
 
+    def _bind_hair(self, w) -> None:
+        w.configure(cursor="none", takefocus=0, bd=0, highlightthickness=0)
+        for seq, fn in (
+            ("<Motion>", self._on_move),
+            ("<Enter>", self._on_move),
+            ("<ButtonPress-1>", self._pointer_press),
+            ("<B1-Motion>", self._pointer_move),
+            ("<ButtonRelease-1>", self._pointer_release),
+            ("<Double-Button-1>", self._on_double),
+            ("<ButtonPress-2>", self._pan_start),
+            ("<B2-Motion>", self._pan_move),
+            ("<MouseWheel>", self._on_wheel),
+            ("<Button-4>", self._on_wheel),
+            ("<Button-5>", self._on_wheel),
+            ("<ButtonPress-3>", self._right_press),
+            ("<B3-Motion>", self._right_move),
+            ("<ButtonRelease-3>", self._right_release),
+        ):
+            w.bind(seq, fn)
+
     def _ensure_chrome(self) -> None:
         if self._id_h is not None:
             return
-        self._id_h = self.canvas.create_line(0, 0, 1, 0, fill="#ffffff", tags="cross")
-        self._id_v = self.canvas.create_line(0, 0, 0, 1, fill="#ffffff", tags="cross")
-        self._id_dot = self.canvas.create_oval(
-            0, 0, 1, 1, fill="#ff3030", outline="", tags="cross"
+        # Hidden 1px canvas items keep find_withtag("cross") and coords tests.
+        # Visible hairs are overlay Frames: GerView MouseMove XOR, not a
+        # full-canvas line bbox that forces a whole-board + label redraw.
+        self._id_h = self.canvas.create_line(
+            0, 0, 1, 0, fill="#ffffff", tags="cross", state="hidden"
         )
+        self._id_v = self.canvas.create_line(
+            0, 0, 0, 1, fill="#ffffff", tags="cross", state="hidden"
+        )
+        self._id_dot = self.canvas.create_oval(
+            0, 0, 1, 1, fill="#ff3030", outline="", tags="cross", state="hidden"
+        )
+        self._hair_h = tk.Frame(self.canvas, bg="#ffffff")
+        self._hair_v = tk.Frame(self.canvas, bg="#ffffff")
+        self._hair_dot = tk.Frame(self.canvas, bg="#ff3030")
+        for w in (self._hair_h, self._hair_v, self._hair_dot):
+            self._bind_hair(w)
 
     def _sync_cross(self) -> None:
         self._ensure_chrome()
         x, y = self.cross
+        ix, iy = int(x), int(y)
         w, h = self._canvas_size()
-        self.canvas.coords(self._id_h, 0, y, w, y)
-        self.canvas.coords(self._id_v, x, 0, x, h)
-        self.canvas.coords(self._id_dot, x - 3, y - 3, x + 3, y + 3)
+        want = (ix, iy, int(w), int(h))
+        if getattr(self, "_hair_placed", None) != want:
+            self._hair_h.place(x=0, y=iy, width=int(w), height=1)
+            self._hair_v.place(x=ix, y=0, width=1, height=int(h))
+            self._hair_dot.place(x=ix - 3, y=iy - 3, width=7, height=7)
+            self._hair_placed = want
+            hud = getattr(self, "hud", None)
+            if hud is not None:
+                try:
+                    hud.lift()
+                except tk.TclError:
+                    pass
+        self.canvas.coords(self._id_h, ix, iy, ix + 1, iy)
+        self.canvas.coords(self._id_v, ix, iy, ix, iy + 1)
+        self.canvas.coords(self._id_dot, ix, iy, ix + 1, iy + 1)
         if not getattr(self, "_cross_on_top", False):
             self.canvas.tag_raise("cross")
             self._cross_on_top = True
@@ -2206,30 +2336,30 @@ class CadApp(ViewerToolsMixin):
         if not size_changed:
             return
         self._draw_compass()
-        self.hud.lift()
-        if hasattr(self, "side"):
-            self.side.lift()
-        if self.layer_panel is not None:
-            self.layer_panel.lift()
+        try:
+            self.hud.lift()
+        except tk.TclError:
+            pass
         if self.board_image is not None:
             self._blit_board(hires=False)
             self._schedule_crisp(40)
 
     def _on_move(self, evt) -> None:
+        x, y = apply_overlay_xy(self.canvas, evt)
         if not getattr(self, "_cross_frozen", False):
-            self.cross = (evt.x, evt.y)
+            self.cross = (x, y)
             self._sync_cross()
         if getattr(self, "_load_busy", False):
             return
-        self._pending_hud_xy = (evt.x, evt.y)
+        self._pending_hud_xy = (x, y)
         if getattr(self, "_hud_move_job", None) is None:
             try:
                 self._hud_move_job = self.root.after(32, self._flush_move_hud)
             except tk.TclError:
                 self._flush_move_hud()
         if getattr(self, "_follow_rotate", False):
-            x, y = self._canvas_to_mm(evt.x, evt.y)
-            self._follow_rotate_at(x, y)
+            mx, my = self._canvas_to_mm(x, y)
+            self._follow_rotate_at(mx, my)
 
     def _flush_move_hud(self) -> None:
         self._hud_move_job = None
@@ -2339,6 +2469,7 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _pointer_press(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         hit = self._compass_dir(evt.x, evt.y)
         if hit is not None:
             self._marquee = None
@@ -2353,6 +2484,7 @@ class CadApp(ViewerToolsMixin):
         self._arm_long_pan()
 
     def _pointer_move(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         if self._press_mode == "pan":
             self._pan_move(evt)
             return
@@ -2383,6 +2515,7 @@ class CadApp(ViewerToolsMixin):
         self._marquee_move(evt)
 
     def _pointer_release(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         self._cancel_long_pan()
         if self._press_mode == "compass":
             self._press_mode = ""
@@ -2401,6 +2534,7 @@ class CadApp(ViewerToolsMixin):
         self._marquee_end(evt)
 
     def _on_double(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         if getattr(self, "_skip_double", False):
             self._skip_double = False
             self._pointer_press(evt)
@@ -2813,7 +2947,6 @@ class CadApp(ViewerToolsMixin):
 
     def _redraw_labels(self) -> None:
         self._cross_on_top = False
-        self.canvas.delete("labels")
         auto = self.auto_label
         if self.ocr_dlg is not None:
             try:
@@ -2822,26 +2955,23 @@ class CadApp(ViewerToolsMixin):
             except tk.TclError:
                 pass
         if not self.show_markers:
+            self._sync_label_pool([])
+            self.canvas.tag_raise("cross")
+            self._cross_on_top = True
             return
-        font = ui_font(8)
         extracted = getattr(self, "_extracted", None)
+        w, h = self._canvas_size()
+        pad = 64
+        want: list[tuple[float, float, str]] = []
         for i, p in enumerate(self.placements()):
             if extracted is not None and i not in extracted:
                 continue
             mx, my = self._mm_to_canvas(p.x, p.y)
-            self.canvas.create_rectangle(
-                mx - 2, my - 2, mx + 2, my + 2, fill=self.marker_color, outline="", tags="labels"
-            )
-            if auto and p.refdes:
-                self.canvas.create_text(
-                    mx + 6,
-                    my - 8,
-                    text=p.refdes,
-                    fill="#ffff88",
-                    anchor="sw",
-                    font=font,
-                    tags="labels",
-                )
+            if mx < -pad or my < -pad or mx > w + pad or my > h + pad:
+                continue
+            text = p.refdes if auto and p.refdes else ""
+            want.append((mx, my, text))
+        self._sync_label_pool(want)
         self.canvas.tag_raise("invert")
         self.canvas.tag_raise("boxed")
         self.canvas.tag_raise("hl")
@@ -2849,6 +2979,44 @@ class CadApp(ViewerToolsMixin):
         self.canvas.tag_raise("compass")
         self.canvas.tag_raise("cross")
         self._cross_on_top = True
+
+    def _sync_label_pool(self, want: list) -> None:
+        pool = getattr(self, "_label_pool", None)
+        if pool is None:
+            self._label_pool = []
+            pool = self._label_pool
+        if pool:
+            try:
+                if self.canvas.type(pool[0][0]) != "rectangle":
+                    pool.clear()
+            except tk.TclError:
+                pool.clear()
+        font = ui_font(8)
+        color = self.marker_color
+        while len(pool) < len(want):
+            rid = self.canvas.create_rectangle(
+                0, 0, 1, 1, fill=color, outline="", tags="labels"
+            )
+            tid = self.canvas.create_text(
+                0, 0, text="", fill="#ffff88", anchor="sw", font=font, tags="labels"
+            )
+            pool.append((rid, tid))
+        for i, (mx, my, text) in enumerate(want):
+            rid, tid = pool[i]
+            self.canvas.coords(rid, mx - 2, my - 2, mx + 2, my + 2)
+            self.canvas.itemconfig(rid, fill=color, state="normal")
+            if text:
+                self.canvas.coords(tid, mx + 6, my - 8)
+                self.canvas.itemconfig(tid, text=text, state="normal")
+            else:
+                self.canvas.itemconfig(tid, state="hidden")
+        for i in range(len(want), len(pool)):
+            rid, tid = pool[i]
+            try:
+                self.canvas.itemconfig(rid, state="hidden")
+                self.canvas.itemconfig(tid, state="hidden")
+            except tk.TclError:
+                pass
 
     def _draw_compass(self) -> None:
         self._cross_on_top = False
@@ -2959,6 +3127,7 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _pan_start(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         self._drag = (evt.x, evt.y)
 
     def _shift_pan(self, dx: float, dy: float) -> None:
@@ -3004,6 +3173,7 @@ class CadApp(ViewerToolsMixin):
         self._nudge(dx_px, dy_px)
 
     def _pan_move(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         if not self._drag:
             return
         dx = evt.x - self._drag[0]

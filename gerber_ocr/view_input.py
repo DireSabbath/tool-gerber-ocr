@@ -96,6 +96,33 @@ def generate_tk_button_wheel(widget, *, up: bool, x: int = 0, y: int = 0) -> Non
     widget.event_generate(seq, x=int(x), y=int(y), when="now")
 
 
+def event_overlay_xy(canvas, evt) -> tuple[int, int]:
+    """Canvas-local xy for overlay hairs (GerView XOR cross).
+
+    Overlay Frame widgets sit on the pointer, so evt.x/y are hair-local.
+    Real Tk events carry x_root/y_root; test stubs without those keep evt.x/y.
+    Do not use winfo_pointer*: pytest _Evt calls would pick up a stray pointer.
+    """
+    xr = getattr(evt, "x_root", None)
+    yr = getattr(evt, "y_root", None)
+    if xr is not None and yr is not None:
+        try:
+            return int(xr) - int(canvas.winfo_rootx()), int(yr) - int(canvas.winfo_rooty())
+        except Exception:
+            pass
+    return field_int(getattr(evt, "x", 0), 0), field_int(getattr(evt, "y", 0), 0)
+
+
+def apply_overlay_xy(canvas, evt) -> tuple[int, int]:
+    x, y = event_overlay_xy(canvas, evt)
+    try:
+        evt.x = x
+        evt.y = y
+    except Exception:
+        pass
+    return x, y
+
+
 def event_canvas_xy(canvas, evt) -> tuple[int, int]:
     """Canvas-local pointer for zoom-about-cursor.
 

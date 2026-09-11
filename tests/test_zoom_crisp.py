@@ -404,5 +404,6 @@ def test_on_move_updates_crosshair_without_blit():
     assert elapsed_ms < 40, elapsed_ms
     assert app.tk_board is photo
     assert abs(app.canvas.coords(app._id_h)[1] - 210) < 1.5
+    assert abs(float(app._hair_h.place_info()["y"]) - 210) < 1.5
     app.root.destroy()
 
