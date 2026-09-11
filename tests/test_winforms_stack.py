@@ -213,6 +213,8 @@ def test_winforms_project_is_gerview_stack():
     assert "rotate-align" in src
     assert "teach-check" in src
     assert 'ClickTool = "rot"' in src
+    assert 'ClickTool = "map"' in src
+    assert "two-point" in src
     assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src
     assert "--plc=" in src

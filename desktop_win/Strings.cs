@@ -196,5 +196,10 @@ static class Gv
     public const string LayerFlip = "图层镜像";
     public const string LayerRot180 = "图层旋转180";
     public const string DrawRot = "图纸旋转对齐";
+    public const string TwoPoint = "两点映射";
+    public const string MapPt1 = "已记下映射点1";
+    public const string MapPt2 = "已记下映射点2";
+    public const string MapPt3 = "已记下映射点3";
+    public const string Mapped = "已两点映射";
 }
 

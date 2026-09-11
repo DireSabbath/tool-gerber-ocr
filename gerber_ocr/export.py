@@ -148,6 +148,30 @@ def write_pdf_map(
     return path
 
 
+def parse_extra_field(raw: str) -> dict:
+    """Parse plc extra: JSON object or GerView k=v|k=v from WinForms."""
+    text = str(raw or "").strip()
+    if not text:
+        return {}
+    import json as _json
+
+    try:
+        extra = _json.loads(text)
+        if isinstance(extra, dict):
+            return extra
+    except Exception:
+        pass
+    extra = {}
+    for part in text.split("|"):
+        if "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        k, v = k.strip(), v.strip()
+        if k:
+            extra[k] = v
+    return extra
+
+
 def load_plc(path: str | Path) -> list[Placement]:
     """Read the WinForms sidecar .plc written next to the preview PNG."""
     path = Path(path)
@@ -193,15 +217,7 @@ def load_plc(path: str | Path) -> list[Placement]:
                     pads.append((float(bits[0]), float(bits[1]), float(bits[2]), float(bits[3])))
                 except ValueError:
                     continue
-        extra = {}
-        raw_ex = g("extra")
-        if raw_ex:
-            import json as _json
-
-            try:
-                extra = _json.loads(raw_ex)
-            except Exception:
-                extra = {}
+        extra = parse_extra_field(g("extra"))
         out.append(
             Placement(
                 refdes=g("refdes"),

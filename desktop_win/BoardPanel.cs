@@ -1169,12 +1169,46 @@ sealed class BoardPanel : Panel
             }
             return true;
         }
+        if (ClickTool == "map")
+        {
+            if (_mapA == null)
+            {
+                _mapA = new PointD(x, y);
+                ToolFlash?.Invoke("map-1");
+            }
+            else if (_mapB == null)
+            {
+                _mapB = new PointD(x, y);
+                ToolFlash?.Invoke("map-2");
+            }
+            else if (_mapC == null)
+            {
+                _mapC = new PointD(x, y);
+                ToolFlash?.Invoke("map-3");
+            }
+            else
+            {
+                string pts = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "map-done:{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6:0.###},{7:0.###}",
+                    _measureOr(_mapA).X, _measureOr(_mapA).Y,
+                    _measureOr(_mapB).X, _measureOr(_mapB).Y,
+                    _measureOr(_mapC).X, _measureOr(_mapC).Y,
+                    x, y);
+                _mapA = _mapB = _mapC = null;
+                ClickTool = "select";
+                ToolFlash?.Invoke(pts);
+            }
+            return true;
+        }
         return false;
     }
 
     PointD? _measureA;
     PointD? _alignA;
     PointD? _rotA;
+    PointD? _mapA;
+    PointD? _mapB;
+    PointD? _mapC;
 
     PointD _measureOr(PointD? a) => a ?? new PointD(0, 0);
 

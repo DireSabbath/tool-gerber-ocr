@@ -187,6 +187,10 @@ def test_home_and_gerview_commands_live_in_winforms():
         "BeginDrawRot",
         "LocalZoom",
         "invert-set",
+        "两点映射",
+        "BeginTwoPoint",
+        "two-point",
+        'ClickTool = "map"',
     ):
         assert s in CS, s
 

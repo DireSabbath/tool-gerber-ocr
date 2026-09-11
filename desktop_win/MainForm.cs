@@ -375,6 +375,7 @@ sealed class MainForm : Form
         item(job, Gv.FrontBack, ApplyFrontBack);
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
+        item(job, Gv.TwoPoint, BeginTwoPoint);
         item(job, Gv.SetOrigin, SetAutoOrigin);
         item(job, Gv.Locate, LocateSelected);
         item(job, Gv.FillFromTile, () => RunJob("fill-tiles", "", Gv.FillFromTile));
@@ -427,6 +428,13 @@ sealed class MainForm : Form
         else if (msg == "f9-done") { RefreshCoordList(); Flash(Gv.DrawingAligned); }
         else if (msg == "picked") { RefreshCoordList(); Flash(Gv.Selected); }
         else if (msg == "rot-1") Flash(Gv.RotPt1);
+        else if (msg == "map-1") Flash(Gv.MapPt1);
+        else if (msg == "map-2") Flash(Gv.MapPt2);
+        else if (msg == "map-3") Flash(Gv.MapPt3);
+        else if (msg.StartsWith("map-done:", StringComparison.Ordinal))
+        {
+            RunJob("two-point", "--points " + msg.Substring("map-done:".Length), Gv.Mapped);
+        }
         else if (msg.StartsWith("rot-done:", StringComparison.Ordinal))
         {
             RotateAlignJob(msg.Substring("rot-done:".Length));
@@ -444,6 +452,12 @@ sealed class MainForm : Form
     {
         _board.ClickTool = "measure";
         Flash(Gv.Measure);
+    }
+
+    void BeginTwoPoint()
+    {
+        _board.ClickTool = "map";
+        Flash(Gv.TwoPoint);
     }
 
     void BeginDrawRot()

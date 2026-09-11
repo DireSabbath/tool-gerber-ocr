@@ -532,3 +532,16 @@ def test_invert_set_job(tmp_path: Path):
     assert abs(float(rows[0].extra.get("pick_angle", "0")) - 180) < 1e-6
     assert report["n"] == 1
 
+def test_load_plc_reads_pipe_extra(tmp_path: Path):
+    from gerber_ocr.export import load_plc, parse_extra_field
+    from gerber_ocr.job_ops import dump_plc
+
+    assert parse_extra_field("feeder=8mm|polarity=Left")["feeder"] == "8mm"
+    plc = dump_plc(
+        [_p("R1", 1, 2, extra={"feeder": "8mm", "polarity": "Left"})],
+        tmp_path / "a.plc",
+    )
+    rows = load_plc(plc)
+    assert rows[0].extra.get("feeder") == "8mm"
+    assert rows[0].to_row()["供料器"] == "8mm"
+
