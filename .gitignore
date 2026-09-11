@@ -13,6 +13,16 @@ date/log/
 date/账号密码.txt
 date/config/*.ini
 
+# bulky reference / media — stored on GitHub Release tag refs-media
+# (do not re-commit; see README 「参考资料 / 大文件」)
+SMT生产管理系统/
+demo.mp4
+video/
+video/*.mp4
+111/
+DS2L02196A/
+灯板.gbx
+
 # deps / build
 node_modules/
 dist/

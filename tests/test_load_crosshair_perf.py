@@ -210,6 +210,7 @@ def test_import_dialog_refresh_large_dir_is_fast(tmp_path):
     tk_root.destroy()
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+@pytest.mark.gerber_data
 def test_crosshair_after_ds2_load_is_cheap():
     from gerber_ocr.desktop import CadApp
 

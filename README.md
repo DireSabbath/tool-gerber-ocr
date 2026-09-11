@@ -8,10 +8,7 @@
 4. **位号 OCR 实时校正**：浮窗左放大、右列表，F1/F2 切换，可改位号
 5. **导出** CSV、Excel、位号图 PDF
 
-示例：
-
-- `DS2L02196A/` 钢网 + 丝印 SY + 焊盘 TP（位号画在 SY 的 D01 笔画里）
-- `111/` `LV46260` 铜皮 GTL + 阻焊 GTS + 外形 GKO
+示例板（`111/`、`DS2L02196A/`、`灯板.gbx`）不在 Git 树里，见下方「参考资料 / 大文件」的 `business-gerber-data.zip`。解压到仓库根目录后，启动窗口会自动加载 `DS2L02196A`。
 
 ## 范围
 
@@ -35,6 +32,8 @@ python -m gerber_ocr serve --samples .
 窗口标题为 `Gerber 位号识别`：黑色 Gerber 画布、品红焊盘、白丝印、全屏白十字（交点红点）、左上 HUD（坐标/缩放/**文件 正片 负片 模式**/**坐标层**/打开·抓坐标·识别·导出）。**打开**弹出「文件导入」；识别后弹出 **位号OCR实时校正**（左放大、右列表、F1/F2）；导出先选面别（顶层 T / 底层 B）。
 
 ## 命令行
+
+先解压 `business-gerber-data.zip` 到仓库根目录，再：
 
 ```bash
 python -m gerber_ocr run DS2L02196A -o out
@@ -67,13 +66,21 @@ python -m gerber_ocr run DS2L02196A -o out --no-ocr
 python -m pytest tests -q
 ```
 
+未下载业务 Gerber 时，依赖 `111/`、`DS2L02196A/`、`灯板.gbx` 的用例会 **skip**（不会让 CI 变红），skip 原因里有下载命令。本地要跑完整板级测试：
+
+```bash
+gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
+unzip -o business-gerber-data.zip
+python -m pytest tests -q
+```
+
 ## 如何录一段演示
 
 1. 安装依赖后，在仓库根目录启动桌面窗口：
    ```bash
    python -m gerber_ocr serve --samples .
    ```
-   启动后会自动加载 `DS2L02196A`（没有该目录时改用「打开」选 `111/`）。
+   启动后若已解压样例会自动加载 `DS2L02196A`（没有该目录时点「打开」选 Gerber）。
 2. 开始屏幕录制（Windows：Win+G 或 OBS；macOS：Cmd+Shift+5；Linux：OBS / `ffmpeg -f x11grab`）。只录程序窗口即可。
 3. 按这个顺序操作：
    - 鼠标在黑画布上移动，展示全屏十字和左上角实时坐标、缩放。
@@ -83,6 +90,34 @@ python -m pytest tests -q
    - 点主窗口 **导出**，面别选 `T`，确定后选一个空文件夹，生成 CSV / Excel / 位号图 PDF。
    - （可选）点 **负片** / **正片** 切换极性，再点 **打开** 换另一套示例。
 4. 停录。片长大约 45–90 秒足够看清流程。
+
+## 参考资料 / 大文件
+
+下列内容已移出 Git 树，改放到私有预发布 [refs-media](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/refs-media)（**不要**覆盖已有标签 `windows-portable` 或 `yuhua-ref`）。测试与 CI **不需要**这些文件；缺省时不要当产品故障。
+
+| 原路径 | Release 资源 | 说明 |
+|--------|----------------|------|
+| `SMT生产管理系统/` | `smt-mes.zip` | 参考用 MES 安装包（约 41MB exe + 卸载器）。**仅现场对照，不是产品。** 不要把破解/第三方安装包打进便携包或其它产品 Release。 |
+| `demo.mp4` | `demo.mp4` | 演示录像（约 12.5MB） |
+| `video/`（28 个 `.mp4`，原 Git LFS） | `video.zip` | 参考演示视频合集（约 550MB） |
+| `111/`、`DS2L02196A/`、`灯板.gbx` | `business-gerber-data.zip` | 业务 Gerber 数据（一个 zip，解压回仓库根目录即可） |
+
+下载（需能读本私有仓）：
+
+```bash
+# 一次拉齐全部资源
+gh release download refs-media --dir refs-media
+
+# 或按文件名
+gh release download refs-media --pattern 'smt-mes.zip' --dir .
+gh release download refs-media --pattern 'demo.mp4' --dir .
+gh release download refs-media --pattern 'video.zip' --dir .
+gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
+```
+
+`smt-mes.zip` 解压后得到 `SMT生产管理系统/`；`video.zip` 解压后得到 `video/*.mp4`；`business-gerber-data.zip` 解压后得到 `111/`、`DS2L02196A/`、`灯板.gbx`。这些路径已写入 `.gitignore`，请勿再提交。清单与 SHA256 见同 Release 的 `MANIFEST.txt`。
+
+本次**没有改写 Git 历史**：旧提交里仍有 LFS 指针和对象。克隆当前 `main` 不再下载这些 blob；若要回收 GitHub LFS 配额，需要另做历史清理。
 
 ## Windows 便携包（无需安装 Python）
 

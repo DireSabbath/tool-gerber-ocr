@@ -11,6 +11,7 @@ SAMPLES = Path("/workspace/DS2L02196A")
 SAMPLES_111 = Path("/workspace/111")
 
 
+@pytest.mark.gerber_data
 def test_collects_and_parses_ds2_and_111():
     files = collect_gerbers(SAMPLES)
     roles = guess_roles(files)
@@ -29,6 +30,7 @@ def test_collects_and_parses_ds2_and_111():
         assert gko.draws, "GKO 外形是笔画"
 
 
+@pytest.mark.gerber_data
 def test_ds2_components_cover_board():
     result = run_pipeline(SAMPLES, do_ocr=False)
     assert result.components, "应聚类出元件"
@@ -36,6 +38,7 @@ def test_ds2_components_cover_board():
     assert 400 <= len(result.components) <= 520
 
 
+@pytest.mark.gerber_data
 def test_lv46260_roles_and_pairs():
     files = collect_gerbers(SAMPLES_111)
     assert files, "应收集到 111/*.gbx"
@@ -106,6 +109,7 @@ def test_desktop_window_strings():
 
 
 @pytest.mark.slow
+@pytest.mark.gerber_data
 def test_ds2_stroke_ocr_extracts_real_refdes():
     from gerber_ocr.ocr import ocr_silk_layer
 
@@ -120,6 +124,7 @@ def test_ds2_stroke_ocr_extracts_real_refdes():
 
 
 @pytest.mark.slow
+@pytest.mark.gerber_data
 def test_ds2_ocr_names_components():
     result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=True)
     stats = result.stats()
@@ -165,6 +170,7 @@ def test_ds2_ocr_names_components():
 
 
 @pytest.mark.slow
+@pytest.mark.gerber_data
 def test_lv46260_full_cover():
     result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False)
     assert result.components
@@ -187,6 +193,7 @@ def test_lv46260_full_cover():
     ), "阻焊上目视是 R 不是 F"
 
 
+@pytest.mark.gerber_data
 def test_pipeline_existing_skips_when_no_ocr():
     first = run_pipeline(SAMPLES, do_ocr=False)
     assert first.components
@@ -252,6 +259,7 @@ def test_job_collect_keeps_unrelated_single_file(tmp_path):
     assert "灯板" in names
 
 
+@pytest.mark.gerber_data
 def test_lamp_board_adapts_without_ocr():
     if not LAMP.is_file():
         pytest.skip("没有 灯板.gbx")
@@ -284,6 +292,7 @@ def test_lamp_board_adapts_without_ocr():
     assert str(LAMP) in collect_gerbers(Path("/workspace")) or Path(collect_gerbers(LAMP)[0]).name == "灯板.gbx"
 
 
+@pytest.mark.gerber_data
 def test_ds2_and_111_still_separate_roles():
     ds2 = guess_roles(collect_gerbers(SAMPLES))
     assert ds2["silk"] and (ds2["pads"] or ds2["paste"])

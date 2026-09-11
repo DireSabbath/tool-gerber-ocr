@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from gerber_ocr.archive import dump_archive, load_archive
 from gerber_ocr.layer_ops import transform_many, xor_masks
 from gerber_ocr.match import Placement
@@ -281,6 +283,7 @@ def test_archive_relink_by_filename(tmp_path: Path):
     assert Path(data["files"][0]).is_file()
 
 
+@pytest.mark.gerber_data
 def test_parse_gerber_cache_returns_same_object():
     from gerber_ocr.gerber import clear_parse_cache, parse_gerber
     from pathlib import Path
@@ -516,6 +519,7 @@ def test_csv_includes_feeder_nozzle(tmp_path: Path):
     assert "A工作台" in text and "TYPE-201" in text
 
 
+@pytest.mark.gerber_data
 def test_detect_tiles_ds2_single_board_empty():
     from pathlib import Path
     from gerber_ocr.packages import detect_tiles
@@ -969,7 +973,11 @@ def test_bench_expand_and_time_sixty(tmp_path: Path):
     assert report["n"] == 60
     assert report["elapsed"] >= 0
     assert len(report["per_file"]) == 60
-    boards = iter_gerbers(Path("/workspace/DS2L02196A")) + iter_gerbers(Path("/workspace/111"))
+    ds2 = Path("/workspace/DS2L02196A")
+    lv = Path("/workspace/111")
+    if not ds2.is_dir() or not lv.is_dir():
+        return
+    boards = iter_gerbers(ds2) + iter_gerbers(lv)
     names = {p.name for p in boards}
     assert any("GBR" in n or "gbx" in n.lower() for n in names)
 

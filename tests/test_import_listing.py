@@ -2,6 +2,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from gerber_ocr.pipeline import (
     collect_gerbers,
     is_gerber_suffix,
@@ -63,11 +65,16 @@ def test_list_import_entries_skips_noise_keeps_gerber(tmp_path):
 
 
 def test_workspace_import_list_shows_jobs_not_git():
-    dirs, files = list_import_entries("/workspace")
-    assert "111" in dirs
-    assert "DS2L02196A" in dirs
+    root = Path(__file__).resolve().parents[1]
+    dirs, files = list_import_entries(str(root))
     assert ".git" not in dirs
-    assert any(n.endswith(".gbx") for n in files)
+    assert ".gitignore" not in files
+    if (root / "111").is_dir():
+        assert "111" in dirs
+    if (root / "DS2L02196A").is_dir():
+        assert "DS2L02196A" in dirs
+    if (root / "灯板.gbx").is_file():
+        assert any(n.endswith(".gbx") for n in files)
 
 
 def test_list_import_entries_large_dir_is_complete(tmp_path):
@@ -120,6 +127,7 @@ def test_collect_gerbers_sniffs_header_not_whole_blob(tmp_path):
     assert reads.get("payload", 0) <= 400
 
 
+@pytest.mark.gerber_data
 def test_collect_gerbers_samples_still_found():
     ds2 = collect_gerbers("/workspace/DS2L02196A")
     lv = collect_gerbers("/workspace/111")

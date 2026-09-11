@@ -62,6 +62,7 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "RapidOCR" in smoke_py
     assert "import xlrd" in smoke_py
     assert "--no-ocr" in smoke_py
+    assert "no-sample-skip-cli" in smoke_py
 
 
 def test_windows_cli_forces_utf8_stdio():
