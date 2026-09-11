@@ -33,7 +33,7 @@ sealed class MainForm : Form
         _args = args;
         Text = AppTitle;
         Width = 1280;
-        Height = 800;
+        Height = 720;
         MinimumSize = new Size(960, 600);
         BackColor = Color.Black;
         StartPosition = FormStartPosition.CenterScreen;
@@ -104,20 +104,8 @@ sealed class MainForm : Form
         var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = Color.FromArgb(28, 28, 28) };
         left.Controls.Add(tabs);
 
-        var canvasHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
-        canvasHost.Controls.Add(_board);
-
-        var split = new SplitContainer
-        {
-            Dock = DockStyle.Fill,
-            SplitterWidth = 4,
-            BackColor = Color.FromArgb(40, 40, 40),
-        };
-        split.Panel1.Controls.Add(left);
-        split.Panel2.Controls.Add(canvasHost);
-        split.SplitterDistance = 240;
-
-        Controls.Add(split);
+        Controls.Add(_board);
+        Controls.Add(left);
         Controls.Add(move);
         Controls.Add(toolbar);
         Controls.Add(_status);
@@ -128,7 +116,15 @@ sealed class MainForm : Form
         AllowDrop = true;
         DragEnter += pcbImagePanel_DragEnter;
         DragDrop += pcbImagePanel_DragDrop;
-        Shown += (_, _) => Autoload();
+        Shown += (_, _) =>
+        {
+            Autoload();
+            BeginInvoke(new Action(() =>
+            {
+                _board.FitView();
+                _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
+            }));
+        };
     }
 
     static TabPage Tab(string title, Control child)

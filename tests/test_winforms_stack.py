@@ -19,6 +19,8 @@ def test_winforms_project_is_gerview_stack():
     src = _cs()
     assert "DrawMouseCross" in src
     assert "DrawReversibleLine" in src
+    assert "Graphics.Clear" in src or "g.Clear" in src
+    assert "OnMono" in src
     assert "DrawReversibleFrame" in src
     assert "pcbImagePanel" in src
     assert "PcbImagePanel_MouseMove" in src

@@ -16,6 +16,8 @@ sealed class BoardPanel : Panel
     Bitmap? _board;
     Point _last;
     bool _crossOn;
+    bool _xorVisible;
+    Point _xorH0, _xorH1, _xorV0, _xorV1;
     bool _userZoom;
     bool _panning;
     bool _marquee;
@@ -36,6 +38,7 @@ sealed class BoardPanel : Panel
     public readonly List<BoardPart> Parts = new();
     public event Action<Point>? CrossMoved;
     public event Action<RectangleF>? MarqueeDone;
+    static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
 
     public BoardPanel()
     {
@@ -45,7 +48,13 @@ sealed class BoardPanel : Panel
         TabStop = true;
         DoubleBuffered = true;
         AutoScroll = true;
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        SetStyle(
+            ControlStyles.UserPaint
+                | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw
+                | ControlStyles.Opaque,
+            true);
         UpdateStyles();
         MouseMove += PcbImagePanel_MouseMove;
         MouseLeave += pcbImagePanel_MouseLeave;
@@ -134,15 +143,29 @@ sealed class BoardPanel : Panel
     void PcbImagePanel_Paint(object? sender, PaintEventArgs e)
     {
         Graphics g = e.Graphics;
+        g.Clear(Color.Black);
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
-        g.TranslateTransform(AutoScrollPosition.X, AutoScrollPosition.Y);
-        g.ScaleTransform(ScaleFactorX, ScaleFactorY);
-        if (_board != null)
-            g.DrawImage(_board, 0, 0, _board.Width, _board.Height);
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        if (_board == null)
+            return;
+        int dx = AutoScrollPosition.X;
+        int dy = AutoScrollPosition.Y;
+        int dw = Math.Max(1, (int)Math.Round(_board.Width * ScaleFactorX));
+        int dh = Math.Max(1, (int)Math.Round(_board.Height * ScaleFactorY));
+        g.DrawImage(_board, new Rectangle(dx, dy, dw, dh));
         if (ShowMarkers)
+        {
+            g.TranslateTransform(dx, dy);
+            g.ScaleTransform(ScaleFactorX, ScaleFactorY);
             DrawParts(g);
-        g.ResetTransform();
+            g.ResetTransform();
+        }
+        if (OnMono && _crossOn)
+        {
+            using var hair = new Pen(Color.Silver, 1f);
+            g.DrawLine(hair, 0, _last.Y, ClientSize.Width, _last.Y);
+            g.DrawLine(hair, _last.X, 0, _last.X, ClientSize.Height);
+        }
     }
 
     void DrawParts(Graphics g)
@@ -194,6 +217,15 @@ sealed class BoardPanel : Panel
         Invalidate();
         ShowCrossAt(client);
         CrossMoved?.Invoke(client);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (!OnMono)
+            EraseMouseCross();
+        base.OnPaint(e);
+        if (!OnMono && _crossOn)
+            DrawMouseCross(_last, true);
     }
 
     void PcbImagePanel_Resize(object? sender, EventArgs e)
@@ -346,7 +378,16 @@ sealed class BoardPanel : Panel
 
     void ShowCrossAt(Point client)
     {
-        DrawMouseCross(_last, _crossOn);
+        if (OnMono)
+        {
+            Point old = _last;
+            _last = client;
+            _crossOn = true;
+            InvalidateHair(old);
+            InvalidateHair(_last);
+            return;
+        }
+        EraseMouseCross();
         _last = client;
         DrawMouseCross(_last, true);
         _crossOn = true;
@@ -354,8 +395,32 @@ sealed class BoardPanel : Panel
 
     void HideCross()
     {
-        DrawMouseCross(_last, _crossOn);
+        if (OnMono)
+        {
+            if (_crossOn)
+            {
+                _crossOn = false;
+                InvalidateHair(_last);
+            }
+            return;
+        }
+        EraseMouseCross();
         _crossOn = false;
+    }
+
+    void InvalidateHair(Point p)
+    {
+        Invalidate(new Rectangle(0, p.Y - 1, Math.Max(ClientSize.Width, 1), 3));
+        Invalidate(new Rectangle(p.X - 1, 0, 3, Math.Max(ClientSize.Height, 1)));
+    }
+
+    void EraseMouseCross()
+    {
+        if (!_xorVisible)
+            return;
+        ControlPaint.DrawReversibleLine(_xorH0, _xorH1, Color.Black);
+        ControlPaint.DrawReversibleLine(_xorV0, _xorV1, Color.Black);
+        _xorVisible = false;
     }
 
     /// <summary>GerView.dll DrawMouseCross: XOR 1px full-span hair in screen space (viewport, not a child widget).</summary>
@@ -363,11 +428,17 @@ sealed class BoardPanel : Panel
     {
         if (!show || !IsHandleCreated || ClientSize.Width < 2 || ClientSize.Height < 2)
             return;
+        EraseMouseCross();
         Point origin = PointToScreen(Point.Empty);
         int x = origin.X + client.X;
         int y = origin.Y + client.Y;
-        ControlPaint.DrawReversibleLine(new Point(origin.X, y), new Point(origin.X + ClientSize.Width, y), Color.Black);
-        ControlPaint.DrawReversibleLine(new Point(x, origin.Y), new Point(x, origin.Y + ClientSize.Height), Color.Black);
+        _xorH0 = new Point(origin.X, y);
+        _xorH1 = new Point(origin.X + ClientSize.Width, y);
+        _xorV0 = new Point(x, origin.Y);
+        _xorV1 = new Point(x, origin.Y + ClientSize.Height);
+        ControlPaint.DrawReversibleLine(_xorH0, _xorH1, Color.Black);
+        ControlPaint.DrawReversibleLine(_xorV0, _xorV1, Color.Black);
+        _xorVisible = true;
     }
 }
 
