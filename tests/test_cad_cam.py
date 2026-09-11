@@ -1,0 +1,164 @@
+from pathlib import Path
+
+from gerber_ocr.cad_cam import (
+    parse_ipc2581_text,
+    parse_ipc2581_nets_text,
+    parse_odb_components_text,
+    parse_odb_job,
+    parse_odb_nets_text,
+)
+from gerber_ocr.gerview import YAMAHA_RETRY_MODE
+from gerber_ocr.job_cli import run_job
+from gerber_ocr.job_ops import dump_plc, load_plc_ex
+from gerber_ocr.match import Placement
+
+
+def _p(name, x, y, **kw):
+    return Placement(
+        name,
+        x,
+        y,
+        kw.get("rot", 0),
+        2,
+        kw.get("w", 1.0),
+        kw.get("h", 0.5),
+        1,
+        "g",
+        pads=[(x - 0.4, y, 0.5, 0.4), (x + 0.4, y, 0.5, 0.4)],
+        part=kw.get("part", ""),
+        material=kw.get("mat", ""),
+        extra=dict(kw.get("extra") or {}),
+    )
+
+
+IPC2581 = """<?xml version="1.0"?>
+<IPC-2581>
+  <CadHeader units="MILLIMETER"/>
+  <Bom>
+    <BomItem refDes="R1"><Text name="VALUE">10k</Text></BomItem>
+  </Bom>
+  <CadData>
+    <Step>
+      <Component refDes="R1" packageRef="RES0603" layerRef="TOP">
+        <Xform x="1.25" y="2.5" rotation="90"/>
+      </Component>
+      <Component refDes="C1" packageRef="CAP0402" layerRef="BOTTOM">
+        <Xform x="8" y="4" rotation="0"/>
+      </Component>
+      <LogicalNet name="GND">
+        <PinRef componentRef="R1" pin="1"/>
+        <PinRef componentRef="C1" pin="2"/>
+      </LogicalNet>
+    </Step>
+  </CadData>
+</IPC-2581>
+"""
+
+
+def test_parse_ipc2581_components_and_nets():
+    rows = parse_ipc2581_text(IPC2581)
+    by = {p.refdes: p for p in rows}
+    assert abs(by["R1"].x - 1.25) < 1e-9
+    assert abs(by["R1"].y - 2.5) < 1e-9
+    assert abs(by["R1"].rotation - 90) < 1e-9
+    assert by["R1"].part == "10k"
+    assert by["C1"].extra.get("side") == "B"
+    nets = parse_ipc2581_nets_text(IPC2581)
+    assert {n["refdes"] for n in nets} == {"R1", "C1"}
+    assert nets[0]["net"] == "GND"
+
+
+def test_parse_odb_cmp_and_nets():
+    text = (
+        "CMP 0 10.0 20.0 90 N N R1 ;0603\n"
+        "CMP 1 30.0 40.0 0 N N C1\n"
+        "PRP Package '100n'\n"
+    )
+    rows = parse_odb_components_text(text)
+    by = {p.refdes: p for p in rows}
+    assert abs(by["R1"].x - 10) < 1e-9
+    assert by["R1"].part == "0603"
+    assert by["C1"].part == "100n"
+    nets = parse_odb_nets_text("$NETS\nGND\nR1-1\nC1-2\n$\n")
+    assert nets[0]["net"] == "GND"
+    assert nets[0]["refdes"] == "R1"
+    assert nets[0]["pin"] == "1"
+
+
+def test_ipc2581_and_odb_job_import(tmp_path: Path):
+    xml = tmp_path / "board.xml"
+    xml.write_text(IPC2581, encoding="utf-8")
+    seed = dump_plc([_p("R1", 0, 0, part="old")], tmp_path / "in.plc")
+    imp = run_job(
+        action="ipc2581-import",
+        plc=str(seed),
+        input=str(xml),
+        out=str(tmp_path / "ipc.plc"),
+    )
+    assert imp["matched"] == 1
+    assert imp["added"] == 1
+    assert imp["nets"] == 2
+    rows = load_plc_ex(imp["out"])
+    by = {p.refdes: p for p in rows}
+    assert abs(by["R1"].x - 1.25) < 1e-9
+    assert by["R1"].part == "10k"
+    assert by["R1"].extra.get("net") == "GND"
+    assert by["C1"].extra.get("net") == "GND"
+
+    job = tmp_path / "odb"
+    (job / "steps" / "pcb" / "layers" / "comp_+_top").mkdir(parents=True)
+    (job / "steps" / "pcb" / "layers" / "comp_+_top" / "components").write_text(
+        "CMP 0 5.0 6.0 0 N N U1 ;QFN\n",
+        encoding="ascii",
+    )
+    (job / "steps" / "pcb" / "netlist").write_text("$NETS\nVCC\nU1-8\n$\n", encoding="ascii")
+    odb = run_job(
+        action="odb-import",
+        input=str(job),
+        out=str(tmp_path / "odb.plc"),
+    )
+    assert odb["added"] == 1
+    got = load_plc_ex(odb["out"])
+    assert got[0].refdes == "U1"
+    assert got[0].part == "QFN"
+    assert got[0].extra.get("net") == "VCC"
+    assert parse_odb_job(job / "steps" / "pcb" / "layers" / "comp_+_top" / "components")[0].refdes == "U1"
+
+
+def test_kitting_list_and_yamaha_retry(tmp_path: Path):
+    plc = dump_plc(
+        [
+            _p("R1", 1, 2, part="10k", mat="R0603", extra={"feeder": "8mm-1"}),
+            _p("R2", 3, 4, part="10k", mat="R0603", extra={"feeder": "8mm-1"}),
+            _p("C1", 5, 6, part="100n", mat="C0402"),
+        ],
+        tmp_path / "kit.plc",
+    )
+    kit = run_job(
+        action="kitting",
+        plc=str(plc),
+        out=str(tmp_path / "kit.xlsx"),
+        stem="P1",
+        line="S1NPM",
+        side="T",
+    )
+    from openpyxl import load_workbook
+
+    ws = load_workbook(kit["xlsx"]).active
+    headers = [ws.cell(7, i).value for i in range(1, 9)]
+    assert "\u6761\u7801" in headers
+    mats = [ws.cell(7 + i, 1).value for i in range(1, 4) if ws.cell(7 + i, 1).value]
+    assert "R0603" in mats
+    codes = [ws.cell(7 + i, 4).value for i in range(1, 4) if ws.cell(7 + i, 4).value]
+    assert any(str(c).startswith("P1-") for c in codes)
+    stamped = load_plc_ex(kit["plc"])
+    assert all(p.extra.get("barcode") for p in stamped)
+
+    chk = run_job(action="kitting-check", plc=str(kit["plc"]), out=str(tmp_path / "chk.plc"))
+    assert chk["groups"] == 2
+    assert chk["ok"] is False
+    assert any(i["err"] == "feeder" for i in chk["issues"])
+
+    yam = run_job(action="yamaha-export", plc=str(plc), out=str(tmp_path / "y.plc"), stem="job")
+    yrows = load_plc_ex(yam["out"])
+    assert yrows[0].extra.get("retry") == YAMAHA_RETRY_MODE

@@ -664,7 +664,13 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                 elif k == "N":
                     current_n = v
                 elif k == "P":
-                    current_p = v
+                    bits = [x.strip() for x in val.split(",")]
+                    if len(bits) >= 2:
+                        if bits[0]:
+                            current_c = bits[0]
+                        current_p = bits[1]
+                    elif bits:
+                        current_p = bits[0]
             continue
         cmd = raw[:-1] if raw.endswith("*") else raw
         if not cmd:

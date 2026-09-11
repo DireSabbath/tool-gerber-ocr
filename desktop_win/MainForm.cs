@@ -294,6 +294,8 @@ sealed class MainForm : Form
         item(file, Gv.ImportBom, ImportBom);
         item(file, Gv.ImportNet, ImportNetlist);
         item(file, Gv.Ipc356Export, ExportIpc356);
+        item(file, Gv.ImportIpc2581, ImportIpc2581);
+        item(file, Gv.ImportOdb, ImportOdb);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
@@ -376,6 +378,7 @@ sealed class MainForm : Form
         item(comp, Gv.SameFid, () => SelectExtra("fid"));
         item(comp, Gv.SameBad, () => SelectExtra("bad"));
         item(comp, Gv.SameNet, () => SelectExtra("net"));
+        item(comp, Gv.SameBarcode, () => SelectExtra("barcode"));
         item(comp, Gv.SameWidth, SelectSameSize);
         item(comp, Gv.DeleteEmpty, DeleteEmpty);
         item(comp, Gv.DupRef, MarkDup);
@@ -421,6 +424,8 @@ sealed class MainForm : Form
         item(job, Gv.MesJob, ExportMesJob);
         item(job, Gv.FeederSetup, ExportFeederSetup);
         item(job, Gv.FeederCheck, CheckFeederSetup);
+        item(job, Gv.Kitting, ExportKitting);
+        item(job, Gv.KittingCheck, CheckKitting);
         item(job, Gv.MesReport, ExportMesReport);
         item(job, Gv.BlockCopy, () => Method2());
         item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
@@ -615,7 +620,13 @@ sealed class MainForm : Form
             p.Selected = string.Equals(ExtraOf(p, key), val, StringComparison.OrdinalIgnoreCase) && val.Length > 0;
         RefreshCoordList();
         _board.Invalidate();
-        Flash(key == "station" ? Gv.SameStation : key == "fid" ? Gv.SameFid : Gv.SameBad);
+        string msg = Gv.SameBad;
+        if (key == "station") msg = Gv.SameStation;
+        else if (key == "fid") msg = Gv.SameFid;
+        else if (key == "bad") msg = Gv.SameBad;
+        else if (key == "net") msg = Gv.SameNet;
+        else if (key == "barcode") msg = Gv.SameBarcode;
+        Flash(msg);
     }
 
     static string ExtraOf(BoardPart p, string key)
@@ -1721,6 +1732,57 @@ sealed class MainForm : Form
         WritePartsPlc(plc);
         string args = "-m gerber_ocr job --action ipc356-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.Ipc356Export, () => Flash(Gv.Ipc356Export));
+    }
+
+
+    void ImportIpc2581()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportIpc2581, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-ipc2581.plc");
+        string args = "-m gerber_ocr job --action ipc2581-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportIpc2581, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportOdb()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportOdb, Filter = "ODB++|components;comp_+*;comp_-*|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-odb.plc");
+        string args = "-m gerber_ocr job --action odb-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportOdb, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ExportKitting()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new SaveFileDialog { Title = Gv.Kitting, Filter = "Excel|*.xlsx", FileName = "kitting.xlsx" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string stem = string.IsNullOrEmpty(opt.Program) ? ExportStem() : opt.Program;
+        string args = "-m gerber_ocr job --action kitting --plc " + Q(plc)
+            + " --side " + opt.Side + " --line " + Q(opt.Machine) + " --stem " + Q(stem) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.Kitting, () =>
+        {
+            string sidecar = Path.ChangeExtension(dlg.FileName, ".plc");
+            if (File.Exists(sidecar)) LoadParts(sidecar);
+            Flash(Gv.Kitting + " " + opt.Machine);
+        });
+    }
+
+    void CheckKitting()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("kitting-check", "", Gv.KittingCheck);
     }
 
     void ImportBom()

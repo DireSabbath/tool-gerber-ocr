@@ -41,6 +41,17 @@ from .job_ops import (
     write_centroid_csv,
     write_panasonic_csv,
     write_fuji_csv,
+    assign_barcodes,
+    check_kitting,
+    write_kitting_list,
+)
+from .cad_cam import (
+    apply_cad_nets,
+    apply_cad_placements,
+    parse_ipc2581,
+    parse_ipc2581_nets,
+    parse_odb_job,
+    parse_odb_nets,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
@@ -1078,6 +1089,73 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         path = write_ipc356(placements, dest if dest.suffix else dest.with_suffix(".356"))
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
+
+    if action == "ipc2581-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_ipc2581(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        nets = parse_ipc2581_nets(srcp)
+        if nets:
+            info["nets"] = apply_cad_nets(placements, nets).get("matched", 0)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "odb-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_odb_job(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        nets = parse_odb_nets(srcp)
+        if nets:
+            info["nets"] = apply_cad_nets(placements, nets).get("matched", 0)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "kitting":
+        n = assign_barcodes(placements, program=kw.get("stem") or "")
+        path = write_kitting_list(
+            placements,
+            dest.with_suffix(".xlsx"),
+            program=kw.get("stem") or "",
+            side=kw.get("side") or "T",
+            machine=kw.get("line") or "",
+        )
+        dump_plc(placements, dest.with_suffix(".plc"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {
+            "action": action,
+            "out": str(path),
+            "xlsx": str(path),
+            "plc": str(dest.with_suffix(".plc")),
+            "barcodes": n,
+        }
+
+    if action == "kitting-check":
+        assign_barcodes(placements, program=kw.get("stem") or "")
+        report = check_kitting(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "ok={0} groups={1} issues={2}\n".format(
+                report.get("ok"),
+                report.get("groups"),
+                len(report.get("issues") or []),
+            ),
+            encoding="utf-8",
+        )
+        report["action"] = action
+        report["out"] = str(dest)
+        return report
 
     raise SystemExit("unknown job action %s" % action)
 

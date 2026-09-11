@@ -23,6 +23,7 @@ from .gerview import (
     STATION_COLUMNS,
     STATION_COMPANY,
     STATION_HEADER,
+    YAMAHA_RETRY_MODE,
     arrange_bom_name,
     auto_origin,
     board_entry_deg,
@@ -1041,6 +1042,11 @@ def yamaha_export_files(placements, folder, *, stem: str = "out", which: str = "
 
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
+    for p in for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        if not extra.get("retry") and not extra.get("\u91cd\u8bd5"):
+            extra["retry"] = YAMAHA_RETRY_MODE
+            p.extra = extra
     table = table_from_placements(for_run(placements))
     out = {}
     want = str(which or "yamaha-export")
@@ -1207,4 +1213,127 @@ def write_fuji_csv(placements, path: str | Path) -> Path:
             )
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def assign_barcodes(placements, *, program: str = "") -> int:
+    """SMT kitting barcode: material (or program-material) when missing."""
+    n = 0
+    stem = str(program or "").strip()
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        if extra.get("barcode") or extra.get("\u6761\u7801"):
+            continue
+        mat = p.material or p.part or p.refdes or ""
+        if not mat:
+            continue
+        extra["barcode"] = "{0}-{1}".format(stem, mat) if stem else str(mat)
+        p.extra = extra
+        n += 1
+    return n
+
+
+def check_kitting(placements) -> dict:
+    """SMT \u9f50\u5957: each live material group needs barcode + feeder + qty."""
+    issues = []
+    groups = {}
+    for i, p in enumerate(placements or []):
+        if is_skipped(p):
+            continue
+        mat = p.material or p.part or p.refdes or "-"
+        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668")
+        code = extra_get(p, "barcode", "\u6761\u7801")
+        groups.setdefault(mat, []).append(p)
+        if not code:
+            issues.append({"i": i, "refdes": p.refdes, "err": "barcode"})
+        if not feeder:
+            issues.append({"i": i, "refdes": p.refdes, "err": "feeder"})
+    kit = 0
+    for mat, rows in groups.items():
+        if extra_get(rows[0], "barcode", "\u6761\u7801") and extra_get(rows[0], "feeder", "\u4f9b\u6599\u5668"):
+            kit += 1
+    return {
+        "ok": not issues,
+        "groups": len(groups),
+        "kitted": kit,
+        "count": sum(len(v) for v in groups.values()),
+        "issues": issues,
+    }
+
+
+def write_kitting_list(
+    placements,
+    path: str | Path,
+    *,
+    machine: str = "",
+    side: str = "T",
+    program: str = "",
+) -> Path:
+    """SMT MES \u9f50\u5957\u8868: material / qty / barcode / feeder / kit flag."""
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    assign_barcodes(placements, program=program)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    groups = {}
+    order = []
+    for p in placements or []:
+        if is_skipped(p):
+            continue
+        mat = p.material or p.part or p.refdes or "-"
+        if mat not in groups:
+            groups[mat] = []
+            order.append(mat)
+        groups[mat].append(p)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "\u9f50\u5957\u8868"[:31]
+    ws["A1"] = "\u9f50\u5957\u8868"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or ""
+    ws["C5"] = machine
+    ws["E3"] = side_u
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    ws["F5"] = len(order)
+    headers = [
+        "\u7269\u6599\u7f16\u7801",
+        "\u89c4\u683c\u578b\u53f7",
+        "\u9700\u6c42",
+        "\u6761\u7801",
+        "\u4f9b\u6599\u5668",
+        "\u7ad9\u4f4d",
+        "\u9f50\u5957",
+        "\u4f4d\u53f7",
+    ]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(7, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    for n, mat in enumerate(order, start=1):
+        rows = groups[mat]
+        feeder = extra_get(rows[0], "feeder", "\u4f9b\u6599\u5668")
+        code = extra_get(rows[0], "barcode", "\u6761\u7801")
+        kit = "1" if code and feeder else "0"
+        refs = ",".join(p.refdes or "" for p in rows)
+        ws.cell(7 + n, 1, mat)
+        ws.cell(7 + n, 2, rows[0].part or mat)
+        ws.cell(7 + n, 3, len(rows))
+        ws.cell(7 + n, 4, code)
+        ws.cell(7 + n, 5, feeder)
+        ws.cell(7 + n, 6, extra_get(rows[0], "station") or "")
+        ws.cell(7 + n, 7, kit)
+        ws.cell(7 + n, 8, refs)
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 16
+    wb.save(path)
     return path

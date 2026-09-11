@@ -250,6 +250,11 @@ def test_home_and_gerview_commands_live_in_winforms():
         "ImportNet",
         "ipc356-import",
         "SameNet",
+        "ImportIpc2581",
+        "ImportOdb",
+        "Kitting",
+        "KittingCheck",
+        "SameBarcode",
     ):
         assert s in CS, s
 
@@ -371,6 +376,11 @@ def test_remaining_python_feature_hooks():
     assert "def extract_fiducials" in Path(board_ops.__file__).read_text(encoding="utf-8")
     assert "ipc356-import" in job_src
     assert "def parse_ipc356_text" in Path(ROOT / "gerber_ocr" / "netlist.py").read_text(encoding="utf-8")
+    assert "ipc2581-import" in job_src
+    assert "odb-import" in job_src
+    assert "kitting-check" in job_src
+    assert "def parse_ipc2581" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_kitting_list" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

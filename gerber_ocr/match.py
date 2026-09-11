@@ -289,6 +289,15 @@ def _refdes_for_comp(text: str, comp: Component) -> str:
     return text
 
 
+def _comp_extra(comp: Component) -> dict:
+    extra: dict = {}
+    pins = str(getattr(comp, "pins", "") or "").strip()
+    if pins:
+        extra["pins"] = pins
+        extra["pin"] = pins.split(",")[0].strip()
+    return extra
+
+
 def match_hits_to_components(
     components: list[Component],
     hits: list[OcrHit],
@@ -434,6 +443,7 @@ def match_hits_to_components(
     placements: list[Placement] = []
     for ci, comp in enumerate(components):
         x2 = str(getattr(comp, "refdes", "") or "").strip()
+        extra = _comp_extra(comp)
         if ci in chosen:
             h = unused[chosen[ci]]
             placements.append(
@@ -451,6 +461,7 @@ def match_hits_to_components(
                     source=comp.source,
                     pads=list(comp.pads or ()),
                     part=str(getattr(comp, "part", "") or ""),
+                    extra=extra,
                 )
             )
         else:
@@ -468,6 +479,7 @@ def match_hits_to_components(
                     source=comp.source,
                     pads=list(comp.pads or ()),
                     part=str(getattr(comp, "part", "") or ""),
+                    extra=extra,
                 )
             )
 

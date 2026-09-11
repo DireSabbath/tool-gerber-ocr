@@ -232,6 +232,12 @@ static class Gv
     public const string Ipc356Export = "导出网表";
     public const string SameNet = "选中同网络";
     public const string NetImported = "已导入网表";
+    public const string ImportIpc2581 = "\u5bfc\u5165IPC2581";
+    public const string ImportOdb = "\u5bfc\u5165ODB++";
+    public const string Kitting = "\u9f50\u5957\u8868";
+    public const string KittingCheck = "\u9f50\u5957\u6838\u5bf9";
+    public const string SameBarcode = "\u9009\u4e2d\u540c\u6761\u7801";
+    public const string CadImported = "\u5df2\u5bfc\u5165CAD";
 }
 
 

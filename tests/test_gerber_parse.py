@@ -171,3 +171,30 @@ def test_x2_to_c_names_components():
     rows = match_hits_to_components(comps, [])
     assert any(p.refdes == "R12" and p.match == "X2" for p in rows)
     assert any(p.refdes == "R12" and p.part == "0603" for p in rows)
+
+
+def test_x2_to_p_pins_on_component():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.pads import components_from_layers
+
+    g = parse_gerber_text(
+        "%FSLAX26Y26*%"
+        "%MOMM*%"
+        "%ADD10R,0.5X0.4*%"
+        "D10*"
+        "%TO.P,R12,1*%"
+        "X0Y0D03*"
+        "%TO.P,R12,2*%"
+        "X1000000Y0D03*%"
+    )
+    assert [f.refdes for f in g.flashes] == ["R12", "R12"]
+    assert [f.pin for f in g.flashes] == ["1", "2"]
+    comps = components_from_layers([g], source="pads")
+    named = [c for c in comps if c.refdes == "R12"]
+    assert len(named) == 1
+    assert named[0].pins == "1,2"
+    rows = match_hits_to_components(comps, [])
+    hit = next(p for p in rows if p.refdes == "R12")
+    assert hit.extra.get("pins") == "1,2"
+    assert hit.extra.get("pin") == "1"

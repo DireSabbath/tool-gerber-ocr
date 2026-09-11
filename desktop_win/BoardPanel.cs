@@ -48,6 +48,7 @@ sealed class BoardPanel : Panel
     public float ScaleFactorY = 1f;
     public Point CrossLocation => _last;
     public Point MouseMovePos => _last;
+    public const double SelectCrossMm = 0.2;
     public double Ppm = 7.086614173228346;
     public double[] Origin = new double[] { 0, 0, 1, 1 };
     public string HudText = "(0.00, 0.00)";
@@ -781,7 +782,7 @@ sealed class BoardPanel : Panel
             g.DrawRectangle(p.Selected ? sel : pad, r.X, r.Y, r.Width, r.Height);
             if (p.Selected)
             {
-                float half = (float)(0.2 * Ppm);
+                float half = (float)(SelectCrossMm * Ppm);
                 float cx = (float)((p.X - Origin[0]) * Ppm);
                 float cy = (float)((Origin[3] - p.Y) * Ppm);
                 g.DrawLine(sel, cx - half, cy, cx + half, cy);

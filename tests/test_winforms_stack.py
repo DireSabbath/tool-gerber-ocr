@@ -249,6 +249,12 @@ def test_winforms_project_is_gerview_stack():
     assert "panasonic-export" in src
     assert "ipc356-import" in src
     assert "ImportNetlist" in src
+    assert "ipc2581-import" in src
+    assert "odb-import" in src
+    assert "ImportIpc2581" in src
+    assert "ExportKitting" in src
+    assert "kitting-check" in src
+    assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src
     assert "_board.ProductionLine" in src

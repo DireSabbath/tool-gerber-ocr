@@ -22,6 +22,7 @@ class Component:
     source: str = "paste"
     refdes: str = ""
     part: str = ""
+    pins: str = ""
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -648,11 +649,12 @@ def split_round_quads(comps: list[Component]) -> list[Component]:
 
 def _x2_named_pads(
     layers: list[GerberLayer],
-) -> tuple[dict[str, list[tuple[float, float, float, float]]], dict[str, str]]:
-    """Group D03 flashes that carry Gerber X2 %TO.C refdes."""
+) -> tuple[dict[str, list[tuple[float, float, float, float]]], dict[str, str], dict[str, list[str]]]:
+    """Group D03 flashes that carry Gerber X2 %TO.C / %TO.P."""
     skip = ("cut", "outline", "profile", "board", "cutting", "gko", "border")
     named: dict[str, list[tuple[float, float, float, float]]] = {}
     parts: dict[str, str] = {}
+    pins: dict[str, list[str]] = {}
     for layer in layers or []:
         for f in getattr(layer, "flashes", []) or []:
             if any(k in str(f.layer).lower() for k in skip):
@@ -667,7 +669,10 @@ def _x2_named_pads(
             pn = str(getattr(f, "part", "") or "").strip()
             if pn and rd not in parts:
                 parts[rd] = pn
-    return named, parts
+            pin = str(getattr(f, "pin", "") or "").strip()
+            if pin:
+                pins.setdefault(rd, []).append(pin)
+    return named, parts, pins
 
 
 def _pad_key(pad) -> tuple:
@@ -677,13 +682,14 @@ def _pad_key(pad) -> tuple:
 def components_from_layers(
     layers: list[GerberLayer], source: str = "paste"
 ) -> list[Component]:
-    named, parts = _x2_named_pads(layers)
+    named, parts, pins = _x2_named_pads(layers)
     used = set()
     comps: list[Component] = []
     for rd, group in named.items():
         c = _component_from_pads(group, source)
         c.refdes = rd
         c.part = parts.get(rd, "")
+        c.pins = ",".join(pins.get(rd, []))
         comps.append(c)
         used.update(_pad_key(p) for p in group)
     pads: list[tuple[float, float, float, float]] = []
