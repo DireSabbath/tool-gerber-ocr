@@ -54,6 +54,7 @@ RUNTIME_MARKERS = (
     "GerberOCR-console.bat",
     "GerberOCR-smoke.cmd",
     "smoke.py",
+    "GerberOcr.Desktop.exe",
     README_NAME,
 )
 
@@ -118,7 +119,11 @@ def _launcher_env(*, pythonpath: bool) -> str:
 def write_launchers(folder: Path) -> None:
     bat = (
         _launcher_env(pythonpath=True)
-        + "\"%~dp0runtime\\pythonw.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
+        + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0\"\r\n"
+        ") else (\r\n"
+        "  \"%~dp0runtime\\pythonw.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
+        ")\r\n"
         "if errorlevel 1 (\r\n"
         "  echo Launch failed, retrying with a console window...\r\n"
         "  \"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
@@ -127,7 +132,11 @@ def write_launchers(folder: Path) -> None:
     )
     console = (
         _launcher_env(pythonpath=True)
-        + "\"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
+        + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0\"\r\n"
+        ") else (\r\n"
+        "  \"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
+        ")\r\n"
         "if errorlevel 1 pause\r\n"
     )
     (folder / "GerberOCR.bat").write_bytes(bat.encode("ascii"))
@@ -175,6 +184,11 @@ def write_launchers(folder: Path) -> None:
         "    import gerber_ocr\n"
         "\n"
         "    print('imports-ok', gerber_ocr.__version__)\n"
+        "    exe_ui = ROOT / 'GerberOcr.Desktop.exe'\n"
+        "    if not exe_ui.is_file():\n"
+        "        print('missing winforms exe', exe_ui, file=sys.stderr)\n"
+        "        return 1\n"
+        "    print('winforms-ok', exe_ui)\n"
         "    print('executable', exe)\n"
         "    from rapidocr_onnxruntime import RapidOCR\n"
         "\n"
@@ -209,7 +223,7 @@ def write_launchers(folder: Path) -> None:
         "================================\r\n"
         "\r\n"
         "\u672c\u6587\u4ef6\u5939\u5df2\u5185\u7f6e 64 \u4f4d Python 3.12\u3001Tcl/Tk\u3001OCR \u6a21\u578b\u4e0e\u5168\u90e8 Python \u5e93\u3002\r\n"
-        "\u4e0d\u9700\u8981\u5b89\u88c5 Python\u3001pip\u3001Tesseract \u6216\u5176\u5b83\u8f6f\u4ef6\u3002\r\n"
+        "\u4e0d\u9700\u8981\u5b89\u88c5 Python\u3001pip\u3001Tesseract \u6216\u5176\u5b83\u8f6f\u4ef6\u3002\r\n\u56fe\u7eb8\u7a97\u53e3\u4e3a WinForms\uff08\u4e0e\u53c2\u8003 GerView \u540c\u6808\uff09\uff0c\u51c6\u5fc3\u4e3a GDI XOR \u7ec6\u7ebf\u3002\r\n"
         "\r\n"
         "\u7cfb\u7edf\u8981\u6c42\uff1aWindows 10/11 64 \u4f4d\u3002\u628a\u6574\u4e2a\u6587\u4ef6\u5939\u62f7\u5230\u4efb\u610f\u76d8\u5373\u53ef\uff0c\u4e0d\u8981\u62c6\u6563 runtime\u3002\r\n"
         "\r\n"
@@ -298,6 +312,33 @@ def unpack_wheels(wheels: list[Path], site: Path) -> None:
             zf.extractall(site)
 
 
+def copy_winforms(folder: Path) -> None:
+    """Ship the GerView-stack WinForms viewer next to the portable Python runtime."""
+    csproj = ROOT / "desktop_win" / "GerberOcr.Desktop.csproj"
+    pub = ROOT / "desktop_win" / "publish"
+    exe = pub / "GerberOcr.Desktop.exe"
+    if not exe.is_file():
+        subprocess.check_call(
+            [
+                "dotnet",
+                "publish",
+                str(csproj),
+                "-c",
+                "Release",
+                "-o",
+                str(pub),
+                "/p:EnableWindowsTargeting=true",
+            ],
+            cwd=str(ROOT),
+        )
+    if not exe.is_file():
+        raise SystemExit("WinForms viewer missing: " + str(exe))
+    shutil.copy2(exe, folder / "GerberOcr.Desktop.exe")
+    cfg = pub / "GerberOcr.Desktop.exe.config"
+    if cfg.is_file():
+        shutil.copy2(cfg, folder / "GerberOcr.Desktop.exe.config")
+
+
 def copy_app(folder: Path) -> None:
     dest = folder / "gerber_ocr"
     if dest.exists():
@@ -369,6 +410,7 @@ def build(out_dir: Path | None = None) -> Path:
     wheels = download_wheels(CACHE / "wheels")
     unpack_wheels(wheels, runtime / "Lib" / "site-packages")
     copy_app(out_dir)
+    copy_winforms(out_dir)
     write_launchers(out_dir)
 
     missing = verify_tree(out_dir)

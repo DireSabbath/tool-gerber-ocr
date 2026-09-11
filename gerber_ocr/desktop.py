@@ -3561,4 +3561,7 @@ def launch(samples_root: str | Path = ".", *, home: bool = True) -> None:
         from .home import launch_home
         launch_home(Path(samples_root))
         return
+    from .winforms_host import launch_winforms
+    if launch_winforms(Path(samples_root)):
+        return
     CadApp(Path(samples_root)).run()

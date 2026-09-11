@@ -36,6 +36,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_preview(args: argparse.Namespace) -> int:
+    from .winforms_preview import write_preview
+
+    meta = write_preview(Path(args.input), Path(args.out))
+    print(json.dumps(meta, ensure_ascii=False))
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .desktop import launch
 
@@ -92,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--samples", default=".", help="示例 Gerber 根目录")
     s.add_argument("--viewer", action="store_true", help="直接打开图纸窗口，跳过启动台")
     s.set_defaults(func=cmd_serve)
+
+    prev = sub.add_parser("preview", help="写出 WinForms 预览 PNG（GerView Panel 用）")
+    prev.add_argument("input", help="Gerber 文件夹或单个文件")
+    prev.add_argument("-o", "--out", required=True, help="预览 PNG 路径")
+    prev.set_defaults(func=cmd_preview)
 
     w = sub.add_parser("web", help="可选：网页版")
     w.add_argument("--host", default="127.0.0.1")

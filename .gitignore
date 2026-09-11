@@ -34,3 +34,7 @@ out/
 .venv/
 *.egg-info/
 .DS_Store
+# WinForms (GerView stack) build output
+desktop_win/bin/
+desktop_win/obj/
+desktop_win/publish/
