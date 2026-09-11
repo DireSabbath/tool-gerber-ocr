@@ -73,7 +73,7 @@ def test_load_keeps_crosshair_moving(tmp_path):
         assert app.cross == (320, 210)
         hy = app.canvas.coords(app._id_h)[1]
         assert abs(hy - 210) < 1.5
-        assert abs(float(app._hair_h.place_info()["y"]) - 210) < 1.5
+        assert app._hair_h is None
         t0 = time.perf_counter()
         for i in range(12):
             app._on_move(_Evt(320 + i, 210))
@@ -230,31 +230,32 @@ def test_crosshair_after_ds2_load_is_cheap():
     move_ms = (time.perf_counter() - t0) * 1000
     assert move_ms < 40, move_ms
     assert abs(app.canvas.coords(app._id_h)[1] - 200) < 1.5
-    assert abs(float(app._hair_h.place_info()["y"]) - 200) < 1.5
+    assert app._hair_h is None
     app.root.destroy()
 
 
-def test_sync_cross_uses_overlay_frames_not_full_canvas_line():
+def test_sync_cross_uses_full_canvas_line_not_overlay_frames():
     from gerber_ocr import desktop, viewer_tools
 
     src = Path(desktop.__file__).read_text(encoding="utf-8")
     body = src[src.find("def _sync_cross") : src.find("def _on_configure")]
-    assert "_hair_h.place" in body
-    assert "0, y, w, y" not in body
-    assert "x, 0, x, h" not in body
+    assert "_hair_h.place" not in body
+    assert "0, iy, w, iy" in body
+    assert "ix, 0, ix, h" in body
     chrome = src[src.find("def _ensure_chrome") : src.find("def _sync_cross")]
-    assert "tk.Canvas" in chrome
+    assert "tk.Canvas(self.canvas" not in chrome
     assert "tk.Frame" not in chrome
-    assert 'state="hidden"' in chrome
-    assert "highlightthickness=0" in chrome
+    assert "create_line" in chrome
+    assert 'state="hidden"' not in chrome
     tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
     i = tools.find("def _draw_cross")
     j = tools.find("def _paint_mq")
     dual = tools[i:j]
-    assert "hair_h" in dual
-    assert "place(" in dual
-    assert "0, y, w, y" not in dual
-    assert "x, 0, x, h" not in dual
+    assert "hair_h" not in dual
+    assert "place(" not in dual
+    assert "0, y, w, y" in dual
+    assert "x, 0, x, h" in dual
+    assert "_bind_dual_hair" not in tools
 
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
@@ -278,8 +279,12 @@ def test_canvas_motion_follow_with_labels_is_cheap():
     assert per < 12.0, per
     assert max(times) < 40.0, max(times)
     assert abs(app.cross[1] - 200) < 1.5
-    assert abs(float(app._hair_h.place_info()["y"]) - 200) < 1.5
-    assert abs(float(app._hair_v.place_info()["x"]) - 259) < 1.5
+    hy = app.canvas.coords(app._id_h)
+    vx = app.canvas.coords(app._id_v)
+    assert abs(hy[1] - 200) < 1.5
+    assert abs(vx[0] - 259) < 1.5
+    assert hy[2] > hy[0] + 10
+    assert app._hair_h is None
     app.root.destroy()
 
 
@@ -292,7 +297,8 @@ def test_layer_panel_add_uses_import_dialog_not_native_filter():
     assert "添加层" in src
 
 
-def test_hair_overlay_is_one_pixel_canvas():
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_hair_is_full_span_canvas_line_not_overlay():
     from gerber_ocr.desktop import CadApp
 
     class _Evt:
@@ -304,12 +310,16 @@ def test_hair_overlay_is_one_pixel_canvas():
     app.root.update()
     app._on_move(_Evt(240, 180))
     app.root.update()
-    assert app._hair_h.winfo_class() == "Canvas"
-    info = app._hair_h.place_info()
-    assert int(float(info["height"])) == 1
-    assert int(app._hair_h.winfo_height()) <= 2
-    info_v = app._hair_v.place_info()
-    assert int(float(info_v["width"])) == 1
-    assert int(app._hair_v.winfo_width()) <= 2
-    assert str(app._hair_h.cget("bg")).lower() == "#f2e14a"
+    assert app._hair_h is None
+    hy = app.canvas.coords(app._id_h)
+    vx = app.canvas.coords(app._id_v)
+    assert abs(hy[1] - 180) < 1.5
+    assert abs(hy[0]) < 1.5
+    assert hy[2] > hy[0] + 10
+    assert abs(vx[0] - 240) < 1.5
+    assert vx[3] > vx[1] + 10
+    assert str(app.canvas.itemcget(app._id_h, "fill")).lower() == "#f2e14a"
+    assert str(app.canvas.itemcget(app._id_h, "width")) in ("1", "1.0")
+    kids = [w for w in app.canvas.winfo_children() if str(w.cget("bg")).lower() == "#f2e14a"]
+    assert kids == []
     app.root.destroy()

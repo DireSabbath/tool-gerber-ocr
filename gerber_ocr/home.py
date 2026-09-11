@@ -281,6 +281,21 @@ class HomeWindow:
     def _launch_cad(self, *, overlay=None, open_import=False) -> None:
         from .desktop import CadApp
 
+        if overlay is None:
+            from .winforms_host import launch_winforms, winforms_argv
+
+            if winforms_argv(self.samples_root):
+                self.root.withdraw()
+                try:
+                    if launch_winforms(self.samples_root):
+                        return
+                finally:
+                    try:
+                        if self.root.winfo_exists():
+                            self.root.deiconify()
+                    except tk.TclError:
+                        pass
+
         prev = getattr(self, "_cad_app", None)
         if prev is not None:
             try:

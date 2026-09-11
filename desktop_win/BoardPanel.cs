@@ -1,0 +1,461 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace GerberOcr.Desktop;
+
+/// <summary>
+/// GerView pcbImagePanel: AutoScroll + ScaleFactor + GDI XOR via ControlPaint.DrawReversibleLine.
+/// Same handlers as GerView.dll (PcbImagePanel_MouseMove / MouseWheel / Paint / Scroll).
+/// Not a Tk overlay child and not a 1px Canvas/Frame hair.
+/// </summary>
+sealed class BoardPanel : Panel
+{
+    Bitmap? _board;
+    Point _last;
+    bool _crossOn;
+    bool _xorVisible;
+    Point _xorH0, _xorH1, _xorV0, _xorV1;
+    bool _userZoom;
+    bool _panning;
+    bool _marquee;
+    bool _marqueeOn;
+    Point _panMouse;
+    Point _panScroll;
+    Point _marqueeA;
+    Rectangle _marqueeScreen;
+    public float ScaleFactorX = 1f;
+    public float ScaleFactorY = 1f;
+    public Point CrossLocation => _last;
+    public Point MouseMovePos => _last;
+    public double Ppm = 7.086614173228346;
+    public double[] Origin = new double[] { 0, 0, 1, 1 };
+    public string HudText = "(0.00, 0.00)";
+    public bool ShowMarkers;
+    public bool ShowLabels;
+    public readonly List<BoardPart> Parts = new();
+    public event Action<Point>? CrossMoved;
+    public event Action<RectangleF>? MarqueeDone;
+    static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
+
+    public BoardPanel()
+    {
+        Name = "pcbImagePanel";
+        BackColor = Color.Black;
+        Dock = DockStyle.Fill;
+        TabStop = true;
+        DoubleBuffered = true;
+        AutoScroll = true;
+        SetStyle(
+            ControlStyles.UserPaint
+                | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw
+                | ControlStyles.Opaque,
+            true);
+        UpdateStyles();
+        MouseMove += PcbImagePanel_MouseMove;
+        MouseLeave += pcbImagePanel_MouseLeave;
+        MouseDown += PcbImagePanel_MouseDown;
+        MouseUp += PcbImagePanel_MouseUp;
+        MouseEnter += pcbImagePanel_MouseEnter;
+        Paint += PcbImagePanel_Paint;
+        Resize += PcbImagePanel_Resize;
+        Scroll += PcbImagePanel_Scroll;
+    }
+
+    public Image? BoardImage => _board;
+
+    public void SetBoard(Bitmap? bmp)
+    {
+        HideCross();
+        var old = _board;
+        _board = bmp;
+        old?.Dispose();
+        _userZoom = false;
+        ShowMarkers = false;
+        ShowLabels = false;
+        Parts.Clear();
+        FitView();
+        Invalidate();
+    }
+
+    public void SyncScrollSize()
+    {
+        int w = 1;
+        int h = 1;
+        if (_board != null)
+        {
+            w = Math.Max(1, (int)Math.Ceiling(_board.Width * ScaleFactorX));
+            h = Math.Max(1, (int)Math.Ceiling(_board.Height * ScaleFactorY));
+        }
+        AutoScrollMinSize = new Size(w, h);
+    }
+
+    public void FitView()
+    {
+        if (_board == null || ClientSize.Width < 8 || ClientSize.Height < 8)
+        {
+            ScaleFactorX = ScaleFactorY = 1f;
+            SyncScrollSize();
+            return;
+        }
+        float sx = (float)ClientSize.Width / _board.Width;
+        float sy = (float)ClientSize.Height / _board.Height;
+        float s = Math.Max(0.05f, Math.Min(sx, sy));
+        ScaleFactorX = ScaleFactorY = s;
+        SyncScrollSize();
+        AutoScrollPosition = Point.Empty;
+    }
+
+    public PointF ClientToBoard(Point client)
+    {
+        float sx = Math.Max(ScaleFactorX, 1e-4f);
+        float sy = Math.Max(ScaleFactorY, 1e-4f);
+        return new PointF((client.X - AutoScrollPosition.X) / sx, (client.Y - AutoScrollPosition.Y) / sy);
+    }
+
+    public void MmAtClient(Point client, out double x, out double y)
+    {
+        PointF b = ClientToBoard(client);
+        x = Origin[0] + b.X / Ppm;
+        y = Origin[3] - b.Y / Ppm;
+    }
+
+    public RectangleF ClientToMmRect(Point a, Point b)
+    {
+        MmAtClient(a, out double x0, out double y0);
+        MmAtClient(b, out double x1, out double y1);
+        float l = (float)Math.Min(x0, x1);
+        float t = (float)Math.Min(y0, y1);
+        return new RectangleF(l, t, (float)Math.Abs(x1 - x0), (float)Math.Abs(y1 - y0));
+    }
+
+    void KeepBoardUnderClient(PointF board, Point client)
+    {
+        int sx = (int)Math.Round(board.X * ScaleFactorX - client.X);
+        int sy = (int)Math.Round(board.Y * ScaleFactorY - client.Y);
+        AutoScrollPosition = new Point(sx, sy);
+    }
+
+    void PcbImagePanel_Paint(object? sender, PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(Color.Black);
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        if (_board == null)
+            return;
+        int dx = AutoScrollPosition.X;
+        int dy = AutoScrollPosition.Y;
+        int dw = Math.Max(1, (int)Math.Round(_board.Width * ScaleFactorX));
+        int dh = Math.Max(1, (int)Math.Round(_board.Height * ScaleFactorY));
+        g.DrawImage(_board, new Rectangle(dx, dy, dw, dh));
+        if (ShowMarkers)
+        {
+            g.TranslateTransform(dx, dy);
+            g.ScaleTransform(ScaleFactorX, ScaleFactorY);
+            DrawParts(g);
+            g.ResetTransform();
+        }
+        if (OnMono && _crossOn)
+        {
+            using var hair = new Pen(Color.Silver, 1f);
+            g.DrawLine(hair, 0, _last.Y, ClientSize.Width, _last.Y);
+            g.DrawLine(hair, _last.X, 0, _last.X, ClientSize.Height);
+        }
+    }
+
+    void DrawParts(Graphics g)
+    {
+        using var pad = new Pen(Color.FromArgb(210, 32, 120), 0f);
+        using var sel = new Pen(Color.FromArgb(242, 225, 74), 0f);
+        using var txt = new SolidBrush(Color.FromArgb(242, 225, 74));
+        pad.Width = 1f / Math.Max(ScaleFactorX, 0.01f);
+        sel.Width = pad.Width;
+        foreach (var p in Parts)
+        {
+            float bw = (float)(p.W * Ppm);
+            float bh = (float)(p.H * Ppm);
+            float bx = (float)((p.X - Origin[0]) * Ppm) - bw / 2f;
+            float by = (float)((Origin[3] - p.Y) * Ppm) - bh / 2f;
+            var r = new RectangleF(bx, by, Math.Max(bw, 1f), Math.Max(bh, 1f));
+            g.DrawRectangle(p.Selected ? sel : pad, r.X, r.Y, r.Width, r.Height);
+            if (p.Selected)
+            {
+                float half = (float)(0.2 * Ppm);
+                float cx = (float)((p.X - Origin[0]) * Ppm);
+                float cy = (float)((Origin[3] - p.Y) * Ppm);
+                g.DrawLine(sel, cx - half, cy, cx + half, cy);
+                g.DrawLine(sel, cx, cy - half, cx, cy + half);
+            }
+            if (ShowLabels && !string.IsNullOrEmpty(p.Refdes))
+                g.DrawString(p.Refdes, Font, txt, r.X, r.Y);
+        }
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        PcbImagePanel_MouseWheel(this, e);
+    }
+
+    void PcbImagePanel_MouseWheel(object? sender, MouseEventArgs e)
+    {
+        if (_board == null || ClientSize.Width < 8)
+            return;
+        Point client = e.Location;
+        PointF board = ClientToBoard(client);
+        float next = ScaleFactorX * (e.Delta > 0 ? 1.25f : 0.8f);
+        next = Math.Max(0.05f, Math.Min(64f, next));
+        HideCross();
+        _userZoom = true;
+        ScaleFactorX = ScaleFactorY = next;
+        SyncScrollSize();
+        KeepBoardUnderClient(board, client);
+        Invalidate();
+        ShowCrossAt(client);
+        CrossMoved?.Invoke(client);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        if (!OnMono)
+            EraseMouseCross();
+        base.OnPaint(e);
+        if (!OnMono && _crossOn)
+            DrawMouseCross(_last, true);
+    }
+
+    void PcbImagePanel_Resize(object? sender, EventArgs e)
+    {
+        HideCross();
+        if (!_userZoom)
+            FitView();
+        else
+            SyncScrollSize();
+        Invalidate();
+    }
+
+    void PcbImagePanel_Scroll(object? sender, ScrollEventArgs e)
+    {
+        HideCross();
+        Invalidate();
+        Point client = PointToClient(MousePosition);
+        if (ClientRectangle.Contains(client))
+            ShowCrossAt(client);
+    }
+
+    void pcbImagePanel_MouseEnter(object? sender, EventArgs e)
+    {
+        if (!Focused)
+            Focus();
+    }
+
+    void PcbImagePanel_MouseDown(object? sender, MouseEventArgs e)
+    {
+        Focus();
+        if (e.Button == MouseButtons.Middle || e.Button == MouseButtons.Right)
+        {
+            HideMarquee();
+            _panning = true;
+            _panMouse = e.Location;
+            _panScroll = AutoScrollPosition;
+            HideCross();
+            Cursor = Cursors.SizeAll;
+            return;
+        }
+        if (e.Button == MouseButtons.Left)
+        {
+            HideMarquee();
+            _marquee = true;
+            _marqueeOn = false;
+            _marqueeA = e.Location;
+        }
+    }
+
+    void PcbImagePanel_MouseUp(object? sender, MouseEventArgs e)
+    {
+        if (_panning)
+        {
+            _panning = false;
+            Cursor = Cursors.Default;
+            ShowCrossAt(e.Location);
+            return;
+        }
+        if (_marquee && e.Button == MouseButtons.Left)
+        {
+            HideMarquee();
+            _marquee = false;
+            int dx = Math.Abs(e.X - _marqueeA.X);
+            int dy = Math.Abs(e.Y - _marqueeA.Y);
+            if (_marqueeOn && (dx > 3 || dy > 3))
+            {
+                RectangleF mm = ClientToMmRect(_marqueeA, e.Location);
+                SelectInMm(mm);
+                MarqueeDone?.Invoke(mm);
+                Invalidate();
+            }
+            else
+            {
+                SelectAtClient(e.Location);
+                Invalidate();
+            }
+            ShowCrossAt(e.Location);
+        }
+    }
+
+    void PcbImagePanel_MouseMove(object? sender, MouseEventArgs e)
+    {
+        if (_panning)
+        {
+            int nx = -_panScroll.X - (e.X - _panMouse.X);
+            int ny = -_panScroll.Y - (e.Y - _panMouse.Y);
+            AutoScrollPosition = new Point(nx, ny);
+            Invalidate();
+            return;
+        }
+        if (_marquee)
+        {
+            DrawMarquee(_marqueeOn);
+            Point origin = PointToScreen(Point.Empty);
+            int x0 = origin.X + Math.Min(_marqueeA.X, e.X);
+            int y0 = origin.Y + Math.Min(_marqueeA.Y, e.Y);
+            _marqueeScreen = new Rectangle(x0, y0, Math.Abs(e.X - _marqueeA.X), Math.Abs(e.Y - _marqueeA.Y));
+            _marqueeOn = _marqueeScreen.Width > 2 && _marqueeScreen.Height > 2;
+            DrawMarquee(_marqueeOn);
+            return;
+        }
+        ShowCrossAt(e.Location);
+        CrossMoved?.Invoke(_last);
+    }
+
+    void pcbImagePanel_MouseLeave(object? sender, EventArgs e)
+    {
+        if (!_panning && !_marquee)
+            HideCross();
+    }
+
+    void HideMarquee()
+    {
+        DrawMarquee(_marqueeOn);
+        _marqueeOn = false;
+    }
+
+    void DrawMarquee(bool show)
+    {
+        if (!show || _marqueeScreen.Width < 2 || _marqueeScreen.Height < 2)
+            return;
+        ControlPaint.DrawReversibleFrame(_marqueeScreen, Color.Black, FrameStyle.Dashed);
+    }
+
+    void SelectAtClient(Point client)
+    {
+        MmAtClient(client, out double x, out double y);
+        BoardPart? hit = null;
+        foreach (var p in Parts)
+        {
+            if (Math.Abs(p.X - x) <= Math.Max(p.W, 0.4) / 2.0 && Math.Abs(p.Y - y) <= Math.Max(p.H, 0.4) / 2.0)
+                hit = p;
+        }
+        foreach (var p in Parts)
+            p.Selected = hit != null && ReferenceEquals(p, hit);
+    }
+
+    public void SelectInMm(RectangleF mm)
+    {
+        foreach (var p in Parts)
+            p.Selected = mm.Contains((float)p.X, (float)p.Y);
+    }
+
+    public void SelectAll()
+    {
+        foreach (var p in Parts)
+            p.Selected = true;
+        Invalidate();
+    }
+
+    void ShowCrossAt(Point client)
+    {
+        if (OnMono)
+        {
+            Point old = _last;
+            _last = client;
+            _crossOn = true;
+            InvalidateHair(old);
+            InvalidateHair(_last);
+            return;
+        }
+        EraseMouseCross();
+        _last = client;
+        DrawMouseCross(_last, true);
+        _crossOn = true;
+    }
+
+    void HideCross()
+    {
+        if (OnMono)
+        {
+            if (_crossOn)
+            {
+                _crossOn = false;
+                InvalidateHair(_last);
+            }
+            return;
+        }
+        EraseMouseCross();
+        _crossOn = false;
+    }
+
+    void InvalidateHair(Point p)
+    {
+        Invalidate(new Rectangle(0, p.Y - 1, Math.Max(ClientSize.Width, 1), 3));
+        Invalidate(new Rectangle(p.X - 1, 0, 3, Math.Max(ClientSize.Height, 1)));
+    }
+
+    void EraseMouseCross()
+    {
+        if (!_xorVisible)
+            return;
+        ControlPaint.DrawReversibleLine(_xorH0, _xorH1, Color.Black);
+        ControlPaint.DrawReversibleLine(_xorV0, _xorV1, Color.Black);
+        _xorVisible = false;
+    }
+
+    /// <summary>GerView.dll DrawMouseCross: XOR 1px full-span hair in screen space (viewport, not a child widget).</summary>
+    public void DrawMouseCross(Point client, bool show)
+    {
+        if (!show || !IsHandleCreated || ClientSize.Width < 2 || ClientSize.Height < 2)
+            return;
+        EraseMouseCross();
+        Point origin = PointToScreen(Point.Empty);
+        int x = origin.X + client.X;
+        int y = origin.Y + client.Y;
+        _xorH0 = new Point(origin.X, y);
+        _xorH1 = new Point(origin.X + ClientSize.Width, y);
+        _xorV0 = new Point(x, origin.Y);
+        _xorV1 = new Point(x, origin.Y + ClientSize.Height);
+        ControlPaint.DrawReversibleLine(_xorH0, _xorH1, Color.Black);
+        ControlPaint.DrawReversibleLine(_xorV0, _xorV1, Color.Black);
+        _xorVisible = true;
+    }
+}
+
+sealed class BoardPart
+{
+    public string Refdes = "";
+    public double X;
+    public double Y;
+    public double Rot;
+    public double W;
+    public double H;
+    public int Pads;
+    public double Score;
+    public string Match = "";
+    public string Ocr = "";
+    public string Part = "";
+    public string Lib = "";
+    public string Mat = "";
+    public bool Selected;
+}

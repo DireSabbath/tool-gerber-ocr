@@ -25,6 +25,7 @@ def test_windows_pack_recipe_covers_runtime_and_ocr():
     assert "runtime/vcruntime140.dll" in RUNTIME_MARKERS
     assert "GerberOCR-smoke.cmd" in RUNTIME_MARKERS
     assert "smoke.py" in RUNTIME_MARKERS
+    assert "GerberOcr.Desktop.exe" in RUNTIME_MARKERS
     assert "rapidocr_onnxruntime" in WHEEL_MARKERS
     assert "gerber_ocr/fonts/DejaVuSans-Bold.ttf" in RUNTIME_MARKERS
     font = Path("gerber_ocr/fonts/DejaVuSans-Bold.ttf")
@@ -43,6 +44,9 @@ def test_windows_launchers_are_self_contained(tmp_path):
     pth_lines = [ln.strip() for ln in pth.splitlines() if ln.strip()]
     assert "pythonw.exe" in bat
     assert "python.exe" in console
+    assert "GerberOcr.Desktop.exe" in bat
+    assert "--python" in bat
+    assert "--root" in bat
     assert "-m gerber_ocr serve" in bat
     assert "TCL_LIBRARY" in bat and "TK_LIBRARY" in bat
     assert "PYTHONUTF8=1" in bat and "PYTHONUTF8=1" in console
@@ -63,6 +67,9 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "import xlrd" in smoke_py
     assert "--no-ocr" in smoke_py
     assert "no-sample-skip-cli" in smoke_py
+    assert "winforms-ok" in smoke_py
+    assert "GerberOcr.Desktop.exe" in smoke_py
+    assert "WinForms" in readme
 
 
 def test_windows_cli_forces_utf8_stdio():

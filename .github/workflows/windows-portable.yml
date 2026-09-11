@@ -11,6 +11,7 @@ on:
     paths:
       - "gerber_ocr/**"
       - "pack/**"
+      - "desktop_win/**"
       - ".github/workflows/windows-portable.yml"
 
 # Do not use Actions artifacts (quota). Publish the zip as a rolling
@@ -39,6 +40,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Publish WinForms viewer
+        run: dotnet publish desktop_win/GerberOcr.Desktop.csproj -c Release -o desktop_win/publish
       - name: Build portable folder
         run: python pack/build_windows_portable.py
       - name: Confirm zip exists

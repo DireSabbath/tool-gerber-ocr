@@ -3099,39 +3099,10 @@ class ViewerToolsMixin:
 
             return apply_overlay_xy(st["canvas"], evt)
 
-        def _bind_dual_hair(st) -> None:
-            if st.get("hair_h") is not None:
-                return
-            cv = st["canvas"]
-            hair_kw = dict(highlightthickness=0, bd=0, relief="flat", cursor="none", takefocus=0)
-            st["hair_h"] = tk.Canvas(cv, bg="#f2e14a", width=1, height=1, **hair_kw)
-            st["hair_v"] = tk.Canvas(cv, bg="#f2e14a", width=1, height=1, **hair_kw)
-            st["hair_dot"] = tk.Canvas(cv, bg="#ff3030", width=3, height=3, **hair_kw)
-            for w in (st["hair_h"], st["hair_v"], st["hair_dot"]):
-                w.bind("<Motion>", lambda e, s=st: _hover(e, s))
-                w.bind("<Enter>", lambda e, s=st: _hover(e, s))
-                w.bind("<ButtonPress-1>", lambda e, s=st: _lpress(e, s))
-                w.bind("<B1-Motion>", lambda e, s=st: _lmove(e, s))
-                w.bind("<ButtonRelease-1>", lambda e, s=st: _lrelease(e, s))
-                w.bind("<ButtonPress-2>", lambda e, s=st: _press(e, s))
-                w.bind("<B2-Motion>", lambda e, s=st: _move(e, s))
-                w.bind("<ButtonPress-3>", lambda e, s=st: _rpress(e, s))
-                w.bind("<B3-Motion>", lambda e, s=st: _rmove(e, s))
-                w.bind("<ButtonRelease-3>", lambda e, s=st: _rrelease(e, s))
-                w.bind("<MouseWheel>", lambda e, s=st: _wheel(e, s))
-                w.bind("<Button-4>", lambda e, s=st: _wheel(e, s))
-                w.bind("<Button-5>", lambda e, s=st: _wheel(e, s))
-
         def _draw_cross(st) -> None:
             cv = st["canvas"]
             pos = st.get("cross")
             if not pos:
-                hair = st.get("hair_h")
-                if hair is not None:
-                    st["hair_h"].place_forget()
-                    st["hair_v"].place_forget()
-                    st["hair_dot"].place_forget()
-                    st["hair_placed"] = None
                 cv.delete("cross")
                 return
             x, y = int(pos[0]), int(pos[1])
@@ -3141,29 +3112,16 @@ class ViewerToolsMixin:
                 w = max(cv.winfo_width(), 2)
                 h = max(cv.winfo_height(), 2)
                 st["wh"] = (w, h)
-            _bind_dual_hair(st)
-            want = (x, y, int(w), int(h))
-            if st.get("hair_placed") != want:
-                st["hair_h"].configure(width=int(w), height=1, bg="#f2e14a")
-                st["hair_v"].configure(width=1, height=int(h), bg="#f2e14a")
-                st["hair_dot"].configure(width=3, height=3)
-                st["hair_h"].place(x=0, y=y, width=int(w), height=1)
-                st["hair_v"].place(x=x, y=0, width=1, height=int(h))
-                st["hair_dot"].place(x=x - 1, y=y - 1, width=3, height=3)
-                st["hair_placed"] = want
             ids = cv.find_withtag("cross")
             if len(ids) >= 3:
-                cv.coords(ids[0], x, y, x + 1, y)
-                cv.coords(ids[1], x, y, x, y + 1)
-                cv.coords(ids[2], x, y, x + 1, y + 1)
-                cv.itemconfig(ids[0], state="hidden")
-                cv.itemconfig(ids[1], state="hidden")
-                cv.itemconfig(ids[2], state="hidden")
+                cv.coords(ids[0], 0, y, w, y)
+                cv.coords(ids[1], x, 0, x, h)
+                cv.coords(ids[2], x - 1, y - 1, x + 2, y + 1)
                 return
             cv.delete("cross")
-            cv.create_line(x, y, x + 1, y, fill="#ffffff", tags="cross", state="hidden")
-            cv.create_line(x, y, x, y + 1, fill="#ffffff", tags="cross", state="hidden")
-            cv.create_oval(x, y, x + 1, y + 1, outline="#ffe14a", fill="#ffe14a", tags="cross", state="hidden")
+            cv.create_line(0, y, w, y, fill="#f2e14a", width=1, tags="cross")
+            cv.create_line(x, 0, x, h, fill="#f2e14a", width=1, tags="cross")
+            cv.create_oval(x - 1, y - 1, x + 2, y + 1, outline="", fill="#ff3030", tags="cross")
 
         def _paint_mq(st) -> None:
             cv = st["canvas"]
@@ -3564,7 +3522,6 @@ class ViewerToolsMixin:
             cv.bind("<Button-4>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Button-5>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Motion>", lambda e, s=st: _hover(e, s))
-            _bind_dual_hair(st)
         for st in views:
             _bind(st)
 

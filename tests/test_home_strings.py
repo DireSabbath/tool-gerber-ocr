@@ -103,6 +103,8 @@ def test_home_and_new_modules_keep_product_title():
     assert "import_overlay(path)" in home_src
     assert "withdraw()" in home_src
     assert "master=self.root" in home_src
+    assert "launch_winforms" in home_src[home_src.find("def _launch_cad"):home_src.find("def _open_drawings")]
+    assert "winforms_argv" in home_src
     assert ".3f} mm" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "删除选中光绘" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
     assert "已示教位置" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
