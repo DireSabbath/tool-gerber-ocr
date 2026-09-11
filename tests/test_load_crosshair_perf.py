@@ -73,6 +73,7 @@ def test_load_keeps_crosshair_moving(tmp_path):
         assert app.cross == (320, 210)
         hy = app.canvas.coords(app._id_h)[1]
         assert abs(hy - 210) < 1.5
+        assert abs(float(app._hair_h.place_info()["y"]) - 210) < 1.5
         t0 = time.perf_counter()
         for i in range(12):
             app._on_move(_Evt(320 + i, 210))
@@ -228,6 +229,54 @@ def test_crosshair_after_ds2_load_is_cheap():
     move_ms = (time.perf_counter() - t0) * 1000
     assert move_ms < 40, move_ms
     assert abs(app.canvas.coords(app._id_h)[1] - 200) < 1.5
+    assert abs(float(app._hair_h.place_info()["y"]) - 200) < 1.5
+    app.root.destroy()
+
+
+def test_sync_cross_uses_overlay_frames_not_full_canvas_line():
+    from gerber_ocr import desktop, viewer_tools
+
+    src = Path(desktop.__file__).read_text(encoding="utf-8")
+    body = src[src.find("def _sync_cross") : src.find("def _on_configure")]
+    assert "_hair_h.place" in body
+    assert "0, y, w, y" not in body
+    assert "x, 0, x, h" not in body
+    chrome = src[src.find("def _ensure_chrome") : src.find("def _sync_cross")]
+    assert "tk.Frame" in chrome
+    assert 'state="hidden"' in chrome
+    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    i = tools.find("def _draw_cross")
+    j = tools.find("def _paint_mq")
+    dual = tools[i:j]
+    assert "hair_h" in dual
+    assert "place(" in dual
+    assert "0, y, w, y" not in dual
+    assert "x, 0, x, h" not in dual
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs DISPLAY")
+def test_canvas_motion_follow_with_labels_is_cheap():
+    from gerber_ocr.desktop import CadApp
+
+    app = CadApp(Path("/workspace"))
+    app.root.update_idletasks()
+    app.grab_coords()
+    app.root.update()
+    assert len(app.canvas.find_withtag("labels")) >= 50
+    app.root.deiconify()
+    app.root.update()
+    times = []
+    for i in range(40):
+        t0 = time.perf_counter()
+        app.canvas.event_generate("<Motion>", x=220 + i, y=200)
+        app.root.update()
+        times.append((time.perf_counter() - t0) * 1000)
+    per = sum(times) / len(times)
+    assert per < 12.0, per
+    assert max(times) < 40.0, max(times)
+    assert abs(app.cross[1] - 200) < 1.5
+    assert abs(float(app._hair_h.place_info()["y"]) - 200) < 1.5
+    assert abs(float(app._hair_v.place_info()["x"]) - 259) < 1.5
     app.root.destroy()
 
 

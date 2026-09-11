@@ -800,11 +800,17 @@ class ViewerToolsMixin:
         return getattr(self, "_drag_kind", None) or getattr(self, "_sel_kind", "both") or "both"
 
     def _right_press(self, evt) -> None:
+        from .view_input import apply_overlay_xy
+
+        apply_overlay_xy(self.canvas, evt)
         self._r_origin = (evt.x, evt.y)
         self._r_drag = False
         self._begin_marquee_mods(evt)
 
     def _right_move(self, evt) -> None:
+        from .view_input import apply_overlay_xy
+
+        apply_overlay_xy(self.canvas, evt)
         if not getattr(self, "_r_origin", None):
             return
         x0, y0 = self._r_origin
@@ -833,6 +839,9 @@ class ViewerToolsMixin:
         self._marquee_move(evt)
 
     def _right_release(self, evt) -> None:
+        from .view_input import apply_overlay_xy
+
+        apply_overlay_xy(self.canvas, evt)
         origin = getattr(self, "_r_origin", None)
         self._r_origin = None
         if not origin:
@@ -2969,10 +2978,12 @@ class ViewerToolsMixin:
             _draw_cross(st)
 
         def _press(evt, st) -> None:
+            _dual_xy(evt, st)
             self._dual_active = st
             st["drag"] = (evt.x, evt.y)
 
         def _move(evt, st) -> None:
+            _dual_xy(evt, st)
             if not st["drag"]:
                 return
             dx = evt.x - st["drag"][0]
@@ -3081,30 +3092,73 @@ class ViewerToolsMixin:
                 cv.create_image(st["pan"][0], st["pan"][1], anchor="nw", image=st["photo"], tags="board")
             cv.tag_lower("board")
 
+        def _dual_xy(evt, st):
+            from gerber_ocr.view_input import apply_overlay_xy
+
+            return apply_overlay_xy(st["canvas"], evt)
+
+        def _bind_dual_hair(st) -> None:
+            if st.get("hair_h") is not None:
+                return
+            cv = st["canvas"]
+            st["hair_h"] = tk.Frame(cv, bg="#ffffff")
+            st["hair_v"] = tk.Frame(cv, bg="#ffffff")
+            st["hair_dot"] = tk.Frame(cv, bg="#ffe14a")
+            for w in (st["hair_h"], st["hair_v"], st["hair_dot"]):
+                w.configure(cursor="none", takefocus=0, bd=0, highlightthickness=0)
+                w.bind("<Motion>", lambda e, s=st: _hover(e, s))
+                w.bind("<Enter>", lambda e, s=st: _hover(e, s))
+                w.bind("<ButtonPress-1>", lambda e, s=st: _lpress(e, s))
+                w.bind("<B1-Motion>", lambda e, s=st: _lmove(e, s))
+                w.bind("<ButtonRelease-1>", lambda e, s=st: _lrelease(e, s))
+                w.bind("<ButtonPress-2>", lambda e, s=st: _press(e, s))
+                w.bind("<B2-Motion>", lambda e, s=st: _move(e, s))
+                w.bind("<ButtonPress-3>", lambda e, s=st: _rpress(e, s))
+                w.bind("<B3-Motion>", lambda e, s=st: _rmove(e, s))
+                w.bind("<ButtonRelease-3>", lambda e, s=st: _rrelease(e, s))
+                w.bind("<MouseWheel>", lambda e, s=st: _wheel(e, s))
+                w.bind("<Button-4>", lambda e, s=st: _wheel(e, s))
+                w.bind("<Button-5>", lambda e, s=st: _wheel(e, s))
+
         def _draw_cross(st) -> None:
             cv = st["canvas"]
             pos = st.get("cross")
             if not pos:
+                hair = st.get("hair_h")
+                if hair is not None:
+                    st["hair_h"].place_forget()
+                    st["hair_v"].place_forget()
+                    st["hair_dot"].place_forget()
+                    st["hair_placed"] = None
                 cv.delete("cross")
                 return
-            x, y = pos
+            x, y = int(pos[0]), int(pos[1])
             wh = st.get("wh") or (0, 0)
             w, h = int(wh[0]), int(wh[1])
             if w < 2 or h < 2:
                 w = max(cv.winfo_width(), 2)
                 h = max(cv.winfo_height(), 2)
                 st["wh"] = (w, h)
+            _bind_dual_hair(st)
+            want = (x, y, int(w), int(h))
+            if st.get("hair_placed") != want:
+                st["hair_h"].place(x=0, y=y, width=int(w), height=1)
+                st["hair_v"].place(x=x, y=0, width=1, height=int(h))
+                st["hair_dot"].place(x=x - 3, y=y - 3, width=7, height=7)
+                st["hair_placed"] = want
             ids = cv.find_withtag("cross")
             if len(ids) >= 3:
-                cv.coords(ids[0], 0, y, w, y)
-                cv.coords(ids[1], x, 0, x, h)
-                cv.coords(ids[2], x - 3, y - 3, x + 3, y + 3)
-                cv.tag_raise("cross")
+                cv.coords(ids[0], x, y, x + 1, y)
+                cv.coords(ids[1], x, y, x, y + 1)
+                cv.coords(ids[2], x, y, x + 1, y + 1)
+                cv.itemconfig(ids[0], state="hidden")
+                cv.itemconfig(ids[1], state="hidden")
+                cv.itemconfig(ids[2], state="hidden")
                 return
             cv.delete("cross")
-            cv.create_line(0, y, w, y, fill="#ffffff", tags="cross")
-            cv.create_line(x, 0, x, h, fill="#ffffff", tags="cross")
-            cv.create_oval(x - 3, y - 3, x + 3, y + 3, outline="#ffe14a", fill="#ffe14a", tags="cross")
+            cv.create_line(x, y, x + 1, y, fill="#ffffff", tags="cross", state="hidden")
+            cv.create_line(x, y, x, y + 1, fill="#ffffff", tags="cross", state="hidden")
+            cv.create_oval(x, y, x + 1, y + 1, outline="#ffe14a", fill="#ffe14a", tags="cross", state="hidden")
 
         def _paint_mq(st) -> None:
             cv = st["canvas"]
@@ -3116,6 +3170,7 @@ class ViewerToolsMixin:
             cv.create_rectangle(mq[0], mq[1], mq[2], mq[3], outline=outline, tags="mq")
 
         def _hover(evt, st) -> None:
+            _dual_xy(evt, st)
             if not getattr(self, "_cross_frozen", False):
                 st["cross"] = (evt.x, evt.y)
             _draw_cross(st)
@@ -3236,6 +3291,7 @@ class ViewerToolsMixin:
                 refresh()
 
         def _rpress(evt, st) -> None:
+            _dual_xy(evt, st)
             prev = getattr(self, "_dual_active", None)
             self._dual_active = st
             if prev is not st:
@@ -3247,6 +3303,7 @@ class ViewerToolsMixin:
             st["drag"] = None
 
         def _rmove(evt, st) -> None:
+            _dual_xy(evt, st)
             _hover(evt, st)
             if not st.get("mq"):
                 return
@@ -3254,6 +3311,7 @@ class ViewerToolsMixin:
             _paint_mq(st)
 
         def _rrelease(evt, st) -> None:
+            _dual_xy(evt, st)
             mq = st.get("mq")
             kind = _dual_kind(evt, st.get("mq_kind"))
             st["mq"] = None
@@ -3423,6 +3481,7 @@ class ViewerToolsMixin:
             return None
 
         def _lpress(evt, st) -> None:
+            _dual_xy(evt, st)
             prev = getattr(self, "_dual_active", None)
             self._dual_active = st
             if prev is not st:
@@ -3441,6 +3500,7 @@ class ViewerToolsMixin:
             st["lpress"] = (evt.x, evt.y)
 
         def _lmove(evt, st) -> None:
+            _dual_xy(evt, st)
             _hover(evt, st)
             if st.get("compass_hit"):
                 return
@@ -3451,6 +3511,7 @@ class ViewerToolsMixin:
             _paint_mq(st)
 
         def _lrelease(evt, st) -> None:
+            _dual_xy(evt, st)
             if st.get("compass_hit"):
                 st["compass_hit"] = False
                 return
@@ -3498,6 +3559,7 @@ class ViewerToolsMixin:
             cv.bind("<Button-4>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Button-5>", lambda e, s=st: _wheel(e, s))
             cv.bind("<Motion>", lambda e, s=st: _hover(e, s))
+            _bind_dual_hair(st)
         for st in views:
             _bind(st)
 

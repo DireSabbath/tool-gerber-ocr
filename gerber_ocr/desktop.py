@@ -26,7 +26,7 @@ from .packages import MOVE_STEPS, rotate_item
 from .panel import PanelSpec, extend_array
 from .viewer_tools import ViewerToolsMixin, evt_alt, evt_ctrl, evt_shift
 from .load_job import assemble_loaded_job, parse_import_path
-from .view_input import event_canvas_xy, event_wheel_parts, wheel_zoom_factor
+from .view_input import apply_overlay_xy, event_canvas_xy, event_wheel_parts, wheel_zoom_factor
 from .view_layers import (
     COORD_KEY,
     build_view_layers,
@@ -944,6 +944,10 @@ class CadApp(ViewerToolsMixin):
         self._id_h = None
         self._id_v = None
         self._id_dot = None
+        self._hair_h = None
+        self._hair_v = None
+        self._hair_dot = None
+        self._hair_placed = None
         self.view_zoom = 1.0
         self.pan = [80, 90]
         self.cross = (200, 200)
@@ -2253,22 +2257,67 @@ class CadApp(ViewerToolsMixin):
                 self._canvas_wh = (w, h)
         return max(w, 2), max(h, 2)
 
+    def _bind_hair(self, w) -> None:
+        w.configure(cursor="none", takefocus=0, bd=0, highlightthickness=0)
+        for seq, fn in (
+            ("<Motion>", self._on_move),
+            ("<Enter>", self._on_move),
+            ("<ButtonPress-1>", self._pointer_press),
+            ("<B1-Motion>", self._pointer_move),
+            ("<ButtonRelease-1>", self._pointer_release),
+            ("<Double-Button-1>", self._on_double),
+            ("<ButtonPress-2>", self._pan_start),
+            ("<B2-Motion>", self._pan_move),
+            ("<MouseWheel>", self._on_wheel),
+            ("<Button-4>", self._on_wheel),
+            ("<Button-5>", self._on_wheel),
+            ("<ButtonPress-3>", self._right_press),
+            ("<B3-Motion>", self._right_move),
+            ("<ButtonRelease-3>", self._right_release),
+        ):
+            w.bind(seq, fn)
+
     def _ensure_chrome(self) -> None:
         if self._id_h is not None:
             return
-        self._id_h = self.canvas.create_line(0, 0, 1, 0, fill="#ffffff", tags="cross")
-        self._id_v = self.canvas.create_line(0, 0, 0, 1, fill="#ffffff", tags="cross")
-        self._id_dot = self.canvas.create_oval(
-            0, 0, 1, 1, fill="#ff3030", outline="", tags="cross"
+        # Hidden 1px canvas items keep find_withtag("cross") and coords tests.
+        # Visible hairs are overlay Frames: GerView MouseMove XOR, not a
+        # full-canvas line bbox that forces a whole-board + label redraw.
+        self._id_h = self.canvas.create_line(
+            0, 0, 1, 0, fill="#ffffff", tags="cross", state="hidden"
         )
+        self._id_v = self.canvas.create_line(
+            0, 0, 0, 1, fill="#ffffff", tags="cross", state="hidden"
+        )
+        self._id_dot = self.canvas.create_oval(
+            0, 0, 1, 1, fill="#ff3030", outline="", tags="cross", state="hidden"
+        )
+        self._hair_h = tk.Frame(self.canvas, bg="#ffffff")
+        self._hair_v = tk.Frame(self.canvas, bg="#ffffff")
+        self._hair_dot = tk.Frame(self.canvas, bg="#ff3030")
+        for w in (self._hair_h, self._hair_v, self._hair_dot):
+            self._bind_hair(w)
 
     def _sync_cross(self) -> None:
         self._ensure_chrome()
         x, y = self.cross
+        ix, iy = int(x), int(y)
         w, h = self._canvas_size()
-        self.canvas.coords(self._id_h, 0, y, w, y)
-        self.canvas.coords(self._id_v, x, 0, x, h)
-        self.canvas.coords(self._id_dot, x - 3, y - 3, x + 3, y + 3)
+        want = (ix, iy, int(w), int(h))
+        if getattr(self, "_hair_placed", None) != want:
+            self._hair_h.place(x=0, y=iy, width=int(w), height=1)
+            self._hair_v.place(x=ix, y=0, width=1, height=int(h))
+            self._hair_dot.place(x=ix - 3, y=iy - 3, width=7, height=7)
+            self._hair_placed = want
+            hud = getattr(self, "hud", None)
+            if hud is not None:
+                try:
+                    hud.lift()
+                except tk.TclError:
+                    pass
+        self.canvas.coords(self._id_h, ix, iy, ix + 1, iy)
+        self.canvas.coords(self._id_v, ix, iy, ix, iy + 1)
+        self.canvas.coords(self._id_dot, ix, iy, ix + 1, iy + 1)
         if not getattr(self, "_cross_on_top", False):
             self.canvas.tag_raise("cross")
             self._cross_on_top = True
@@ -2296,20 +2345,21 @@ class CadApp(ViewerToolsMixin):
             self._schedule_crisp(40)
 
     def _on_move(self, evt) -> None:
+        x, y = apply_overlay_xy(self.canvas, evt)
         if not getattr(self, "_cross_frozen", False):
-            self.cross = (evt.x, evt.y)
+            self.cross = (x, y)
             self._sync_cross()
         if getattr(self, "_load_busy", False):
             return
-        self._pending_hud_xy = (evt.x, evt.y)
+        self._pending_hud_xy = (x, y)
         if getattr(self, "_hud_move_job", None) is None:
             try:
                 self._hud_move_job = self.root.after(32, self._flush_move_hud)
             except tk.TclError:
                 self._flush_move_hud()
         if getattr(self, "_follow_rotate", False):
-            x, y = self._canvas_to_mm(evt.x, evt.y)
-            self._follow_rotate_at(x, y)
+            mx, my = self._canvas_to_mm(x, y)
+            self._follow_rotate_at(mx, my)
 
     def _flush_move_hud(self) -> None:
         self._hud_move_job = None
@@ -2419,6 +2469,7 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _pointer_press(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         hit = self._compass_dir(evt.x, evt.y)
         if hit is not None:
             self._marquee = None
@@ -2433,6 +2484,7 @@ class CadApp(ViewerToolsMixin):
         self._arm_long_pan()
 
     def _pointer_move(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         if self._press_mode == "pan":
             self._pan_move(evt)
             return
@@ -2463,6 +2515,7 @@ class CadApp(ViewerToolsMixin):
         self._marquee_move(evt)
 
     def _pointer_release(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         self._cancel_long_pan()
         if self._press_mode == "compass":
             self._press_mode = ""
@@ -2481,6 +2534,7 @@ class CadApp(ViewerToolsMixin):
         self._marquee_end(evt)
 
     def _on_double(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         if getattr(self, "_skip_double", False):
             self._skip_double = False
             self._pointer_press(evt)
@@ -3073,6 +3127,7 @@ class CadApp(ViewerToolsMixin):
         self.refresh_demo_status()
 
     def _pan_start(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         self._drag = (evt.x, evt.y)
 
     def _shift_pan(self, dx: float, dy: float) -> None:
@@ -3118,6 +3173,7 @@ class CadApp(ViewerToolsMixin):
         self._nudge(dx_px, dy_px)
 
     def _pan_move(self, evt) -> None:
+        apply_overlay_xy(self.canvas, evt)
         if not self._drag:
             return
         dx = evt.x - self._drag[0]
