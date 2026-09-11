@@ -43,7 +43,7 @@ def test_winforms_project_is_gerview_stack():
     assert "DrawHairOn" in paint
     assert "DrawReversibleLine" not in paint
     assert "ControlPaint.DrawReversibleLine" not in src
-    hair = src[src.find("void DrawGdiHair") : src.find("void XorHair(")]
+    hair = src[src.find("void DrawGdiHair") : src.find("bool XorHair(")]
     assert "FillRectangle" in hair
     assert "SmoothingMode.None" in hair
     assert "DrawLine" not in hair
@@ -54,7 +54,10 @@ def test_winforms_project_is_gerview_stack():
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
-    assert "XorHairHwnd" in show
+    assert "TryXorDraw" in show
+    hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
+    assert "RestoreHair" in hide
+    assert "XorHairHwnd" not in hide
     restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
     assert "blitOnly" in restore
     assert "DrawParts" not in restore

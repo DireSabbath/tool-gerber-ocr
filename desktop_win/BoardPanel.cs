@@ -10,9 +10,9 @@ namespace GerberOcr.Desktop;
 
 /// <summary>
 /// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px hair in client space.
-/// Windows: hwnd-DC PatBlt DSTINVERT (GerView XOR). Not screen DrawReversibleLine.
-/// Mono: 1px FillRectangle + blit-restore from the scale cache.
-/// No double-buffer: a back buffer present would wipe XOR/CreateGraphics hair.
+/// Erase is always a cache blit (never XOR-erase: DWM dropping a frame would
+/// invert the board into a residual grid). Draw is hwnd-DC PatBlt DSTINVERT
+/// on Windows (GerView XOR) or 1px FillRectangle on Mono.
 /// Mouse move never Invalidates and never DrawParts.
 /// Pan uses ScrollWindowEx on Windows (only the uncovered strip is painted).
 /// </summary>
@@ -175,7 +175,7 @@ sealed class BoardPanel : Panel
         if (_scaled != null && _scaled.Width == w && _scaled.Height == h)
             return;
         DropScaled();
-        if (w > 8192 || h > 8192)
+        if (w > 4096 || h > 4096 || (long)w * h > 6_000_000)
             return;
         try
         {
@@ -454,14 +454,17 @@ sealed class BoardPanel : Panel
         try
         {
             IntPtr hdc = g.GetHdc();
+            bool ok;
             try
             {
-                XorHair(hdc, _last);
+                ok = XorHair(hdc, _last);
             }
             finally
             {
                 g.ReleaseHdc(hdc);
             }
+            if (!ok)
+                DrawGdiHair(g);
         }
         catch (Exception)
         {
@@ -490,23 +493,38 @@ sealed class BoardPanel : Panel
     /// GerView 1px XOR: invert one client scanline + one column.
     /// Skip the crossing pixel on the vertical so it is not inverted twice.
     /// </summary>
-    void XorHair(IntPtr hdc, Point p)
+    bool XorHair(IntPtr hdc, Point p)
     {
         int w = ClientSize.Width;
         int h = ClientSize.Height;
         if (hdc == IntPtr.Zero || w < 2 || h < 2)
-            return;
+            return false;
+        bool ok = true;
         if (p.Y >= 0 && p.Y < h)
-            PatBlt(hdc, 0, p.Y, w, 1, DstInvert);
+            ok &= PatBlt(hdc, 0, p.Y, w, 1, DstInvert);
         if (p.X >= 0 && p.X < w)
         {
             if (p.Y > 0)
-                PatBlt(hdc, p.X, 0, 1, p.Y, DstInvert);
+                ok &= PatBlt(hdc, p.X, 0, 1, p.Y, DstInvert);
             int y1 = p.Y + 1;
             if (y1 < h)
-                PatBlt(hdc, p.X, y1, 1, h - y1, DstInvert);
+                ok &= PatBlt(hdc, p.X, y1, 1, h - y1, DstInvert);
         }
         GdiFlush();
+        return ok;
+    }
+
+    bool TryXorDraw(Point p)
+    {
+        try
+        {
+            XorHairHwnd(p);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     void XorHairHwnd(Point p)
@@ -516,7 +534,8 @@ sealed class BoardPanel : Panel
             throw new InvalidOperationException("GetDC");
         try
         {
-            XorHair(hdc, p);
+            if (!XorHair(hdc, p))
+                throw new InvalidOperationException("PatBlt");
         }
         finally
         {
@@ -784,19 +803,11 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            if (OnMono)
-            {
-                using var g = CreateGraphics();
-                if (was)
-                    RestoreHair(g, old);
+            using var g = CreateGraphics();
+            if (was)
+                RestoreHair(g, old);
+            if (OnMono || !TryXorDraw(_last))
                 DrawGdiHair(g);
-            }
-            else
-            {
-                if (was)
-                    XorHairHwnd(old);
-                XorHairHwnd(_last);
-            }
         }
         catch (Exception)
         {
@@ -813,13 +824,8 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            if (OnMono)
-            {
-                using var g = CreateGraphics();
-                RestoreHair(g, _last);
-            }
-            else
-                XorHairHwnd(_last);
+            using var g = CreateGraphics();
+            RestoreHair(g, _last);
         }
         catch (Exception)
         {
