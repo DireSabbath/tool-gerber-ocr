@@ -171,6 +171,11 @@ def test_home_and_gerview_commands_live_in_winforms():
         "MesWipForm",
         "keepMarks",
         "_sub.LockCross = false",
+        "CenterOnMm",
+        "SetArrayGhosts",
+        "UndoDeletedPads",
+        "设零点",
+        "阵列预览",
     ):
         assert s in CS, s
 

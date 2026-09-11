@@ -219,9 +219,16 @@ class OriginSpec:
 
 def auto_origin(placements, *, selected=None, pads=None, bounds=None) -> OriginSpec:
     """\u81ea\u52a8\u539f\u70b9\u6761\u4ef6=\u9009\u62e9\u7684\u710a\u76d8, \u4f4d\u7f6e=\u5de6\u4e0b."""
+    seed = None
     if selected:
-        p = selected[0]
-        return OriginSpec(float(p.x), float(p.y), ORIGIN_AUTO, ORIGIN_CORNER)
+        first = selected[0]
+        if isinstance(first, int):
+            if 0 <= first < len(placements or []):
+                seed = placements[first]
+        else:
+            seed = first
+    if seed is not None:
+        return OriginSpec(float(seed.x), float(seed.y), ORIGIN_AUTO, ORIGIN_CORNER)
     pts: list[tuple[float, float]] = []
     for p in placements or []:
         pts.append((float(p.x), float(p.y)))

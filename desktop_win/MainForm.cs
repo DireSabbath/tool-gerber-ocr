@@ -39,6 +39,8 @@ sealed class MainForm : Form
     string[] _files = Array.Empty<string>();
     string _side = "T";
     bool _sideFilter;
+    readonly List<GraphicPad> _overlayUndo = new();
+    string _padUndoDir = Path.Combine(Path.GetTempPath(), "gerber-ocr-pad-undo");
     Label? _entryHint;
     double _moveMm = 0.010;
 
@@ -291,6 +293,7 @@ sealed class MainForm : Form
         item(file, Gv.PdfInfo, ViewPdfInfo);
         item(file, Gv.CoordCheck, CheckCoords);
         item(file, Gv.Export, ExportAll);
+        item(file, Gv.SaveS, QuickSave);
         item(file, Gv.CopyView, CopyView);
         item(file, Gv.ToClip, CopyCoords);
         menu.Items.Add(file);
@@ -322,6 +325,7 @@ sealed class MainForm : Form
         item(graphic, Gv.ExtractLamp, () => Extract("lamp"));
         item(graphic, Gv.AlignPad, AlignPads);
         item(graphic, Gv.DeleteGraphic, DeleteGraphic);
+        item(graphic, Gv.UndoPads, UndoDeletedPads);
         item(graphic, Gv.LayerMerge, () => RunCam("layer-merge", "", Gv.LayerMerge));
         item(graphic, Gv.XorMerge, () => RunCam("xor", "", Gv.XorMerge));
         menu.Items.Add(graphic);
@@ -343,6 +347,8 @@ sealed class MainForm : Form
         item(comp, Gv.EditComp, EditComp);
         item(comp, Gv.FindComp, FindComp);
         item(comp, Gv.JumpIndex, JumpIndex);
+        item(comp, Gv.Locate, LocateSelected);
+        item(comp, Gv.Insert, InsertAtCross);
         item(comp, Gv.ReversePad, () => RunJob("reverse", "", Gv.Reversed));
         item(comp, Gv.TeachAny, () => RunJob("teach-any", "", Gv.TaughtAny));
         item(comp, Gv.FollowRot, () => { _board.FollowRot = true; Flash(Gv.FollowRot); });
@@ -363,6 +369,8 @@ sealed class MainForm : Form
         item(job, Gv.FrontBack, ApplyFrontBack);
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
+        item(job, Gv.SetOrigin, SetAutoOrigin);
+        item(job, Gv.Locate, LocateSelected);
         item(job, Gv.FillFromTile, () => RunJob("fill-tiles", "", Gv.FillFromTile));
         item(job, Gv.Method1, Method1);
         item(job, Gv.Method2, Method2);
@@ -539,15 +547,33 @@ sealed class MainForm : Form
     void Method1()
     {
         using var dlg = new ArrayForm(Gv.Method1);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        dlg.LiveChanged += (_, _) => _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, false);
+        dlg.Pull();
+        _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, false);
+        Flash(Gv.ArrayPreview);
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+        {
+            _board.ClearArrayGhosts();
+            return;
+        }
         RunJob("method1", ArrayArgs(dlg), Gv.Expanded);
+        _board.ClearArrayGhosts();
     }
 
     void Method2()
     {
         using var dlg = new ArrayForm(Gv.Method2);
-        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        dlg.LiveChanged += (_, _) => _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, true);
+        dlg.Pull();
+        _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, true);
+        Flash(Gv.ArrayPreview);
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+        {
+            _board.ClearArrayGhosts();
+            return;
+        }
         RunJob("method2", SelectedArg() + " " + ArrayArgs(dlg), Gv.BlockCopied);
+        _board.ClearArrayGhosts();
     }
 
     static string ArrayArgs(ArrayForm dlg)
@@ -694,6 +720,7 @@ sealed class MainForm : Form
 
     void DeleteGraphic()
     {
+        SnapshotPadUndo();
         string boxes = SelectedGraphicBoxes();
         if (string.IsNullOrEmpty(boxes))
         {
@@ -702,6 +729,119 @@ sealed class MainForm : Form
             return;
         }
         RunCam("delete-graphic", "--boxes " + Q(boxes), Gv.DeleteGraphic);
+    }
+
+    void SnapshotPadUndo()
+    {
+        _overlayUndo.Clear();
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            _overlayUndo.Add(new GraphicPad { X = gp.X, Y = gp.Y, W = gp.W, H = gp.H, Layer = gp.Layer });
+        }
+        if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng!)) return;
+        try
+        {
+            Directory.CreateDirectory(_padUndoDir);
+            foreach (var src in new[]
+            {
+                _previewPng!,
+                Path.ChangeExtension(_previewPng!, ".job.pkl"),
+                Path.ChangeExtension(_previewPng!, ".pads"),
+                Path.ChangeExtension(_previewPng!, ".plc"),
+                Path.ChangeExtension(_previewPng!, ".meta"),
+                Path.ChangeExtension(_previewPng!, ".layers"),
+            })
+            {
+                if (!File.Exists(src)) continue;
+                File.Copy(src, Path.Combine(_padUndoDir, Path.GetFileName(src)), true);
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    void UndoDeletedPads()
+    {
+        if (!string.IsNullOrEmpty(_previewPng))
+        {
+            string srcPng = Path.Combine(_padUndoDir, Path.GetFileName(_previewPng!));
+            if (File.Exists(srcPng))
+            {
+                try
+                {
+                    foreach (var name in Directory.GetFiles(_padUndoDir))
+                    {
+                        string dest = Path.Combine(Path.GetDirectoryName(_previewPng!) ?? "", Path.GetFileName(name));
+                        File.Copy(name, dest, true);
+                    }
+                    ReloadPreview();
+                    Flash(Gv.UndoPads);
+                    return;
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+        if (_overlayUndo.Count == 0) { Flash(Gv.UndoPads); return; }
+        foreach (var gp in _overlayUndo)
+            _board.GraphicPads.Add(gp);
+        _overlayUndo.Clear();
+        _board.Invalidate();
+        Flash(Gv.UndoPads);
+    }
+
+    void LocateSelected()
+    {
+        BoardPart? hit = null;
+        foreach (var p in _board.Parts)
+            if (p.Selected) { hit = p; break; }
+        if (hit == null && _board.Parts.Count > 0) hit = _board.Parts[0];
+        if (hit == null) { Flash(Gv.NoParts); return; }
+        _board.ShowMarkers = true;
+        _board.CenterOnMm(hit.X, hit.Y);
+        Flash(Gv.Locate);
+    }
+
+    void InsertAtCross()
+    {
+        _board.MmAtClient(_board.MouseClient, out double x, out double y);
+        foreach (var p in _board.Parts) p.Selected = false;
+        var part = new BoardPart
+        {
+            Refdes = "P" + (_board.Parts.Count + 1).ToString(CultureInfo.InvariantCulture),
+            X = x,
+            Y = y,
+            W = 1.0,
+            H = 0.5,
+            Selected = true,
+            Match = Gv.Insert,
+        };
+        _board.Parts.Add(part);
+        _board.ShowMarkers = true;
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.Insert);
+    }
+
+    void SetAutoOrigin()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NeedGrab); return; }
+        RunJob("origin", SelectedArg(), Gv.OriginSet);
+    }
+
+    void QuickSave()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        if (!string.IsNullOrEmpty(_previewPng))
+        {
+            WritePartsPlc(Path.ChangeExtension(_previewPng!, ".plc"));
+            Flash(Gv.SaveS);
+            return;
+        }
+        SaveArchive();
     }
 
     void ImportPdfOverlay()
@@ -744,6 +884,7 @@ sealed class MainForm : Form
         {
             if (File.Exists(outp)) LoadParts(outp);
             _board.ShowMarkers = true;
+            _board.ClearArrayGhosts();
             RefreshCoordList();
             _board.Invalidate();
             string notes = Path.ChangeExtension(outp, ".notes");
@@ -1884,6 +2025,21 @@ sealed class MainForm : Form
             RefreshCoordList();
             _board.Invalidate();
             Flash(Gv.F5Step);
+            return true;
+        }
+        if (keyData == Keys.Insert)
+        {
+            InsertAtCross();
+            return true;
+        }
+        if (keyData == (Keys.S | Keys.Control))
+        {
+            QuickSave();
+            return true;
+        }
+        if (keyData == Keys.F4)
+        {
+            LocateSelected();
             return true;
         }
         if (keyData == Keys.F9)

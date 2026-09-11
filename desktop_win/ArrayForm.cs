@@ -10,6 +10,7 @@ sealed class ArrayForm : Form
     public double Dy { get; private set; }
     public int Nx { get; private set; } = 2;
     public int Ny { get; private set; } = 1;
+    public event EventHandler? LiveChanged;
 
     readonly TextBox _dx = new() { Text = "10", Width = 80 };
     readonly TextBox _dy = new() { Text = "0", Width = 80 };
@@ -38,6 +39,10 @@ sealed class ArrayForm : Form
         row(1, "Y mm", _dy);
         row(2, "Nx", _nx);
         row(3, "Ny", _ny);
+        _dx.TextChanged += (_, _) => NotifyLive();
+        _dy.TextChanged += (_, _) => NotifyLive();
+        _nx.TextChanged += (_, _) => NotifyLive();
+        _ny.TextChanged += (_, _) => NotifyLive();
         var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true };
         ok.Click += (_, _) =>
         {
@@ -58,5 +63,23 @@ sealed class ArrayForm : Form
         Controls.Add(bar);
         AcceptButton = ok;
         CancelButton = cancel;
+    }
+
+    public void Pull()
+    {
+        double.TryParse(_dx.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dx);
+        double.TryParse(_dy.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dy);
+        int.TryParse(_nx.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nx);
+        int.TryParse(_ny.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ny);
+        Dx = dx;
+        Dy = dy;
+        Nx = nx < 1 ? 1 : nx;
+        Ny = ny < 1 ? 1 : ny;
+    }
+
+    void NotifyLive()
+    {
+        Pull();
+        LiveChanged?.Invoke(this, EventArgs.Empty);
     }
 }

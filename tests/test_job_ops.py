@@ -385,3 +385,17 @@ def test_independent_notes_and_other_face(tmp_path: Path):
     meta = png.with_suffix(".meta").read_text(encoding="utf-8")
     assert "notes=" in meta
     assert "\u72ec\u7acb\u8bc6\u522b" in meta
+
+
+
+def test_origin_job_uses_selected_index(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+
+    plc = dump_plc([_p("R1", 10, 4), _p("R2", 20, 4)], tmp_path / "a.plc")
+    report = run_job(action="origin", plc=str(plc), out=str(tmp_path / "b.plc"), selected="0")
+    rows = load_plc_ex(report["out"])
+    assert abs(rows[0].x) < 1e-6
+    assert abs(rows[0].y) < 1e-6
+    assert abs(rows[1].x - 10) < 1e-6
+    assert report["origin"][0] == 10 or abs(report["origin"][0] - 10) < 1e-6

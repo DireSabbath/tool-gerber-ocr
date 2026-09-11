@@ -79,6 +79,7 @@ sealed class BoardPanel : Panel
     }
     public readonly List<BoardPart> Parts = new();
     public readonly List<GraphicPad> GraphicPads = new();
+    public readonly List<BoardPart> ArrayGhosts = new();
     public bool LockCross;
     public bool AbsStatus;
     public bool HideArray;
@@ -789,6 +790,20 @@ sealed class BoardPanel : Panel
             if (ShowLabels && !string.IsNullOrEmpty(p.Refdes))
                 g.DrawString(p.Refdes, Font, txt, r.X, r.Y);
         }
+        if (!HideArray && ArrayGhosts.Count > 0)
+        {
+            using var ghost = new Pen(Color.FromArgb(120, 242, 225, 74), 0f);
+            ghost.Width = pad.Width;
+            ghost.DashStyle = DashStyle.Dash;
+            foreach (var p in ArrayGhosts)
+            {
+                float bw = (float)(Math.Max(p.W, 0.2) * Ppm);
+                float bh = (float)(Math.Max(p.H, 0.2) * Ppm);
+                float bx = (float)((p.X - Origin[0]) * Ppm) - bw / 2f;
+                float by = (float)((Origin[3] - p.Y) * Ppm) - bh / 2f;
+                g.DrawRectangle(ghost, bx, by, Math.Max(bw, 1f), Math.Max(bh, 1f));
+            }
+        }
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -1190,6 +1205,63 @@ sealed class BoardPanel : Panel
     public void DeleteSelectedGraphics()
     {
         GraphicPads.RemoveAll(gp => gp.Selected);
+        Invalidate();
+    }
+
+    public void CenterOnMm(double x, double y)
+    {
+        if (_board == null || ClientSize.Width < 8)
+            return;
+        _userZoom = true;
+        float bx = (float)((x - Origin[0]) * Ppm);
+        float by = (float)((Origin[3] - y) * Ppm);
+        KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        DropFrame();
+        Invalidate();
+        ViewIdle?.Invoke();
+    }
+
+    public void ClearArrayGhosts()
+    {
+        if (ArrayGhosts.Count == 0) return;
+        ArrayGhosts.Clear();
+        Invalidate();
+    }
+
+    public void SetArrayGhosts(double dx, double dy, int nx, int ny, bool selectedOnly)
+    {
+        ArrayGhosts.Clear();
+        nx = nx < 1 ? 1 : nx;
+        ny = ny < 1 ? 1 : ny;
+        var src = new List<BoardPart>();
+        foreach (var p in Parts)
+        {
+            if (selectedOnly && !p.Selected) continue;
+            src.Add(p);
+        }
+        if (src.Count == 0)
+        {
+            foreach (var p in Parts) src.Add(p);
+        }
+        for (int iy = 0; iy < ny; iy++)
+        {
+            for (int ix = 0; ix < nx; ix++)
+            {
+                if (ix == 0 && iy == 0) continue;
+                foreach (var p in src)
+                {
+                    ArrayGhosts.Add(new BoardPart
+                    {
+                        Refdes = p.Refdes,
+                        X = p.X + ix * dx,
+                        Y = p.Y + iy * dy,
+                        W = p.W,
+                        H = p.H,
+                        Rot = p.Rot,
+                    });
+                }
+            }
+        }
         Invalidate();
     }
 

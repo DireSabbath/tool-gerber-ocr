@@ -225,7 +225,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         return {"action": action, "files": files, "missing": data.get("missing") or [], "out": str(dest), "origin": data.get("origin_mm")}
 
     if action == "origin":
-        rows, origin = set_auto_origin(placements)
+        rows, origin = set_auto_origin(placements, selected=selected)
         dump_plc(rows, dest)
         return {"action": action, "origin": origin, "out": str(dest)}
 

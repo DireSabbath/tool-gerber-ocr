@@ -199,6 +199,11 @@ def test_winforms_project_is_gerview_stack():
     assert "_sub.LockCross = false" in src
     assert "_sub.CrossMoved" in src
     assert ".notes" in src
+    assert "CenterOnMm" in src
+    assert "SetArrayGhosts" in src
+    assert "UndoDeletedPads" in src
+    assert "LiveChanged" in src
+    assert "InsertAtCross" in src
     assert "--lib-row" in main_py
     assert "--lib-root" in main_py
     assert "--visible" in main_py

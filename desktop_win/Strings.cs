@@ -190,5 +190,7 @@ static class Gv
     public const string LayerShown = "图层已显示";
     public const string NeedSelect = "请先选中元件";
     public const string DwgNeedDxf = "DWG 需先另存为 DXF 再导入";
+    public const string SetOrigin = "设零点";
+    public const string ArrayPreview = "阵列预览";
 }
 
