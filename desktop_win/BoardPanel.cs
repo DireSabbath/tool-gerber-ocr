@@ -872,9 +872,7 @@ sealed class BoardPanel : Panel
             }
             else
                 SelectAtClient(e.Location);
-            Invalidate();
-            Update();
-            ShowCrossAt(e.Location);
+            PresentBoardAndHair();
         }
     }
 
@@ -933,12 +931,20 @@ sealed class BoardPanel : Panel
         bool shown = _marquee && _marqueeOn;
         _marquee = false;
         _marqueeOn = false;
-        if (!shown || !IsHandleCreated)
+        if (shown)
+            PresentBoardAndHair();
+    }
+
+    void PresentBoardAndHair()
+    {
+        if (!IsHandleCreated)
             return;
         try
         {
             using var g = CreateGraphics();
             PaintBoard(g);
+            if (_crossOn)
+                DrawGdiHair(g);
         }
         catch (Exception)
         {

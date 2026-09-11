@@ -440,7 +440,12 @@ sealed class MainForm : Form
         var names = new List<string>();
         string prefer = _layerName.Text.Trim();
         if (!string.IsNullOrEmpty(prefer))
+        {
             names.Add(prefer);
+            if (!prefer.EndsWith(".gbx", StringComparison.OrdinalIgnoreCase)
+                && !prefer.EndsWith(".gbr", StringComparison.OrdinalIgnoreCase))
+                names.Add(prefer + ".gbx");
+        }
         foreach (var n in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
         {
             if (!names.Contains(n))

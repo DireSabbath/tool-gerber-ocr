@@ -75,6 +75,9 @@ def test_winforms_project_is_gerview_stack():
     sel = src[src.find("void SelectInMm") : src.find("void SelectAll")]
     assert "HitsMarquee" in sel
     assert "mm.Contains" not in sel
+    assert "PresentBoardAndHair" in src
+    up = src[src.find("void PcbImagePanel_MouseUp") : src.find("void PcbImagePanel_MouseMove")]
+    assert "PresentBoardAndHair" in up
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
@@ -145,6 +148,7 @@ def test_winforms_project_is_gerview_stack():
     assert "BlitRgb24" in src
     assert "UseFrameCache" in src
     assert "PaintAaFrame" in src
+    assert "prefer + \".gbx\"" in src or "prefer + \".gbx\"" in src
     assert "GuessSampleGerber" in src
     assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")]
     assert "抗锯齿跳过" in src
