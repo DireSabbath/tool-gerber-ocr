@@ -59,6 +59,8 @@ def test_winforms_project_is_gerview_stack():
     assert "Invalidate()" not in scroll
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
     assert "PaintVisible" in move
+    assert "PanByScrollWindow" in move
+    assert "ScrollWindowEx" in src
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
     assert "ScaleFactorX" in src

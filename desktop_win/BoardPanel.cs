@@ -12,7 +12,7 @@ namespace GerberOcr.Desktop;
 /// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px GDI hair in client space.
 /// No double-buffer: GerView draws hair on the screen DC. A back buffer present
 /// would wipe CreateGraphics lines. Mouse move never Invalidates the board.
-/// Pan blits the cached bitmap; it must not Invalidate on every mouse sample.
+/// Pan uses ScrollWindowEx on Windows (only the uncovered strip is painted).
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -74,6 +74,11 @@ sealed class BoardPanel : Panel
 
     [DllImport("gdi32.dll")]
     static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
+
+    [DllImport("user32.dll")]
+    static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
+
+    const int SwInvalidate = 0x0002;
 
     public BoardPanel()
     {
@@ -385,6 +390,20 @@ sealed class BoardPanel : Panel
         dest.DrawImage(src, vis, srcX, srcY, vis.Width, vis.Height, GraphicsUnit.Pixel);
     }
 
+    bool PanByScrollWindow(int sdx, int sdy)
+    {
+        if (sdx == 0 && sdy == 0)
+            return true;
+        try
+        {
+            return ScrollWindowEx(Handle, sdx, sdy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, SwInvalidate) != 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
     void DrawGdiHair(Graphics g)
     {
         if (!_crossOn || ClientSize.Width < 2 || ClientSize.Height < 2)
@@ -548,10 +567,14 @@ sealed class BoardPanel : Panel
     {
         if (_panning)
         {
+            int odx = ViewDx();
+            int ody = ViewDy();
             _panNx = -_panScroll.X - (e.X - _panMouse.X);
             _panNy = -_panScroll.Y - (e.Y - _panMouse.Y);
             if (IsHandleCreated)
             {
+                if (!OnMono && PanByScrollWindow(ViewDx() - odx, ViewDy() - ody))
+                    return;
                 try
                 {
                     using var g = CreateGraphics();
