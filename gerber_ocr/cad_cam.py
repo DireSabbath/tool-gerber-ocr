@@ -8,6 +8,7 @@ CMP / $NETS records used by industrial CAM and SMT CAD.
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -493,3 +494,74 @@ def parse_gencad_nets_text(text: str) -> list[dict]:
 
 def parse_gencad_nets(path: str | Path) -> list[dict]:
     return parse_gencad_nets_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_idf_text(text: str) -> list[Placement]:
+    """IDF 2.0 / 3.0 .ELECTRICAL / .PLACEMENT (MCAD-ECAD, industrial SMT)."""
+    scale = 1.0
+    section = ""
+    rows: list[Placement] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up.startswith(".HEADER"):
+            section = "header"
+            continue
+        if up.startswith(".ELECTRICAL") or up.startswith(".PLACEMENT"):
+            section = "place"
+            continue
+        if up.startswith(".END"):
+            section = ""
+            continue
+        if section == "header":
+            token = line.split()[0].upper() if line.split() else ""
+            if token in {"MM", "MILLIMETER", "MILLIMETRE"}:
+                scale = 1.0
+            elif token in {"THOU", "MIL"}:
+                scale = 0.0254
+            elif token in {"INCH", "IN"}:
+                scale = 25.4
+            continue
+        if section != "place":
+            continue
+        try:
+            toks = shlex.split(line)
+        except ValueError:
+            toks = line.split()
+        if len(toks) < 5:
+            continue
+        ref, pack, xs, ys, rs = toks[0], toks[1], toks[2], toks[3], toks[4]
+        try:
+            x, y, rot = float(xs) * scale, float(ys) * scale, float(rs)
+        except ValueError:
+            continue
+        side = toks[5] if len(toks) > 5 else "TOP"
+        extra = {"cad": "IDF"}
+        if side:
+            extra["side"] = (
+                "B" if side.upper()[:1] in {"B", "D"} or "BOT" in side.upper() else "T"
+            )
+        if len(toks) > 6 and toks[6].upper() == "UNPLACED":
+            extra["skip"] = "1"
+        rows.append(
+            Placement(
+                ref,
+                x,
+                y,
+                rot,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "IDF",
+                part=pack,
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_idf(path: str | Path) -> list[Placement]:
+    return parse_idf_text(Path(path).read_text(encoding="utf-8", errors="replace"))

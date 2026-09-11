@@ -162,6 +162,8 @@ def test_kitting_list_and_yamaha_retry(tmp_path: Path):
     yam = run_job(action="yamaha-export", plc=str(plc), out=str(tmp_path / "y.plc"), stem="job")
     yrows = load_plc_ex(yam["out"])
     assert yrows[0].extra.get("retry") == YAMAHA_RETRY_MODE
+    assert yrows[0].extra.get("board_fix") == "\u5916\u5f62\u57fa\u51c6"
+    assert yrows[0].extra.get("polarity") == "Left"
 
 
 def test_pnp_csv_roundtrip_and_gencad(tmp_path: Path):
@@ -201,3 +203,34 @@ def test_pnp_csv_roundtrip_and_gencad(tmp_path: Path):
     gimp = run_job(action="gencad-import", input=str(gcd), out=str(tmp_path / "gcd.plc"))
     assert gimp["added"] == 2
     assert gimp["nets"] == 2
+
+
+def test_idf_and_pnp_inch(tmp_path: Path):
+    from gerber_ocr.cad_cam import parse_idf_text
+
+    idf = (
+        ".HEADER\nBOARD1\nMM\n2020 1 1 0 0 0\n"
+        ".ELECTRICAL\n"
+        'R1 RES0603 1.25 2.5 90.0 TOP PLACED\n'
+        '"C1" "CAP0402" 8.0 4.0 0 BOTTOM UNPLACED\n'
+        ".END_ELECTRICAL\n"
+    )
+    rows = {p.refdes: p for p in parse_idf_text(idf)}
+    assert abs(rows["R1"].x - 1.25) < 1e-9
+    assert abs(rows["R1"].rotation - 90) < 1e-9
+    assert rows["C1"].extra.get("side") == "B"
+    assert rows["C1"].extra.get("skip") == "1"
+    path = tmp_path / "board.emn"
+    path.write_text(idf, encoding="ascii")
+    imp = run_job(action="idf-import", input=str(path), out=str(tmp_path / "idf.plc"))
+    assert imp["added"] == 2
+
+    inch = tmp_path / "inch.csv"
+    inch.write_text(
+        "# UNITS INCH\nRefDes,MidX,MidY,Rotation,Side,Part\nR1,0.1000,0.2000,0,T,10k\n",
+        encoding="ascii",
+    )
+    pnp = run_job(action="pnp-import", input=str(inch), out=str(tmp_path / "inch.plc"))
+    got = load_plc_ex(pnp["out"])[0]
+    assert abs(got.x - 2.54) < 1e-6
+    assert abs(got.y - 5.08) < 1e-6

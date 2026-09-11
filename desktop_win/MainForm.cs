@@ -298,6 +298,7 @@ sealed class MainForm : Form
         item(file, Gv.ImportOdb, ImportOdb);
         item(file, Gv.ImportPnp, ImportPnp);
         item(file, Gv.ImportGencad, ImportGencad);
+        item(file, Gv.ImportIdf, ImportIdf);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
@@ -381,6 +382,7 @@ sealed class MainForm : Form
         item(comp, Gv.SameBad, () => SelectExtra("bad"));
         item(comp, Gv.SameNet, () => SelectExtra("net"));
         item(comp, Gv.SameBarcode, () => SelectExtra("barcode"));
+        item(comp, Gv.SameSide, () => SelectExtra("side"));
         item(comp, Gv.SameWidth, SelectSameSize);
         item(comp, Gv.DeleteEmpty, DeleteEmpty);
         item(comp, Gv.DupRef, MarkDup);
@@ -628,6 +630,7 @@ sealed class MainForm : Form
         else if (key == "bad") msg = Gv.SameBad;
         else if (key == "net") msg = Gv.SameNet;
         else if (key == "barcode") msg = Gv.SameBarcode;
+        else if (key == "side") msg = Gv.SameSide;
         Flash(msg);
     }
 
@@ -1784,6 +1787,19 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action gencad-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.ImportGencad, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+
+    void ImportIdf()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportIdf, Filter = "IDF|*.emn;*.emp;*.idf;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-idf.plc");
+        string args = "-m gerber_ocr job --action idf-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportIdf, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
     void ExportKitting()

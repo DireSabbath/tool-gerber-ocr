@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,6 +25,8 @@ from .gerview import (
     STATION_COMPANY,
     STATION_HEADER,
     YAMAHA_RETRY_MODE,
+    YAMAHA_BOARD_FIX,
+    POLARITY_DEFAULT,
     arrange_bom_name,
     auto_origin,
     board_entry_deg,
@@ -34,6 +37,7 @@ from .gerview import (
     panel_count,
     parse_bom_fields,
     placement_run_key,
+    polarity_offset,
     snap_angle,
 )
 from .layer_ops import transform_many, transform_placement, xor_masks
@@ -1046,7 +1050,14 @@ def yamaha_export_files(placements, folder, *, stem: str = "out", which: str = "
         extra = dict(getattr(p, "extra", None) or {})
         if not extra.get("retry") and not extra.get("\u91cd\u8bd5"):
             extra["retry"] = YAMAHA_RETRY_MODE
-            p.extra = extra
+        if not extra.get("board_fix") and not extra.get("\u57fa\u677f\u56fa\u5b9a"):
+            extra["board_fix"] = YAMAHA_BOARD_FIX
+        if not extra.get("polarity") and not extra.get("\u6781\u6027"):
+            extra["polarity"] = POLARITY_DEFAULT
+            ox, oy = polarity_offset(p.width, p.height, extra["polarity"])
+            extra["polarity_x"] = round(ox, 4)
+            extra["polarity_y"] = round(oy, 4)
+        p.extra = extra
     table = table_from_placements(for_run(placements))
     out = {}
     want = str(which or "yamaha-export")
@@ -1342,11 +1353,17 @@ def write_kitting_list(
 def import_pnp_table(existing, path: str | Path) -> tuple[list, dict]:
     """Import centroid / Juki / Panasonic / Fuji / Yamaha PNP CSV onto the job."""
     from .cad_cam import apply_cad_placements
+    from .gerview import convert_units
     from .yamaha import parse_table
 
+    path = Path(path)
+    units = _pnp_file_units(path)
     rows = parse_table(path)
     imported = placements_from_table(rows)
     for p in imported:
+        if units != "mm":
+            p.x = convert_units(p.x, units, "mm")
+            p.y = convert_units(p.y, units, "mm")
         extra = dict(getattr(p, "extra", None) or {})
         skip = str(extra.get("skip") or "").strip().lower()
         if skip in {"1", "true", "y", "yes", "skip"}:
@@ -1354,6 +1371,18 @@ def import_pnp_table(existing, path: str | Path) -> tuple[list, dict]:
         side = str(extra.get("side") or "").strip()
         if side:
             extra["side"] = "B" if side.upper()[:1] in {"B", "D"} or "BOT" in side.upper() else "T"
+        extra["units"] = units
         p.extra = extra
         p.match = "PNP"
     return apply_cad_placements(existing, imported)
+
+
+def _pnp_file_units(path: Path) -> str:
+    head = path.read_bytes()[:4096].decode("utf-8", "replace").upper()
+    if "MILLI" in head or re.search(r"\bMM\b", head):
+        return "mm"
+    if re.search(r"\bMIL\b", head) or "THOU" in head:
+        return "mil"
+    if "INCH" in head or "(IN)" in head:
+        return "inch"
+    return "mm"

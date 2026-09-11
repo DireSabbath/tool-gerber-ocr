@@ -55,6 +55,7 @@ from .cad_cam import (
     parse_odb_nets,
     parse_gencad,
     parse_gencad_nets,
+    parse_idf,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
@@ -1179,6 +1180,19 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         nets = parse_gencad_nets(srcp)
         if nets:
             info["nets"] = apply_cad_nets(placements, nets).get("matched", 0)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "idf-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_idf(srcp)
+        placements, info = apply_cad_placements(placements, imported)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text(
             "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),

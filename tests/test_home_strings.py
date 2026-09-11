@@ -257,6 +257,8 @@ def test_home_and_gerview_commands_live_in_winforms():
         "SameBarcode",
         "ImportPnp",
         "ImportGencad",
+        "ImportIdf",
+        "SameSide",
     ):
         assert s in CS, s
 
@@ -386,6 +388,8 @@ def test_remaining_python_feature_hooks():
     assert "pnp-import" in job_src
     assert "gencad-import" in job_src
     assert "def parse_gencad" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "idf-import" in job_src
+    assert "def parse_idf" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "midx" in Path(yamaha.__file__).read_text(encoding="utf-8")
 
 
