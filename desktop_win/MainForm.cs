@@ -26,8 +26,10 @@ sealed class MainForm : Form
     readonly ListView _layers = new();
     readonly ListView _coords = new();
     readonly Label _moveHint = new();
+    readonly Timer _aaTimer = new() { Interval = 150 };
     bool _busy;
     bool _tileBusy;
+    bool _aaPending;
     string? _source;
     string? _previewPng;
     double _moveMm = 0.010;
@@ -151,7 +153,12 @@ sealed class MainForm : Form
 
         _board.CrossMoved += OnCross;
         _board.MarqueeDone += _ => RefreshCoordList();
-        _board.ViewIdle += RequestAaTile;
+        _aaTimer.Tick += (_, _) =>
+        {
+            _aaTimer.Stop();
+            RequestAaTile();
+        };
+        _board.ViewIdle += ScheduleAaTile;
         AllowDrop = true;
         DragEnter += pcbImagePanel_DragEnter;
         DragDrop += pcbImagePanel_DragDrop;
@@ -297,6 +304,7 @@ sealed class MainForm : Form
         };
         btn.FlatAppearance.BorderColor = UiChrome.Border;
         btn.FlatAppearance.MouseOverBackColor = UiChrome.Select;
+        btn.UseVisualStyleBackColor = false;
         return btn;
     }
 
@@ -416,27 +424,45 @@ sealed class MainForm : Form
             _previewPng = _args.Image;
             LoadBitmap(_args.Image!);
             ApplySidecar(Path.ChangeExtension(_args.Image!, ".meta"), _args.Image!);
-            RequestAaTile();
+            if (string.IsNullOrEmpty(_source))
+                _source = GuessSampleGerber();
+            ScheduleAaTile();
             return;
         }
-        string root = Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory();
-        foreach (var name in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
+        string? sample = GuessSampleGerber();
+        if (!string.IsNullOrEmpty(sample))
         {
-            string p;
-            try
-            {
-                p = Path.Combine(root, name);
-            }
-            catch (ArgumentException)
-            {
+            StartPreview(new[] { sample! }, ocr: false);
+        }
+    }
+
+    string? GuessSampleGerber()
+    {
+        foreach (var root in new[]
+        {
+            Args.CleanPath(_args.Samples),
+            Args.CleanPath(_args.Root),
+            Directory.GetCurrentDirectory(),
+        })
+        {
+            if (string.IsNullOrWhiteSpace(root))
                 continue;
-            }
-            if (File.Exists(p) || Directory.Exists(p))
+            foreach (var name in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
             {
-                StartPreview(new[] { p }, ocr: false);
-                return;
+                string p;
+                try
+                {
+                    p = Path.Combine(root, name);
+                }
+                catch (ArgumentException)
+                {
+                    continue;
+                }
+                if (File.Exists(p) || Directory.Exists(p))
+                    return p;
             }
         }
+        return null;
     }
 
     void GrabCoords()
@@ -549,7 +575,7 @@ sealed class MainForm : Form
                 LoadBitmap(png);
             }
             ApplySidecar(Path.ChangeExtension(png, ".meta"), files[0]);
-            RequestAaTile();
+            ScheduleAaTile();
             after?.Invoke();
         });
     }
@@ -776,10 +802,19 @@ sealed class MainForm : Form
         }
     }
 
+    void ScheduleAaTile()
+    {
+        _aaTimer.Stop();
+        _aaTimer.Start();
+    }
+
     void RequestAaTile()
     {
         if (_tileBusy || _busy)
+        {
+            _aaPending = true;
             return;
+        }
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng))
             return;
         if (_board.ScaleFactorX <= 1.02f)
@@ -789,10 +824,12 @@ sealed class MainForm : Form
         }
         if (!_board.VisibleBoard(out RectangleF src, out Size dest))
             return;
+        float z = _board.ScaleFactorX;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-aa.png");
-        string arguments = string.Format(
+        var sb = new StringBuilder();
+        sb.AppendFormat(
             CultureInfo.InvariantCulture,
-            "-m gerber_ocr tile --image {0} -o {1} --src {2},{3},{4},{5} --size {6},{7}",
+            "-m gerber_ocr tile --image {0} -o {1} --src {2},{3},{4},{5} --size {6},{7} --origin {8},{9},{10},{11} --ppm {12}",
             Q(_previewPng!),
             Q(outp),
             src.X,
@@ -800,8 +837,20 @@ sealed class MainForm : Form
             src.Width,
             src.Height,
             dest.Width,
-            dest.Height);
+            dest.Height,
+            _board.Origin[0],
+            _board.Origin[1],
+            _board.Origin[2],
+            _board.Origin[3],
+            _board.Ppm);
+        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
+            sb.Append(" --gerber ").Append(Q(_source!));
+        string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+        if (File.Exists(cache))
+            sb.Append(" --cache ").Append(Q(cache));
+        string arguments = sb.ToString();
         _tileBusy = true;
+        _aaPending = false;
         var worker = new BackgroundWorker();
         worker.DoWork += (_, e) =>
         {
@@ -811,6 +860,19 @@ sealed class MainForm : Form
         {
             _tileBusy = false;
             var rc = e.Result as PyResult;
+            bool stale = Math.Abs(_board.ScaleFactorX - z) > 1e-4f;
+            Size destNow;
+            if (!stale && _board.VisibleBoard(out RectangleF now, out destNow))
+                stale = Math.Abs(now.X - src.X) > 0.6f
+                    || Math.Abs(now.Y - src.Y) > 0.6f
+                    || Math.Abs(now.Width - src.Width) > 0.6f
+                    || Math.Abs(now.Height - src.Height) > 0.6f;
+            if (stale || _aaPending)
+            {
+                _aaPending = false;
+                ScheduleAaTile();
+                return;
+            }
             if (rc == null || rc.Code != 0 || !File.Exists(outp))
                 return;
             try

@@ -113,14 +113,30 @@ def test_winforms_project_is_gerview_stack():
     panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
     assert "SW_INVALIDATE" not in panfn
     assert "PaintBoard" in panfn
+    assert "_scratch" in panfn
+    assert "OnMono" not in panfn
+    assert "Format24bppRgb" in src[src.find("void EnsureFrame") : src.find("void PresentFrame")]
+    assert "HorizontalScroll.Visible" in src
+    assert "ShowScrollBar" in src
+    assert "UseVisualStyleBackColor" in src
     assert "DarkToolStripRenderer" in src
     assert "OwnerDraw" in src
     assert "FlatStyle.Flat" in src
     assert "OnRenderButtonBackground" in src
     assert "ViewIdle" in src
     assert "SetAaTile" in src
-    assert "write_aa_tile" in Path(winforms_preview.__file__).read_text(encoding="utf-8")
-    assert "LANCZOS" in Path(winforms_preview.__file__).read_text(encoding="utf-8")
+    assert "ScheduleAaTile" in src
+    assert "Interval = 150" in src
+    assert "--gerber" in src
+    assert "--cache" in src
+    preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
+    assert "write_aa_tile" in preview
+    assert "LANCZOS" in preview
+    assert "compose_window" in preview
+    assert "write_job_cache" in preview
+    main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "--gerber" in main_py
+    assert "--cache" in main_py
     assert "gerber_ocr tile" in src
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
@@ -276,6 +292,80 @@ def test_winforms_aa_tile_lanczos(tmp_path):
     assert min(reds) < 20
     assert max(reds) > 180
     assert any(20 < r < 180 for r in reds)
+
+
+def test_winforms_aa_tile_vector_window(tmp_path):
+    from PIL import Image
+
+    gbx = tmp_path / "pad.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = winforms_preview.write_preview(gbx, png)
+    assert png.with_suffix(".job.pkl").is_file()
+    img = Image.open(png)
+    pix = img.load()
+    hits = [
+        (x, y)
+        for y in range(img.height)
+        for x in range(img.width)
+        if pix[x, y][0] > 40
+    ]
+    assert hits
+    xs = [p[0] for p in hits]
+    ys = [p[1] for p in hits]
+    pad = 2
+    x0 = max(0, min(xs) - pad)
+    y0 = max(0, min(ys) - pad)
+    x1 = min(img.width, max(xs) + pad + 1)
+    y1 = min(img.height, max(ys) + pad + 1)
+    src = (float(x0), float(y0), float(x1 - x0), float(y1 - y0))
+    dest = (160, 160)
+    lanczos = tmp_path / "lanczos.png"
+    vector = tmp_path / "vector.png"
+    winforms_preview.write_aa_tile(png, lanczos, src, dest)
+    winforms_preview.write_aa_tile(
+        png,
+        vector,
+        src,
+        dest,
+        gerber=gbx,
+        origin=meta["origin"],
+        ppm=meta["ppm"],
+        cache=png.with_suffix(".job.pkl"),
+    )
+    def edge_shape(path, thresh=80):
+        tile = Image.open(path)
+        xs = []
+        reds = set()
+        for y in range(tile.size[1]):
+            xhit = None
+            for x in range(tile.size[0]):
+                v = tile.getpixel((x, y))[0]
+                reds.add(v)
+                if xhit is None and v > thresh:
+                    xhit = x
+            if xhit is not None:
+                xs.append(xhit)
+        best = cur = 1
+        for i in range(1, len(xs)):
+            if xs[i] == xs[i - 1]:
+                cur += 1
+                best = max(best, cur)
+            else:
+                cur = 1
+        return best, len(set(xs)), reds, tile
+
+    lz_stair, lz_unique, lz_reds, _lz = edge_shape(lanczos)
+    vec_stair, vec_unique, vec_reds, vec_img = edge_shape(vector)
+    assert vec_img.size == dest
+    assert any(20 < r < 180 for r in vec_reds)
+    # PNG LANCZOS of a ~15px flash stays chunky; vector 2x+LANCZOS is round.
+    assert vec_stair < lz_stair
+    assert vec_unique > lz_unique
+    assert vec_unique >= 40
 
 
 def test_winforms_preview_111_and_lamp(tmp_path):

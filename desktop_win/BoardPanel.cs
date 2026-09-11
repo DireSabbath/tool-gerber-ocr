@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -19,6 +20,9 @@ sealed class BoardPanel : Panel
 {
     Bitmap? _board;
     Bitmap? _aa;
+    Bitmap? _frame;
+    Bitmap? _scratch;
+    Graphics? _frameG;
     RectangleF _aaSrc;
     float _aaSx;
     float _aaSy;
@@ -39,6 +43,7 @@ sealed class BoardPanel : Panel
     Rectangle _marqueeScreen;
     Size _lastClient;
     int _hudTick;
+    bool _hidingBars;
     public float ScaleFactorX = 1f;
     public float ScaleFactorY = 1f;
     public Point CrossLocation => _last;
@@ -76,7 +81,6 @@ sealed class BoardPanel : Panel
     public event Action<Point>? CrossMoved;
     public event Action<RectangleF>? MarqueeDone;
     public event Action? ViewIdle;
-    static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
     const int DstInvert = 0x00550009;
 
     [DllImport("gdi32.dll")]
@@ -84,6 +88,9 @@ sealed class BoardPanel : Panel
 
     [DllImport("user32.dll")]
     static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
 
     [DllImport("user32.dll")]
     static extern IntPtr GetDC(IntPtr hWnd);
@@ -114,6 +121,7 @@ sealed class BoardPanel : Panel
         Paint += PcbImagePanel_Paint;
         Resize += PcbImagePanel_Resize;
         Scroll += PcbImagePanel_Scroll;
+        HandleCreated += (_, _) => HideScrollBars();
     }
 
     protected override CreateParams CreateParams
@@ -128,10 +136,57 @@ sealed class BoardPanel : Panel
 
     public Image? BoardImage => _board;
 
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg == 0x0005 || m.Msg == 0x0083 || m.Msg == 0x0085)
+            HideScrollBars();
+    }
+
+    void HideScrollBars()
+    {
+        if (_hidingBars)
+            return;
+        _hidingBars = true;
+        try
+        {
+            try
+            {
+                HScroll = false;
+                VScroll = false;
+            }
+            catch (Exception)
+            {
+            }
+            try
+            {
+                HorizontalScroll.Visible = false;
+                VerticalScroll.Visible = false;
+            }
+            catch (Exception)
+            {
+            }
+            if (!IsHandleCreated)
+                return;
+            try
+            {
+                ShowScrollBar(Handle, 3, false);
+            }
+            catch (Exception)
+            {
+            }
+        }
+        finally
+        {
+            _hidingBars = false;
+        }
+    }
+
     public void SetBoard(Bitmap? bmp)
     {
         HideCross();
         DropAa();
+        DropFrame();
         var old = _board;
         _board = bmp;
         old?.Dispose();
@@ -141,6 +196,18 @@ sealed class BoardPanel : Panel
         Parts.Clear();
         FitView();
         Invalidate();
+    }
+
+    void DropFrame()
+    {
+        _frameG?.Dispose();
+        _frameG = null;
+        var a = _frame;
+        var b = _scratch;
+        _frame = null;
+        _scratch = null;
+        a?.Dispose();
+        b?.Dispose();
     }
 
     void DropAa()
@@ -192,6 +259,7 @@ sealed class BoardPanel : Panel
             h = Math.Max(1, (int)Math.Ceiling(_board.Height * (double)ScaleFactorY));
         }
         AutoScrollMinSize = new Size(w, h);
+        HideScrollBars();
     }
 
     int ViewDx()
@@ -281,6 +349,28 @@ sealed class BoardPanel : Panel
         PaintBoard(e.Graphics, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
     }
 
+    void EnsureFrame()
+    {
+        int cw = Math.Max(ClientSize.Width, 1);
+        int ch = Math.Max(ClientSize.Height, 1);
+        if (_frame != null && _frame.Width == cw && _frame.Height == ch && _frameG != null)
+            return;
+        DropFrame();
+        _frame = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
+        _scratch = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
+        _frameG = Graphics.FromImage(_frame);
+        _frameG.Clear(Color.Black);
+    }
+
+    void PresentFrame(Graphics dest, Rectangle clip)
+    {
+        if (_frame == null)
+            return;
+        dest.PixelOffsetMode = PixelOffsetMode.None;
+        dest.InterpolationMode = InterpolationMode.NearestNeighbor;
+        dest.DrawImage(_frame, clip, clip.X, clip.Y, clip.Width, clip.Height, GraphicsUnit.Pixel);
+    }
+
     /// <summary>
     /// GerView pcbImagePanel_Paint: fill black + DrawImage(_board) at scroll×scale.
     /// HighQualityBicubic anti-aliases copper edges when zoomed.
@@ -291,6 +381,16 @@ sealed class BoardPanel : Panel
     }
 
     void PaintBoard(Graphics g, Rectangle clip)
+    {
+        clip = Rectangle.Intersect(clip, ClientRectangle);
+        if (clip.Width <= 0 || clip.Height <= 0)
+            return;
+        EnsureFrame();
+        PaintBoardInto(_frameG!, clip);
+        PresentFrame(g, clip);
+    }
+
+    void PaintBoardInto(Graphics g, Rectangle clip)
     {
         clip = Rectangle.Intersect(clip, ClientRectangle);
         if (clip.Width <= 0 || clip.Height <= 0)
@@ -320,7 +420,8 @@ sealed class BoardPanel : Panel
         {
             float sx = Math.Max(ScaleFactorX, 1e-4f);
             float sy = Math.Max(ScaleFactorY, 1e-4f);
-            bool aa = _aa != null
+            bool aa = !_panning
+                && _aa != null
                 && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f
                 && Math.Abs(_aaSy - ScaleFactorY) < 1e-4f;
             if (aa)
@@ -358,25 +459,41 @@ sealed class BoardPanel : Panel
             return true;
         int w = ClientSize.Width;
         int h = ClientSize.Height;
-        if (OnMono || Math.Abs(sdx) >= w || Math.Abs(sdy) >= h)
+        if (Math.Abs(sdx) >= w || Math.Abs(sdy) >= h)
             return false;
         try
         {
-            if (ScrollWindowEx(Handle, sdx, sdy, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0) == 0)
+            EnsureFrame();
+            if (_frame == null || _scratch == null)
                 return false;
-            using var g = CreateGraphics();
+            _frameG?.Dispose();
+            _frameG = null;
+            using (var g = Graphics.FromImage(_scratch))
+            {
+                g.Clear(Color.Black);
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.PixelOffsetMode = PixelOffsetMode.None;
+                g.DrawImageUnscaled(_frame, sdx, sdy);
+            }
+            var swap = _frame;
+            _frame = _scratch;
+            _scratch = swap;
+            _frameG = Graphics.FromImage(_frame);
             if (sdx > 0)
-                PaintBoard(g, new Rectangle(0, 0, sdx, h));
+                PaintBoardInto(_frameG, new Rectangle(0, 0, sdx, h));
             else if (sdx < 0)
-                PaintBoard(g, new Rectangle(w + sdx, 0, -sdx, h));
+                PaintBoardInto(_frameG, new Rectangle(w + sdx, 0, -sdx, h));
             if (sdy > 0)
-                PaintBoard(g, new Rectangle(0, 0, w, sdy));
+                PaintBoardInto(_frameG, new Rectangle(0, 0, w, sdy));
             else if (sdy < 0)
-                PaintBoard(g, new Rectangle(0, h + sdy, w, -sdy));
+                PaintBoardInto(_frameG, new Rectangle(0, h + sdy, w, -sdy));
+            using var hwnd = CreateGraphics();
+            PresentFrame(hwnd, ClientRectangle);
             return true;
         }
         catch (Exception)
         {
+            DropFrame();
             return false;
         }
     }
@@ -486,6 +603,8 @@ sealed class BoardPanel : Panel
             return;
         _lastClient = now;
         HideCross();
+        DropFrame();
+        HideScrollBars();
         if (!_userZoom)
             FitView();
         else
@@ -523,6 +642,7 @@ sealed class BoardPanel : Panel
             _panScroll = AutoScrollPosition;
             _panNx = -_panScroll.X;
             _panNy = -_panScroll.Y;
+            DropAa();
             HideCross();
             Cursor = Cursors.SizeAll;
             return;
@@ -748,13 +868,21 @@ sealed class BoardPanel : Panel
         _xorAt = p;
     }
 
-    /// <summary>Mono only: redraw board strips under the old 1px hair.</summary>
+    /// <summary>Redraw board strips under the old 1px hair from the 24bpp frame.</summary>
     void RestoreHair(Graphics g, Point p)
     {
         int w = Math.Max(ClientSize.Width, 1);
         int h = Math.Max(ClientSize.Height, 1);
-        PaintBoard(g, new Rectangle(0, p.Y - 1, w, 3));
-        PaintBoard(g, new Rectangle(p.X - 1, 0, 3, h));
+        var hz = new Rectangle(0, p.Y - 1, w, 3);
+        var vt = new Rectangle(p.X - 1, 0, 3, h);
+        if (_frame != null)
+        {
+            PresentFrame(g, hz);
+            PresentFrame(g, vt);
+            return;
+        }
+        PaintBoard(g, hz);
+        PaintBoard(g, vt);
     }
 
     /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space.</summary>
