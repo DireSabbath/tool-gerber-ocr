@@ -2,11 +2,13 @@ from gerber_ocr.gerview import (
     ANGLE_ERROR_DEG,
     ARRAY_ANGLE_ERROR_DEG,
     CHIP_PREFIX,
+    F4_ADD_REFDES_AUTO,
     PACKAGE_OPTIMIZE_LED_FIRST,
     SAME_MATERIAL_PAD_ALGO,
     array_angle_ok,
     is_chip_refdes,
     looks_like_led_package,
+    next_refdes,
     same_material_pad_key,
     snap_angle,
     sort_for_run,
@@ -52,3 +54,17 @@ def test_chip_run_order_before_ic():
     ordered = [p.refdes for p in sort_for_run(rows)]
     assert ordered[0] == "R1"
     assert ordered[-1] == "U1"
+
+
+def test_next_refdes_follows_seed_prefix():
+    from gerber_ocr.match import Placement
+
+    assert F4_ADD_REFDES_AUTO is True
+    rows = [
+        Placement("R1", 0, 0, 0, 2, 1, 0.5, 1, "g"),
+        Placement("R2", 1, 0, 0, 2, 1, 0.5, 1, "g"),
+        Placement("C1", 2, 0, 0, 2, 1, 0.5, 1, "g"),
+    ]
+    assert next_refdes(rows, "R2") == "R3"
+    assert next_refdes(rows, "C1") == "C2"
+    assert next_refdes([], "") == "P1"

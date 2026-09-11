@@ -43,6 +43,8 @@ sealed class MainForm : Form
     string _padUndoDir = Path.Combine(Path.GetTempPath(), "gerber-ocr-pad-undo");
     Label? _entryHint;
     double _moveMm = 0.010;
+    ArrayForm? _array;
+    bool _coordSync;
 
     public MainForm(Args args)
     {
@@ -104,22 +106,16 @@ sealed class MainForm : Form
 
         StyleList(_coords);
         _coords.LabelEdit = true;
+        _coords.HideSelection = false;
+        _coords.MultiSelect = true;
         _coords.Columns.Add("位号", 70);
         _coords.Columns.Add("X", 70);
         _coords.Columns.Add("Y", 70);
         _coords.Dock = DockStyle.Fill;
         _coords.HeaderStyle = ColumnHeaderStyle.None;
-        _coords.SelectedIndexChanged += (_, _) =>
-        {
-            if (_coords.SelectedItems.Count == 0) return;
-            int i = _coords.SelectedItems[0].Index;
-            if (i >= 0 && i < _board.Parts.Count)
-            {
-                foreach (var p in _board.Parts) p.Selected = false;
-                _board.Parts[i].Selected = true;
-                _board.InvalidateOverlay();
-            }
-        };
+        _coords.AfterLabelEdit += OnCoordLabelEdit;
+        _coords.MouseDoubleClick += OnCoordDoubleClick;
+        _coords.SelectedIndexChanged += (_, _) => OnCoordSel();
 
         var tabBar = new FlowLayoutPanel
         {
@@ -291,6 +287,7 @@ sealed class MainForm : Form
         item(file, Gv.LoadArchive, LoadArchive);
         item(file, Gv.ImportOverlay, OpenGerber);
         item(file, Gv.ImportBom, ImportBom);
+        item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
         item(file, Gv.CoordCheck, CheckCoords);
@@ -603,38 +600,55 @@ sealed class MainForm : Form
         }
     }
 
-    void Method1()
+    void Method1() => OpenArrayPanel(false);
+
+    void Method2() => OpenArrayPanel(true);
+
+    void OpenArrayPanel(bool block)
     {
         GuessArray(out double dx, out double dy, out int nx, out int ny);
-        using var dlg = new ArrayForm(Gv.Method1, dx, dy, nx, ny);
-        dlg.LiveChanged += (_, _) => _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, false);
-        dlg.Pull();
-        _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, false);
-        Flash(Gv.ArrayPreview);
-        if (dlg.ShowDialog(this) != DialogResult.OK)
+        if (_array == null || _array.IsDisposed)
         {
-            _board.ClearArrayGhosts();
-            return;
+            _array = new ArrayForm(Gv.Method1, dx, dy, nx, ny, true);
+            if (block)
+                _array.Text = Gv.Method2;
+            _array.BlockCopy = block;
+            _array.LiveChanged += (_, _) =>
+            {
+                if (_array == null || _array.IsDisposed) return;
+                _board.SetArrayGhosts(_array.Dx, _array.Dy, _array.Nx, _array.Ny, _array.BlockCopy);
+            };
+            _array.ApplyClicked += (_, _) =>
+            {
+                if (_array == null || _array.IsDisposed) return;
+                ApplyArray(_array);
+            };
+            _array.FormClosed += (_, _) =>
+            {
+                _board.ClearArrayGhosts();
+                _array = null;
+            };
+            _array.Show(this);
         }
-        RunJob("method1", ArrayArgs(dlg), Gv.Expanded);
-        _board.ClearArrayGhosts();
+        else
+        {
+            _array.BlockCopy = block;
+            _array.Text = block ? Gv.Method2 : Gv.Method1;
+            _array.SetSpec(dx, dy, nx, ny);
+            _array.BringToFront();
+        }
+        _array.Pull();
+        _board.SetArrayGhosts(_array.Dx, _array.Dy, _array.Nx, _array.Ny, block);
+        Flash(Gv.ArrayPreview);
     }
 
-    void Method2()
+    void ApplyArray(ArrayForm dlg)
     {
-        GuessArray(out double dx, out double dy, out int nx, out int ny);
-        using var dlg = new ArrayForm(Gv.Method2, dx, dy, nx, ny);
-        dlg.LiveChanged += (_, _) => _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, true);
         dlg.Pull();
-        _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, true);
-        Flash(Gv.ArrayPreview);
-        if (dlg.ShowDialog(this) != DialogResult.OK)
-        {
-            _board.ClearArrayGhosts();
-            return;
-        }
-        RunJob("method2", SelectedArg() + " " + ArrayArgs(dlg), Gv.BlockCopied);
-        _board.ClearArrayGhosts();
+        if (dlg.BlockCopy)
+            RunJob("method2", SelectedArg() + " " + ArrayArgs(dlg), Gv.BlockCopied);
+        else
+            RunJob("method1", ArrayArgs(dlg), Gv.Expanded);
     }
 
     static string ArrayArgs(ArrayForm dlg)
@@ -884,22 +898,71 @@ sealed class MainForm : Form
     void InsertAtCross()
     {
         _board.MmAtClient(_board.MouseClient, out double x, out double y);
+        BoardPart? seed = null;
+        foreach (var p in _board.Parts)
+            if (p.Selected) { seed = p; break; }
+        string name = NextRefdes(seed);
         foreach (var p in _board.Parts) p.Selected = false;
         var part = new BoardPart
         {
-            Refdes = "P" + (_board.Parts.Count + 1).ToString(CultureInfo.InvariantCulture),
+            Refdes = name,
             X = x,
             Y = y,
-            W = 1.0,
-            H = 0.5,
+            Rot = seed != null ? seed.Rot : 0,
+            W = seed != null ? seed.W : 1.0,
+            H = seed != null ? seed.H : 0.5,
+            Part = seed != null ? seed.Part : "",
+            Lib = seed != null ? seed.Lib : "",
+            Mat = seed != null ? seed.Mat : "",
+            Station = seed != null ? seed.Station : "",
             Selected = true,
             Match = Gv.Insert,
         };
+        if (seed != null)
+        {
+            foreach (var kv in seed.Extra)
+            {
+                if (string.Equals(kv.Key, "sel", StringComparison.OrdinalIgnoreCase)) continue;
+                part.Extra[kv.Key] = kv.Value;
+            }
+        }
         _board.Parts.Add(part);
         _board.ShowMarkers = true;
         RefreshCoordList();
         _board.Invalidate();
         Flash(Gv.Insert);
+    }
+
+    string NextRefdes(BoardPart? seed)
+    {
+        string text = seed != null && !string.IsNullOrEmpty(seed.Refdes) ? seed.Refdes : "";
+        if (string.IsNullOrEmpty(text))
+        {
+            for (int i = _board.Parts.Count - 1; i >= 0; i--)
+            {
+                if (!string.IsNullOrEmpty(_board.Parts[i].Refdes))
+                {
+                    text = _board.Parts[i].Refdes;
+                    break;
+                }
+            }
+        }
+        if (string.IsNullOrEmpty(text)) text = "P";
+        int n = 0;
+        while (n < text.Length && char.IsLetter(text[n])) n++;
+        string prefix = n > 0 ? text.Substring(0, n) : "P";
+        int max = 0;
+        foreach (var p in _board.Parts)
+        {
+            string name = p.Refdes ?? "";
+            if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && name.Length > prefix.Length)
+            {
+                int v;
+                if (int.TryParse(name.Substring(prefix.Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out v) && v > max)
+                    max = v;
+            }
+        }
+        return prefix + (max + 1).ToString(CultureInfo.InvariantCulture);
     }
 
     void SetAutoOrigin()
@@ -959,6 +1022,7 @@ sealed class MainForm : Form
         StartPython(args, done, () =>
         {
             if (File.Exists(outp)) LoadParts(outp);
+            ApplyPlcSelection(outp);
             _board.ShowMarkers = true;
             _board.ClearArrayGhosts();
             RefreshCoordList();
@@ -1102,18 +1166,53 @@ sealed class MainForm : Form
         StartPython(args, Gv.ImportBom, () => { LoadParts(outp); Flash(Gv.BomImported); });
     }
 
+    void MergeCadBom()
+    {
+        string cad = "";
+        if (_board.Parts.Count == 0)
+        {
+            using var cadDlg = new OpenFileDialog { Title = Gv.MergeCadBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+            if (cadDlg.ShowDialog(this) != DialogResult.OK) return;
+            cad = cadDlg.FileName;
+        }
+        using var bomDlg = new OpenFileDialog { Title = Gv.ImportBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        if (bomDlg.ShowDialog(this) != DialogResult.OK) return;
+        string extra = "--bom " + Q(bomDlg.FileName);
+        if (!string.IsNullOrEmpty(cad))
+            extra += " --cad " + Q(cad);
+        RunJob("merge-cad-bom", extra, Gv.MergeCadBom);
+    }
+
     void EditComp()
     {
         BoardPart? p = null;
         foreach (var x in _board.Parts) if (x.Selected) { p = x; break; }
         if (p == null) { Flash(Gv.NoParts); return; }
-        string? name = AskText(Gv.EditComp, p.Refdes);
-        if (!string.IsNullOrEmpty(name))
+        using var dlg = new CompForm(p);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        p.Refdes = dlg.Refdes;
+        void applyBody(BoardPart t)
         {
-            p.Refdes = name!;
-            RefreshCoordList();
-            Flash(Gv.EditedComp);
+            t.Part = dlg.PartName;
+            t.Lib = dlg.Lib;
+            t.Mat = dlg.Mat;
+            t.Station = dlg.Station;
+            t.Fid = dlg.Fid;
+            t.Bad = dlg.Bad;
+            t.Rot = dlg.Rot;
+            t.W = dlg.W;
+            t.H = dlg.H;
+            if (!string.IsNullOrEmpty(dlg.Feeder))
+                t.Extra["feeder"] = dlg.Feeder;
         }
+        applyBody(p);
+        if (dlg.ApplyAll)
+        {
+            foreach (var t in _board.Parts)
+                if (t.Selected) applyBody(t);
+        }
+        RefreshCoordList();
+        Flash(Gv.EditedComp);
     }
 
     void FindComp()
@@ -1787,7 +1886,11 @@ sealed class MainForm : Form
         add("fid", p.Fid);
         add("bad", p.Bad);
         foreach (var kv in p.Extra)
+        {
+            if (string.Equals(kv.Key, "sel", StringComparison.OrdinalIgnoreCase)) continue;
             add(kv.Key, kv.Value);
+        }
+        if (p.Selected) add("sel", "1");
         return sb.ToString();
     }
 
@@ -2195,6 +2298,11 @@ sealed class MainForm : Form
                     if (k == "station") p.Station = v;
                     else if (k == "fid") p.Fid = v;
                     else if (k == "bad") p.Bad = v;
+                    else if (string.Equals(k, "sel", StringComparison.OrdinalIgnoreCase))
+                    {
+                        p.Selected = v == "1" || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+                        continue;
+                    }
                     p.Extra[k] = v;
                 }
             }
@@ -2259,20 +2367,80 @@ sealed class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    void OnCoordLabelEdit(object? sender, LabelEditEventArgs e)
+    {
+        if (e.Label == null) return;
+        string name = e.Label.Trim();
+        if (name.Length == 0 || e.Item < 0 || e.Item >= _board.Parts.Count)
+        {
+            e.CancelEdit = true;
+            return;
+        }
+        _board.Parts[e.Item].Refdes = name;
+        Flash(Gv.EditedComp);
+    }
+
+    void OnCoordDoubleClick(object? sender, MouseEventArgs e)
+    {
+        var hit = _coords.HitTest(e.Location);
+        if (hit.Item == null) return;
+        int i = hit.Item.Index;
+        if (i < 0 || i >= _board.Parts.Count) return;
+        foreach (var p in _board.Parts) p.Selected = false;
+        _board.Parts[i].Selected = true;
+        LocateSelected();
+    }
+
+    void OnCoordSel()
+    {
+        if (_coordSync) return;
+        foreach (var p in _board.Parts) p.Selected = false;
+        foreach (ListViewItem it in _coords.SelectedItems)
+        {
+            if (it.Index >= 0 && it.Index < _board.Parts.Count)
+                _board.Parts[it.Index].Selected = true;
+        }
+        _board.InvalidateOverlay();
+    }
+
+    void ApplyPlcSelection(string path)
+    {
+        string hits = Path.ChangeExtension(path, ".hits");
+        if (!File.Exists(hits)) return;
+        var set = new HashSet<int>();
+        foreach (var tok in File.ReadAllText(hits, Encoding.UTF8).Split(new[] { ',', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            int i;
+            if (int.TryParse(tok, NumberStyles.Integer, CultureInfo.InvariantCulture, out i))
+                set.Add(i);
+        }
+        if (set.Count == 0) return;
+        for (int i = 0; i < _board.Parts.Count; i++)
+            _board.Parts[i].Selected = set.Contains(i);
+    }
+
     void RefreshCoordList()
     {
-        _coords.Items.Clear();
-        foreach (var p in _board.Parts)
+        _coordSync = true;
+        try
         {
-            var item = new ListViewItem(new[]
+            _coords.Items.Clear();
+            foreach (var p in _board.Parts)
             {
-                p.Refdes,
-                p.X.ToString("0.000", CultureInfo.InvariantCulture),
-                p.Y.ToString("0.000", CultureInfo.InvariantCulture),
-            });
-            if (p.Selected)
-                item.Selected = true;
-            _coords.Items.Add(item);
+                var item = new ListViewItem(new[]
+                {
+                    p.Refdes,
+                    p.X.ToString("0.000", CultureInfo.InvariantCulture),
+                    p.Y.ToString("0.000", CultureInfo.InvariantCulture),
+                });
+                if (p.Selected)
+                    item.Selected = true;
+                _coords.Items.Add(item);
+            }
+        }
+        finally
+        {
+            _coordSync = false;
         }
     }
 

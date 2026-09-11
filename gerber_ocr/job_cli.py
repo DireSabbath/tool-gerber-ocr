@@ -19,7 +19,9 @@ from .job_ops import (
     geom_match,
     import_balls,
     infer_pitch_from_selected,
+    insert_at,
     load_plc_ex,
+    merge_cad_bom_files,
     measure_segment,
     open_job_archive,
     reverse_pad,
@@ -186,7 +188,43 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         seed = (selected or [0])[0]
         hits = geom_match(placements, seed)
         dump_plc(placements, dest)
+        dest.with_suffix(".hits").write_text(",".join(str(i) for i in hits), encoding="utf-8")
+        dest.with_suffix(".notes").write_text(
+            "\u51e0\u4f55\u5339\u914d {0} \u4e2a\n".format(len(hits)), encoding="utf-8"
+        )
         return {"action": action, "hits": hits, "out": str(dest)}
+
+    if action == "insert":
+        pts = _floats(kw.get("points") or "", 2)
+        seed_p = placements[selected[0]] if selected else None
+        new = insert_at(placements, pts[0] if pts else 0.0, pts[1] if len(pts) > 1 else 0.0, seed_p)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(new.refdes + "\n", encoding="utf-8")
+        return {"action": action, "refdes": new.refdes, "count": len(placements), "out": str(dest)}
+
+    if action in ("merge-cad-bom", "merge-cad"):
+        rows, report = merge_cad_bom_files(
+            placements,
+            cad=kw.get("cad") or "",
+            bom=kw.get("bom") or kw.get("input") or "",
+            dest=dest,
+            stem=kw.get("stem") or dest.stem,
+        )
+        dump_plc(rows, dest)
+        cad_only = report.get("cad_only") or []
+        bom_only = report.get("bom_only") or []
+        note = "CAD={0} BOM={1} matched={2} CAD\u6709/BOM\u65e0={3} CAD\u65e0/BOM\u6709={4}".format(
+            report.get("cad", report.get("count", len(rows))),
+            report.get("bom", 0),
+            report.get("matched", 0),
+            len(cad_only),
+            len(bom_only),
+        )
+        dest.with_suffix(".notes").write_text(note + "\n", encoding="utf-8")
+        report["action"] = action
+        report["out"] = str(dest)
+        report["text"] = note
+        return report
 
     if action == "fill-tiles":
         info = fill_from_tiles(placements)

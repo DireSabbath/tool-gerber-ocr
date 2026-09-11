@@ -290,6 +290,7 @@ def cmd_job(args: argparse.Namespace) -> int:
         deg=getattr(args, "deg", 0) or 0,
         line=getattr(args, "line", "") or "",
         bom=getattr(args, "bom", "") or "",
+        cad=getattr(args, "cad", "") or "",
         input=getattr(args, "input", "") or "",
         gerber=getattr(args, "gerber", "") or "",
         cache=getattr(args, "cache", "") or "",
@@ -531,6 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     job.add_argument("--deg", default="0")
     job.add_argument("--line", default="")
     job.add_argument("--bom", default="")
+    job.add_argument("--cad", default="")
     job.add_argument("--input", default="")
     job.add_argument("--gerber", default="")
     job.add_argument("--cache", default="")

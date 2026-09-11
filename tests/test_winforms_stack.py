@@ -219,6 +219,13 @@ def test_winforms_project_is_gerview_stack():
     assert "OnLayerRightClick" in src
     assert "GuessArray" in src
     assert "new ArrayForm(Gv.Method1" in src
+    assert "CompForm" in src
+    assert "AfterLabelEdit" in src
+    assert "merge-cad-bom" in src
+    assert "ApplyClicked" in src
+    assert "NextRefdes" in src
+    assert "OpenArrayPanel" in src
+    assert "--cad" in main_py
     assert "MesWipForm" in src
     assert r"\u95f4\u8dddX" in src
     assert "GraphicPads" in src

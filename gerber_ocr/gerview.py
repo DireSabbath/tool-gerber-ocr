@@ -6,6 +6,7 @@ Reference-only constants and helpers. Do not copy SQL/MES secrets from the insta
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 # GerViewConfig_Config.xml
@@ -25,6 +26,7 @@ LED_PREFIX = "LED"
 YAMAHA_RETRY_MODE = "\u7ec4"
 YAMAHA_BOARD_FIX = "\u5916\u5f62\u57fa\u51c6"
 F4_ADD_REFDES_AUTO = True
+_REF_PREFIX = re.compile(r"^([A-Za-z]+)")
 KEEP_SIZE_ON_BOM_REMATCH = True
 ORIGIN_STAYS = True
 AUTO_BOARD_SIZE_AFTER_ORIGIN = True
@@ -194,6 +196,31 @@ def board_entry_deg(raw) -> float:
         if abs(r - t) <= 0.5 or abs(r - t - 360) <= 0.5:
             return t
     return snap_angle(r, 1.0)
+
+
+def next_refdes(placements, seed: str = "") -> str:
+    """F4 insert: next designator from the seed prefix (GerView F4_ADD_REFDES_AUTO)."""
+    text = str(seed or "").strip()
+    if not text:
+        for p in reversed(list(placements or [])):
+            name = str(getattr(p, "refdes", "") or "")
+            if name:
+                text = name
+                break
+    if not F4_ADD_REFDES_AUTO:
+        return text or "P1"
+    m = _REF_PREFIX.match(text or "P")
+    prefix = m.group(1) if m else "P"
+    nmax = 0
+    pref_u = prefix.upper()
+    plen = len(prefix)
+    for p in placements or []:
+        name = str(getattr(p, "refdes", "") or "")
+        if name.upper().startswith(pref_u):
+            tail = name[plen:]
+            if tail.isdigit():
+                nmax = max(nmax, int(tail))
+    return "{0}{1}".format(prefix, nmax + 1)
 
 
 def extra_get(item, *keys: str, default: str = "") -> str:

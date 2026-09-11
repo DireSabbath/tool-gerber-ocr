@@ -566,3 +566,64 @@ def test_infer_array_and_station_machine(tmp_path: Path):
     ws = load_workbook(xlsx).active
     assert ws.title == "S2NPM"
     assert ws["C5"].value == "S2NPM"
+
+
+def test_geom_match_marks_hits_and_insert_refdes(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, geom_match, insert_at, load_plc_ex
+    from gerber_ocr.gerview import next_refdes
+
+    a = _p("U1", 0, 0, pads=[(0, 0, 0.4, 0.4), (2, 0, 0.4, 0.4), (0, 1, 0.4, 0.4), (2, 1, 0.4, 0.4)])
+    b = _p("U2", 10, 4, pads=[(10, 4, 0.4, 0.4), (10, 6, 0.4, 0.4), (11, 4, 0.4, 0.4), (11, 6, 0.4, 0.4)])
+    a.library = "255"
+    hits = geom_match([a, b], 0)
+    assert 0 in hits and 1 in hits
+    assert a.extra.get("sel") == "1"
+    assert b.extra.get("geom") == "1"
+    plc = dump_plc([a, b], tmp_path / "g.plc")
+    report = run_job(action="geom-match", plc=str(plc), out=str(tmp_path / "g2.plc"), selected="0")
+    assert Path(report["out"]).with_suffix(".hits").read_text(encoding="utf-8").startswith("0")
+    back = load_plc_ex(report["out"])
+    assert back[1].extra.get("sel") == "1"
+    rows = [_p("R1", 0, 0, part="10k")]
+    added = insert_at(rows, 5, 6, rows[0])
+    assert added.refdes == "R2"
+    assert added.part == "10k"
+    assert next_refdes(rows, "R2") == "R3"
+    ins = run_job(
+        action="insert",
+        plc=str(dump_plc([_p("C3", 1, 1)], tmp_path / "c.plc")),
+        out=str(tmp_path / "c2.plc"),
+        selected="0",
+        points="8,9",
+    )
+    assert ins["refdes"] == "C4"
+
+
+def test_merge_cad_bom_job(tmp_path: Path):
+    from gerber_ocr.job_cli import run_job
+
+    cad = tmp_path / "cad.csv"
+    bom = tmp_path / "bom.csv"
+    cad.write_text("\u4f4d\u53f7,X(mm),Y(mm),\u65cb\u8f6c\nR1,10,20,90\nC1,3,4,0\n", encoding="utf-8")
+    bom.write_text("\u4f4d\u53f7,\u89c4\u683c\u578b\u53f7\nR1,10k\nC1,100nF\n", encoding="utf-8")
+    report = run_job(
+        action="merge-cad-bom",
+        cad=str(cad),
+        bom=str(bom),
+        out=str(tmp_path / "merged.plc"),
+        stem="job",
+    )
+    from gerber_ocr.job_ops import load_plc_ex
+
+    rows = load_plc_ex(report["out"])
+    by = {p.refdes: p for p in rows}
+    assert abs(by["R1"].x - 10) < 1e-6
+    assert by["R1"].part == "10k"
+    assert by["C1"].part == "100nF"
+    assert report["matched"] == 2
+    assert Path(report["merged"]).is_file()
+    assert Path(report["yamaha_cad"]).is_file()
+    notes = Path(report["out"]).with_suffix(".notes").read_text(encoding="utf-8")
+    assert "matched=2" in notes
+    assert "CAD\u6709/BOM\u65e0" in notes

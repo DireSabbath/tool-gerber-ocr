@@ -193,6 +193,16 @@ def test_home_and_gerview_commands_live_in_winforms():
         'ClickTool = "map"',
         "OnLayerDoubleClick",
         "GuessArray",
+        "AfterLabelEdit",
+        "OnCoordLabelEdit",
+        "CompForm",
+        "MergeCadBom",
+        "merge-cad-bom",
+        "ApplyClicked",
+        "NextRefdes",
+        "ApplyPlcSelection",
+        "OpenArrayPanel",
+        ".hits",
     ):
         assert s in CS, s
 
@@ -255,6 +265,11 @@ def test_remaining_python_feature_hooks():
     assert 'action == "teach-check"' in job_src
     assert 'action == "infer-array"' in job_src
     assert "def infer_pitch_from_selected" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def insert_at" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def merge_cad_bom_files" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def next_refdes" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert 'action == "merge-cad-bom"' in job_src or "merge-cad-bom" in job_src
+    assert 'action == "insert"' in job_src
     assert "def sort_for_run" in Path(gerview.__file__).read_text(encoding="utf-8")
     assert "def rotate_align" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def shift_named_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")

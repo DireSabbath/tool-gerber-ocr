@@ -10,30 +10,36 @@ sealed class ArrayForm : Form
     public double Dy { get; private set; }
     public int Nx { get; private set; } = 2;
     public int Ny { get; private set; } = 1;
+    public bool BlockCopy;
     public event EventHandler? LiveChanged;
+    public event EventHandler? ApplyClicked;
 
     readonly TextBox _dx = new() { Text = "10", Width = 80 };
     readonly TextBox _dy = new() { Text = "0", Width = 80 };
     readonly TextBox _nx = new() { Text = "2", Width = 80 };
     readonly TextBox _ny = new() { Text = "1", Width = 80 };
+    readonly bool _stayOpen;
 
     public ArrayForm(string title) : this(title, 10, 0, 2, 1)
     {
     }
 
-    public ArrayForm(string title, double dx, double dy, int nx, int ny)
+    public ArrayForm(string title, double dx, double dy, int nx, int ny) : this(title, dx, dy, nx, ny, false)
     {
+    }
+
+    public ArrayForm(string title, double dx, double dy, int nx, int ny, bool stayOpen)
+    {
+        _stayOpen = stayOpen;
         Text = title;
-        _dx.Text = dx.ToString("0.###", CultureInfo.InvariantCulture);
-        _dy.Text = dy.ToString("0.###", CultureInfo.InvariantCulture);
-        _nx.Text = Math.Max(1, nx).ToString(CultureInfo.InvariantCulture);
-        _ny.Text = Math.Max(1, ny).ToString(CultureInfo.InvariantCulture);
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        SetSpec(dx, dy, nx, ny);
+        FormBorderStyle = stayOpen ? FormBorderStyle.SizableToolWindow : FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
         MinimizeBox = false;
         MaximizeBox = false;
         Width = 320;
-        Height = 220;
+        Height = 240;
         var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Padding = new Padding(10) };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
@@ -51,26 +57,36 @@ sealed class ArrayForm : Form
         _dy.TextChanged += (_, _) => NotifyLive();
         _nx.TextChanged += (_, _) => NotifyLive();
         _ny.TextChanged += (_, _) => NotifyLive();
-        var ok = new Button { Text = "\u786e\u5b9a", DialogResult = DialogResult.OK, AutoSize = true };
+        var ok = new Button { Text = stayOpen ? "\u5e94\u7528" : "\u786e\u5b9a", AutoSize = true };
+        if (!stayOpen)
+            ok.DialogResult = DialogResult.OK;
         ok.Click += (_, _) =>
         {
-            double.TryParse(_dx.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dxv);
-            double.TryParse(_dy.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dyv);
-            int.TryParse(_nx.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nxv);
-            int.TryParse(_ny.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nyv);
-            Dx = dxv;
-            Dy = dyv;
-            Nx = nxv < 1 ? 1 : nxv;
-            Ny = nyv < 1 ? 1 : nyv;
+            Pull();
+            ApplyClicked?.Invoke(this, EventArgs.Empty);
         };
-        var cancel = new Button { Text = "\u53d6\u6d88", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var cancel = new Button { Text = stayOpen ? "\u5173\u95ed" : "\u53d6\u6d88", AutoSize = true };
+        if (!stayOpen)
+            cancel.DialogResult = DialogResult.Cancel;
+        else
+            cancel.Click += (_, _) => Close();
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40 };
         bar.Controls.Add(ok);
         bar.Controls.Add(cancel);
         Controls.Add(root);
         Controls.Add(bar);
         AcceptButton = ok;
-        CancelButton = cancel;
+        if (!stayOpen)
+            CancelButton = cancel;
+    }
+
+    public void SetSpec(double dx, double dy, int nx, int ny)
+    {
+        _dx.Text = dx.ToString("0.###", CultureInfo.InvariantCulture);
+        _dy.Text = dy.ToString("0.###", CultureInfo.InvariantCulture);
+        _nx.Text = Math.Max(1, nx).ToString(CultureInfo.InvariantCulture);
+        _ny.Text = Math.Max(1, ny).ToString(CultureInfo.InvariantCulture);
+        Pull();
     }
 
     public void Pull()

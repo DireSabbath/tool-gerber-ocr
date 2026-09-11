@@ -25,6 +25,7 @@ from .gerview import (
     auto_origin,
     board_entry_deg,
     extra_get,
+    next_refdes,
     parse_bom_fields,
     placement_run_key,
     snap_angle,
@@ -313,10 +314,11 @@ def fill_from_tiles(placements: list[Placement]) -> dict:
 def geom_match(placements: list[Placement], seed: int) -> list[int]:
     hits = similar_indices(placements, seed)
     if not hits:
-        return [seed] if 0 <= seed < len(placements) else []
-    src = placements[seed]
+        hits = [seed] if 0 <= seed < len(placements) else []
+    src = placements[seed] if 0 <= seed < len(placements) else None
+    hitset = set(hits)
     for i in hits:
-        if i == seed:
+        if src is None or i == seed:
             continue
         apply_taught_angle(src, placements[i])
         if src.library and not placements[i].library:
@@ -325,7 +327,142 @@ def geom_match(placements: list[Placement], seed: int) -> list[int]:
             placements[i].part = src.part
         if src.material and not placements[i].material:
             placements[i].material = src.material
+    for i, p in enumerate(placements):
+        extra = dict(p.extra or {})
+        if i in hitset:
+            extra["sel"] = "1"
+            extra["geom"] = "1"
+        else:
+            extra.pop("sel", None)
+            extra.pop("geom", None)
+        p.extra = extra
     return hits
+
+
+def insert_at(placements: list[Placement], x: float, y: float, seed=None) -> Placement:
+    """F4 insert at crosshair: auto refdes, copy body/lib from the selected seed."""
+    src = seed
+    name = next_refdes(placements, getattr(src, "refdes", "") if src is not None else "")
+    extra = dict(getattr(src, "extra", None) or {}) if src is not None else {}
+    extra["sel"] = "1"
+    new = Placement(
+        refdes=name,
+        x=float(x),
+        y=float(y),
+        rotation=float(getattr(src, "rotation", 0) or 0) if src is not None else 0.0,
+        pad_count=int(getattr(src, "pad_count", 0) or 0) if src is not None else 0,
+        width=float(getattr(src, "width", 1.0) or 1.0) if src is not None else 1.0,
+        height=float(getattr(src, "height", 0.5) or 0.5) if src is not None else 0.5,
+        score=1.0,
+        match="insert",
+        part=str(getattr(src, "part", "") or "") if src is not None else "",
+        library=str(getattr(src, "library", "") or "") if src is not None else "",
+        material=str(getattr(src, "material", "") or "") if src is not None else "",
+        extra=extra,
+        pads=list(getattr(src, "pads", None) or ()) if src is not None else [],
+    )
+    for p in placements:
+        cur = dict(p.extra or {})
+        if cur.get("sel"):
+            cur.pop("sel", None)
+            p.extra = extra_clean(cur)
+    placements.append(new)
+    return new
+
+
+def extra_clean(extra: dict) -> dict:
+    return {k: v for k, v in extra.items() if v not in (None, "")}
+
+
+def placements_from_table(rows) -> list[Placement]:
+    out: list[Placement] = []
+    for r in rows or []:
+        extra = dict(getattr(r, "extra", None) or {})
+        lib = str(extra.get("library") or extra.get("库号") or "")
+        mat = str(extra.get("material") or extra.get("物料编码") or extra.get("料号") or "")
+        out.append(
+            Placement(
+                refdes=str(getattr(r, "refdes", "") or ""),
+                x=float(getattr(r, "x", 0) or 0),
+                y=float(getattr(r, "y", 0) or 0),
+                rotation=float(getattr(r, "rotation", 0) or 0),
+                pad_count=0,
+                width=0.0,
+                height=0.0,
+                score=1.0,
+                match="CAD",
+                part=str(getattr(r, "part", "") or ""),
+                library=lib,
+                material=mat,
+                extra=extra,
+            )
+        )
+    return out
+
+
+def table_from_placements(placements: list[Placement]):
+    from .yamaha import TableRow
+
+    return [
+        TableRow(
+            refdes=p.refdes or "",
+            x=float(p.x),
+            y=float(p.y),
+            rotation=float(p.rotation),
+            part=p.part or "",
+            extra=dict(p.extra or {}),
+        )
+        for p in placements
+    ]
+
+
+def merge_cad_bom_files(
+    placements: list[Placement],
+    *,
+    cad: str | Path = "",
+    bom: str | Path = "",
+    dest: str | Path | None = None,
+    stem: str = "out",
+) -> tuple[list[Placement], dict]:
+    """GerView 合并CAD与BOM: CAD coords + BOM part/lib/mat, Yamaha CAD/BOM sidecars."""
+    from .yamaha import parse_table, write_merged_csv, write_yamaha_bom, write_yamaha_cad
+
+    rows = list(placements)
+    cad_path = str(cad or "").strip()
+    bom_path = str(bom or "").strip()
+    if cad_path:
+        cad_rows = parse_table(cad_path)
+        if not rows:
+            rows = placements_from_table(cad_rows)
+        else:
+            by = {(r.refdes or "").upper(): r for r in cad_rows if r.refdes}
+            for p in rows:
+                hit = by.get((p.refdes or "").upper())
+                if hit is None:
+                    continue
+                p.x = float(hit.x)
+                p.y = float(hit.y)
+                p.rotation = float(hit.rotation)
+                if hit.part and not p.part:
+                    p.part = hit.part
+    report: dict = {"matched": 0, "cad_only": [], "bom_only": [], "arranged": 0}
+    if bom_path:
+        report = apply_bom(rows, bom_path)
+    table = table_from_placements(rows)
+    folder = None
+    if dest:
+        dest_p = Path(dest)
+        folder = dest_p if dest_p.suffix == "" else dest_p.parent
+    elif cad_path:
+        folder = Path(cad_path).parent
+    if folder is not None:
+        folder.mkdir(parents=True, exist_ok=True)
+        name = stem or "out"
+        report["merged"] = str(write_merged_csv(table, folder / "{0}_merged.csv".format(name)))
+        report["yamaha_cad"] = str(write_yamaha_cad(table, folder / "{0}_yamahaCAD.csv".format(name)))
+        report["yamaha_bom"] = str(write_yamaha_bom(table, folder / "{0}_yamahaBOM.csv".format(name)))
+    report["count"] = len(rows)
+    return rows, report
 
 
 def reverse_pad(placements: list[Placement], indices=None) -> int:
@@ -479,6 +616,7 @@ def apply_bom(placements: list[Placement], bom_path: str | Path) -> dict:
             if arranged:
                 p.part = arranged
                 report["arranged"] += 1
+    report.pop("map", None)
     return report
 
 
