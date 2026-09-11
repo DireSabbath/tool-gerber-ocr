@@ -50,7 +50,7 @@ sealed class MainForm : Form
         _status.BackColor = Color.FromArgb(17, 17, 17);
         _rel.Name = "xLocationToolStripStatusLabel";
         _rel.AutoSize = false;
-        _rel.Width = 360;
+        _rel.Width = 520;
         _rel.ForeColor = Color.FromArgb(221, 221, 221);
         _rel.Text = "相对坐标: (0.000, 0.000) [基准（0.000,0.000）]";
         _scale.Name = "scaleToolStripStatusLabel";
