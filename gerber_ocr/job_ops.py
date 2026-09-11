@@ -26,6 +26,7 @@ from .gerview import (
     board_entry_deg,
     extra_get,
     parse_bom_fields,
+    placement_run_key,
     snap_angle,
 )
 from .layer_ops import transform_many, transform_placement, xor_masks
@@ -226,6 +227,35 @@ def infer_panel_spec(placements: list[Placement], *, count_x: int = 0, count_y: 
     if pitch_y == 0 and gy:
         pitch_y = gy[0]
     return PanelSpec(pitch_x=pitch_x, pitch_y=pitch_y, count_x=max(1, nx), count_y=max(1, ny))
+
+
+def infer_pitch_from_selected(placements: list[Placement], selected=None) -> dict:
+    """GerView method1: pitch from two corresponding parts on adjacent boards."""
+    idxs = [int(i) for i in (selected or [])]
+    pts = [placements[i] for i in idxs if 0 <= i < len(placements)]
+    if len(pts) < 2:
+        spec = infer_panel_spec(placements)
+        return {
+            "dx": float(spec.pitch_x),
+            "dy": float(spec.pitch_y),
+            "nx": int(spec.count_x),
+            "ny": int(spec.count_y),
+        }
+    dx = float(pts[1].x) - float(pts[0].x)
+    dy = float(pts[1].y) - float(pts[0].y)
+    adx, ady = abs(dx), abs(dy)
+    nx, ny = 2, 1
+    if adx < 0.05 and ady < 0.05:
+        nx, ny = 1, 1
+    elif ady >= adx * 0.2 and adx >= ady * 0.2:
+        nx, ny = 2, 2
+    elif ady > adx:
+        nx, ny = 1, 2
+        if adx < ady * 0.2:
+            dx = 0.0
+    elif ady < adx * 0.2:
+        dy = 0.0
+    return {"dx": dx, "dy": dy, "nx": nx, "ny": ny}
 
 
 def array_method1(placements: list[Placement], spec: PanelSpec | None = None) -> list[Placement]:
@@ -452,7 +482,14 @@ def apply_bom(placements: list[Placement], bom_path: str | Path) -> dict:
     return report
 
 
-def write_station_list(placements: list[Placement], path: str | Path, *, program: str = "", side: str = "T") -> Path:
+def write_station_list(
+    placements: list[Placement],
+    path: str | Path,
+    *,
+    program: str = "",
+    side: str = "T",
+    machine: str = "",
+) -> Path:
     """SMT MES 站位表 Excel (MaterialListConfig_Config.xml)."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
@@ -472,15 +509,19 @@ def write_station_list(placements: list[Placement], path: str | Path, *, program
             groups[key] = []
             order.append(key)
         groups[key].append(p)
+    order.sort(key=lambda key: min(placement_run_key(p) for p in groups[key]))
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
     wb = Workbook()
     ws = wb.active
-    ws.title = MES_MACHINES[0]
+    ws.title = machine[:31]
     ws["A1"] = STATION_COMPANY
     ws["A1"].font = Font(bold=True, size=14)
     ws["C3"] = program or "Gerber"
     ws["E3"] = "ST-001"
     ws["C4"] = ""
-    ws["C5"] = MES_MACHINES[0]
+    ws["C5"] = machine
     ws["F4"] = ""
     ws["F5"] = len(placements)
     start = int(STATION_HEADER["start_row"])

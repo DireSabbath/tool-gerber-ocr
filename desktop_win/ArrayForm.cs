@@ -17,9 +17,17 @@ sealed class ArrayForm : Form
     readonly TextBox _nx = new() { Text = "2", Width = 80 };
     readonly TextBox _ny = new() { Text = "1", Width = 80 };
 
-    public ArrayForm(string title)
+    public ArrayForm(string title) : this(title, 10, 0, 2, 1)
+    {
+    }
+
+    public ArrayForm(string title, double dx, double dy, int nx, int ny)
     {
         Text = title;
+        _dx.Text = dx.ToString("0.###", CultureInfo.InvariantCulture);
+        _dy.Text = dy.ToString("0.###", CultureInfo.InvariantCulture);
+        _nx.Text = Math.Max(1, nx).ToString(CultureInfo.InvariantCulture);
+        _ny.Text = Math.Max(1, ny).ToString(CultureInfo.InvariantCulture);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
@@ -35,27 +43,27 @@ sealed class ArrayForm : Form
             root.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, r);
             root.Controls.Add(box, 1, r);
         }
-        row(0, "X mm", _dx);
-        row(1, "Y mm", _dy);
-        row(2, "Nx", _nx);
-        row(3, "Ny", _ny);
+        row(0, "\u95f4\u8dddX", _dx);
+        row(1, "\u95f4\u8dddY", _dy);
+        row(2, "\u5217\u6570", _nx);
+        row(3, "\u884c\u6570", _ny);
         _dx.TextChanged += (_, _) => NotifyLive();
         _dy.TextChanged += (_, _) => NotifyLive();
         _nx.TextChanged += (_, _) => NotifyLive();
         _ny.TextChanged += (_, _) => NotifyLive();
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, AutoSize = true };
+        var ok = new Button { Text = "\u786e\u5b9a", DialogResult = DialogResult.OK, AutoSize = true };
         ok.Click += (_, _) =>
         {
-            double.TryParse(_dx.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dx);
-            double.TryParse(_dy.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dy);
-            int.TryParse(_nx.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nx);
-            int.TryParse(_ny.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var ny);
-            Dx = dx;
-            Dy = dy;
-            Nx = nx < 1 ? 1 : nx;
-            Ny = ny < 1 ? 1 : ny;
+            double.TryParse(_dx.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dxv);
+            double.TryParse(_dy.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var dyv);
+            int.TryParse(_nx.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nxv);
+            int.TryParse(_ny.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var nyv);
+            Dx = dxv;
+            Dy = dyv;
+            Nx = nxv < 1 ? 1 : nxv;
+            Ny = nyv < 1 ? 1 : nyv;
         };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
+        var cancel = new Button { Text = "\u53d6\u6d88", DialogResult = DialogResult.Cancel, AutoSize = true };
         var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40 };
         bar.Controls.Add(ok);
         bar.Controls.Add(cancel);

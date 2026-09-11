@@ -18,6 +18,7 @@ from .job_ops import (
     fill_from_tiles,
     geom_match,
     import_balls,
+    infer_pitch_from_selected,
     load_plc_ex,
     measure_segment,
     open_job_archive,
@@ -150,6 +151,12 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(rows, dest)
         return {"action": action, "front": len(front), "back": len(back), "out": str(dest)}
 
+    if action == "infer-array":
+        info = infer_pitch_from_selected(placements, selected)
+        dest.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+        info.update({"action": action, "out": str(dest)})
+        return info
+
     if action == "method1":
         spec = PanelSpec(
             pitch_x=float(kw.get("dx") or 0),
@@ -249,8 +256,14 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         return report
 
     if action == "station-list":
-        path = write_station_list(placements, dest.with_suffix(".xlsx"), program=kw.get("stem") or "", side=kw.get("side") or "T")
-        return {"action": action, "out": str(path), "rows": len(placements)}
+        path = write_station_list(
+            placements,
+            dest.with_suffix(".xlsx"),
+            program=kw.get("stem") or "",
+            side=kw.get("side") or "T",
+            machine=kw.get("line") or "",
+        )
+        return {"action": action, "out": str(path), "rows": len(placements), "machine": kw.get("line") or ""}
 
     if action == "archive-save":
         files = [p for p in str(kw.get("gerber") or "").split("|") if p]

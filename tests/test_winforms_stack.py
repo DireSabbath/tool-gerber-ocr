@@ -217,6 +217,10 @@ def test_winforms_project_is_gerview_stack():
     assert "two-point" in src
     assert "OnLayerDoubleClick" in src
     assert "OnLayerRightClick" in src
+    assert "GuessArray" in src
+    assert "new ArrayForm(Gv.Method1" in src
+    assert "MesWipForm" in src
+    assert r"\u95f4\u8dddX" in src
     assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src
     assert "--plc=" in src

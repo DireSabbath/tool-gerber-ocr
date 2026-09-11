@@ -545,3 +545,24 @@ def test_load_plc_reads_pipe_extra(tmp_path: Path):
     assert rows[0].extra.get("feeder") == "8mm"
     assert rows[0].to_row()["供料器"] == "8mm"
 
+def test_infer_array_and_station_machine(tmp_path: Path):
+    from gerber_ocr.gerview import sort_for_run
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, infer_pitch_from_selected, write_station_list
+    from openpyxl import load_workbook
+
+    rows = [_p("R1", 0, 0), _p("R1", 12, 0)]
+    info = infer_pitch_from_selected(rows, [0, 1])
+    assert abs(info["dx"] - 12) < 1e-6
+    assert info["nx"] == 2
+    plc = dump_plc(rows, tmp_path / "a.plc")
+    report = run_job(action="infer-array", plc=str(plc), out=str(tmp_path / "inf.json"), selected="0,1")
+    assert abs(report["dx"] - 12) < 1e-6
+    mixed = [_p("U1", 0, 0, pads=[(0, 0, 1, 1)] * 8), _p("R9", 1, 0)]
+    mixed[0] = _p("U1", 0, 0, pads=[(0, 0, 0.8, 0.8)] * 8)
+    ordered = [p.refdes for p in sort_for_run(mixed)]
+    assert ordered[0].startswith("R")
+    xlsx = write_station_list(rows, tmp_path / "m.xlsx", program="P1", side="T", machine="S2NPM")
+    ws = load_workbook(xlsx).active
+    assert ws.title == "S2NPM"
+    assert ws["C5"].value == "S2NPM"

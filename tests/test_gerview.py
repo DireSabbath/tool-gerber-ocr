@@ -9,6 +9,7 @@ from gerber_ocr.gerview import (
     looks_like_led_package,
     same_material_pad_key,
     snap_angle,
+    sort_for_run,
     MES_MACHINES,
     arrange_bom_name,
     board_entry_deg,
@@ -38,3 +39,16 @@ def test_mes_and_bom_arrange():
     assert MES_MACHINES[0] == "S1NPM"
     assert arrange_bom_name(package="0603", param="10k", tol="5%") == "0603-10k-5%"
     assert board_entry_deg(90) == 90.0
+
+
+def test_chip_run_order_before_ic():
+    from gerber_ocr.match import Placement
+
+    rows = [
+        Placement("U1", 0, 0, 0, 8, 5, 5, 1, "g"),
+        Placement("R1", 1, 0, 0, 2, 1, 0.5, 1, "g"),
+        Placement("LED1", 2, 0, 0, 2, 3.5, 2.8, 1, "g"),
+    ]
+    ordered = [p.refdes for p in sort_for_run(rows)]
+    assert ordered[0] == "R1"
+    assert ordered[-1] == "U1"

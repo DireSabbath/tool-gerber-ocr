@@ -577,9 +577,36 @@ sealed class MainForm : Form
 
     void AlignPads() => RunJob("align-pad", SelectedArg(), Gv.AlignPad);
 
+    void GuessArray(out double dx, out double dy, out int nx, out int ny)
+    {
+        dx = 10; dy = 0; nx = 2; ny = 1;
+        var sel = new System.Collections.Generic.List<BoardPart>();
+        foreach (var p in _board.Parts)
+        {
+            if (p.Selected) sel.Add(p);
+        }
+        if (sel.Count < 2) return;
+        dx = sel[1].X - sel[0].X;
+        dy = sel[1].Y - sel[0].Y;
+        double adx = Math.Abs(dx), ady = Math.Abs(dy);
+        if (adx < 0.05 && ady < 0.05) { nx = 1; ny = 1; }
+        else if (ady >= adx * 0.2 && adx >= ady * 0.2) { nx = 2; ny = 2; }
+        else if (ady > adx)
+        {
+            nx = 1; ny = 2;
+            if (adx < ady * 0.2) dx = 0;
+        }
+        else
+        {
+            nx = 2; ny = 1;
+            if (ady < adx * 0.2) dy = 0;
+        }
+    }
+
     void Method1()
     {
-        using var dlg = new ArrayForm(Gv.Method1);
+        GuessArray(out double dx, out double dy, out int nx, out int ny);
+        using var dlg = new ArrayForm(Gv.Method1, dx, dy, nx, ny);
         dlg.LiveChanged += (_, _) => _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, false);
         dlg.Pull();
         _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, false);
@@ -595,7 +622,8 @@ sealed class MainForm : Form
 
     void Method2()
     {
-        using var dlg = new ArrayForm(Gv.Method2);
+        GuessArray(out double dx, out double dy, out int nx, out int ny);
+        using var dlg = new ArrayForm(Gv.Method2, dx, dy, nx, ny);
         dlg.LiveChanged += (_, _) => _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, true);
         dlg.Pull();
         _board.SetArrayGhosts(dlg.Dx, dlg.Dy, dlg.Nx, dlg.Ny, true);
@@ -620,18 +648,33 @@ sealed class MainForm : Form
     void ExportStation()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
         using var dlg = new SaveFileDialog { Title = Gv.StationList, Filter = "Excel|*.xlsx", FileName = "station.xlsx" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
+        string stem = string.IsNullOrEmpty(opt.Program) ? ExportStem() : opt.Program;
         string args = "-m gerber_ocr job --action station-list --plc " + Q(plc)
-            + " --side " + _side + " --stem " + Q(ExportStem()) + " -o " + Q(dlg.FileName);
-        StartPython(args, Gv.StationList, () => Flash(Gv.StationList));
+            + " --side " + opt.Side + " --line " + Q(opt.Machine) + " --stem " + Q(stem) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.StationList, () => Flash(Gv.StationList + " " + opt.Machine));
     }
 
     void ApplyFrontBack()
     {
-        string? pitch = AskText(Gv.FrontBack, "50");
+        string hint = "50";
+        var sel = new System.Collections.Generic.List<BoardPart>();
+        foreach (var p in _board.Parts)
+        {
+            if (p.Selected) sel.Add(p);
+        }
+        if (sel.Count >= 2)
+        {
+            double px = Math.Abs(sel[1].X - sel[0].X);
+            if (px > 0.2)
+                hint = px.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+        string? pitch = AskText(Gv.FrontBack, hint);
         if (pitch == null) return;
         RunJob("front-back", "--pitch " + pitch + " --side " + _side, Gv.ApplyFrontBack);
     }

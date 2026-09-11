@@ -253,6 +253,23 @@ def auto_origin(placements, *, selected=None, pads=None, bounds=None) -> OriginS
     return OriginSpec(max(xs), max(ys), ORIGIN_AUTO, ORIGIN_CORNER)
 
 
+def placement_run_key(p) -> tuple:
+    """SMT run order: chips (R/C/L) first, then LED, then ICs (GerView ?????)."""
+    ref = str(getattr(p, "refdes", "") or "").upper()
+    w = float(getattr(p, "width", 0) or 0)
+    h = float(getattr(p, "height", 0) or 0)
+    n = int(getattr(p, "pad_count", 0) or len(getattr(p, "pads", ()) or ()) or 0)
+    if is_chip_refdes(ref):
+        return (0, max(w, h), ref)
+    if ref.startswith(LED_PREFIX) or looks_like_led_package(pad_count=max(n, 2), width=w, height=h):
+        return (1, max(w, h), ref)
+    return (2, -n, ref)
+
+
+def sort_for_run(placements):
+    return sorted(list(placements or []), key=placement_run_key)
+
+
 @dataclass
 class GerViewState:
     """Runtime GerView job flags shared by CLI and WinForms."""
