@@ -28,12 +28,24 @@ sealed class Args
         {
             string n = args[i];
             string? v = i + 1 < args.Length ? args[i + 1] : null;
-            if (n == "--samples" && v != null) { a.Samples = v; i++; }
-            else if (n == "--python" && v != null) { a.Python = v; i++; }
-            else if (n == "--image" && v != null) { a.Image = v; i++; }
-            else if (n == "--root" && v != null) { a.Root = v; i++; }
-            else if (!n.StartsWith("-") && a.Samples == null) a.Samples = n;
+            if (n == "--samples" && v != null) { a.Samples = CleanPath(v); i++; }
+            else if (n == "--python" && v != null) { a.Python = CleanPath(v); i++; }
+            else if (n == "--image" && v != null) { a.Image = CleanPath(v); i++; }
+            else if (n == "--root" && v != null) { a.Root = CleanPath(v); i++; }
+            else if (!n.StartsWith("-") && a.Samples == null) a.Samples = CleanPath(n);
         }
         return a;
+    }
+
+    /// <summary>
+    /// Windows cmd: --samples "%~dp0" becomes C:\foo" because the trailing
+    /// backslash escapes the closing quote. Quote is an illegal path char
+    /// on .NET Framework and Path.Combine throws ArgumentException.
+    /// </summary>
+    public static string? CleanPath(string? v)
+    {
+        if (string.IsNullOrWhiteSpace(v))
+            return v;
+        return v!.Trim().Trim('"');
     }
 }
