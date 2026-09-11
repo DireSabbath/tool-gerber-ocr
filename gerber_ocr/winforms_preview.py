@@ -125,4 +125,146 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
             )
         )
     out_png.with_suffix(".plc").write_text("\n".join(plc) + "\n", encoding="utf-8")
+    try:
+        write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin, ppm)
+    except Exception as exc:
+        sys.stderr.write("job-cache: {0}\n".format(exc))
     return meta
+
+
+def write_job_cache(path, layers, origin, ppm) -> None:
+    import pickle
+    from dataclasses import replace
+
+    slim = [replace(layer, mask=None) for layer in layers]
+    Path(path).write_bytes(
+        pickle.dumps(
+            {"origin": [float(x) for x in origin], "ppm": float(ppm), "layers": slim},
+            protocol=4,
+        )
+    )
+
+
+def load_job_cache(path):
+    import pickle
+
+    data = pickle.loads(Path(path).read_bytes())
+    return data["layers"], data["origin"], float(data["ppm"])
+
+
+def _parse_job(gerber):
+    from .load_job import assemble_loaded_job, parse_import_path
+
+    files, _ = _files_for(gerber)
+    parsed: dict = {}
+    dxf_parsed: dict = {}
+    for path in files:
+        kind, value = parse_import_path(path)
+        if kind == "gerber":
+            parsed[path] = value
+        elif kind == "dxf":
+            drawing, _note = value
+            dxf_parsed[path] = drawing
+    _result, layers, origin, ppm, _note = assemble_loaded_job(
+        files, parsed, dxf_parsed, do_ocr=False
+    )
+    return layers, origin, float(ppm)
+
+
+def _tile_lit(im) -> bool:
+    ext = im.getextrema()
+    if not ext:
+        return False
+    if isinstance(ext[0], tuple):
+        return any(band[1] > 16 for band in ext)
+    return ext[1] > 16
+
+
+def write_aa_tile(
+    src_png: Path,
+    out_png: Path,
+    src: tuple[float, float, float, float],
+    dest_size: tuple[int, int],
+    *,
+    gerber=None,
+    origin=None,
+    ppm: float | None = None,
+    cache=None,
+) -> None:
+    """Visible window at client pixels. Prefer vector compose_window (2x + LANCZOS)."""
+    import math
+
+    from PIL import Image
+
+    from .view_layers import compose_window, layer_vector_window
+
+    dw = max(1, int(dest_size[0]))
+    dh = max(1, int(dest_size[1]))
+    out_png = Path(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    im = Image.open(src_png).convert("RGB")
+    sx, sy, sw, sh = src
+    ix0 = int(math.floor(sx))
+    iy0 = int(math.floor(sy))
+    ix1 = int(math.ceil(sx + max(sw, 1.0)))
+    iy1 = int(math.ceil(sy + max(sh, 1.0)))
+
+    def png_fallback() -> None:
+        x0 = max(0, ix0)
+        y0 = max(0, iy0)
+        x1 = min(im.width, max(ix1, x0 + 1))
+        y1 = min(im.height, max(iy1, y0 + 1))
+        if x1 <= x0 or y1 <= y0:
+            Image.new("RGB", (dw, dh), (0, 0, 0)).save(out_png)
+            return
+        im.crop((x0, y0, x1, y1)).resize((dw, dh), Image.LANCZOS).save(out_png)
+
+    layers = None
+    if cache:
+        try:
+            layers, origin_c, ppm_c = load_job_cache(cache)
+            if origin is None:
+                origin = origin_c
+            if ppm is None:
+                ppm = ppm_c
+        except Exception as exc:
+            sys.stderr.write("aa-cache: {0}\n".format(exc))
+            layers = None
+    if layers is None and gerber:
+        try:
+            layers, origin0, ppm0 = _parse_job(gerber)
+            if origin is None:
+                origin = origin0
+            if ppm is None:
+                ppm = ppm0
+        except Exception as exc:
+            sys.stderr.write("aa-gerber: {0}\n".format(exc))
+            layers = None
+    if layers and origin is not None and ppm and any(layer_vector_window(L) for L in layers):
+        try:
+            ppm = float(ppm)
+            # Match desktop._raster_viewport: origin ymin + bitmap Y-down.
+            xmin = float(origin[0]) + float(ix0) / ppm
+            ymin = float(origin[1]) + (im.height - 1 - iy1) / ppm
+            xmax = float(origin[0]) + float(ix1) / ppm
+            ymax = float(origin[1]) + (im.height - 1 - iy0) / ppm
+            bounds = (xmin, ymin, xmax, ymax)
+            span_x = max(xmax - xmin, 1e-9)
+            dpi = float(dw) / span_x * 25.4
+            hi = compose_window(
+                layers,
+                bounds,
+                dpi * 2.0,
+                src_px=(ix0, iy0, ix1, iy1),
+                size=(dw * 2, dh * 2),
+            )
+            if hi.size == (8, 8) and (dw > 8 or dh > 8):
+                raise RuntimeError("aa-vector-empty")
+            if hi.size[0] >= 8 and hi.size[1] >= 8:
+                tile = hi.resize((dw, dh), Image.LANCZOS)
+                if _tile_lit(tile):
+                    tile.save(out_png)
+                    return
+        except Exception as exc:
+            sys.stderr.write("aa-vector: {0}\n".format(exc))
+    png_fallback()

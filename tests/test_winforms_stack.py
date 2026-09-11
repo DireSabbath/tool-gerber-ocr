@@ -30,13 +30,12 @@ def test_winforms_project_is_gerview_stack():
     assert "PcbImagePanel_Paint" in src
     assert "PaintBoard" in src
     assert "g.Clear(Color.Black)" in src
-    assert "g.DrawImage(_board, new Rectangle(dx, dy, dw, dh))" in src
+    assert "HighQualityBicubic" in src
+    assert "GraphicsUnit.Pixel" in src
     assert "BitBlt" not in src
     assert "BlitCache" not in src
     assert "EnsureView" not in src
     assert "PaintVisible" not in src
-    assert "PanByScrollWindow" not in src
-    assert "ScrollWindowEx" not in src
     assert "Format32bppPArgb" not in src
     assert "PatBlt" in src
     assert "DstInvert" in src
@@ -44,13 +43,13 @@ def test_winforms_project_is_gerview_stack():
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "PaintBoard" in paint
     assert "DrawImage" in paint
+    assert "HighQualityBicubic" in paint
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint
     assert "ControlPaint.DrawReversibleLine" not in src
     onpaint = src[src.find("void OnPaint(PaintEventArgs") : src.find("void PcbImagePanel_Paint")]
-    assert "EraseMouseCross" in onpaint
-    assert "PaintMouseCross" in onpaint
+    assert "DrawGdiHair" in onpaint
     hair = src[src.find("void DrawGdiHair") : src.find("bool XorHair(")]
     assert "FillRectangle" in hair
     assert "SmoothingMode.None" in hair
@@ -60,15 +59,15 @@ def test_winforms_project_is_gerview_stack():
     assert "Invalidate()" not in move
     assert "ShowCrossAt" in move
     assert "PaintBoard" in move
+    assert "PanByScrollWindow" in move
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
-    assert "PaintMouseCross" in show
+    assert "DrawGdiHair" in show
     assert "RestoreHairHdc" not in show
     assert "PresentViewHdc" not in show
     hide = src[src.find("void HideCross") : src.find("void EraseMouseCross")]
     assert "RestoreHair" in hide
-    assert "EraseMouseCross" in hide
     assert "XorHairHwnd" not in hide
     assert "PresentViewHdc" not in hide
     restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
@@ -92,15 +91,14 @@ def test_winforms_project_is_gerview_stack():
     assert "ApplicationManifest" in (ROOT / "desktop_win" / "GerberOcr.Desktop.csproj").read_text(encoding="utf-8")
     hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
     assert "RestoreHair" in hide
-    assert "XorHairHwnd" not in hide
     restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
     assert "PaintBoard" in restore
     assert "DrawParts" not in restore
     assert "_rel.AutoSize = false" in src
     assert "_scale.AutoSize = false" in src
     assert "_meta.AutoSize = false" in src
-    assert "DoubleBuffered = false" in src
-    assert "SetStyle(ControlStyles.OptimizedDoubleBuffer, false)" in src
+    assert "DoubleBuffered = true" in src
+    assert "OptimizedDoubleBuffer" in src
     resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
     assert "_lastClient" in resize
     assert "FitView" in resize
@@ -111,8 +109,51 @@ def test_winforms_project_is_gerview_stack():
     load = src[src.find("void LoadBitmap") :]
     assert "Format24bppRgb" in load
     assert "SetBoard" in load
+    assert "ScrollWindowEx" in src
+    panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
+    assert "SW_INVALIDATE" not in panfn
+    assert "PaintBoard" in panfn
+    assert "_scratch" in panfn
+    assert "OnMono" not in panfn
+    assert "Format24bppRgb" in src[src.find("void EnsureFrame") : src.find("void PresentFrame")]
+    assert "HorizontalScroll.Visible" in src
+    assert "ShowScrollBar" in src
+    assert "UseVisualStyleBackColor" in src
+    assert "DarkToolStripRenderer" in src
+    assert "OwnerDraw" in src
+    assert "FlatStyle.Flat" in src
+    assert "OnRenderButtonBackground" in src
+    assert "ViewIdle" in src
+    assert "SetAaTile" in src
+    assert "LockBits" in src
+    assert "CopyRgb24" in src
+    assert "BlitRgb24" in src
+    assert "UseFrameCache" in src
+    assert "PaintAaFrame" in src
+    assert "GuessSampleGerber" in src
+    assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")]
+    assert "抗锯齿跳过" in src
+    assert "ScheduleAaTile" in src
+    assert "Interval = 150" in src
+    assert "--gerber" in src
+    assert "--cache=" in src
+    assert "--origin=" in src
+    preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
+    assert "write_aa_tile" in preview
+    assert "LANCZOS" in preview
+    assert "compose_window" in preview
+    assert "write_job_cache" in preview
+    assert "layer_vector_window" in preview
+    assert "_tile_lit" in preview
+    assert "im.height - 1 - iy1" in preview
+    main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "--gerber" in main_py
+    assert "--cache" in main_py
+    assert "gerber_ocr tile" in src
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src
+    assert "Capture = true" in src[src.find("void PcbImagePanel_MouseDown") : src.find("void PcbImagePanel_MouseUp")]
+    assert "Capture = false" in src[src.find("void PcbImagePanel_MouseUp") : src.find("void PcbImagePanel_MouseMove")]
     assert "ScaleFactorX" in src
     assert "AutoScroll" in src
     assert "BackgroundWorker" in src
@@ -246,6 +287,169 @@ def test_winforms_preview_writes_bitmap(tmp_path):
     plc = png.with_suffix(".plc").read_text(encoding="utf-8")
     assert plc.splitlines()[0].startswith("refdes")
     assert meta["placements"] >= 1
+
+
+def test_winforms_aa_tile_lanczos(tmp_path):
+    from PIL import Image
+
+    src = Image.new("RGB", (64, 64), (0, 0, 0))
+    src.paste((220, 80, 40), (8, 8, 24, 24))
+    png = tmp_path / "src.png"
+    src.save(png)
+    out = tmp_path / "tile.png"
+    winforms_preview.write_aa_tile(png, out, (0, 0, 64, 64), (256, 64))
+    tile = Image.open(out)
+    assert tile.size == (256, 64)
+    pix = tile.load()
+    # LANCZOS of a hard edge must produce intermediate samples (not only 0/220).
+    reds = {pix[x, 16][0] for x in range(tile.size[0])}
+    assert min(reds) < 20
+    assert max(reds) > 180
+    assert any(20 < r < 180 for r in reds)
+
+
+def test_winforms_aa_tile_vector_window(tmp_path):
+    from PIL import Image
+
+    gbx = tmp_path / "pad.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = winforms_preview.write_preview(gbx, png)
+    assert png.with_suffix(".job.pkl").is_file()
+    img = Image.open(png)
+    pix = img.load()
+    hits = [
+        (x, y)
+        for y in range(img.height)
+        for x in range(img.width)
+        if pix[x, y][0] > 40
+    ]
+    assert hits
+    xs = [p[0] for p in hits]
+    ys = [p[1] for p in hits]
+    pad = 2
+    x0 = max(0, min(xs) - pad)
+    y0 = max(0, min(ys) - pad)
+    x1 = min(img.width, max(xs) + pad + 1)
+    y1 = min(img.height, max(ys) + pad + 1)
+    src = (float(x0), float(y0), float(x1 - x0), float(y1 - y0))
+    dest = (160, 160)
+    lanczos = tmp_path / "lanczos.png"
+    vector = tmp_path / "vector.png"
+    winforms_preview.write_aa_tile(png, lanczos, src, dest)
+    winforms_preview.write_aa_tile(
+        png,
+        vector,
+        src,
+        dest,
+        gerber=gbx,
+        origin=meta["origin"],
+        ppm=meta["ppm"],
+        cache=png.with_suffix(".job.pkl"),
+    )
+    def edge_shape(path, thresh=80):
+        tile = Image.open(path)
+        xs = []
+        reds = set()
+        for y in range(tile.size[1]):
+            xhit = None
+            for x in range(tile.size[0]):
+                v = tile.getpixel((x, y))[0]
+                reds.add(v)
+                if xhit is None and v > thresh:
+                    xhit = x
+            if xhit is not None:
+                xs.append(xhit)
+        best = cur = 1
+        for i in range(1, len(xs)):
+            if xs[i] == xs[i - 1]:
+                cur += 1
+                best = max(best, cur)
+            else:
+                cur = 1
+        return best, len(set(xs)), reds, tile
+
+    lz_stair, lz_unique, lz_reds, _lz = edge_shape(lanczos)
+    vec_stair, vec_unique, vec_reds, vec_img = edge_shape(vector)
+    assert vec_img.size == dest
+    assert any(20 < r < 180 for r in vec_reds)
+    # PNG LANCZOS of a ~15px flash stays chunky; vector 2x+LANCZOS is round.
+    assert vec_stair < lz_stair
+    assert vec_unique > lz_unique
+    assert vec_unique >= 40
+
+
+def test_aa_tile_wrong_origin_falls_back_to_png(tmp_path):
+    from PIL import Image
+
+    gbx = tmp_path / "pad.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = winforms_preview.write_preview(gbx, png)
+    img = Image.open(png)
+    pix = img.load()
+    hits = [
+        (x, y)
+        for y in range(img.height)
+        for x in range(img.width)
+        if pix[x, y][0] > 40
+    ]
+    xs = [p[0] for p in hits]
+    ys = [p[1] for p in hits]
+    src = (float(min(xs)), float(min(ys)), float(max(xs) - min(xs) + 1), float(max(ys) - min(ys) + 1))
+    dest = (120, 120)
+    bad_origin = [v + 5000.0 for v in meta["origin"]]
+    out = tmp_path / "fallback.png"
+    winforms_preview.write_aa_tile(
+        png,
+        out,
+        src,
+        dest,
+        gerber=gbx,
+        origin=bad_origin,
+        ppm=meta["ppm"],
+        cache=png.with_suffix(".job.pkl"),
+    )
+    tile = Image.open(out)
+    assert tile.size == dest
+    reds = {tile.getpixel((x, dest[1] // 2))[0] for x in range(tile.size[0])}
+    assert max(reds) > 80
+
+
+def test_tile_cli_accepts_negative_origin(tmp_path):
+    import subprocess
+    import sys
+
+    from PIL import Image
+
+    png = tmp_path / "s.png"
+    Image.new("RGB", (16, 16), (10, 20, 30)).save(png)
+    out = tmp_path / "t.png"
+    rc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "gerber_ocr",
+            "tile",
+            "--image={0}".format(png),
+            "-o={0}".format(out),
+            "--src=0,0,16,16",
+            "--size=32,32",
+            "--origin=-1.5,-2,3,4",
+            "--ppm=7.08",
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    assert rc.returncode == 0, rc.stderr + rc.stdout
+    assert out.is_file() and out.stat().st_size > 50
 
 
 def test_winforms_preview_111_and_lamp(tmp_path):

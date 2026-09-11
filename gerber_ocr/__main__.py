@@ -52,6 +52,30 @@ def cmd_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tile(args: argparse.Namespace) -> int:
+    from .winforms_preview import write_aa_tile
+
+    src = [float(x) for x in args.src.split(",")]
+    size = [int(x) for x in args.size.split(",")]
+    origin = None
+    if getattr(args, "origin", None):
+        origin = [float(x) for x in args.origin.split(",")]
+    ppm = float(args.ppm) if getattr(args, "ppm", None) else None
+    gerber = getattr(args, "gerber", None) or None
+    cache = getattr(args, "cache", None) or None
+    write_aa_tile(
+        Path(args.image),
+        Path(args.out),
+        (src[0], src[1], src[2], src[3]),
+        (size[0], size[1]),
+        gerber=gerber,
+        origin=origin,
+        ppm=ppm,
+        cache=cache,
+    )
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .desktop import launch
 
@@ -114,6 +138,17 @@ def main(argv: list[str] | None = None) -> int:
     prev.add_argument("-o", "--out", required=True, help="预览 PNG 路径")
     prev.add_argument("--ocr", action="store_true", help="识别丝印位号")
     prev.set_defaults(func=cmd_preview)
+
+    tile = sub.add_parser("tile", help="LANCZOS 放大可见窗口（抗锯齿）")
+    tile.add_argument("--image", required=True, help="全板 PNG")
+    tile.add_argument("-o", "--out", required=True, help="输出 PNG")
+    tile.add_argument("--src", required=True, help="sx,sy,sw,sh 板图像素")
+    tile.add_argument("--size", required=True, help="dw,dh 客户区像素")
+    tile.add_argument("--gerber", default="", help="Gerber 文件夹或文件（矢量重栅）")
+    tile.add_argument("--origin", default="", help="xmin,ymin,xmax,ymax")
+    tile.add_argument("--ppm", default="", help="板图像素/毫米")
+    tile.add_argument("--cache", default="", help="preview 写出的 job.pkl")
+    tile.set_defaults(func=cmd_tile)
 
     w = sub.add_parser("web", help="可选：网页版")
     w.add_argument("--host", default="127.0.0.1")

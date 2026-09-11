@@ -26,8 +26,12 @@ sealed class MainForm : Form
     readonly ListView _layers = new();
     readonly ListView _coords = new();
     readonly Label _moveHint = new();
+    readonly Timer _aaTimer = new() { Interval = 150 };
     bool _busy;
+    bool _tileBusy;
+    bool _aaPending;
     string? _source;
+    string? _previewPng;
     double _moveMm = 0.010;
 
     public MainForm(Args args)
@@ -49,25 +53,26 @@ sealed class MainForm : Form
 
         _status.SizingGrip = false;
         _status.LayoutStyle = ToolStripLayoutStyle.Table;
-        _status.BackColor = Color.FromArgb(17, 17, 17);
+        _status.BackColor = UiChrome.Status;
+        _status.Renderer = new DarkToolStripRenderer();
         _rel.Name = "xLocationToolStripStatusLabel";
         _rel.AutoSize = false;
         _rel.Width = 520;
-        _rel.ForeColor = Color.FromArgb(221, 221, 221);
+        _rel.ForeColor = UiChrome.Text;
         _rel.Text = "相对坐标: (0.000, 0.000) [基准（0.000,0.000）]";
         _scale.Name = "scaleToolStripStatusLabel";
         _scale.AutoSize = false;
         _scale.Width = 100;
-        _scale.ForeColor = Color.FromArgb(180, 220, 180);
+        _scale.ForeColor = UiChrome.Green;
         _scale.Text = "缩放 1.00x";
         _layerName.Name = "LayerNameToolStripStatusLabel";
         _layerName.AutoSize = false;
         _layerName.Width = 160;
-        _layerName.ForeColor = Color.FromArgb(200, 200, 200);
+        _layerName.ForeColor = UiChrome.Text;
         _layerName.Text = "";
         _meta.Name = "toolStripStatusLabel2";
         _meta.AutoSize = false;
-        _meta.ForeColor = Color.FromArgb(200, 200, 200);
+        _meta.ForeColor = UiChrome.Text;
         _meta.Spring = true;
         _meta.TextAlign = ContentAlignment.MiddleRight;
         _meta.Text = "元件定位0/0:库号码[]物料编码[]规格型号[]角度[] [焊盘]基准角[]放置角[]";
@@ -76,25 +81,19 @@ sealed class MainForm : Form
         _status.Items.Add(_layerName);
         _status.Items.Add(_meta);
 
-        _layers.View = View.Details;
-        _layers.FullRowSelect = true;
-        _layers.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        StyleList(_layers);
         _layers.Columns.Add("图层", 140);
         _layers.Columns.Add("数量", 50);
         _layers.Dock = DockStyle.Fill;
-        _layers.BackColor = Color.FromArgb(28, 28, 28);
-        _layers.ForeColor = Color.White;
+        _layers.HeaderStyle = ColumnHeaderStyle.None;
 
-        _coords.View = View.Details;
-        _coords.FullRowSelect = true;
-        _coords.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        StyleList(_coords);
         _coords.LabelEdit = true;
         _coords.Columns.Add("位号", 70);
         _coords.Columns.Add("X", 70);
         _coords.Columns.Add("Y", 70);
         _coords.Dock = DockStyle.Fill;
-        _coords.BackColor = Color.FromArgb(28, 28, 28);
-        _coords.ForeColor = Color.White;
+        _coords.HeaderStyle = ColumnHeaderStyle.None;
         _coords.SelectedIndexChanged += (_, _) =>
         {
             if (_coords.SelectedItems.Count == 0) return;
@@ -107,12 +106,43 @@ sealed class MainForm : Form
             }
         };
 
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        tabs.TabPages.Add(Tab("图层", _layers));
-        tabs.TabPages.Add(Tab("坐标", _coords));
+        var tabBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 28,
+            BackColor = UiChrome.Bar,
+            Padding = new Padding(4, 2, 4, 2),
+        };
+        var tabLayers = DarkTab("图层", true);
+        var tabCoords = DarkTab("坐标", false);
+        var layerPage = WrapList("图层", "数量", _layers);
+        var coordPage = WrapList("位号", "X / Y", _coords);
+        coordPage.Visible = false;
+        tabLayers.Click += (_, _) =>
+        {
+            layerPage.Visible = true;
+            coordPage.Visible = false;
+            tabLayers.BackColor = UiChrome.Header;
+            tabLayers.ForeColor = UiChrome.Yellow;
+            tabCoords.BackColor = UiChrome.FlatBtn;
+            tabCoords.ForeColor = UiChrome.Text;
+        };
+        tabCoords.Click += (_, _) =>
+        {
+            layerPage.Visible = false;
+            coordPage.Visible = true;
+            tabCoords.BackColor = UiChrome.Header;
+            tabCoords.ForeColor = UiChrome.Yellow;
+            tabLayers.BackColor = UiChrome.FlatBtn;
+            tabLayers.ForeColor = UiChrome.Text;
+        };
+        tabBar.Controls.Add(tabLayers);
+        tabBar.Controls.Add(tabCoords);
 
-        var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = Color.FromArgb(28, 28, 28) };
-        left.Controls.Add(tabs);
+        var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = UiChrome.Panel };
+        left.Controls.Add(layerPage);
+        left.Controls.Add(coordPage);
+        left.Controls.Add(tabBar);
 
         Controls.Add(_board);
         Controls.Add(left);
@@ -123,6 +153,12 @@ sealed class MainForm : Form
 
         _board.CrossMoved += OnCross;
         _board.MarqueeDone += _ => RefreshCoordList();
+        _aaTimer.Tick += (_, _) =>
+        {
+            _aaTimer.Stop();
+            RequestAaTile();
+        };
+        _board.ViewIdle += ScheduleAaTile;
         AllowDrop = true;
         DragEnter += pcbImagePanel_DragEnter;
         DragDrop += pcbImagePanel_DragDrop;
@@ -144,16 +180,52 @@ sealed class MainForm : Form
         };
     }
 
-    static TabPage Tab(string title, Control child)
+    static void StyleList(ListView lv)
     {
-        var page = new TabPage(title);
-        page.Controls.Add(child);
+        lv.View = View.Details;
+        lv.FullRowSelect = true;
+        lv.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        lv.BackColor = UiChrome.Panel;
+        lv.ForeColor = Color.White;
+        lv.BorderStyle = BorderStyle.None;
+        lv.OwnerDraw = true;
+        lv.DrawColumnHeader += UiChrome.PaintListHeader;
+        lv.DrawItem += UiChrome.PaintListItem;
+        lv.DrawSubItem += UiChrome.PaintListSubItem;
+        UiChrome.DropVisualTheme(lv);
+    }
+
+    static Button DarkTab(string text, bool on)
+    {
+        var b = FlatButton(text);
+        b.BackColor = on ? UiChrome.Header : UiChrome.FlatBtn;
+        b.ForeColor = on ? UiChrome.Yellow : UiChrome.Text;
+        return b;
+    }
+
+    static Panel WrapList(string a, string b, ListView lv)
+    {
+        var page = new Panel { Dock = DockStyle.Fill, BackColor = UiChrome.Panel };
+        var hdr = new Panel { Dock = DockStyle.Top, Height = 22, BackColor = UiChrome.Header };
+        var la = new Label { Text = a, ForeColor = UiChrome.Yellow, BackColor = UiChrome.Header, AutoSize = true, Left = 8, Top = 3 };
+        var lb = new Label { Text = b, ForeColor = UiChrome.Yellow, BackColor = UiChrome.Header, AutoSize = true, Left = 120, Top = 3 };
+        hdr.Controls.Add(la);
+        hdr.Controls.Add(lb);
+        page.Controls.Add(lv);
+        page.Controls.Add(hdr);
         return page;
     }
 
     ToolStrip BuildToolbar()
     {
-        var bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, BackColor = Color.FromArgb(28, 28, 28) };
+        var bar = new ToolStrip
+        {
+            GripStyle = ToolStripGripStyle.Hidden,
+            BackColor = UiChrome.Bar,
+            ForeColor = Color.White,
+            Renderer = new DarkToolStripRenderer(),
+            Padding = new Padding(4, 2, 4, 2),
+        };
         bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
         bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard));
         bar.Items.Add(Btn("合并", Color.FromArgb(58, 138, 74), MergeGerber));
@@ -168,7 +240,14 @@ sealed class MainForm : Form
 
     static ToolStripButton Btn(string text, Color bg, Action click)
     {
-        var b = new ToolStripButton(text) { DisplayStyle = ToolStripItemDisplayStyle.Text, BackColor = bg, ForeColor = Color.White };
+        var b = new ToolStripButton(text)
+        {
+            DisplayStyle = ToolStripItemDisplayStyle.Text,
+            BackColor = bg,
+            ForeColor = Color.White,
+            AutoSize = true,
+            Padding = new Padding(8, 2, 8, 2),
+        };
         b.Click += (_, _) => click();
         return b;
     }
@@ -178,15 +257,15 @@ sealed class MainForm : Form
         var row = new FlowLayoutPanel
         {
             AutoSize = true,
-            BackColor = Color.FromArgb(28, 28, 28),
+            BackColor = UiChrome.Bar,
             Padding = new Padding(6, 2, 6, 2),
             WrapContents = true,
         };
-        void addLbl(string t, Color c) => row.Controls.Add(new Label { Text = t, ForeColor = c, AutoSize = true, Margin = new Padding(4, 6, 4, 0) });
-        addLbl("移动量", Color.FromArgb(242, 225, 74));
+        void addLbl(string t, Color c) => row.Controls.Add(new Label { Text = t, ForeColor = c, BackColor = UiChrome.Bar, AutoSize = true, Margin = new Padding(4, 6, 4, 0) });
+        addLbl("移动量", UiChrome.Yellow);
         foreach (var s in new[] { "0.010", "0.100", "1.000" })
         {
-            var btn = new Button { Text = s, AutoSize = true };
+            var btn = FlatButton(s);
             double mm = double.Parse(s, CultureInfo.InvariantCulture);
             btn.Click += (_, _) =>
             {
@@ -195,20 +274,38 @@ sealed class MainForm : Form
             };
             row.Controls.Add(btn);
         }
-        var rot = new Button { Text = "90度R", AutoSize = true };
+        var rot = FlatButton("90度R");
         rot.Click += (_, _) => RotateSelected(90);
         row.Controls.Add(rot);
         _moveHint.Text = "移动量 0.010 mm";
-        _moveHint.ForeColor = Color.FromArgb(125, 255, 125);
+        _moveHint.ForeColor = UiChrome.Green;
+        _moveHint.BackColor = UiChrome.Bar;
         _moveHint.AutoSize = true;
         _moveHint.Margin = new Padding(4, 6, 4, 0);
         row.Controls.Add(_moveHint);
-        row.Controls.Add(new Button { Text = "跟随鼠标旋转", AutoSize = true });
-        addLbl("进板方式", Color.FromArgb(242, 225, 74));
+        row.Controls.Add(FlatButton("跟随鼠标旋转"));
+        addLbl("进板方式", UiChrome.Yellow);
         foreach (var s in new[] { "0°", "90°", "180°", "270°" })
-            row.Controls.Add(new Button { Text = s, AutoSize = true });
-        addLbl("进板 0°", Color.FromArgb(125, 255, 125));
+            row.Controls.Add(FlatButton(s));
+        addLbl("进板 0°", UiChrome.Green);
         return row;
+    }
+
+    static Button FlatButton(string text)
+    {
+        var btn = new Button
+        {
+            Text = text,
+            AutoSize = true,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = UiChrome.FlatBtn,
+            ForeColor = Color.White,
+            Margin = new Padding(2, 2, 2, 2),
+        };
+        btn.FlatAppearance.BorderColor = UiChrome.Border;
+        btn.FlatAppearance.MouseOverBackColor = UiChrome.Select;
+        btn.UseVisualStyleBackColor = false;
+        return btn;
     }
 
     void RotateSelected(double deg)
@@ -324,28 +421,56 @@ sealed class MainForm : Form
     {
         if (!string.IsNullOrWhiteSpace(_args.Image) && File.Exists(_args.Image))
         {
+            _previewPng = _args.Image;
             LoadBitmap(_args.Image!);
             ApplySidecar(Path.ChangeExtension(_args.Image!, ".meta"), _args.Image!);
+            _source = GuessSampleGerber();
+            ScheduleAaTile();
             return;
         }
-        string root = Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory();
-        foreach (var name in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
+        string? sample = GuessSampleGerber();
+        if (!string.IsNullOrEmpty(sample))
         {
-            string p;
-            try
-            {
-                p = Path.Combine(root, name);
-            }
-            catch (ArgumentException)
-            {
+            StartPreview(new[] { sample! }, ocr: false);
+        }
+    }
+
+    string? GuessSampleGerber()
+    {
+        var names = new List<string>();
+        string prefer = _layerName.Text.Trim();
+        if (!string.IsNullOrEmpty(prefer))
+            names.Add(prefer);
+        foreach (var n in new[] { "DS2L02196A", "111", "\u706f\u677f.gbx" })
+        {
+            if (!names.Contains(n))
+                names.Add(n);
+        }
+        foreach (var root in new[]
+        {
+            Args.CleanPath(_args.Samples),
+            Args.CleanPath(_args.Root),
+            Directory.GetCurrentDirectory(),
+        })
+        {
+            if (string.IsNullOrWhiteSpace(root))
                 continue;
-            }
-            if (File.Exists(p) || Directory.Exists(p))
+            foreach (var name in names)
             {
-                StartPreview(new[] { p }, ocr: false);
-                return;
+                string p;
+                try
+                {
+                    p = Path.Combine(root, name);
+                }
+                catch (ArgumentException)
+                {
+                    continue;
+                }
+                if (File.Exists(p) || Directory.Exists(p))
+                    return p;
             }
         }
+        return null;
     }
 
     void GrabCoords()
@@ -453,8 +578,12 @@ sealed class MainForm : Form
         StartPython(sb.ToString(), busyText: ocr ? "识别中" : "数据准备中", after: () =>
         {
             if (File.Exists(png))
+            {
+                _previewPng = png;
                 LoadBitmap(png);
+            }
             ApplySidecar(Path.ChangeExtension(png, ".meta"), files[0]);
+            ScheduleAaTile();
             after?.Invoke();
         });
     }
@@ -551,7 +680,14 @@ sealed class MainForm : Form
         return new PyResult { Code = proc.HasExited ? proc.ExitCode : 1, Error = err.ToString().Trim() };
     }
 
-    static string Q(string s) => "\"" + (s ?? "").Replace("\"", "\\\"") + "\"";
+    static string Q(string s)
+    {
+        if (string.IsNullOrEmpty(s))
+            return "\"\"";
+        if (s.IndexOfAny(new[] { ' ', '\t', '"' }) < 0)
+            return s;
+        return "\"" + s.Replace("\"", "\\\"") + "\"";
+    }
 
     string AppRoot()
     {
@@ -679,6 +815,106 @@ sealed class MainForm : Form
                 item.Selected = true;
             _coords.Items.Add(item);
         }
+    }
+
+    void ScheduleAaTile()
+    {
+        _aaTimer.Stop();
+        _aaTimer.Start();
+    }
+
+    void RequestAaTile()
+    {
+        if (_tileBusy || _busy)
+        {
+            _aaPending = true;
+            return;
+        }
+        if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng))
+            return;
+        if (_board.ScaleFactorX <= 1.02f)
+        {
+            _board.SetAaTile(null, RectangleF.Empty);
+            return;
+        }
+        if (!_board.VisibleBoard(out RectangleF src, out Size dest))
+            return;
+        float z = _board.ScaleFactorX;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-aa.png");
+        var sb = new StringBuilder();
+        sb.AppendFormat(
+            CultureInfo.InvariantCulture,
+            "-m gerber_ocr tile --image={0} -o={1} --src={2},{3},{4},{5} --size={6},{7} --origin={8},{9},{10},{11} --ppm={12}",
+            Q(_previewPng!),
+            Q(outp),
+            src.X,
+            src.Y,
+            src.Width,
+            src.Height,
+            dest.Width,
+            dest.Height,
+            _board.Origin[0],
+            _board.Origin[1],
+            _board.Origin[2],
+            _board.Origin[3],
+            _board.Ppm);
+        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
+            sb.Append(" --gerber=").Append(Q(_source!));
+        string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+        if (File.Exists(cache))
+            sb.Append(" --cache=").Append(Q(cache));
+        string arguments = sb.ToString();
+        _tileBusy = true;
+        _aaPending = false;
+        _meta.Text = "抗锯齿中";
+        var worker = new BackgroundWorker();
+        worker.DoWork += (_, e) =>
+        {
+            e.Result = RunPython(arguments, _ => { });
+        };
+        worker.RunWorkerCompleted += (_, e) =>
+        {
+            void apply()
+            {
+                _tileBusy = false;
+                var rc = e.Result as PyResult;
+                bool stale = Math.Abs(_board.ScaleFactorX - z) > 1e-4f;
+                Size destNow;
+                if (!stale && _board.VisibleBoard(out RectangleF now, out destNow))
+                    stale = Math.Abs(now.X - src.X) > 0.6f
+                        || Math.Abs(now.Y - src.Y) > 0.6f
+                        || Math.Abs(now.Width - src.Width) > 0.6f
+                        || Math.Abs(now.Height - src.Height) > 0.6f;
+                if (stale || _aaPending)
+                {
+                    _aaPending = false;
+                    ScheduleAaTile();
+                    return;
+                }
+                if (rc == null || rc.Code != 0 || !File.Exists(outp))
+                {
+                    _meta.Text = "抗锯齿失败 " + (rc == null ? "" : (rc.Code + " " + rc.Error));
+                    return;
+                }
+                try
+                {
+                    using var fs = File.OpenRead(outp);
+                    using var tmp = new Bitmap(fs);
+                    if (_board.SetAaTile(tmp, src))
+                        _meta.Text = "抗锯齿 " + dest.Width + "x" + dest.Height;
+                    else
+                        _meta.Text = "抗锯齿跳过";
+                }
+                catch (Exception)
+                {
+                }
+            }
+            if (IsHandleCreated && InvokeRequired)
+                BeginInvoke(new Action(apply));
+            else
+                apply();
+        };
+        worker.RunWorkerAsync();
     }
 
     void LoadBitmap(string path)
