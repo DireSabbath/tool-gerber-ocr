@@ -1004,6 +1004,7 @@ class CadApp(ViewerToolsMixin):
         self._body = tk.Frame(self.root, bg="#000000")
         self._body.pack(fill=tk.BOTH, expand=True)
         self.canvas = tk.Canvas(self._body, bg="#000000", highlightthickness=0, cursor="none")
+        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.canvas.bind("<Motion>", self._on_move)
         self.canvas.bind("<ButtonPress-1>", self._pointer_press)
         self.canvas.bind("<B1-Motion>", self._pointer_move)
@@ -1050,7 +1051,6 @@ class CadApp(ViewerToolsMixin):
         self._build_demo_toolbar()
         self._bind_demo_keys()
         self.layer_panel = LayerPanel(self, parent=self._body)
-        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self._alive = True
         self._drain_job = self.root.after(40, self._drain)
         self._try_autoload()
@@ -1118,7 +1118,7 @@ class CadApp(ViewerToolsMixin):
         row3 = tk.Frame(cluster, bg=HUD_BG)
         row3.pack(anchor="w", pady=(4, 0))
         self.layer_lbl = tk.Label(
-            row3, text=self.layer_name, fg="#f4f4f4", bg="#111111", font=FONT_MONO, padx=6
+            row3, text=self.layer_name, fg="#f4f4f4", bg="#111111", font=FONT_UI, padx=6
         )
         self.layer_lbl.pack(side=tk.LEFT)
 

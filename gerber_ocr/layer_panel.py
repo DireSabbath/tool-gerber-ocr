@@ -24,7 +24,11 @@ class LayerPanel:
         host = parent if parent is not None else app.root
         self.frame = tk.Frame(host, bg=PANEL_BG, bd=0, highlightthickness=0, width=248)
         if parent is not None:
-            self.frame.pack(side=tk.LEFT, fill=tk.Y)
+            canvas = getattr(app, "canvas", None)
+            if canvas is not None:
+                self.frame.pack(side=tk.LEFT, fill=tk.Y, before=canvas)
+            else:
+                self.frame.pack(side=tk.LEFT, fill=tk.Y)
             self.frame.pack_propagate(False)
         else:
             self.frame.place(x=6, y=156)
