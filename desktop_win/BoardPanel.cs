@@ -150,8 +150,13 @@ sealed class BoardPanel : Panel
 
     void DropScaled()
     {
-        DropOverlay();
+        DropScaledBitmap();
         DropView();
+    }
+
+    void DropScaledBitmap()
+    {
+        DropOverlay();
         var old = _scaled;
         _scaled = null;
         old?.Dispose();
@@ -192,8 +197,11 @@ sealed class BoardPanel : Panel
         DestSize(out int w, out int h);
         if (_scaled != null && _scaled.Width == w && _scaled.Height == h)
             return;
-        DropScaled();
-        if (w > 4096 || h > 4096 || (long)w * h > 6_000_000)
+        DropScaledBitmap();
+        _viewDirty = true;
+        int cw = Math.Max(ClientSize.Width, 1);
+        int ch = Math.Max(ClientSize.Height, 1);
+        if (w > 4096 || h > 4096 || (long)w * h > Math.Max((long)cw * ch * 2, 1))
             return;
         try
         {
@@ -226,27 +234,7 @@ sealed class BoardPanel : Panel
     void RebuildOverlay()
     {
         DropOverlay();
-        if (_scaled == null || !_showMarkers || Parts.Count == 0)
-            return;
-        if ((long)_scaled.Width * _scaled.Height > 12_000_000)
-            return;
-        try
-        {
-            var bmp = (Bitmap)_scaled.Clone();
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.None;
-                g.PixelOffsetMode = PixelOffsetMode.None;
-                g.CompositingMode = CompositingMode.SourceOver;
-                g.ScaleTransform(ScaleFactorX, ScaleFactorY);
-                DrawParts(g);
-            }
-            _overlay = bmp;
-        }
-        catch (Exception)
-        {
-            _overlay = null;
-        }
+        // Pads are baked into the viewport cache in EnsureView / RenderBoard.
     }
 
     public void SyncScrollSize()
@@ -525,11 +513,26 @@ sealed class BoardPanel : Panel
         }
         try
         {
-            using var tmp = (Bitmap)_view.Clone();
             using var g = Graphics.FromImage(_view);
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.PixelOffsetMode = PixelOffsetMode.None;
-            g.DrawImageUnscaled(tmp, sdx, sdy);
+            if (!OnMono)
+            {
+                IntPtr hdc = g.GetHdc();
+                try
+                {
+                    BitBlt(hdc, sdx, sdy, _view.Width, _view.Height, hdc, 0, 0, SrcCopy);
+                }
+                finally
+                {
+                    g.ReleaseHdc(hdc);
+                }
+            }
+            else
+            {
+                using var tmp = (Bitmap)_view.Clone();
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.PixelOffsetMode = PixelOffsetMode.None;
+                g.DrawImageUnscaled(tmp, sdx, sdy);
+            }
             _viewDx = ViewDx();
             _viewDy = ViewDy();
         }
@@ -825,10 +828,28 @@ sealed class BoardPanel : Panel
             {
                 if (!OnMono && PanByScrollWindow(ViewDx() - odx, ViewDy() - ody))
                     return;
+                int sdx = ViewDx() - odx;
+                int sdy = ViewDy() - ody;
                 try
                 {
+                    ScrollView(sdx, sdy);
                     using var g = CreateGraphics();
-                    PaintVisible(g, ClientRectangle);
+                    if (ViewReady() && _view != null)
+                    {
+                        int w = ClientSize.Width;
+                        int h = ClientSize.Height;
+                        if (sdx > 0)
+                            FillViewStrip(g, new Rectangle(0, 0, sdx, h));
+                        else if (sdx < 0)
+                            FillViewStrip(g, new Rectangle(w + sdx, 0, -sdx, h));
+                        if (sdy > 0)
+                            FillViewStrip(g, new Rectangle(0, 0, w, sdy));
+                        else if (sdy < 0)
+                            FillViewStrip(g, new Rectangle(0, h + sdy, w, -sdy));
+                        BlitCache(g, _view, ClientRectangle, 0, 0);
+                    }
+                    else
+                        PaintVisible(g, ClientRectangle);
                 }
                 catch (Exception)
                 {
