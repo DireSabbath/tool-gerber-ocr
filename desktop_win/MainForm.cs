@@ -222,7 +222,9 @@ sealed class MainForm : Form
             CultureInfo.InvariantCulture,
             "相对坐标: ({0:0.000}, {1:0.000}) [基准（{2:0.000},{3:0.000}）]",
             x, y, _board.Origin[0], _board.Origin[1]);
-        _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
+        string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
+        if (_scale.Text != scale)
+            _scale.Text = scale;
         var hit = SelectedOrNearest(x, y);
         if (hit != null)
         {

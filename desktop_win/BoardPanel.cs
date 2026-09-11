@@ -8,11 +8,12 @@ namespace GerberOcr.Desktop;
 
 /// <summary>
 /// GerView pcbImagePanel: AutoScroll + ScaleFactor + GDI XOR via ControlPaint.DrawReversibleLine.
-/// Same handlers as GerView.dll (PcbImagePanel_MouseMove / MouseWheel / Paint / Scroll).
-/// Not a Tk overlay child and not a 1px Canvas/Frame hair.
+/// XOR is drawn in screen space AFTER the double-buffer blit (WM_PAINT), never into e.Graphics.
+/// Mouse move only toggles XOR; it must not Invalidate the board (that is the lag).
 /// </summary>
 sealed class BoardPanel : Panel
 {
+    const int WmPaint = 0x000F;
     Bitmap? _board;
     Point _last;
     bool _crossOn;
@@ -26,6 +27,7 @@ sealed class BoardPanel : Panel
     Point _panScroll;
     Point _marqueeA;
     Rectangle _marqueeScreen;
+    int _hudTick;
     public float ScaleFactorX = 1f;
     public float ScaleFactorY = 1f;
     public Point CrossLocation => _last;
@@ -140,8 +142,20 @@ sealed class BoardPanel : Panel
         AutoScrollPosition = new Point(sx, sy);
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        // Double-buffer blit has replaced the screen. XOR must be stamped AFTER that,
+        // not inside OnPaint (those lines are wiped, and the next erase paints ghosts).
+        if (m.Msg == WmPaint && !OnMono && _crossOn)
+            DrawMouseCross(_last, true);
+    }
+
     void PcbImagePanel_Paint(object? sender, PaintEventArgs e)
     {
+        // The blit that follows this paint destroys any screen XOR. Do not XOR-erase
+        // here: the bits are already gone, so erase would stamp ghost lines.
+        _xorVisible = false;
         Graphics g = e.Graphics;
         g.Clear(Color.Black);
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
@@ -152,7 +166,18 @@ sealed class BoardPanel : Panel
         int dy = AutoScrollPosition.Y;
         int dw = Math.Max(1, (int)Math.Round(_board.Width * ScaleFactorX));
         int dh = Math.Max(1, (int)Math.Round(_board.Height * ScaleFactorY));
-        g.DrawImage(_board, new Rectangle(dx, dy, dw, dh));
+        var dest = new Rectangle(dx, dy, dw, dh);
+        Rectangle vis = Rectangle.Intersect(dest, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
+        if (vis.Width > 0 && vis.Height > 0)
+        {
+            float sx = Math.Max(ScaleFactorX, 1e-4f);
+            float sy = Math.Max(ScaleFactorY, 1e-4f);
+            float srcX = (vis.X - dx) / sx;
+            float srcY = (vis.Y - dy) / sy;
+            float srcW = vis.Width / sx;
+            float srcH = vis.Height / sy;
+            g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
+        }
         if (ShowMarkers)
         {
             g.TranslateTransform(dx, dy);
@@ -216,16 +241,7 @@ sealed class BoardPanel : Panel
         KeepBoardUnderClient(board, client);
         Invalidate();
         ShowCrossAt(client);
-        CrossMoved?.Invoke(client);
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        if (!OnMono)
-            EraseMouseCross();
-        base.OnPaint(e);
-        if (!OnMono && _crossOn)
-            DrawMouseCross(_last, true);
+        NotifyCross();
     }
 
     void PcbImagePanel_Resize(object? sender, EventArgs e)
@@ -313,7 +329,6 @@ sealed class BoardPanel : Panel
             int nx = -_panScroll.X - (e.X - _panMouse.X);
             int ny = -_panScroll.Y - (e.Y - _panMouse.Y);
             AutoScrollPosition = new Point(nx, ny);
-            Invalidate();
             return;
         }
         if (_marquee)
@@ -328,7 +343,7 @@ sealed class BoardPanel : Panel
             return;
         }
         ShowCrossAt(e.Location);
-        CrossMoved?.Invoke(_last);
+        NotifyCross();
     }
 
     void pcbImagePanel_MouseLeave(object? sender, EventArgs e)
@@ -376,8 +391,19 @@ sealed class BoardPanel : Panel
         Invalidate();
     }
 
+    void NotifyCross()
+    {
+        int t = Environment.TickCount;
+        if (t - _hudTick < 32 && t >= _hudTick)
+            return;
+        _hudTick = t;
+        CrossMoved?.Invoke(_last);
+    }
+
     void ShowCrossAt(Point client)
     {
+        if (_crossOn && _xorVisible && client == _last)
+            return;
         if (OnMono)
         {
             Point old = _last;
@@ -389,8 +415,8 @@ sealed class BoardPanel : Panel
         }
         EraseMouseCross();
         _last = client;
-        DrawMouseCross(_last, true);
         _crossOn = true;
+        DrawMouseCross(_last, true);
     }
 
     void HideCross()
