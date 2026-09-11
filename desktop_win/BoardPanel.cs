@@ -455,7 +455,14 @@ sealed class BoardPanel : Panel
                 int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
                 g.PixelOffsetMode = PixelOffsetMode.None;
                 g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.DrawImage(_aa!, ax, ay, _aa!.Width, _aa.Height);
+                g.DrawImage(
+                    _aa!,
+                    new Rectangle(ax, ay, _aa!.Width, _aa.Height),
+                    0,
+                    0,
+                    _aa.Width,
+                    _aa.Height,
+                    GraphicsUnit.Pixel);
             }
             else
             {
@@ -463,6 +470,13 @@ sealed class BoardPanel : Panel
                 float srcY = (vis.Y - dy) / sy;
                 float srcW = vis.Width / sx;
                 float srcH = vis.Height / sy;
+                // libgdiplus HighQualityBicubic of a large downsample paints black.
+                // GerView uses NearestNeighbor+Half; zoom AA comes from the vector tile.
+                bool down = srcW >= vis.Width - 0.5f && srcH >= vis.Height - 0.5f;
+                g.InterpolationMode = down
+                    ? InterpolationMode.NearestNeighbor
+                    : InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = down ? PixelOffsetMode.Half : PixelOffsetMode.HighQuality;
                 g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
