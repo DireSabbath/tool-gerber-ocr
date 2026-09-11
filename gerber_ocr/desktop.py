@@ -477,13 +477,14 @@ class OcrCorrectionWindow:
         self._char_hits: list = []
         self._silk_sel = None
         self._char_sel = None
+        self._silk_picked = False
         self._scale_lock = True
         self.zoom_k = max(0.4, min(6.0, float(getattr(app, "_ocr_zoom", 1.0) or 1.0)))
 
         body = tk.Frame(self.win, bg="#f0f0f0")
         body.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
-        right = tk.Frame(body, bg="#f0f0f0", width=168)
+        right = tk.Frame(body, bg="#f0f0f0", width=196)
         right.pack(side=tk.RIGHT, fill=tk.Y)
         right.pack_propagate(False)
         self.listbox = tk.Listbox(right, font=("Consolas", 10), width=14, bg="white", highlightthickness=0)
@@ -611,6 +612,7 @@ class OcrCorrectionWindow:
         if self.order:
             self._silk_sel = None
             self._char_sel = None
+            self._silk_picked = False
             self.show(self.idx)
 
     def _nav_order(self) -> list[int]:
@@ -753,7 +755,7 @@ class OcrCorrectionWindow:
             for hx0, hy0, hx1, hy1, glyph, pi, ci, _full in self._char_hits:
                 if pi == char_sel[0] and ci == char_sel[1]:
                     self.view.create_rectangle(hx0, hy0, hx1, hy1, outline="#ffe14a", width=2)
-        elif sel is not None:
+        elif sel is not None and getattr(self, "_silk_picked", False):
             for hx0, hy0, hx1, hy1, text, pi in self._silk_hits:
                 if (text, pi) == sel or pi == sel[1]:
                     self.view.create_rectangle(hx0, hy0, hx1, hy1, outline="#ffe14a", width=2)
@@ -765,7 +767,7 @@ class OcrCorrectionWindow:
         p1 = mm_to_px(item.x + SEL_CROSS_MM, item.y, origin, ppm, h)
         q0 = to_view(*p0)
         q1 = to_view(*p1)
-        arm = max(6.0, abs(q1[0] - q0[0]))
+        arm = max(10.0, abs(q1[0] - q0[0]))
         self.view.create_line(cxv - arm, cyv, cxv + arm, cyv, fill="#ffffff", width=1)
         self.view.create_line(cxv, cyv - arm, cxv, cyv + arm, fill="#ffffff", width=1)
         self.view.create_text(
@@ -800,6 +802,7 @@ class OcrCorrectionWindow:
     def _apply_silk_hit(self, hit) -> None:
         _x0, _y0, _x1, _y1, text, pi = hit
         self._silk_sel = (text, pi)
+        self._silk_picked = True
         cur = self.order[self.idx] if self.order else None
         if pi == cur:
             self.entry.focus_set()
@@ -907,6 +910,7 @@ class OcrCorrectionWindow:
         if sel:
             self._silk_sel = None
             self._char_sel = None
+            self._silk_picked = False
             self.show(int(sel[0]))
 
     def _commit(self) -> None:
@@ -925,12 +929,14 @@ class OcrCorrectionWindow:
         self._commit()
         self._silk_sel = None
         self._char_sel = None
+        self._silk_picked = False
         self.show(self.idx - 1)
 
     def next(self) -> None:
         self._commit()
         self._silk_sel = None
         self._char_sel = None
+        self._silk_picked = False
         self.show(self.idx + 1)
 
 
@@ -1127,7 +1133,7 @@ class CadApp(ViewerToolsMixin):
         for role, color in (
             ("pad", "#d22078"),
             ("marker", COORD_MARKER_HEX),
-            ("silk", "#f0f0f0"),
+            ("silk", "#40c0e8"),
             ("accent", "#40c0e8"),
         ):
             sw = tk.Label(row2, text="  ", bg=color, width=2, relief=tk.RAISED, bd=1, cursor="hand2")
@@ -1142,30 +1148,32 @@ class CadApp(ViewerToolsMixin):
         )
         self.layer_lbl.pack(side=tk.LEFT)
 
-        row4 = tk.Frame(cluster, bg=HUD_BG)
-        row4.pack(anchor="w", pady=(4, 0))
-        tk.Label(row4, text="移动量", fg=YELLOW, bg=HUD_BG, font=FONT_MONO).pack(side=tk.LEFT)
+        tools = tk.Frame(getattr(self, "_status_host", cluster), bg="#111111")
+        tools.pack(side=tk.TOP, fill=tk.X, padx=6, pady=2)
+        row4 = tk.Frame(tools, bg="#111111")
+        row4.pack(side=tk.LEFT, padx=(0, 8))
+        tk.Label(row4, text="移动量", fg=YELLOW, bg="#111111", font=FONT_MONO).pack(side=tk.LEFT)
         for step in MOVE_STEPS:
             _btn(row4, f"{step:.3f}", lambda s=step: self.set_move_step(s), width=6).pack(
                 side=tk.LEFT, padx=1
             )
         _btn(row4, "90度R", lambda: self._nudge_angle(90), width=6).pack(side=tk.LEFT, padx=2)
         self._move_lbl = tk.Label(
-            row4, text="移动量 0.010 mm", fg="#7dff7d", bg=HUD_BG, font=FONT_MONO
+            row4, text="移动量 0.010 mm", fg="#7dff7d", bg="#111111", font=FONT_MONO
         )
         self._move_lbl.pack(side=tk.LEFT, padx=6)
         _btn(row4, "跟随鼠标旋转", self.toggle_follow_rotate, width=12).pack(side=tk.LEFT, padx=2)
 
-        row5 = tk.Frame(cluster, bg=HUD_BG)
-        row5.pack(anchor="w", pady=(4, 0))
-        tk.Label(row5, text="进板方式", fg=YELLOW, bg=HUD_BG, font=FONT_MONO).pack(side=tk.LEFT)
+        row5 = tk.Frame(tools, bg="#111111")
+        row5.pack(side=tk.LEFT)
+        tk.Label(row5, text="进板方式", fg=YELLOW, bg="#111111", font=FONT_MONO).pack(side=tk.LEFT)
         self._board_entry_btns = {}
         for deg in (0, 90, 180, 270):
             btn = _btn(row5, f"{deg}" + chr(176), lambda d=deg: self.set_board_entry(d), width=5)
             btn.pack(side=tk.LEFT, padx=1)
             self._board_entry_btns[deg] = btn
         self._board_entry_lbl = tk.Label(
-            row5, text="进板 0" + chr(176), fg="#7dff7d", bg=HUD_BG, font=FONT_MONO
+            row5, text="进板 0" + chr(176), fg="#7dff7d", bg="#111111", font=FONT_MONO
         )
         self._board_entry_lbl.pack(side=tk.LEFT, padx=6)
         self._sync_board_entry_lbl()
@@ -3029,7 +3037,7 @@ class CadApp(ViewerToolsMixin):
                 0, 0, 1, 1, fill=color, outline=color, width=1, stipple="gray50", tags="labels"
             )
             tid = self.canvas.create_text(
-                0, 0, text="", fill="#ffff88", anchor="sw", font=font, tags="labels"
+                0, 0, text="", fill="#ff6666", anchor="sw", font=font, tags="labels"
             )
             pool.append((rid, tid))
         for i, (mx, my, text) in enumerate(want):
