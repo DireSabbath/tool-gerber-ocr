@@ -291,6 +291,9 @@ sealed class MainForm : Form
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
         item(file, Gv.CoordCheck, CheckCoords);
+        item(file, Gv.ImportCoordCheck, ImportCoordCheck);
+        item(file, Gv.YamahaCad, () => ExportYamaha("yamaha-cad"));
+        item(file, Gv.YamahaBom, () => ExportYamaha("yamaha-bom"));
         item(file, Gv.Export, ExportAll);
         item(file, Gv.SaveS, QuickSave);
         item(file, Gv.CopyView, CopyView);
@@ -424,6 +427,8 @@ sealed class MainForm : Form
     {
         if (msg == "measure-1") Flash(Gv.Measure);
         else if (msg == "f9-1") Flash(Gv.AlignPt1);
+        else if (msg.StartsWith("f9-done:", StringComparison.Ordinal))
+            F9AlignJob(msg.Substring("f9-done:".Length));
         else if (msg == "f9-done") { RefreshCoordList(); Flash(Gv.DrawingAligned); }
         else if (msg == "picked") { RefreshCoordList(); Flash(Gv.Selected); }
         else if (msg == "rot-1") Flash(Gv.RotPt1);
@@ -432,7 +437,26 @@ sealed class MainForm : Form
         else if (msg == "map-3") Flash(Gv.MapPt3);
         else if (msg.StartsWith("map-done:", StringComparison.Ordinal))
         {
-            RunJob("two-point", "--points " + msg.Substring("map-done:".Length), Gv.Mapped);
+            string mapPts = msg.Substring("map-done:".Length);
+            string mapExtra = "--points " + mapPts;
+            if (!string.IsNullOrEmpty(_previewPng))
+            {
+                string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+                if (File.Exists(cache))
+                    mapExtra += " --cache " + Q(cache) + " --png " + Q(_previewPng!);
+            }
+            string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+            WritePartsPlc(plc);
+            string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
+            StartPython("-m gerber_ocr job --action two-point --plc " + Q(plc) + " -o " + Q(outp) + " " + mapExtra, Gv.Mapped, () =>
+            {
+                if (File.Exists(outp)) LoadParts(outp);
+                if (!string.IsNullOrEmpty(_previewPng)) ReloadPreview();
+                _board.ShowMarkers = true;
+                RefreshCoordList();
+                _board.Invalidate();
+                Flash(Gv.Mapped);
+            });
         }
         else if (msg.StartsWith("rot-done:", StringComparison.Ordinal))
         {
@@ -1012,6 +1036,31 @@ sealed class MainForm : Form
         RunJob("check-coords", "--input " + Q(dlg.FileName), Gv.Checked);
     }
 
+    void ImportCoordCheck()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportCoordCheck, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunJob("check-coords", "--input " + Q(dlg.FileName), Gv.ImportCoordCheck);
+    }
+
+    void ExportYamaha(string action)
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        string? folder = PickExportFolder();
+        if (folder == null) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(folder, ExportStem() + ".plc");
+        string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc)
+            + " --stem " + Q(ExportStem()) + " -o " + Q(outp);
+        StartPython(args, action == "yamaha-bom" ? Gv.YamahaBom : Gv.YamahaCad, () =>
+        {
+            if (File.Exists(outp)) LoadParts(outp);
+            string notes = Path.ChangeExtension(outp, ".notes");
+            Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : Gv.YamahaCad);
+        });
+    }
+
     void RunJob(string action, string extra, string done)
     {
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
@@ -1204,6 +1253,10 @@ sealed class MainForm : Form
             t.H = dlg.H;
             if (!string.IsNullOrEmpty(dlg.Feeder))
                 t.Extra["feeder"] = dlg.Feeder;
+            if (!string.IsNullOrEmpty(dlg.Nozzle))
+                t.Extra["nozzle"] = dlg.Nozzle;
+            if (!string.IsNullOrEmpty(dlg.WorkTable))
+                t.Extra["work_table"] = dlg.WorkTable;
         }
         applyBody(p);
         if (dlg.ApplyAll)
@@ -1264,16 +1317,19 @@ sealed class MainForm : Form
         StartPython(args, Gv.TeachCheck, () =>
         {
             string text = File.Exists(outp) ? File.ReadAllText(outp, Encoding.UTF8) : "";
-            using (var dlg = new TeachForm(string.IsNullOrEmpty(text) ? FromTeachBoard() : text))
-                dlg.ShowDialog(this);
+            string issues = Path.ChangeExtension(outp, ".issues");
+            var dlg = new TeachForm(string.IsNullOrEmpty(text) ? TeachForm.FromBoardText(_board) : text, issues);
+            dlg.Picked += idx =>
+            {
+                if (idx < 0 || idx >= _board.Parts.Count) return;
+                foreach (var p in _board.Parts) p.Selected = false;
+                _board.Parts[idx].Selected = true;
+                RefreshCoordList();
+                LocateSelected();
+            };
+            dlg.Show(this);
             Flash(text.IndexOf(Gv.AllCheckOk, StringComparison.Ordinal) >= 0 ? Gv.AllCheckOk : Gv.TeachCheck);
         });
-    }
-
-    string FromTeachBoard()
-    {
-        using var dlg = new TeachForm(_board);
-        return dlg.Controls.Count > 0 && dlg.Controls[0] is TextBox box ? box.Text : Gv.AllCheckOk;
     }
 
     string LayerArg()
@@ -1339,7 +1395,11 @@ sealed class MainForm : Form
         Flash(Gv.Local);
     }
 
-    void RotateAlignJob(string pts)
+    void RotateAlignJob(string pts) => AlignDrawingJob("rotate-align", pts, Gv.DrawingRotated);
+
+    void F9AlignJob(string pts) => AlignDrawingJob("f9", pts, Gv.DrawingAligned);
+
+    void AlignDrawingJob(string action, string pts, string done)
     {
         string extra = "--points " + pts;
         if (!string.IsNullOrEmpty(_previewPng))
@@ -1351,15 +1411,15 @@ sealed class MainForm : Form
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
-        string args = "-m gerber_ocr job --action rotate-align --plc " + Q(plc) + " -o " + Q(outp) + " " + extra;
-        StartPython(args, Gv.DrawingRotated, () =>
+        string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc) + " -o " + Q(outp) + " " + extra;
+        StartPython(args, done, () =>
         {
             if (File.Exists(outp)) LoadParts(outp);
             ReloadPreview();
             _board.ShowMarkers = true;
             RefreshCoordList();
             _board.Invalidate();
-            Flash(Gv.DrawingRotated);
+            Flash(done);
         });
     }
 

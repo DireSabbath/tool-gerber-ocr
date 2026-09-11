@@ -226,6 +226,11 @@ def test_winforms_project_is_gerview_stack():
     assert "NextRefdes" in src
     assert "OpenArrayPanel" in src
     assert "--cad" in main_py
+    assert "F9AlignJob" in src
+    assert "ExportYamaha" in src
+    assert "ImportCoordCheck" in src
+    assert "f9-done:" in src
+    assert "yamaha-export" in (ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
     assert "MesWipForm" in src
     assert r"\u95f4\u8dddX" in src
     assert "GraphicPads" in src

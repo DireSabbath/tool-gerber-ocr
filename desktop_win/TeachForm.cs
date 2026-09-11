@@ -1,68 +1,130 @@
 using System;
 using System.Drawing;
-using System.Text;
+using System.IO;
 using System.Windows.Forms;
 
 namespace GerberOcr.Desktop;
 
 sealed class TeachForm : Form
 {
-    public TeachForm(BoardPanel board) : this(FromBoard(board))
+    public event Action<int>? Picked;
+
+    readonly ListView _list = new();
+
+    public TeachForm(BoardPanel board) : this(FromBoard(board), "")
     {
     }
 
-    public TeachForm(string text)
+    public TeachForm(string text) : this(text, "")
+    {
+    }
+
+    public TeachForm(string text, string issuesPath)
     {
         Text = Gv.TeachCheck;
-        Width = 860;
+        Width = 920;
         Height = 420;
         StartPosition = FormStartPosition.CenterParent;
-        var box = new TextBox
+        ShowInTaskbar = false;
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        _list.View = View.Details;
+        _list.FullRowSelect = true;
+        _list.HideSelection = false;
+        _list.Dock = DockStyle.Fill;
+        _list.Columns.Add("\u79cd\u7c7b", 80);
+        _list.Columns.Add("\u673a\u5668", 90);
+        _list.Columns.Add("\u8d34\u88c5", 80);
+        _list.Columns.Add("\u5143\u4ef6", 90);
+        _list.Columns.Add("\u56fe\u6837\u540d", 160);
+        _list.Columns.Add("\u9519\u8bef\u5185\u5bb9", 360);
+        _list.DoubleClick += (_, _) => FirePick();
+        _list.KeyDown += (_, e) =>
         {
-            Multiline = true,
-            ReadOnly = true,
-            Dock = DockStyle.Fill,
-            Font = new Font("Consolas", 9f),
-            ScrollBars = ScrollBars.Both,
-            WordWrap = false,
-            Text = string.IsNullOrWhiteSpace(text) ? Gv.AllCheckOk : text,
+            if (e.KeyCode == Keys.Enter)
+                FirePick();
         };
-        Controls.Add(box);
+        Controls.Add(_list);
+        Fill(text, issuesPath);
+    }
+
+    public static string FromBoardText(BoardPanel board) => FromBoard(board);
+
+    void FirePick()
+    {
+        if (_list.SelectedItems.Count == 0) return;
+        if (_list.SelectedItems[0].Tag is int idx)
+            Picked?.Invoke(idx);
+    }
+
+    void Fill(string text, string issuesPath)
+    {
+        _list.Items.Clear();
+        if (!string.IsNullOrEmpty(issuesPath) && File.Exists(issuesPath))
+        {
+            int n = 0;
+            foreach (var line in File.ReadAllLines(issuesPath, System.Text.Encoding.UTF8))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var c = line.Split('\t');
+                int idx;
+                if (!int.TryParse(c[0], out idx)) continue;
+                n++;
+                string name = c.Length > 1 ? c[1] : "";
+                string err = c.Length > 2 ? c[2] : "";
+                string machine = c.Length > 3 ? c[3] : "";
+                string mount = c.Length > 4 ? c[4] : "";
+                AddRow(n, idx, name, err, machine, mount);
+            }
+            if (_list.Items.Count == 0)
+                AddOk();
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(text) || text.IndexOf(Gv.AllCheckOk, StringComparison.Ordinal) >= 0)
+        {
+            AddOk();
+            return;
+        }
+        foreach (var line in text.Split('\n'))
+        {
+            string s = line.TrimEnd('\r');
+            if (s.Length == 0) continue;
+            if (s.StartsWith("\u79cd\u7c7b", StringComparison.Ordinal)) continue;
+            var item = new ListViewItem(s);
+            _list.Items.Add(item);
+        }
+        if (_list.Items.Count == 0)
+            AddOk();
+    }
+
+    void AddOk()
+    {
+        var item = new ListViewItem(new[] { Gv.AllCheckOk, "", "", "", "", "" });
+        _list.Items.Add(item);
+    }
+
+    void AddRow(int n, int idx, string name, string err, string machine, string mount)
+    {
+        var item = new ListViewItem(new[]
+        {
+            n + "\u9519\u8bef",
+            machine ?? "",
+            mount ?? "",
+            "\u5143\u4ef6 " + (idx + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+            name ?? "",
+            err ?? "",
+        });
+        item.Tag = idx;
+        _list.Items.Add(item);
     }
 
     static string FromBoard(BoardPanel board)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine(Header());
         int n = 0;
         for (int i = 0; i < board.Parts.Count; i++)
         {
-            var p = board.Parts[i];
-            if (p.Pads > 0) continue;
+            if (board.Parts[i].Pads > 0) continue;
             n++;
-            string name = string.IsNullOrEmpty(p.Lib) ? (string.IsNullOrEmpty(p.Part) ? p.Refdes : p.Part) : p.Lib + p.Refdes;
-            if (string.IsNullOrEmpty(name)) name = "#" + (i + 1);
-            sb.AppendLine(Row(n, i, name, Gv.CannotContinue));
         }
-        if (n == 0)
-            sb.AppendLine(Gv.AllCheckOk);
-        return sb.ToString();
-    }
-
-    static string Header()
-    {
-        return Pad("\u79cd\u7c7b", 8) + Pad("\u673a\u5668", 12) + Pad("\u8d34\u88c5", 10) + Pad("\u5143\u4ef6", 10) + Pad("\u56fe\u6837\u540d", 16) + "\u9519\u8bef\u5185\u5bb9";
-    }
-
-    static string Row(int n, int idx, string name, string err)
-    {
-        return Pad(n + "\u9519\u8bef", 8) + Pad("", 12) + Pad("", 10) + Pad("\u5143\u4ef6 " + (idx + 1), 10) + Pad(name, 16) + err;
-    }
-
-    static string Pad(string s, int width)
-    {
-        int w = 0;
-        foreach (var ch in s) w += ch > 127 ? 2 : 1;
-        return s + new string(' ', Math.Max(0, width - w));
+        return n == 0 ? Gv.AllCheckOk : Gv.CannotContinue;
     }
 }

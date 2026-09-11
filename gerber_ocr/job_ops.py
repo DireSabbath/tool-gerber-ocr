@@ -694,6 +694,81 @@ def write_station_list(
     return path
 
 
+def write_mes_wip(
+    placements: list[Placement],
+    path: str | Path,
+    *,
+    machine: str = "",
+    side: str = "T",
+    program: str = "",
+) -> Path:
+    """SMT MES 在制品 Excel (machine / side / station groups)."""
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    groups: dict[str, list[Placement]] = {}
+    order = []
+    for p in placements:
+        key = extra_get(p, "station", "feeder") or p.material or p.part or p.refdes or "-"
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(p)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = machine[:31]
+    ws["A1"] = "\u5728\u5236\u54c1"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or ""
+    ws["C5"] = machine
+    ws["E3"] = side_u
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    ws["F5"] = len(placements)
+    headers = ["\u7ad9\u4f4d", "\u4f9b\u6599\u5668", "\u7528\u91cf", "\u673a\u53f0", "\u9762\u522b", "\u56fe\u6837\u540d"]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(7, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    for n, key in enumerate(order, start=1):
+        ws.cell(7 + n, 1, n)
+        ws.cell(7 + n, 2, key)
+        ws.cell(7 + n, 3, len(groups[key]))
+        ws.cell(7 + n, 4, machine)
+        ws.cell(7 + n, 5, side_u)
+        ws.cell(7 + n, 6, program or "")
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 16
+    wb.save(path)
+    return path
+
+
+def yamaha_export_files(placements, folder, *, stem: str = "out", which: str = "yamaha-export") -> dict:
+    from .yamaha import write_yamaha_bom, write_yamaha_cad, write_yamaha_fdx
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    table = table_from_placements(placements)
+    out = {}
+    want = str(which or "yamaha-export")
+    if want in ("yamaha-cad", "yamaha-export"):
+        out["cad"] = str(write_yamaha_cad(table, folder / "{0}_yamahaCAD.csv".format(stem)))
+        out["fdx"] = str(write_yamaha_fdx(table, folder / "{0}_yamaha.fdx".format(stem)))
+    if want in ("yamaha-bom", "yamaha-export"):
+        out["bom"] = str(write_yamaha_bom(table, folder / "{0}_yamahaBOM.csv".format(stem)))
+    return out
+
+
 def xor_two_masks(a, b):
     return xor_masks(a, b)
 

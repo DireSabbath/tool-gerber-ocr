@@ -1137,10 +1137,12 @@ sealed class BoardPanel : Panel
             }
             else
             {
-                ApplyF9(_measureOr(_alignA), x, y);
+                string pts = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "f9-done:{0:0.###},{1:0.###},{2:0.###},{3:0.###}",
+                    _measureOr(_alignA).X, _measureOr(_alignA).Y, x, y);
                 _alignA = null;
                 ClickTool = "select";
-                ToolFlash?.Invoke("f9-done");
+                ToolFlash?.Invoke(pts);
             }
             return true;
         }

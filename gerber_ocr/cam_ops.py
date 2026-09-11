@@ -387,6 +387,84 @@ def rotate_layers_about(layers, origin, ppm: float, p1, angle_deg: float) -> dic
     return {"n": n, "layers": names, "angle": float(angle_deg)}
 
 
+def parsed_bounds(layers, pad: float = 2.0):
+    xs: list[float] = []
+    ys: list[float] = []
+    for layer in layers or []:
+        parsed = getattr(layer, "parsed", None)
+        if parsed is None:
+            continue
+        for flash in getattr(parsed, "flashes", []) or []:
+            xs.append(float(flash.x))
+            ys.append(float(flash.y))
+        for draw in getattr(parsed, "draws", []) or []:
+            xs.extend((float(draw.x0), float(draw.x1)))
+            ys.extend((float(draw.y0), float(draw.y1)))
+        for region in getattr(parsed, "regions", []) or []:
+            for x, y in region.points or []:
+                xs.append(float(x))
+                ys.append(float(y))
+    if not xs:
+        return None
+    return (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
+
+
+def remask_all(layers, origin, ppm: float) -> int:
+    n = 0
+    for layer in layers or []:
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        remask_layer(layer, origin, ppm)
+        n += 1
+    return n
+
+
+def f9_layers(layers, origin, ppm: float, p1, p2) -> tuple[dict, tuple]:
+    """F9: rotate p1->p2 onto +X, then shift so p1 is the drawing origin."""
+    ang = -math.degrees(math.atan2(float(p2[1]) - float(p1[1]), float(p2[0]) - float(p1[0])))
+    info = rotate_layers_about(layers, origin, ppm, p1, ang)
+    dx, dy = -float(p1[0]), -float(p1[1])
+    n = 0
+    for layer in layers or []:
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        n += _map_parsed_xy(getattr(layer, "parsed", None), lambda x, y: (x + dx, y + dy))
+    new_origin = parsed_bounds(layers) or origin_tuple(origin)
+    remask_all(layers, new_origin, ppm)
+    info["n"] = n
+    info["shift"] = [dx, dy]
+    info["origin"] = [float(v) for v in new_origin]
+    return info, new_origin
+
+
+def map_layers(layers, origin, ppm: float, src1, src2, dst1, dst2) -> tuple[dict, tuple]:
+    """Similarity map of every Gerber layer (GerView two-point)."""
+    ang_s = math.atan2(float(src2[1]) - float(src1[1]), float(src2[0]) - float(src1[0]))
+    ang_d = math.atan2(float(dst2[1]) - float(dst1[1]), float(dst2[0]) - float(dst1[0]))
+    rad = ang_d - ang_s
+    c, s = math.cos(rad), math.sin(rad)
+    sx, sy = float(src1[0]), float(src1[1])
+    dx, dy = float(dst1[0]), float(dst1[1])
+
+    def fn(x, y):
+        x, y = x - sx, y - sy
+        return (x * c - y * s + dx, x * s + y * c + dy)
+
+    n = 0
+    names = []
+    for layer in layers or []:
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        k = _map_parsed_xy(getattr(layer, "parsed", None), fn)
+        if not k:
+            continue
+        n += k
+        names.append(layer.name)
+    new_origin = parsed_bounds(layers) or origin_tuple(origin)
+    remask_all(layers, new_origin, ppm)
+    return {"n": n, "layers": names, "origin": [float(v) for v in new_origin]}, new_origin
+
+
 def independent_cluster(layers, side: str) -> list[Placement]:
     """Per-face pad clustering (GerView \u72ec\u7acb\u8bc6\u522b) using the paste/copper pipeline."""
     from .match import match_hits_to_components

@@ -627,3 +627,67 @@ def test_merge_cad_bom_job(tmp_path: Path):
     notes = Path(report["out"]).with_suffix(".notes").read_text(encoding="utf-8")
     assert "matched=2" in notes
     assert "CAD\u6709/BOM\u65e0" in notes
+
+
+def test_f9_two_point_layers_yamaha_and_mes_wip(tmp_path: Path):
+    from gerber_ocr.gerber import Aperture, Flash, GerberLayer
+    from gerber_ocr.job_cli import run_job
+    from gerber_ocr.job_ops import dump_plc, load_plc_ex
+    from gerber_ocr.view_layers import ViewLayer
+    from gerber_ocr.cam_ops import remask_layer
+    from gerber_ocr.winforms_preview import save_preview_outputs
+
+    rows = [_p("R1", 1.0, 1.0), _p("R2", 2.0, 1.0)]
+    plc = dump_plc(rows, tmp_path / "in.plc")
+    ap = {10: Aperture(10, "R", 0.5, 0.4)}
+    g1 = GerberLayer("a.gtl", "mm", 4, ap, [Flash("t", 1.0, 1.0, 0.5, 0.4, "R", 10)], [], [])
+    la = ViewLayer("a", "a.gtl", "gerber", (255, 0, 0), parsed=g1, view_kind="copper")
+    origin = (0.0, 0.0, 8.0, 8.0)
+    ppm = 12.0
+    remask_layer(la, origin, ppm)
+    png = tmp_path / "cam.png"
+    save_preview_outputs(png, [la], origin, ppm, placements=rows, layer_name="t")
+    cache = png.with_suffix(".job.pkl")
+    f9 = run_job(
+        action="f9",
+        plc=str(plc),
+        out=str(tmp_path / "f9.plc"),
+        points="1,1,2,1",
+        cache=str(cache),
+        png=str(png),
+    )
+    assert f9["count"] == 2
+    got = load_plc_ex(f9["out"])
+    assert abs(got[0].x) < 1e-6
+    assert abs(got[0].y) < 1e-6
+    yam = run_job(
+        action="yamaha-export",
+        plc=str(plc),
+        out=str(tmp_path / "y.plc"),
+        stem="job",
+    )
+    assert Path(yam["cad"]).is_file()
+    assert Path(yam["fdx"]).is_file()
+    assert Path(yam["bom"]).is_file()
+    wip = run_job(
+        action="mes-wip",
+        plc=str(plc),
+        out=str(tmp_path / "wip.json"),
+        line="S2NPM",
+        side="T",
+        stem="P1",
+    )
+    assert Path(wip["xlsx"]).is_file()
+    from openpyxl import load_workbook
+
+    ws = load_workbook(wip["xlsx"]).active
+    assert ws["C5"].value == "S2NPM"
+    teach = run_job(
+        action="teach-check",
+        plc=str(dump_plc([Placement("U1", 1, 2, 0, 0, 1, 1, 1, "g", pads=[])], tmp_path / "t.plc")),
+        out=str(tmp_path / "teach.txt"),
+    )
+    issues = Path(teach["out"]).with_suffix(".issues")
+    assert issues.is_file()
+    assert issues.read_text(encoding="utf-8").split("\t", 1)[0] == "0"
+

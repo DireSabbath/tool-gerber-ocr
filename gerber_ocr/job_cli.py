@@ -32,12 +32,15 @@ from .job_ops import (
     teach_any_angle,
     two_point_map,
     write_station_list,
+    write_mes_wip,
 )
 from .cam_ops import (
     apply_export_profile,
     apply_side_visibility,
     check_coords,
     delete_flashes_in_boxes,
+    f9_layers,
+    map_layers,
     ensure_masks,
     import_pdf_overlay,
     independent_cluster,
@@ -109,9 +112,18 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         pts = _floats(kw.get("points") or "", 4)
         if len(pts) < 4:
             raise SystemExit("f9 needs --points x1,y1,x2,y2")
-        placements = f9_align(placements, (pts[0], pts[1]), (pts[2], pts[3]))
+        p1, p2 = (pts[0], pts[1]), (pts[2], pts[3])
+        placements = f9_align(placements, p1, p2)
         dump_plc(placements, dest)
-        return {"action": action, "count": len(placements), "out": str(dest)}
+        info = {"action": action, "count": len(placements), "out": str(dest)}
+        if kw.get("cache"):
+            layers, origin, ppm = _load_cache(kw)
+            cam, origin = f9_layers(layers, origin, ppm, p1, p2)
+            png = _preview_png(kw, dest)
+            rewrite_preview(layers, origin, ppm, png, placements=placements)
+            info.update(cam)
+            info["png"] = str(png)
+        return info
 
     if action == "rotate-align":
         pts = _floats(kw.get("points") or "", 4)
@@ -143,7 +155,23 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             (pts[6], pts[7]),
         )
         dump_plc(placements, dest)
-        return {"action": action, "count": len(placements), "out": str(dest)}
+        info = {"action": action, "count": len(placements), "out": str(dest)}
+        if kw.get("cache"):
+            layers, origin, ppm = _load_cache(kw)
+            cam, origin = map_layers(
+                layers,
+                origin,
+                ppm,
+                (pts[0], pts[1]),
+                (pts[2], pts[3]),
+                (pts[4], pts[5]),
+                (pts[6], pts[7]),
+            )
+            png = _preview_png(kw, dest)
+            rewrite_preview(layers, origin, ppm, png, placements=placements)
+            info.update(cam)
+            info["png"] = str(png)
+        return info
 
     if action == "front-back":
         pitch = float(kw.get("pitch") or 0) or None
@@ -343,6 +371,11 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                 idx, name, err, machine, mount = item
                 lines.append(teach_inspect_row(n, idx, name, err, machine, mount))
         dest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        issue_lines = []
+        for item in issues:
+            idx, name, err, machine, mount = item
+            issue_lines.append("\t".join([str(idx), str(name), str(err), str(machine), str(mount)]))
+        dest.with_suffix(".issues").write_text("\n".join(issue_lines) + "\n", encoding="utf-8")
         return {"action": action, "issues": len(issues), "ok": not issues, "out": str(dest)}
 
     if action == "lib-list":
@@ -561,9 +594,35 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         table = kw.get("input") or kw.get("bom") or ""
         report = check_coords(placements, table)
         dump_plc(placements, dest)
+        note = "matched={0} missing={1} delta={2}".format(
+            report.get("matched", 0),
+            report.get("missing", 0),
+            len(report.get("delta") or []),
+        )
+        dest.with_suffix(".notes").write_text(note + "\n", encoding="utf-8")
         report["action"] = action
         report["out"] = str(dest)
+        report["text"] = note
         return report
+
+    if action in ("yamaha-cad", "yamaha-bom", "yamaha-export"):
+        from .job_ops import yamaha_export_files
+
+        folder = dest.parent if dest.suffix else dest
+        files = yamaha_export_files(
+            placements,
+            folder,
+            stem=kw.get("stem") or dest.stem or "out",
+            which=action,
+        )
+        dump_plc(placements, dest if dest.suffix else folder / "yamaha.plc")
+        files["action"] = action
+        files["out"] = str(dest)
+        dest.with_suffix(".notes").write_text(
+            " ".join("{0}={1}".format(k, v) for k, v in files.items() if k not in ("action", "out")) + "\n",
+            encoding="utf-8",
+        )
+        return files
 
     if action == "independent":
         layers, origin, ppm = _load_cache(kw)
@@ -633,6 +692,12 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             "out": str(dest),
         }
         dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        xlsx = dest.with_suffix(".xlsx")
+        write_mes_wip(placements, xlsx, machine=machine, side=side, program=program)
+        payload["xlsx"] = str(xlsx)
+        dest.with_suffix(".notes").write_text(
+            "{0} {1} xlsx={2}\n".format(machine, side, xlsx), encoding="utf-8"
+        )
         return payload
 
     raise SystemExit("unknown job action %s" % action)
