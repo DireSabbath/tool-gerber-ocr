@@ -3101,11 +3101,11 @@ class ViewerToolsMixin:
             if st.get("hair_h") is not None:
                 return
             cv = st["canvas"]
-            st["hair_h"] = tk.Frame(cv, bg="#ffffff")
-            st["hair_v"] = tk.Frame(cv, bg="#ffffff")
-            st["hair_dot"] = tk.Frame(cv, bg="#ffe14a")
+            hair_kw = dict(highlightthickness=0, bd=0, cursor="none", takefocus=0)
+            st["hair_h"] = tk.Canvas(cv, bg="#ffffff", width=1, height=1, **hair_kw)
+            st["hair_v"] = tk.Canvas(cv, bg="#ffffff", width=1, height=1, **hair_kw)
+            st["hair_dot"] = tk.Canvas(cv, bg="#ffe14a", width=7, height=7, **hair_kw)
             for w in (st["hair_h"], st["hair_v"], st["hair_dot"]):
-                w.configure(cursor="none", takefocus=0, bd=0, highlightthickness=0)
                 w.bind("<Motion>", lambda e, s=st: _hover(e, s))
                 w.bind("<Enter>", lambda e, s=st: _hover(e, s))
                 w.bind("<ButtonPress-1>", lambda e, s=st: _lpress(e, s))
@@ -3142,6 +3142,9 @@ class ViewerToolsMixin:
             _bind_dual_hair(st)
             want = (x, y, int(w), int(h))
             if st.get("hair_placed") != want:
+                st["hair_h"].configure(width=int(w), height=1)
+                st["hair_v"].configure(width=1, height=int(h))
+                st["hair_dot"].configure(width=7, height=7)
                 st["hair_h"].place(x=0, y=y, width=int(w), height=1)
                 st["hair_v"].place(x=x, y=0, width=1, height=int(h))
                 st["hair_dot"].place(x=x - 3, y=y - 3, width=7, height=7)

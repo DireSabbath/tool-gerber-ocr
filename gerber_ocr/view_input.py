@@ -96,18 +96,39 @@ def generate_tk_button_wheel(widget, *, up: bool, x: int = 0, y: int = 0) -> Non
     widget.event_generate(seq, x=int(x), y=int(y), when="now")
 
 
+def _root_xy(evt) -> tuple[int, int] | None:
+    """Tk 8.4.2+ fills unused Event fields with '??' (same as event.num)."""
+    xr = getattr(evt, "x_root", None)
+    yr = getattr(evt, "y_root", None)
+    if xr in (None, "", "??") or yr in (None, "", "??"):
+        return None
+    try:
+        return int(float(xr)), int(float(yr))
+    except (TypeError, ValueError):
+        return None
+
+
 def event_overlay_xy(canvas, evt) -> tuple[int, int]:
     """Canvas-local xy for overlay hairs (GerView XOR cross).
 
-    Overlay Frame widgets sit on the pointer, so evt.x/y are hair-local.
-    Real Tk events carry x_root/y_root; test stubs without those keep evt.x/y.
-    Do not use winfo_pointer*: pytest _Evt calls would pick up a stray pointer.
+    Overlay widgets sit on the pointer, so evt.x/y are hair-local.
+    Real Tk events carry x_root/y_root; Windows may send '??' instead.
+    Test stubs without x_root keep evt.x/y. Do not use winfo_pointer* for
+    those stubs — only when the event widget is the overlay hair itself.
     """
-    xr = getattr(evt, "x_root", None)
-    yr = getattr(evt, "y_root", None)
-    if xr is not None and yr is not None:
+    root = _root_xy(evt)
+    if root is not None:
         try:
-            return int(xr) - int(canvas.winfo_rootx()), int(yr) - int(canvas.winfo_rooty())
+            return root[0] - int(canvas.winfo_rootx()), root[1] - int(canvas.winfo_rooty())
+        except Exception:
+            pass
+    widget = getattr(evt, "widget", None)
+    if widget is not None and widget is not canvas:
+        try:
+            return (
+                int(canvas.winfo_pointerx() - canvas.winfo_rootx()),
+                int(canvas.winfo_pointery() - canvas.winfo_rooty()),
+            )
         except Exception:
             pass
     return field_int(getattr(evt, "x", 0), 0), field_int(getattr(evt, "y", 0), 0)
