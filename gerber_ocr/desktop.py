@@ -527,6 +527,13 @@ class OcrCorrectionWindow:
         )
         self.size_scale.set(int(round(self.zoom_k * 10)))
         self._scale_lock = False
+        _tk_set = self.size_scale.set
+
+        def _set_zoom(val, _set=_tk_set):
+            _set(val)
+            self._on_ocr_scale()
+
+        self.size_scale.set = _set_zoom  # unpacked Scale.set skips command
 
         self.view = tk.Canvas(body, bg="black", width=640, height=420, highlightthickness=1, cursor="none")
         self.view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
