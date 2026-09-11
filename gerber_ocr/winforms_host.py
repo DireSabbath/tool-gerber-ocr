@@ -15,6 +15,8 @@ def find_desktop_exe() -> Path | None:
     candidates = [
         root / EXE_NAME,
         root / "desktop_win" / "publish" / EXE_NAME,
+        root / "desktop_win" / "bin" / "Release" / "net472" / EXE_NAME,
+        root / "desktop_win" / "bin" / "Debug" / "net472" / EXE_NAME,
         root / "desktop_win" / "bin" / "Release" / "net8.0-windows" / EXE_NAME,
         root / "desktop_win" / "bin" / "Debug" / "net8.0-windows" / EXE_NAME,
     ]
@@ -38,12 +40,15 @@ def launch_winforms(samples_root: Path, *, python: str | None = None) -> bool:
         return False
     import subprocess
 
+    app_root = Path(__file__).resolve().parents[1]
     cmd = [
         str(exe),
         "--samples",
         str(samples_root),
         "--python",
         python or sys.executable,
+        "--root",
+        str(app_root),
     ]
     subprocess.call(cmd)
     return True

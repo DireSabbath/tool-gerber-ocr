@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace GerberOcr.Desktop;
@@ -15,11 +18,15 @@ sealed class MainForm : Form
     readonly BoardPanel _board = new();
     readonly StatusStrip _status = new();
     readonly ToolStripStatusLabel _rel = new();
+    readonly ToolStripStatusLabel _scale = new();
+    readonly ToolStripStatusLabel _layerName = new();
     readonly ToolStripStatusLabel _meta = new();
     readonly ListView _layers = new();
-    readonly Label _coord = new();
-    double _ppm = 7.086614173228346;
-    double[] _origin = new double[] { 0, 0, 1, 1 };
+    readonly ListView _coords = new();
+    readonly Label _moveHint = new();
+    bool _busy;
+    string? _source;
+    double _moveMm = 0.010;
 
     public MainForm(Args args)
     {
@@ -40,47 +47,65 @@ sealed class MainForm : Form
 
         _status.SizingGrip = false;
         _status.BackColor = Color.FromArgb(17, 17, 17);
+        _rel.Name = "xLocationToolStripStatusLabel";
         _rel.ForeColor = Color.FromArgb(221, 221, 221);
         _rel.Text = "相对坐标: (0.000, 0.000) [基准（0.000,0.000）]";
+        _scale.Name = "scaleToolStripStatusLabel";
+        _scale.ForeColor = Color.FromArgb(180, 220, 180);
+        _scale.Text = "缩放 1.00x";
+        _layerName.Name = "LayerNameToolStripStatusLabel";
+        _layerName.ForeColor = Color.FromArgb(200, 200, 200);
+        _layerName.Text = "";
+        _meta.Name = "toolStripStatusLabel2";
         _meta.ForeColor = Color.FromArgb(200, 200, 200);
         _meta.Spring = true;
         _meta.TextAlign = ContentAlignment.MiddleRight;
         _meta.Text = "元件定位0/0:库号码[]物料编码[]规格型号[]角度[] [焊盘]基准角[]放置角[]";
         _status.Items.Add(_rel);
+        _status.Items.Add(_scale);
+        _status.Items.Add(_layerName);
         _status.Items.Add(_meta);
 
         _layers.View = View.Details;
         _layers.FullRowSelect = true;
         _layers.HeaderStyle = ColumnHeaderStyle.Nonclickable;
-        _layers.Columns.Add("图层", 180);
-        _layers.Columns.Add("数量", 70);
+        _layers.Columns.Add("图层", 140);
+        _layers.Columns.Add("数量", 50);
         _layers.Dock = DockStyle.Fill;
         _layers.BackColor = Color.FromArgb(28, 28, 28);
         _layers.ForeColor = Color.White;
 
-        var left = new Panel { Dock = DockStyle.Left, Width = 220, BackColor = Color.FromArgb(28, 28, 28) };
-        var layerCap = new Label
+        _coords.View = View.Details;
+        _coords.FullRowSelect = true;
+        _coords.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        _coords.LabelEdit = true;
+        _coords.Columns.Add("位号", 70);
+        _coords.Columns.Add("X", 70);
+        _coords.Columns.Add("Y", 70);
+        _coords.Dock = DockStyle.Fill;
+        _coords.BackColor = Color.FromArgb(28, 28, 28);
+        _coords.ForeColor = Color.White;
+        _coords.SelectedIndexChanged += (_, _) =>
         {
-            Text = "图层",
-            ForeColor = Color.White,
-            Dock = DockStyle.Top,
-            Height = 24,
-            TextAlign = ContentAlignment.MiddleLeft,
+            if (_coords.SelectedItems.Count == 0) return;
+            int i = _coords.SelectedItems[0].Index;
+            if (i >= 0 && i < _board.Parts.Count)
+            {
+                foreach (var p in _board.Parts) p.Selected = false;
+                _board.Parts[i].Selected = true;
+                _board.Invalidate();
+            }
         };
-        left.Controls.Add(_layers);
-        left.Controls.Add(layerCap);
 
-        _coord.ForeColor = Color.FromArgb(242, 225, 74);
-        _coord.BackColor = Color.Black;
-        _coord.AutoSize = true;
-        _coord.Location = new Point(8, 8);
-        _coord.Text = "(0.00, 0.00)";
-        _coord.Font = new Font(FontFamily.GenericMonospace, 10f);
+        var tabs = new TabControl { Dock = DockStyle.Fill };
+        tabs.TabPages.Add(Tab("图层", _layers));
+        tabs.TabPages.Add(Tab("坐标", _coords));
+
+        var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = Color.FromArgb(28, 28, 28) };
+        left.Controls.Add(tabs);
 
         var canvasHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
         canvasHost.Controls.Add(_board);
-        canvasHost.Controls.Add(_coord);
-        _coord.BringToFront();
 
         var split = new SplitContainer
         {
@@ -90,7 +115,7 @@ sealed class MainForm : Form
         };
         split.Panel1.Controls.Add(left);
         split.Panel2.Controls.Add(canvasHost);
-        split.SplitterDistance = 220;
+        split.SplitterDistance = 240;
 
         Controls.Add(split);
         Controls.Add(move);
@@ -99,28 +124,32 @@ sealed class MainForm : Form
         _status.Dock = DockStyle.Bottom;
 
         _board.CrossMoved += OnCross;
+        _board.MarqueeDone += _ => RefreshCoordList();
         AllowDrop = true;
-        DragEnter += (_, e) =>
-        {
-            if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
-                e.Effect = DragDropEffects.Copy;
-        };
-        DragDrop += OnDrop;
+        DragEnter += pcbImagePanel_DragEnter;
+        DragDrop += pcbImagePanel_DragDrop;
         Shown += (_, _) => Autoload();
+    }
+
+    static TabPage Tab(string title, Control child)
+    {
+        var page = new TabPage(title);
+        page.Controls.Add(child);
+        return page;
     }
 
     ToolStrip BuildToolbar()
     {
         var bar = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, BackColor = Color.FromArgb(28, 28, 28) };
         bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
-        bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), () => { _board.SetBoard(null); _layers.Items.Clear(); }));
-        bar.Items.Add(Btn("合并", Color.FromArgb(58, 138, 74), () => { }));
-        bar.Items.Add(Btn("PDF", Color.FromArgb(138, 74, 138), () => { }));
-        bar.Items.Add(Btn("存档", Color.FromArgb(42, 106, 154), () => { }));
-        bar.Items.Add(Btn("读档", Color.FromArgb(42, 106, 106), () => { }));
-        bar.Items.Add(Btn("抓坐标", Color.FromArgb(106, 74, 42), () => { }));
-        bar.Items.Add(Btn("识别", Color.FromArgb(74, 106, 42), () => { }));
-        bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), () => { }));
+        bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard));
+        bar.Items.Add(Btn("合并", Color.FromArgb(58, 138, 74), MergeGerber));
+        bar.Items.Add(Btn("PDF", Color.FromArgb(138, 74, 138), ExportPdf));
+        bar.Items.Add(Btn("存档", Color.FromArgb(42, 106, 154), SaveArchive));
+        bar.Items.Add(Btn("读档", Color.FromArgb(42, 106, 106), LoadArchive));
+        bar.Items.Add(Btn("抓坐标", Color.FromArgb(106, 74, 42), GrabCoords));
+        bar.Items.Add(Btn("识别", Color.FromArgb(74, 106, 42), Recognize));
+        bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll));
         return bar;
     }
 
@@ -143,9 +172,24 @@ sealed class MainForm : Form
         void addLbl(string t, Color c) => row.Controls.Add(new Label { Text = t, ForeColor = c, AutoSize = true, Margin = new Padding(4, 6, 4, 0) });
         addLbl("移动量", Color.FromArgb(242, 225, 74));
         foreach (var s in new[] { "0.010", "0.100", "1.000" })
-            row.Controls.Add(new Button { Text = s, AutoSize = true });
-        row.Controls.Add(new Button { Text = "90度R", AutoSize = true });
-        addLbl("移动量 0.010 mm", Color.FromArgb(125, 255, 125));
+        {
+            var btn = new Button { Text = s, AutoSize = true };
+            double mm = double.Parse(s, CultureInfo.InvariantCulture);
+            btn.Click += (_, _) =>
+            {
+                _moveMm = mm;
+                _moveHint.Text = "移动量 " + s + " mm";
+            };
+            row.Controls.Add(btn);
+        }
+        var rot = new Button { Text = "90度R", AutoSize = true };
+        rot.Click += (_, _) => RotateSelected(90);
+        row.Controls.Add(rot);
+        _moveHint.Text = "移动量 0.010 mm";
+        _moveHint.ForeColor = Color.FromArgb(125, 255, 125);
+        _moveHint.AutoSize = true;
+        _moveHint.Margin = new Padding(4, 6, 4, 0);
+        row.Controls.Add(_moveHint);
         row.Controls.Add(new Button { Text = "跟随鼠标旋转", AutoSize = true });
         addLbl("进板方式", Color.FromArgb(242, 225, 74));
         foreach (var s in new[] { "0°", "90°", "180°", "270°" })
@@ -154,22 +198,69 @@ sealed class MainForm : Form
         return row;
     }
 
+    void RotateSelected(double deg)
+    {
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected) continue;
+            p.Rot = (p.Rot + deg) % 360;
+            double w = p.W;
+            p.W = p.H;
+            p.H = w;
+        }
+        _board.Invalidate();
+    }
+
     void OnCross(Point p)
     {
-        double x = _origin[0] + p.X / _ppm;
-        double y = _origin[3] - p.Y / _ppm;
-        _coord.Text = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
+        _board.MmAtClient(p, out double x, out double y);
+        _board.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
         _rel.Text = string.Format(
             CultureInfo.InvariantCulture,
             "相对坐标: ({0:0.000}, {1:0.000}) [基准（{2:0.000},{3:0.000}）]",
-            x, y, _origin[0], _origin[1]);
+            x, y, _board.Origin[0], _board.Origin[1]);
+        _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
+        var hit = SelectedOrNearest(x, y);
+        if (hit != null)
+        {
+            _meta.Text = string.Format(
+                CultureInfo.InvariantCulture,
+                "元件定位1/{0}:库号码[{1}]物料编码[{2}]规格型号[{3}]角度[{4:0}] [焊盘{5}]基准角[]放置角[]",
+                _board.Parts.Count, hit.Lib, hit.Mat, hit.Part, hit.Rot, hit.Pads);
+        }
     }
 
-    void OnDrop(object? sender, DragEventArgs e)
+    BoardPart? SelectedOrNearest(double x, double y)
+    {
+        foreach (var p in _board.Parts)
+        {
+            if (p.Selected) return p;
+        }
+        BoardPart? best = null;
+        double bestD = 1.2;
+        foreach (var p in _board.Parts)
+        {
+            double d = Math.Abs(p.X - x) + Math.Abs(p.Y - y);
+            if (d < bestD)
+            {
+                best = p;
+                bestD = d;
+            }
+        }
+        return best;
+    }
+
+    void pcbImagePanel_DragEnter(object? sender, DragEventArgs e)
+    {
+        if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true)
+            e.Effect = DragDropEffects.Copy;
+    }
+
+    void pcbImagePanel_DragDrop(object? sender, DragEventArgs e)
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        LoadPath(files[0]);
+        StartPreview(files, ocr: false);
     }
 
     void OpenGerber()
@@ -181,14 +272,41 @@ sealed class MainForm : Form
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) == DialogResult.OK)
-            LoadPath(dlg.FileName);
+            StartPreview(dlg.FileNames, ocr: false);
+    }
+
+    void MergeGerber()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "合并",
+            Filter = "RS274X 或 DXF 文件|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.*|所有文件|*.*",
+            Multiselect = true,
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+        var files = new List<string>();
+        if (!string.IsNullOrEmpty(_source))
+            files.Add(_source!);
+        files.AddRange(dlg.FileNames);
+        StartPreview(files.ToArray(), ocr: false);
+    }
+
+    void ClearBoard()
+    {
+        _board.SetBoard(null);
+        _layers.Items.Clear();
+        _coords.Items.Clear();
+        _source = null;
+        _layerName.Text = "";
     }
 
     void Autoload()
     {
         if (!string.IsNullOrWhiteSpace(_args.Image) && File.Exists(_args.Image))
         {
-            LoadBitmap(_args.Image);
+            LoadBitmap(_args.Image!);
+            ApplySidecar(Path.ChangeExtension(_args.Image!, ".meta"), _args.Image!);
             return;
         }
         string root = _args.Samples ?? Directory.GetCurrentDirectory();
@@ -197,72 +315,336 @@ sealed class MainForm : Form
             string p = Path.Combine(root, name);
             if (File.Exists(p) || Directory.Exists(p))
             {
-                LoadPath(p);
+                StartPreview(new[] { p }, ocr: false);
                 return;
             }
         }
     }
 
-    void LoadPath(string path)
+    void GrabCoords()
+    {
+        if (_board.Parts.Count == 0 && !string.IsNullOrEmpty(_source))
+        {
+            StartPreview(new[] { _source! }, ocr: false, after: () =>
+            {
+                _board.ShowMarkers = true;
+                _board.SelectAll();
+                RefreshCoordList();
+                _meta.Text = "已抓取元件 " + _board.Parts.Count;
+            });
+            return;
+        }
+        _board.ShowMarkers = true;
+        _board.SelectAll();
+        RefreshCoordList();
+        _meta.Text = "已抓取元件 " + _board.Parts.Count;
+        _board.Invalidate();
+    }
+
+    void Recognize()
+    {
+        if (string.IsNullOrEmpty(_source))
+        {
+            OpenGerber();
+            return;
+        }
+        StartPreview(new[] { _source! }, ocr: true, after: () =>
+        {
+            _board.ShowMarkers = true;
+            _board.ShowLabels = true;
+            RefreshCoordList();
+            int named = 0;
+            foreach (var p in _board.Parts)
+            {
+                if (!string.IsNullOrEmpty(p.Refdes)) named++;
+            }
+            _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count;
+        });
+    }
+
+    void ExportAll() => RunExport(pdfOnly: false);
+
+    void ExportPdf() => RunExport(pdfOnly: true);
+
+    void RunExport(bool pdfOnly)
+    {
+        if (string.IsNullOrEmpty(_source))
+        {
+            OpenGerber();
+            return;
+        }
+        using var dlg = new FolderBrowserDialog { Description = "导出到文件夹" };
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+        StartPython(
+            string.Format(CultureInfo.InvariantCulture, "-m gerber_ocr run {0} -o {1}{2}",
+                Q(_source!), Q(dlg.SelectedPath), pdfOnly ? "" : ""),
+            busyText: "导出中",
+            after: () => { _meta.Text = pdfOnly ? "已写出位号图 PDF" : "已导出 CSV / Excel / 位号图 PDF"; });
+    }
+
+    void SaveArchive()
+    {
+        if (string.IsNullOrEmpty(_source))
+            return;
+        using var dlg = new SaveFileDialog { Filter = "存档|*.gjob|所有文件|*.*", FileName = "board.gjob" };
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+        File.WriteAllText(dlg.FileName, "source=" + _source + "\n", Encoding.UTF8);
+        _meta.Text = "已存档";
+    }
+
+    void LoadArchive()
+    {
+        using var dlg = new OpenFileDialog { Filter = "存档|*.gjob|所有文件|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+        foreach (var line in File.ReadAllLines(dlg.FileName, Encoding.UTF8))
+        {
+            if (line.StartsWith("source=", StringComparison.Ordinal))
+            {
+                string p = line.Substring(7).Trim();
+                if (File.Exists(p) || Directory.Exists(p))
+                    StartPreview(new[] { p }, ocr: false);
+                return;
+            }
+        }
+    }
+
+    void StartPreview(string[] files, bool ocr, Action? after = null)
+    {
+        if (files.Length == 0)
+            return;
+        _source = files[0];
+        string png = Path.Combine(Path.GetTempPath(), "gerber-ocr-preview.png");
+        var sb = new StringBuilder("-m gerber_ocr preview -o ");
+        sb.Append(Q(png));
+        if (ocr)
+            sb.Append(" --ocr");
+        foreach (var f in files)
+            sb.Append(' ').Append(Q(f));
+        StartPython(sb.ToString(), busyText: ocr ? "识别中" : "数据准备中", after: () =>
+        {
+            if (File.Exists(png))
+                LoadBitmap(png);
+            ApplySidecar(Path.ChangeExtension(png, ".meta"), files[0]);
+            after?.Invoke();
+        });
+    }
+
+    void StartPython(string arguments, string busyText, Action? after)
+    {
+        if (_busy)
+            return;
+        _busy = true;
+        _meta.Text = busyText;
+        var worker = new BackgroundWorker { WorkerReportsProgress = true };
+        worker.DoWork += (_, e) =>
+        {
+            e.Result = RunPython(arguments, msg => worker.ReportProgress(0, msg));
+        };
+        worker.ProgressChanged += (_, e) =>
+        {
+            if (e.UserState is string s && s.Length > 0)
+                _meta.Text = busyText + " " + s;
+        };
+        worker.RunWorkerCompleted += (_, e) =>
+        {
+            _busy = false;
+            if (e.Error != null)
+            {
+                _meta.Text = "失败: " + e.Error.Message;
+                return;
+            }
+            var rc = e.Result as PyResult;
+            if (rc != null && rc.Code != 0)
+            {
+                _meta.Text = "失败: " + (string.IsNullOrEmpty(rc.Error) ? ("exit " + rc.Code) : rc.Error);
+                return;
+            }
+            try
+            {
+                after?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                _meta.Text = "失败: " + ex.Message;
+            }
+        };
+        worker.RunWorkerAsync();
+    }
+
+    sealed class PyResult
+    {
+        public int Code;
+        public string Error = "";
+    }
+
+    PyResult RunPython(string arguments, Action<string> progress)
     {
         string python = _args.Python ?? "python";
-        string outPng = Path.Combine(Path.GetTempPath(), "gerber-ocr-preview.png");
         var psi = new ProcessStartInfo
         {
             FileName = python,
+            Arguments = arguments,
             UseShellExecute = false,
             RedirectStandardError = true,
             RedirectStandardOutput = true,
             CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
         };
-        psi.Arguments = string.Format(
-            CultureInfo.InvariantCulture,
-            "-m gerber_ocr preview \"{0}\" -o \"{1}\"",
-            path.Replace("\"", "\\\""),
-            outPng.Replace("\"", "\\\""));
-        try
+        string root = AppRoot();
+        psi.WorkingDirectory = root;
+        psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+        psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+        string pyPath = psi.EnvironmentVariables["PYTHONPATH"] ?? "";
+        if (pyPath.Length == 0)
+            psi.EnvironmentVariables["PYTHONPATH"] = root;
+        else if (pyPath.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0)
+            psi.EnvironmentVariables["PYTHONPATH"] = root + Path.PathSeparator + pyPath;
+        var err = new StringBuilder();
+        using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        proc.OutputDataReceived += (_, ev) =>
         {
-            using var proc = Process.Start(psi);
-            proc?.WaitForExit(120_000);
-        }
-        catch (Exception ex)
+            if (string.IsNullOrEmpty(ev.Data))
+                return;
+            if (ev.Data.StartsWith("progress=", StringComparison.Ordinal))
+                progress(ev.Data.Substring("progress=".Length));
+        };
+        proc.ErrorDataReceived += (_, ev) =>
         {
-            _rel.Text = "预览失败: " + ex.Message;
-            return;
-        }
-        if (File.Exists(outPng))
-            LoadBitmap(outPng);
-        string metaPath = Path.ChangeExtension(outPng, ".meta");
-        if (File.Exists(metaPath))
-            ApplyMeta(File.ReadAllText(metaPath), path);
+            if (!string.IsNullOrEmpty(ev.Data))
+                err.AppendLine(ev.Data);
+        };
+        proc.Start();
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+        proc.WaitForExit(600_000);
+        return new PyResult { Code = proc.HasExited ? proc.ExitCode : 1, Error = err.ToString().Trim() };
     }
 
-    void ApplyMeta(string text, string fallbackName)
+    static string Q(string s) => "\"" + (s ?? "").Replace("\"", "\\\"") + "\"";
+
+    string AppRoot()
     {
-        string layerName = fallbackName;
-        foreach (var raw in text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        if (!string.IsNullOrWhiteSpace(_args.Root) && Directory.Exists(_args.Root))
+            return _args.Root!;
+        string dir = AppDomain.CurrentDomain.BaseDirectory;
+        if (Directory.Exists(Path.Combine(dir, "gerber_ocr")))
+            return dir;
+        string? samples = _args.Samples;
+        if (!string.IsNullOrEmpty(samples) && Directory.Exists(Path.Combine(samples, "gerber_ocr")))
+            return samples!;
+        return Directory.GetCurrentDirectory();
+    }
+
+    void ApplySidecar(string metaPath, string fallbackName)
+    {
+        string layerName = Path.GetFileName(fallbackName);
+        if (File.Exists(metaPath))
         {
-            int eq = raw.IndexOf('=');
-            if (eq <= 0) continue;
-            string key = raw.Substring(0, eq).Trim();
-            string val = raw.Substring(eq + 1).Trim();
-            if (key == "ppm")
-                double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out _ppm);
-            else if (key == "origin")
+            foreach (var raw in File.ReadAllLines(metaPath, Encoding.UTF8))
             {
-                var parts = val.Split(',');
-                if (parts.Length >= 4)
+                int eq = raw.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = raw.Substring(0, eq).Trim();
+                string val = raw.Substring(eq + 1).Trim();
+                if (key == "ppm")
                 {
-                    _origin = new double[4];
-                    for (int i = 0; i < 4; i++)
-                        double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out _origin[i]);
+                    double ppm;
+                    if (double.TryParse(val, NumberStyles.Float, CultureInfo.InvariantCulture, out ppm))
+                        _board.Ppm = ppm;
                 }
+                else if (key == "origin")
+                {
+                    var parts = val.Split(',');
+                    if (parts.Length >= 4)
+                    {
+                        var origin = new double[4];
+                        for (int i = 0; i < 4; i++)
+                            double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out origin[i]);
+                        _board.Origin = origin;
+                    }
+                }
+                else if (key == "layer_name")
+                    layerName = val;
             }
-            else if (key == "layer_name")
-                layerName = val;
         }
+        _layerName.Text = layerName;
+        LoadLayers(Path.ChangeExtension(metaPath, ".layers"), layerName);
+        LoadParts(Path.ChangeExtension(metaPath, ".plc"));
+        _board.Invalidate();
+    }
+
+    void LoadLayers(string path, string fallback)
+    {
         _layers.Items.Clear();
-        _layers.Items.Add(new ListViewItem(new[] { layerName, "" }));
+        if (File.Exists(path))
+        {
+            foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                if (raw.Length == 0) continue;
+                var cols = raw.Split('\t');
+                if (cols.Length < 2) continue;
+                _layers.Items.Add(new ListViewItem(new[] { cols[0], cols[1] }));
+            }
+        }
+        if (_layers.Items.Count == 0)
+            _layers.Items.Add(new ListViewItem(new[] { fallback, "" }));
+    }
+
+    void LoadParts(string path)
+    {
+        _board.Parts.Clear();
+        if (!File.Exists(path))
+        {
+            RefreshCoordList();
+            return;
+        }
+        foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+        {
+            if (raw.Length == 0 || raw.StartsWith("refdes", StringComparison.Ordinal))
+                continue;
+            var c = raw.Split('\t');
+            if (c.Length < 7) continue;
+            var p = new BoardPart
+            {
+                Refdes = c[0],
+            };
+            double.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out p.X);
+            double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Y);
+            double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Rot);
+            double.TryParse(c[4], NumberStyles.Float, CultureInfo.InvariantCulture, out p.W);
+            double.TryParse(c[5], NumberStyles.Float, CultureInfo.InvariantCulture, out p.H);
+            int.TryParse(c[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out p.Pads);
+            if (c.Length > 7)
+                double.TryParse(c[7], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Score);
+            if (c.Length > 8) p.Match = c[8];
+            if (c.Length > 9) p.Ocr = c[9];
+            if (c.Length > 10) p.Part = c[10];
+            if (c.Length > 11) p.Lib = c[11];
+            if (c.Length > 12) p.Mat = c[12];
+            _board.Parts.Add(p);
+        }
+        RefreshCoordList();
+    }
+
+    void RefreshCoordList()
+    {
+        _coords.Items.Clear();
+        foreach (var p in _board.Parts)
+        {
+            var item = new ListViewItem(new[]
+            {
+                p.Refdes,
+                p.X.ToString("0.000", CultureInfo.InvariantCulture),
+                p.Y.ToString("0.000", CultureInfo.InvariantCulture),
+            });
+            if (p.Selected)
+                item.Selected = true;
+            _coords.Items.Add(item);
+        }
     }
 
     void LoadBitmap(string path)

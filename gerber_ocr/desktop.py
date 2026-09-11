@@ -3564,4 +3564,7 @@ def launch(samples_root: str | Path = ".", *, home: bool = True) -> None:
     from .winforms_host import launch_winforms
     if launch_winforms(Path(samples_root)):
         return
+    import sys
+    if sys.platform == "win32" and os.environ.get("GERBER_OCR_TK") != "1":
+        raise SystemExit("缺少 GerberOcr.Desktop.exe")
     CadApp(Path(samples_root)).run()

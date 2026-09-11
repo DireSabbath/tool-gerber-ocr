@@ -120,7 +120,7 @@ def write_launchers(folder: Path) -> None:
     bat = (
         _launcher_env(pythonpath=True)
         + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
-        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0\"\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0\" --root \"%~dp0\"\r\n"
         ") else (\r\n"
         "  \"%~dp0runtime\\pythonw.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
         ")\r\n"
@@ -133,7 +133,7 @@ def write_launchers(folder: Path) -> None:
     console = (
         _launcher_env(pythonpath=True)
         + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
-        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0\"\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0\" --root \"%~dp0\"\r\n"
         ") else (\r\n"
         "  \"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0\"\r\n"
         ")\r\n"

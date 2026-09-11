@@ -46,6 +46,7 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "python.exe" in console
     assert "GerberOcr.Desktop.exe" in bat
     assert "--python" in bat
+    assert "--root" in bat
     assert "-m gerber_ocr serve" in bat
     assert "TCL_LIBRARY" in bat and "TK_LIBRARY" in bat
     assert "PYTHONUTF8=1" in bat and "PYTHONUTF8=1" in console

@@ -19,6 +19,7 @@ sealed class Args
     public string? Samples;
     public string? Python;
     public string? Image;
+    public string? Root;
 
     public static Args Parse(string[] args)
     {
@@ -30,6 +31,7 @@ sealed class Args
             if (n == "--samples" && v != null) { a.Samples = v; i++; }
             else if (n == "--python" && v != null) { a.Python = v; i++; }
             else if (n == "--image" && v != null) { a.Image = v; i++; }
+            else if (n == "--root" && v != null) { a.Root = v; i++; }
             else if (!n.StartsWith("-") && a.Samples == null) a.Samples = n;
         }
         return a;
