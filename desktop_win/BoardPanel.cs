@@ -11,7 +11,8 @@ namespace GerberOcr.Desktop;
 /// GerView pcbImagePanel: AutoScroll + ScaleFactor + 1px GDI hair in client space.
 /// Screen XOR reversible lines are not used for the cursor: DWM on
 /// Windows 11 wipes or misplaces those bits, and the next erase stamps ghosts.
-/// Mouse move only invalidates 3px strips; it must not Invalidate the whole board.
+/// Mouse move must not Invalidate: two 3px strips coalesce to a full-client
+/// ClipRectangle, and OptimizedDoubleBuffer then copies the whole back buffer.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -198,11 +199,21 @@ sealed class BoardPanel : Panel
 
     void PcbImagePanel_Paint(object? sender, PaintEventArgs e)
     {
-        Graphics g = e.Graphics;
-        g.Clear(Color.Black);
+        PaintVisible(e.Graphics, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
+        DrawGdiHair(e.Graphics);
+    }
+
+    void PaintVisible(Graphics g, Rectangle clip)
+    {
+        clip = Rectangle.Intersect(clip, ClientRectangle);
+        if (clip.Width <= 0 || clip.Height <= 0)
+            return;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
         g.SmoothingMode = SmoothingMode.None;
+        g.CompositingMode = CompositingMode.SourceCopy;
+        using (var bg = new SolidBrush(Color.Black))
+            g.FillRectangle(bg, clip);
         if (_board == null)
             return;
         DestSize(out int dw, out int dh);
@@ -214,17 +225,19 @@ sealed class BoardPanel : Panel
         int dx = AutoScrollPosition.X;
         int dy = AutoScrollPosition.Y;
         var dest = new Rectangle(dx, dy, dw, dh);
-        Rectangle vis = Rectangle.Intersect(dest, e.ClipRectangle.IsEmpty ? ClientRectangle : e.ClipRectangle);
+        Rectangle vis = Rectangle.Intersect(dest, clip);
         if (vis.Width > 0 && vis.Height > 0)
         {
             if (_scaled != null)
             {
                 int srcX = vis.X - dx;
                 int srcY = vis.Y - dy;
+                g.PixelOffsetMode = PixelOffsetMode.None;
                 g.DrawImage(_scaled, vis, srcX, srcY, vis.Width, vis.Height, GraphicsUnit.Pixel);
             }
             else
             {
+                g.CompositingMode = CompositingMode.SourceOver;
                 float sx = Math.Max(ScaleFactorX, 1e-4f);
                 float sy = Math.Max(ScaleFactorY, 1e-4f);
                 float srcX = (vis.X - dx) / sx;
@@ -236,18 +249,21 @@ sealed class BoardPanel : Panel
         }
         if (ShowMarkers)
         {
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.SetClip(clip);
             g.TranslateTransform(dx, dy);
             g.ScaleTransform(ScaleFactorX, ScaleFactorY);
             DrawParts(g);
             g.ResetTransform();
+            g.ResetClip();
         }
-        DrawGdiHair(g);
     }
 
     void DrawGdiHair(Graphics g)
     {
         if (!_crossOn || ClientSize.Width < 2 || ClientSize.Height < 2)
             return;
+        g.CompositingMode = CompositingMode.SourceOver;
         var oldMode = g.PixelOffsetMode;
         g.PixelOffsetMode = PixelOffsetMode.None;
         using var hair = new Pen(Color.White, 1f);
@@ -482,9 +498,19 @@ sealed class BoardPanel : Panel
         bool was = _crossOn;
         _last = client;
         _crossOn = true;
-        if (was)
-            InvalidateHair(old);
-        InvalidateHair(_last);
+        if (!IsHandleCreated)
+            return;
+        try
+        {
+            using var g = CreateGraphics();
+            if (was)
+                RestoreHair(g, old);
+            DrawGdiHair(g);
+        }
+        catch (Exception)
+        {
+            Invalidate();
+        }
     }
 
     void HideCross()
@@ -492,13 +518,26 @@ sealed class BoardPanel : Panel
         if (!_crossOn)
             return;
         _crossOn = false;
-        InvalidateHair(_last);
+        if (!IsHandleCreated)
+            return;
+        try
+        {
+            using var g = CreateGraphics();
+            RestoreHair(g, _last);
+        }
+        catch (Exception)
+        {
+            Invalidate();
+        }
     }
 
-    void InvalidateHair(Point p)
+    /// <summary>Blit the cached board back over the old 1px hair. No Invalidate.</summary>
+    void RestoreHair(Graphics g, Point p)
     {
-        Invalidate(new Rectangle(0, p.Y - 1, Math.Max(ClientSize.Width, 1), 3));
-        Invalidate(new Rectangle(p.X - 1, 0, 3, Math.Max(ClientSize.Height, 1)));
+        int w = Math.Max(ClientSize.Width, 1);
+        int h = Math.Max(ClientSize.Height, 1);
+        PaintVisible(g, new Rectangle(0, p.Y - 1, w, 3));
+        PaintVisible(g, new Rectangle(p.X - 1, 0, 3, h));
     }
 
     /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space (viewport, not a child widget).</summary>

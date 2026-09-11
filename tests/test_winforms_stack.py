@@ -19,12 +19,14 @@ def test_winforms_project_is_gerview_stack():
     src = _cs()
     assert "DrawMouseCross" in src
     assert "DrawGdiHair" in src
-    assert "InvalidateHair" in src
+    assert "RestoreHair" in src
+    assert "CreateGraphics" in src
     assert "_lastClient" in src
     assert "RebuildScaled" in src
     assert "NotifyCross" in src
     assert "TickCount" in src
-    assert "Graphics.Clear" in src or "g.Clear" in src
+    assert "FillRectangle" in src
+    assert "RestoreHair" in src
     assert "DrawReversibleFrame" in src
     assert "pcbImagePanel" in src
     assert "PcbImagePanel_Paint" in src
@@ -36,6 +38,9 @@ def test_winforms_project_is_gerview_stack():
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
     assert "Invalidate()" not in move
     assert "ShowCrossAt" in move
+    show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
+    assert "CreateGraphics" in show
+    assert "RestoreHair" in show
     assert "_rel.AutoSize = false" in src
     assert "_scale.AutoSize = false" in src
     resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
