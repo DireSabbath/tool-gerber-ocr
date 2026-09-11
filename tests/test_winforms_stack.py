@@ -57,7 +57,19 @@ def test_winforms_project_is_gerview_stack():
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
     assert "CreateGraphics" in show
     assert "RestoreHair" in show
-    assert "TryXorDraw" in show
+    assert "RestoreHairHdc" in show
+    assert "GetDC" in show
+    assert "XorHair" in show
+    hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
+    assert "RestoreHair" in hide
+    assert "XorHairHwnd" not in hide
+    restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
+    assert "blitOnly" in restore
+    assert "RestoreHairHdc" in restore
+    assert "DrawParts" not in restore
+    assert "dpiAware" in (ROOT / "desktop_win" / "app.manifest").read_text(encoding="utf-8")
+    assert "SetProcessDPIAware" in src
+    assert "ApplicationManifest" in (ROOT / "desktop_win" / "GerberOcr.Desktop.csproj").read_text(encoding="utf-8")
     hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
     assert "RestoreHair" in hide
     assert "XorHairHwnd" not in hide

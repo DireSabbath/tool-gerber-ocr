@@ -87,6 +87,7 @@ sealed class BoardPanel : Panel
     static readonly bool OnMono = Type.GetType("Mono.Runtime") != null;
     const int SrcCopy = 0x00CC0020;
     const int DstInvert = 0x00550009;
+    const int Whiteness = 0x00FF0062;
 
     [DllImport("gdi32.dll")]
     static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
@@ -641,35 +642,6 @@ sealed class BoardPanel : Panel
         return ok;
     }
 
-    bool TryXorDraw(Point p)
-    {
-        try
-        {
-            XorHairHwnd(p);
-            return true;
-        }
-        catch (Exception)
-        {
-            return false;
-        }
-    }
-
-    void XorHairHwnd(Point p)
-    {
-        IntPtr hdc = GetDC(Handle);
-        if (hdc == IntPtr.Zero)
-            throw new InvalidOperationException("GetDC");
-        try
-        {
-            if (!XorHair(hdc, p))
-                throw new InvalidOperationException("PatBlt");
-        }
-        finally
-        {
-            ReleaseDC(Handle, hdc);
-        }
-    }
-
     void DrawParts(Graphics g)
     {
         using var pad = new Pen(Color.FromArgb(210, 32, 120), 0f);
@@ -951,11 +923,30 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            using var g = CreateGraphics();
-            if (was)
-                RestoreHair(g, old);
-            if (OnMono || !TryXorDraw(_last))
+            if (OnMono)
+            {
+                using var g = CreateGraphics();
+                if (was)
+                    RestoreHair(g, old);
                 DrawGdiHair(g);
+            }
+            else
+            {
+                IntPtr hdc = GetDC(Handle);
+                if (hdc == IntPtr.Zero)
+                    throw new InvalidOperationException("GetDC");
+                try
+                {
+                    if (was)
+                        RestoreHairHdc(hdc, old);
+                    if (!XorHair(hdc, _last))
+                        DrawWhiteHair(hdc, _last);
+                }
+                finally
+                {
+                    ReleaseDC(Handle, hdc);
+                }
+            }
         }
         catch (Exception)
         {
@@ -972,8 +963,25 @@ sealed class BoardPanel : Panel
             return;
         try
         {
-            using var g = CreateGraphics();
-            RestoreHair(g, _last);
+            if (OnMono)
+            {
+                using var g = CreateGraphics();
+                RestoreHair(g, _last);
+            }
+            else
+            {
+                IntPtr hdc = GetDC(Handle);
+                if (hdc == IntPtr.Zero)
+                    throw new InvalidOperationException("GetDC");
+                try
+                {
+                    RestoreHairHdc(hdc, _last);
+                }
+                finally
+                {
+                    ReleaseDC(Handle, hdc);
+                }
+            }
         }
         catch (Exception)
         {
@@ -988,6 +996,47 @@ sealed class BoardPanel : Panel
         int h = Math.Max(ClientSize.Height, 1);
         PaintVisible(g, new Rectangle(0, p.Y - 1, w, 3), blitOnly: true);
         PaintVisible(g, new Rectangle(p.X - 1, 0, 3, h), blitOnly: true);
+    }
+
+    void RestoreHairHdc(IntPtr hdc, Point p)
+    {
+        if (!ViewReady() || _view == null || hdc == IntPtr.Zero)
+            return;
+        int w = Math.Max(ClientSize.Width, 1);
+        int h = Math.Max(ClientSize.Height, 1);
+        int y = Math.Max(0, p.Y - 1);
+        int x = Math.Max(0, p.X - 1);
+        int bh = Math.Min(3, h - y);
+        int bw = Math.Min(3, w - x);
+        using var sg = Graphics.FromImage(_view);
+        IntPtr src = sg.GetHdc();
+        try
+        {
+            if (bh > 0)
+                BitBlt(hdc, 0, y, w, bh, src, 0, y, SrcCopy);
+            if (bw > 0)
+                BitBlt(hdc, x, 0, bw, h, src, x, 0, SrcCopy);
+        }
+        finally
+        {
+            sg.ReleaseHdc(src);
+        }
+        GdiFlush();
+    }
+
+    bool DrawWhiteHair(IntPtr hdc, Point p)
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (hdc == IntPtr.Zero || w < 2 || h < 2)
+            return false;
+        bool ok = true;
+        if (p.Y >= 0 && p.Y < h)
+            ok &= PatBlt(hdc, 0, p.Y, w, 1, Whiteness);
+        if (p.X >= 0 && p.X < w)
+            ok &= PatBlt(hdc, p.X, 0, 1, h, Whiteness);
+        GdiFlush();
+        return ok;
     }
 
     /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space (viewport, not a child widget).</summary>
