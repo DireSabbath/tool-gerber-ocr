@@ -53,6 +53,8 @@ from .job_ops import (
     load_inventory,
     apply_inventory,
     write_shortage_list,
+    load_mes_ticket,
+    apply_mes_ticket,
 )
 from .cad_cam import (
     apply_cad_nets,
@@ -911,6 +913,19 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             "{0} {1} {2} xlsx={3}\n".format(job_no, status, machine, xlsx), encoding="utf-8"
         )
         return payload
+
+    if action == "mes-import":
+        srcp = Path(kw.get("input") or plc)
+        ticket = load_mes_ticket(srcp)
+        n = apply_mes_ticket(placements, ticket)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} job={1}\n".format(n, ticket.get("job_no") or ticket.get("program") or ""),
+            encoding="utf-8",
+        )
+        info = {"action": action, "out": str(dest), "matched": n}
+        info.update({k: ticket.get(k) or "" for k in ("machine", "program", "job_no", "status", "side")})
+        return info
 
     if action == "simplify-bom":
         from .yamaha import parse_table, simplify_bom, write_yamaha_bom

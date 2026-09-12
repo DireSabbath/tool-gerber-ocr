@@ -290,6 +290,8 @@ def test_winforms_project_is_gerview_stack():
     assert "universal-export" in src
     assert "ExportAssembleon" in src
     assert "ExportUniversal" in src
+    assert "mes-import" in src
+    assert "ImportMesTicket" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

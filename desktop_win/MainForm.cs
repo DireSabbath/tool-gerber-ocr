@@ -440,6 +440,7 @@ sealed class MainForm : Form
         item(job, Gv.StationList, ExportStation);
         item(job, Gv.MesWip, ExportMesWip);
         item(job, Gv.MesJob, ExportMesJob);
+        item(job, Gv.ImportMes, ImportMesTicket);
         item(job, Gv.FeederSetup, ExportFeederSetup);
         item(job, Gv.FeederCheck, CheckFeederSetup);
         item(job, Gv.Kitting, ExportKitting);
@@ -1690,6 +1691,18 @@ sealed class MainForm : Form
             string notes = Path.ChangeExtension(outp, ".notes");
             Flash(File.Exists(notes) ? File.ReadAllText(notes, Encoding.UTF8).Trim() : Gv.PrecheckBom);
         });
+    }
+
+    void ImportMesTicket()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportMes, Filter = "JSON|*.json|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-mes.plc");
+        string args = "-m gerber_ocr job --action mes-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportMes, () => { LoadParts(outp); Flash(Gv.ImportMes); });
     }
 
     void ExportMesJob()

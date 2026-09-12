@@ -1484,6 +1484,42 @@ def _pnp_file_units(path: Path) -> str:
     return "mm"
 
 
+def load_mes_ticket(path: str | Path) -> dict:
+    """File-based SMT MES ticket (JSON work order; no live SQL)."""
+    path = Path(path)
+    if path.is_dir():
+        cands = sorted(path.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not cands:
+            return {}
+        path = cands[0]
+    data = json.loads(path.read_text(encoding="utf-8", errors="replace") or "{}")
+    if not isinstance(data, dict):
+        return {}
+    return {
+        "machine": str(data.get("machine") or data.get("line") or ""),
+        "program": str(data.get("program") or data.get("stem") or ""),
+        "job_no": str(data.get("job_no") or data.get("job") or ""),
+        "status": str(data.get("status") or ""),
+        "side": str(data.get("side") or ""),
+        "path": str(path),
+    }
+
+
+def apply_mes_ticket(placements, ticket: dict | None) -> int:
+    if not ticket:
+        return 0
+    n = 0
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        for key in ("machine", "program", "job_no", "status", "side"):
+            val = ticket.get(key)
+            if val:
+                extra[key] = val
+        p.extra = extra
+        n += 1
+    return n
+
+
 def load_inventory(path: str | Path) -> dict[str, dict]:
     """SMT warehouse stock: material / qty / barcode / lot / warehouse / feeder."""
     from .yamaha import parse_table

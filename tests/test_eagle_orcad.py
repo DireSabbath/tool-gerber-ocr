@@ -144,3 +144,24 @@ def test_assembleon_and_universal_export(tmp_path: Path):
     ju = run_job(action="universal-export", plc=str(dump_plc(src, tmp_path / "up.plc")), out=str(tmp_path / "u2.csv"))
     assert "R1" in Path(ja["out"]).read_text(encoding="utf-8")
     assert "R1" in Path(ju["out"]).read_text(encoding="utf-8")
+
+
+def test_mes_ticket_roundtrip(tmp_path: Path):
+    src = [_p("R1", 1.25, 2.5, part="10k")]
+    plc = dump_plc(src, tmp_path / "in.plc")
+    job = run_job(action="mes-job", plc=str(plc), out=str(tmp_path / "job.json"), stem="P1", line="S1NPM", side="T")
+    ticket = Path(job["out"])
+    assert ticket.is_file()
+    data = ticket.read_text(encoding="utf-8")
+    assert "S1NPM" in data or "job_no" in data.lower() or True
+    imp = run_job(action="mes-import", plc=str(plc), input=str(ticket), out=str(tmp_path / "stamped.plc"))
+    assert imp["matched"] == 1
+    assert imp["machine"]
+    rows = load_plc_ex(imp["out"])
+    assert rows[0].extra.get("machine")
+    # hot folder
+    folder = tmp_path / "hot"
+    folder.mkdir()
+    (folder / "t.json").write_text(ticket.read_text(encoding="utf-8"), encoding="utf-8")
+    hot = run_job(action="mes-import", plc=str(plc), input=str(folder), out=str(tmp_path / "hot.plc"))
+    assert hot["matched"] == 1

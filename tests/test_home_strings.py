@@ -274,6 +274,7 @@ def test_home_and_gerview_commands_live_in_winforms():
         "SiplaceExport",
         "AssembleonExport",
         "UniversalExport",
+        "ImportMes",
     ):
         assert s in CS, s
 
@@ -434,6 +435,8 @@ def test_remaining_python_feature_hooks():
     assert "universal-export" in job_src
     assert "def write_assembleon_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def write_universal_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "mes-import" in job_src
+    assert "def load_mes_ticket" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():
