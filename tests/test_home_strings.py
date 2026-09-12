@@ -744,6 +744,13 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "HitsGraphic" in CS
     assert "gp.Pts" in src[src.find("void AlignCadOverlay") : src.find("void GuessArray")]
     assert "add(Gv.ExtractLamp, ExtractLampPads)" in src
+    assert "ReloadBoardGraphics" in src
+    assert "reloadParts" in src
+    assert "RotateSameCode" in src
+    assert "RotSameCode90" in src
+    rot = src[src.find("void RotateSelected") : src.find("void RotateSameCode")]
+    assert "p.W = p.H" not in rot
+    assert "p.Rot + deg" in rot
     assert "add(Gv.AlignPad, AlignPads)" in src
     assert '"extract-lamp"' in job_src
     assert '"extract-isolated"' in job_src

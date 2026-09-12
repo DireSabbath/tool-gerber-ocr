@@ -1,11 +1,12 @@
 """Tk-free GerView board operations (select / extract / lamp) for WinForms."""
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 from .gerview import same_material_pad_key
 from .match import Placement, group_key
-from .pad_geom import cluster_lamp_quads, group_same_size, isolated_pad_indices, pads_center_mean, pads_obb
+from .pad_geom import cluster_lamp_quads, group_same_size, isolated_pad_indices, pads_obb
 
 DUP_MARK = "重复位号"
 EXTRACT_MARK = "提取焊盘"
@@ -56,10 +57,14 @@ def mark_duplicate_refdes(items) -> int:
     return n
 
 
-def _stamp_polar_offset(row: Placement, group, cx: float, cy: float) -> None:
+def _stamp_polar_offset(row: Placement, w: float, h: float, rot: float) -> None:
+    """SMT-MES polar mark sits on the light-side lower-left corner of the OBB."""
+    rad = math.radians(float(rot))
+    c, s = math.cos(rad), math.sin(rad)
+    lx, ly = -abs(float(w)) / 2.0, -abs(float(h)) / 2.0
     extra = dict(row.extra or {})
-    extra["polar_x"] = str(round(float(group[0][0]) - float(cx), 4))
-    extra["polar_y"] = str(round(float(group[0][1]) - float(cy), 4))
+    extra["polar_x"] = str(round(lx * c - ly * s, 4))
+    extra["polar_y"] = str(round(lx * s + ly * c, 4))
     row.extra = extra
 
 
@@ -85,7 +90,7 @@ def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P", outlines=
             match=EXTRACT_MARK,
             pads=list(group),
         )
-        _stamp_polar_offset(row, group, cx, cy)
+        _stamp_polar_offset(row, w, h, rot)
         out.append(row)
     return out
 
@@ -97,10 +102,8 @@ def extract_lamp(pads, outlines=None) -> list[Placement]:
         group = [pads[j] for j in idxs]
         if not group:
             continue
-        mean = pads_center_mean(group)
         group_out = [outlines[j] for j in idxs] if outlines is not None else None
-        _cx, _cy, w, h, rot = pads_obb(group, outlines=group_out)
-        cx, cy = mean if mean is not None else (_cx, _cy)
+        cx, cy, w, h, rot = pads_obb(group, outlines=group_out)
         row = Placement(
             refdes="LED{0}".format(i),
             x=cx,
@@ -113,7 +116,7 @@ def extract_lamp(pads, outlines=None) -> list[Placement]:
             match=EXTRACT_MARK,
             pads=list(group),
         )
-        _stamp_polar_offset(row, group, cx, cy)
+        _stamp_polar_offset(row, w, h, rot)
         out.append(row)
     return out
 
@@ -178,7 +181,7 @@ def extract_pad_centers(pads, *, prefix: str = "PAD") -> list[Placement]:
     return placements_from_pad_groups(groups, pads, prefix=prefix)
 
 
-def extract_same_material(pads, seed=None, *, prefix: str = "P") -> list[Placement]:
+def extract_same_material(pads, seed=None, *, prefix: str = "P", outlines=None) -> list[Placement]:
     """GerView SAME_MATERIAL_PAD_ALGO: pads whose quantized W/H match the seed."""
     if not pads:
         return []
@@ -186,7 +189,7 @@ def extract_same_material(pads, seed=None, *, prefix: str = "P") -> list[Placeme
         seed = pads[0]
     key = same_material_pad_key(seed[2], seed[3])
     hits = [i for i, pad in enumerate(pads) if same_material_pad_key(pad[2], pad[3]) == key]
-    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix, outlines=outlines)
 
 
 def extract_fiducials(pads, *, prefix: str = "FID") -> list[Placement]:

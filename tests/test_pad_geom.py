@@ -334,3 +334,12 @@ def test_obb_size_is_center_span_plus_radius():
     assert abs(oy - 0.0) < 1e-9
     assert abs(w - 3.0) < 1e-6
     assert abs(h - 1.0) < 1e-6
+
+
+def test_pad_overlay_includes_short_path():
+    flashes = [Flash("paste", 1.0, 1.0, 0.6, 0.6, "C", 10)]
+    draws = [Draw("paste", 8.0, 0.0, 8.4, 0.0, 0.25)]
+    layer = GerberLayer("x.gtp", "mm", 4, {}, flashes, [], draws)
+    kinds = {prim.kind for prim in pad_overlay_prims(layer)}
+    assert "flash" in kinds
+    assert "path" in kinds

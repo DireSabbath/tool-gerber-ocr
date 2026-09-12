@@ -319,7 +319,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                     seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
                 except ValueError:
                     seed = None
-            rows = extract_same_material(pads, seed)
+            rows = extract_same_material(pads, seed, outlines=outlines)
         elif action == "extract-fiducials":
             rows = extract_fiducials(pads)
         elif action == "extract-badmarks":

@@ -861,7 +861,7 @@ def _layer_role(ly) -> str:
     return vk or k or "unknown"
 
 
-def pad_overlay_prims(layer, *, skip_path: bool = True) -> list[LayerPrim]:
+def pad_overlay_prims(layer, *, skip_path: bool = False) -> list[LayerPrim]:
     """Graphic overlay pads: flash/poly, skip thin fragments (SMT-MES _led_collect_pads)."""
     out: list[LayerPrim] = []
     for prim in collect_layer_prims(layer):
@@ -873,7 +873,7 @@ def pad_overlay_prims(layer, *, skip_path: bool = True) -> list[LayerPrim]:
     return out
 
 
-def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = True):
+def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = False):
     """Collect flash/poly pads from preview job-cache layers (SMT-MES _layer_prims)."""
     pads: list[Pad] = []
     outlines: list[Poly] = []

@@ -129,6 +129,7 @@ static class Gv
     public const string AltGraphic = "Alt框选光绘";
     public const string Parse = "解析";
     public const string Rot90 = "90度R";
+    public const string RotSameCode90 = "\u76f8\u540c\u7269\u6599\u7f16\u7801\u65cb\u8f6c90";
     public const string HideArray = "隐藏阵列";
     public const string F9Align = "F9两点对齐";
     public const string Method1 = "方法1 确认扩展";

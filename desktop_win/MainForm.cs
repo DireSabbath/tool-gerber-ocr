@@ -423,6 +423,7 @@ sealed class MainForm : Form
         item(comp, Gv.CancelFollow, () => { _board.FollowRot = false; Flash(Gv.CancelFollow); });
         item(comp, Gv.CustomRot, () => RotateSelected(15));
         item(comp, Gv.Rot90, () => RotateSelected(90));
+        item(comp, Gv.RotSameCode90, () => RotateSameCode(90));
         item(comp, Gv.InvertSet, () => RunJob("invert-set", SelectedArg(), Gv.AlreadySet));
         item(comp, Gv.MachineCtrl, OpenMachineControl);
         item(comp, Gv.UserDb, () => OpenLibrary("user"));
@@ -564,8 +565,8 @@ sealed class MainForm : Form
             string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
             StartPython("-m gerber_ocr job --action two-point --plc " + Q(plc) + " -o " + Q(outp) + " " + mapExtra, Gv.Mapped, () =>
             {
-                if (File.Exists(outp)) LoadParts(outp);
-                if (!string.IsNullOrEmpty(_previewPng)) ReloadPreview();
+                if (File.Exists(outp) && !HasCadOverlay()) LoadParts(outp);
+                if (!string.IsNullOrEmpty(_previewPng)) ReloadBoardGraphics();
                 _board.ShowMarkers = true;
                 RefreshCoordList();
                 _board.Invalidate();
@@ -1046,16 +1047,26 @@ sealed class MainForm : Form
         if (!string.IsNullOrEmpty(extra)) args += " " + extra;
         StartPython(args, done, () =>
         {
-            ReloadPreview();
+            ReloadBoardGraphics();
             Flash(done);
         });
     }
 
     void ReloadPreview()
     {
+        ReloadPreviewCore(true);
+    }
+
+    void ReloadBoardGraphics()
+    {
+        ReloadPreviewCore(false);
+    }
+
+    void ReloadPreviewCore(bool reloadParts)
+    {
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng)) return;
         LoadBitmap(_previewPng!);
-        ApplySidecar(Path.ChangeExtension(_previewPng!, ".meta"), _source ?? "");
+        ApplySidecar(Path.ChangeExtension(_previewPng!, ".meta"), _source ?? "", reloadParts);
         ScheduleAaTile();
     }
 
@@ -3373,7 +3384,7 @@ sealed class MainForm : Form
         {
             if (File.Exists(outp) && !HasCadOverlay())
                 LoadParts(outp);
-            ReloadPreview();
+            ReloadBoardGraphics();
             _board.ShowMarkers = true;
             RefreshCoordList();
             _board.Invalidate();
@@ -3517,12 +3528,34 @@ sealed class MainForm : Form
         foreach (var p in _board.Parts)
         {
             if (!p.Selected) continue;
-            p.Rot = (p.Rot + deg) % 360;
-            double w = p.W;
-            p.W = p.H;
-            p.H = w;
+            p.Rot = (p.Rot + deg) % 360.0;
         }
         _board.Invalidate();
+    }
+
+    void RotateSameCode(double deg)
+    {
+        BoardPart? seed = null;
+        foreach (var p in _board.Parts)
+        {
+            if (p.Selected) { seed = p; break; }
+        }
+        if (seed == null) return;
+        string code = seed.Mat ?? "";
+        if (code.Length == 0)
+        {
+            RotateSelected(deg);
+            return;
+        }
+        foreach (var p in _board.Parts)
+        {
+            if (!string.Equals(p.Mat, code, StringComparison.OrdinalIgnoreCase)) continue;
+            p.Rot = (p.Rot + deg) % 360.0;
+            p.Selected = true;
+        }
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.RotSameCode90);
     }
 
     void OnCross(BoardPanel panel, Point p)
@@ -4210,7 +4243,7 @@ sealed class MainForm : Form
         return Directory.GetCurrentDirectory();
     }
 
-    void ApplySidecar(string metaPath, string fallbackName)
+    void ApplySidecar(string metaPath, string fallbackName, bool reloadParts = true)
     {
         string layerName = Path.GetFileName(fallbackName);
         if (File.Exists(metaPath))
@@ -4246,7 +4279,8 @@ sealed class MainForm : Form
         }
         _layerName.Text = layerName;
         LoadLayers(Path.ChangeExtension(metaPath, ".layers"), layerName);
-        LoadParts(Path.ChangeExtension(metaPath, ".plc"));
+        if (reloadParts)
+            LoadParts(Path.ChangeExtension(metaPath, ".plc"));
         LoadGraphics(Path.ChangeExtension(metaPath, ".pads"));
         LoadFaceBitmaps();
         _board.Invalidate();

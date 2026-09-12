@@ -400,3 +400,24 @@ def test_extract_lamp_prefers_cache_over_boxes(tmp_path: Path):
     rows = load_plc_ex(job["out"])
     assert any((r.refdes or "").startswith("LED") or (r.refdes or "").startswith("P") for r in rows)
 
+
+
+def test_extract_lamp_uses_obb_center_and_corner_polar():
+    from gerber_ocr.board_ops import extract_lamp
+
+    pads = [
+        (0.0, 0.0, 2.0, 2.0),
+        (2.0, 0.0, 0.4, 0.4),
+        (0.0, 2.0, 0.4, 0.4),
+        (2.0, 2.0, 0.4, 0.4),
+    ]
+    rows = extract_lamp(pads)
+    assert len(rows) == 1
+    led = rows[0]
+    assert abs(led.x - 0.6) < 0.05
+    assert abs(led.y - 0.6) < 0.05
+    meanx = sum(p[0] for p in pads) / 4.0
+    assert abs(led.x - meanx) > 0.2
+    px = float((led.extra or {}).get("polar_x") or 0)
+    py = float((led.extra or {}).get("polar_y") or 0)
+    assert abs((px ** 2 + py ** 2) ** 0.5 - (led.width ** 2 + led.height ** 2) ** 0.5 / 2.0) < 0.05
