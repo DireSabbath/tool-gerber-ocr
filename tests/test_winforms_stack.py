@@ -392,6 +392,10 @@ def test_winforms_project_is_gerview_stack():
     assert "manncorp-export" in src
     assert "ImportIdx" in src
     assert "ExportManncorp" in src
+    assert "eton-export" in src
+    assert "qihe-export" in src
+    assert "ExportEton" in src
+    assert "ExportQihe" in src
     assert "*.kicad_pcb" in src
     assert "*.brd" in src
     assert "SameSlot" in src

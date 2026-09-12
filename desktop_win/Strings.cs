@@ -310,6 +310,8 @@ static class Gv
     public const string LiteplacerExport = "\u5bfc\u51faLitePlacer";
     public const string ImportIdx = "\u5bfc\u5165IDX";
     public const string ManncorpExport = "\u5bfc\u51faManncorp";
+    public const string EtonExport = "\u5bfc\u51faETON";
+    public const string QiheExport = "\u5bfc\u51faQihe";
 }
 
 

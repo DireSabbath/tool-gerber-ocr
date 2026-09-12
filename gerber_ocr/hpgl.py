@@ -6,6 +6,7 @@ units (0.025 mm) and PU/PD/PA/PR used by CAM photoplot and stencil shops.
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -72,6 +73,43 @@ def parse_hpgl_text(text: str, *, path: str = "memory") -> GerberLayer:
         if op == "PW" and vals:
             # HPGL/2 pen width is millimetres.
             width = max(0.01, vals[0])
+            continue
+        if op == "CI" and vals:
+            r = abs(vals[0]) * HPGL_MM
+            if r > 1e-9:
+                steps = 16
+                for i in range(steps):
+                    a0 = 2 * math.pi * i / steps
+                    a1 = 2 * math.pi * (i + 1) / steps
+                    draws.append(
+                        Draw(
+                            layer_name,
+                            x + r * math.cos(a0),
+                            y + r * math.sin(a0),
+                            x + r * math.cos(a1),
+                            y + r * math.sin(a1),
+                            width,
+                            "D",
+                        )
+                    )
+            continue
+        if op == "AA" and len(vals) >= 3:
+            if absolute:
+                cx, cy = vals[0] * HPGL_MM, vals[1] * HPGL_MM
+            else:
+                cx, cy = x + vals[0] * HPGL_MM, y + vals[1] * HPGL_MM
+            sweep = math.radians(vals[2])
+            r = math.hypot(x - cx, y - cy)
+            if r > 1e-9 and abs(sweep) > 1e-12:
+                a0 = math.atan2(y - cy, x - cx)
+                steps = max(8, min(64, int(abs(vals[2]) / 8) + 8))
+                px, py = x, y
+                for i in range(1, steps + 1):
+                    ang = a0 + sweep * i / steps
+                    nx, ny = cx + r * math.cos(ang), cy + r * math.sin(ang)
+                    draws.append(Draw(layer_name, px, py, nx, ny, width, "D"))
+                    px, py = nx, ny
+                x, y = px, py
             continue
         if op == "PA":
             absolute = True

@@ -67,6 +67,8 @@ from .job_ops import (
     write_novastar_csv,
     write_liteplacer_csv,
     write_manncorp_csv,
+    write_eton_csv,
+    write_qihe_csv,
     assign_feeders,
     assign_stations,
     assign_slots,
@@ -2027,6 +2029,24 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "manncorp-export":
         path = write_manncorp_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "eton-export":
+        path = write_eton_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "qihe-export":
+        path = write_qihe_csv(
             placements,
             dest if dest.suffix else dest.with_suffix(".csv"),
             side=kw.get("side") or "T",

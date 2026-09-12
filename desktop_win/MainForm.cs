@@ -361,6 +361,8 @@ sealed class MainForm : Form
         item(file, Gv.NovastarExport, ExportNovastar);
         item(file, Gv.LiteplacerExport, ExportLiteplacer);
         item(file, Gv.ManncorpExport, ExportManncorp);
+        item(file, Gv.EtonExport, ExportEton);
+        item(file, Gv.QiheExport, ExportQihe);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -1505,6 +1507,32 @@ sealed class MainForm : Form
             + " --side " + (_side ?? "T")
             + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.ManncorpExport, () => Flash(Gv.ManncorpExport));
+    }
+
+    void ExportEton()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.EtonExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "eton.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action eton-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.EtonExport, () => Flash(Gv.EtonExport));
+    }
+
+    void ExportQihe()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.QiheExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "qihe.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action qihe-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.QiheExport, () => Flash(Gv.QiheExport));
     }
 
     void ExportJuki()

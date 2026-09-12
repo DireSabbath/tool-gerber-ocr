@@ -823,7 +823,12 @@ def parse_gerber(path: str | Path) -> GerberLayer:
             if looks_like_hpgl(text, str(path)):
                 layer = parse_hpgl_text(text, path=str(path))
             else:
-                layer = parse_gerber_text(text, path=str(path))
+                from .rs274d import looks_like_rs274d, parse_rs274d_text
+
+                if looks_like_rs274d(text, str(path)):
+                    layer = parse_rs274d_text(text, path=str(path))
+                else:
+                    layer = parse_gerber_text(text, path=str(path))
     _PARSE_CACHE[key] = layer
     if len(_PARSE_CACHE) > 512:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
