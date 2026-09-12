@@ -56,13 +56,16 @@ def mark_duplicate_refdes(items) -> int:
     return n
 
 
-def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P") -> list[Placement]:
+def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P", outlines=None) -> list[Placement]:
     out: list[Placement] = []
     for i, idxs in enumerate(pad_groups, start=1):
         group = [pads[j] for j in idxs]
         if not group:
             continue
-        cx, cy, w, h, rot = pads_obb(group)
+        group_out = None
+        if outlines is not None:
+            group_out = [outlines[j] for j in idxs]
+        cx, cy, w, h, rot = pads_obb(group, outlines=group_out)
         out.append(
             Placement(
                 refdes=f"{prefix}{i}",
@@ -80,7 +83,7 @@ def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P") -> list[P
     return out
 
 
-def extract_lamp(pads) -> list[Placement]:
+def extract_lamp(pads, outlines=None) -> list[Placement]:
     groups = cluster_lamp_quads(pads)
     out: list[Placement] = []
     for i, idxs in enumerate(groups, start=1):
@@ -88,7 +91,8 @@ def extract_lamp(pads) -> list[Placement]:
         if not group:
             continue
         mean = pads_center_mean(group)
-        _cx, _cy, w, h, rot = pads_obb(group)
+        group_out = [outlines[j] for j in idxs] if outlines is not None else None
+        _cx, _cy, w, h, rot = pads_obb(group, outlines=group_out)
         cx, cy = mean if mean is not None else (_cx, _cy)
         out.append(
             Placement(
@@ -107,30 +111,30 @@ def extract_lamp(pads) -> list[Placement]:
     return out
 
 
-def extract_isolated(pads) -> list[Placement]:
+def extract_isolated(pads, outlines=None) -> list[Placement]:
     idxs = isolated_pad_indices(pads)
     groups = [[i] for i in idxs]
-    return placements_from_pad_groups(groups, pads, prefix="TP")
+    return placements_from_pad_groups(groups, pads, prefix="TP", outlines=outlines)
 
 
-def extract_pad_recog(pads, seed=None, n: int = 0, *, tol: float = 0.001) -> list[Placement]:
+def extract_pad_recog(pads, seed=None, n: int = 0, *, tol: float = 0.001, outlines=None) -> list[Placement]:
     """SMT-MES Gerber recognize: same-size groups if seeded, else lamp quads + isolated."""
     n = int(n or 0)
     if seed is not None and n <= 0:
         n = 1
     if seed is not None:
         if n > 1:
-            return extract_same_size(pads, n, seed=seed, tol=tol)
-        return extract_matching_size(pads, seed, tol=tol)
-    lamps = extract_lamp(pads)
+            return extract_same_size(pads, n, seed=seed, tol=tol, outlines=outlines)
+        return extract_matching_size(pads, seed, tol=tol, outlines=outlines)
+    lamps = extract_lamp(pads, outlines=outlines)
     if lamps:
-        return lamps + extract_isolated(pads)
+        return lamps + extract_isolated(pads, outlines=outlines)
     return []
 
 
-def extract_same_size(pads, n: int, seed=None, *, tol: float = 0.001) -> list[Placement]:
+def extract_same_size(pads, n: int, seed=None, *, tol: float = 0.001, outlines=None) -> list[Placement]:
     groups = group_same_size(pads, n, seed=seed, tol=tol)
-    return placements_from_pad_groups(groups, pads, prefix="P")
+    return placements_from_pad_groups(groups, pads, prefix="P", outlines=outlines)
 
 
 def pads_from_box_text(raw: str) -> list[tuple[float, float, float, float]]:
@@ -209,7 +213,7 @@ def extract_badmarks(pads, *, prefix: str = "BAD") -> list[Placement]:
     return rows
 
 
-def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: str = "P") -> list[Placement]:
+def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: str = "P", outlines=None) -> list[Placement]:
     """GerView \u63d0\u53d6\u76f8\u540c\u5c3a\u5bf8\u710a\u76d8: pads whose W/H match the seed within prim tol."""
     from .gerview import PRIM_TOL_MM
 
@@ -224,7 +228,7 @@ def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: 
         w, h = abs(float(pad[2])), abs(float(pad[3]))
         if (abs(w - sw) <= tol and abs(h - sh) <= tol) or (abs(w - sh) <= tol and abs(h - sw) <= tol):
             hits.append(i)
-    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix, outlines=outlines)
 
 
 def extract_bga_from_pads(pads, *, min_balls: int = 8, prefix: str = "U") -> list[Placement]:

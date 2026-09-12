@@ -527,6 +527,31 @@ def align_to_pads(placements: list[Placement], indices=None) -> int:
     return n
 
 
+def align_cad_to_pads(placements: list[Placement], pads, indices=None) -> int:
+    """SMT-MES align_comp_to_pads: shift the whole CAD overlay onto pad AABB center."""
+    if not placements or not pads:
+        return 0
+    cx, cy, _w, _h, _rot = pads_obb(pads)
+    target = None
+    if indices:
+        for i in indices:
+            if 0 <= i < len(placements):
+                target = placements[i]
+                break
+    if target is None:
+        target = placements[0]
+    dx = cx - float(target.x)
+    dy = cy - float(target.y)
+    if abs(dx) < 1e-12 and abs(dy) < 1e-12:
+        return 0
+    for p in placements:
+        p.x = float(p.x) + dx
+        p.y = float(p.y) + dy
+        if p.pads:
+            p.pads = [(px + dx, py + dy, w, h) for px, py, w, h in p.pads]
+    return len(placements)
+
+
 def teach_any_angle(placements: list[Placement], indices=None) -> int:
     """任意角度示教: principal pad axis, snap by GerView 0.02 deg."""
     n = 0

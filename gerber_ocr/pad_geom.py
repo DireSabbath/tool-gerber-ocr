@@ -104,7 +104,7 @@ def pads_center_mean(pads: Sequence[Pad]) -> tuple[float, float] | None:
 
 
 def pads_main_angle(pads: Sequence[Pad]) -> float:
-    """PCA of pad centers, 0-180, no snap (SMT-MES _pads_main_angle_float)."""
+    """PCA of pad centers plus SMT-MES polarity 0/180/270 (no snap)."""
     n = len(pads)
     if n < 2:
         if n == 1:
@@ -130,11 +130,63 @@ def pads_main_angle(pads: Sequence[Pad]) -> float:
         ymax = max(ymax, y)
     denom = max(sxx, syy, 1e-12)
     if abs(sxx - syy) / denom < 0.2 and abs(sxy) < 0.2 * denom:
-        return 0.0 if (xmax - xmin) >= (ymax - ymin) else 90.0
-    return math.degrees(0.5 * math.atan2(2.0 * sxy, sxx - syy)) % 180.0
+        ang = 0.0 if (xmax - xmin) >= (ymax - ymin) else 90.0
+    else:
+        ang = math.degrees(0.5 * math.atan2(2.0 * sxy, sxx - syy)) % 180.0
+    obb_cx = (xmin + xmax) / 2.0
+    obb_cy = (ymin + ymax) / 2.0
+    a_main_pos = a_main_neg = a_perp_pos = a_perp_neg = 0.0
+    a_tl_br = a_tr_bl = 0.0
+    rad = math.radians(ang)
+    ca, sa = math.cos(rad), math.sin(rad)
+    scale = max(abs(xmax), abs(xmin), abs(ymax), abs(ymin), 1.0)
+    proj_tol = scale * 1e-12
+    for p in pads:
+        x, y, w, h = float(p[0]), float(p[1]), float(p[2]), float(p[3])
+        area = abs(w) * abs(h)
+        dx, dy = x - cx, y - cy
+        proj_main = dx * ca + dy * sa
+        if proj_main > proj_tol:
+            a_main_pos += area
+        elif proj_main < -proj_tol:
+            a_main_neg += area
+        proj_perp = -dx * sa + dy * ca
+        if proj_perp > proj_tol:
+            a_perp_pos += area
+        elif proj_perp < -proj_tol:
+            a_perp_neg += area
+        if n == 4:
+            is_left = x < obb_cx
+            is_top = y > obb_cy
+            if (is_left and is_top) or ((not is_left) and (not is_top)):
+                a_tl_br += area
+            else:
+                a_tr_bl += area
+    offset = 0.0
+    has_asymmetry = False
+    if a_main_pos < a_main_neg:
+        offset = 180.0
+        has_asymmetry = True
+    elif a_main_pos > a_main_neg:
+        has_asymmetry = True
+    elif a_perp_pos < a_perp_neg:
+        offset = 180.0
+        has_asymmetry = True
+    elif a_perp_neg < a_perp_pos:
+        has_asymmetry = True
+    elif a_main_pos == a_main_neg and n == 4 and a_tl_br != a_tr_bl:
+        offset = 180.0
+        has_asymmetry = True
+    if offset == 0.0 and not has_asymmetry:
+        if abs(ang) > 10.0 and abs(ang - 90.0) > 10.0 and abs(ang - 180.0) > 10.0:
+            offset = 180.0
+    if offset:
+        ang = (ang + 180.0) % 360.0
+    return ang
 
-
-def _extent_corners(pad: Pad) -> list[tuple[float, float]]:
+def _extent_corners(pad: Pad, outline: Poly | None = None) -> list[tuple[float, float]]:
+    if outline and len(outline) >= 3:
+        return [(float(x), float(y)) for x, y in outline]
     x, y, w, h = float(pad[0]), float(pad[1]), float(pad[2]), float(pad[3])
     hw, hh = max(abs(w), 0.05) / 2.0, max(abs(h), 0.05) / 2.0
     return [
@@ -145,17 +197,22 @@ def _extent_corners(pad: Pad) -> list[tuple[float, float]]:
     ]
 
 
-def pads_obb(pads: Sequence[Pad]) -> tuple[float, float, float, float, float]:
+def pads_obb(
+    pads: Sequence[Pad], outlines: Sequence[Poly | None] | None = None
+) -> tuple[float, float, float, float, float]:
     """AABB of pad extents (SMT-MES component center) plus PCA angle of centers."""
     if not pads:
         return 0.0, 0.0, 0.0, 0.0, 0.0
-    if len(pads) == 1:
+    if len(pads) == 1 and not (outlines and outlines[0] and len(outlines[0]) >= 3):
         x, y = float(pads[0][0]), float(pads[0][1])
         w, h = abs(float(pads[0][2])), abs(float(pads[0][3]))
         return x, y, max(w, 0.05), max(h, 0.05), pads_main_angle(pads)
     corners: list[tuple[float, float]] = []
-    for pad in pads:
-        corners.extend(_extent_corners(pad))
+    for i, pad in enumerate(pads):
+        poly = None
+        if outlines is not None and i < len(outlines):
+            poly = outlines[i]
+        corners.extend(_extent_corners(pad, poly))
     xmin = min(p[0] for p in corners)
     xmax = max(p[0] for p in corners)
     ymin = min(p[1] for p in corners)
@@ -174,7 +231,6 @@ def pads_obb(pads: Sequence[Pad]) -> tuple[float, float, float, float, float]:
         max(max(ys) - min(ys), 0.05),
         ang,
     )
-
 
 def obb_corners(cx: float, cy: float, w: float, h: float, deg: float) -> Poly:
     hw, hh = w / 2.0, h / 2.0
@@ -713,3 +769,33 @@ def group_same_size(
         used = {seed_i, *take}
         pool = [j for j in pool if j not in used]
     return groups
+
+def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = True):
+    """Collect flash/poly pads from preview job-cache layers (SMT-MES _layer_prims)."""
+    pads: list[Pad] = []
+    outlines: list[Poly] = []
+    name = str(layer_name or "").strip()
+    vis = [L for L in (layers or []) if getattr(L, "parsed", None) is not None]
+    if name:
+        vis = [L for L in vis if str(getattr(L, "name", "") or "") == name]
+    else:
+        vis = [L for L in vis if getattr(L, "visible", True)]
+        kinds = [str(getattr(L, "kind", "") or "") for L in vis]
+        if any(k == "paste" for L, k in zip(vis, kinds)):
+            vis = [L for L, k in zip(vis, kinds) if k == "paste"]
+        else:
+            vis = [
+                L
+                for L, k in zip(vis, [str(getattr(x, "kind", "") or "") for x in vis])
+                if k not in ("outline", "silk")
+            ]
+    for layer in vis:
+        parsed = getattr(layer, "parsed", None)
+        if parsed is None:
+            continue
+        for prim in collect_layer_prims(parsed):
+            if skip_path and prim.kind == "path":
+                continue
+            pads.append(prim.pad)
+            outlines.append(prim.poly)
+    return pads, outlines

@@ -668,6 +668,13 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "extract-pad-recog" in src
     assert "HasCadOverlay" in src
     assert "extract-pad-recog" in job_src
+    assert "align-cad-pads" in src
+    assert "PreviewCacheArg" in src
+    assert "ZoomToMm" in src
+    assert "FindNextComp" in src
+    assert "IndexOf(needle" in src
+    assert "def pads_from_view_layers" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
+    assert "def align_cad_to_pads" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

@@ -6,6 +6,7 @@ import json
 import math
 
 from .job_ops import (
+    align_cad_to_pads,
     align_to_pads,
     apply_board_entry,
     apply_bom,
@@ -247,11 +248,27 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             extract_same_material,
             extract_same_size,
             filter_sample_pads,
+            looks_like_sample_pad,
             pads_from_box_text,
         )
+        from .pad_geom import pads_from_view_layers
         from .gerview import INCLUDE_SAMPLES, PRIM_TOL_MM
 
         pads = pads_from_box_text(kw.get("boxes") or "")
+        outlines = None
+        if kw.get("cache"):
+            try:
+                layers, _, _ = _load_cache(kw)
+                cache_pads, cache_outlines = pads_from_view_layers(
+                    layers, layer_name=str(kw.get("layer") or "")
+                )
+            except Exception:
+                cache_pads, cache_outlines = [], None
+            else:
+                if action == "extract-pad-recog" and cache_pads:
+                    pads, outlines = cache_pads, cache_outlines
+                elif not pads and cache_pads:
+                    pads, outlines = cache_pads, cache_outlines
         if not pads:
             idxs = selected if selected is not None else list(range(len(placements)))
             for i in idxs:
@@ -265,16 +282,25 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             include = True
         if action == "extract-fiducials":
             include = True
-        pads = filter_sample_pads(pads, include_samples=include)
+        if outlines is not None and len(outlines) == len(pads):
+            kept, kept_o = [], []
+            for pad, poly in zip(pads, outlines):
+                if include or not looks_like_sample_pad(pad):
+                    kept.append(pad)
+                    kept_o.append(poly)
+            pads, outlines = kept, kept_o
+        else:
+            pads = filter_sample_pads(pads, include_samples=include)
+            outlines = None
         tol = float(kw.get("pitch") or 0) or PRIM_TOL_MM
         if action == "extract-centers":
             rows = extract_pad_centers(pads)
         elif action == "extract-bga":
             rows = extract_bga_from_pads(pads)
         elif action == "extract-isolated":
-            rows = extract_isolated(pads)
+            rows = extract_isolated(pads, outlines=outlines)
         elif action == "extract-lamp":
-            rows = extract_lamp(pads)
+            rows = extract_lamp(pads, outlines=outlines)
         elif action == "extract-same-material":
             seed = None
             raw = str(kw.get("lib_value") or "")
@@ -299,7 +325,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                 except ValueError:
                     seed = None
             n = int(kw.get("count") or 0)
-            rows = extract_pad_recog(pads, seed=seed, n=n, tol=tol or 0.001)
+            rows = extract_pad_recog(pads, seed=seed, n=n, tol=tol or 0.001, outlines=outlines)
         else:
             seed = None
             raw = str(kw.get("lib_value") or "")
@@ -311,9 +337,9 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                     seed = None
             n = int(kw.get("count") or 0)
             if n > 1:
-                rows = extract_same_size(pads, n, seed=seed, tol=tol or 0.001)
+                rows = extract_same_size(pads, n, seed=seed, tol=tol or 0.001, outlines=outlines)
             else:
-                rows = extract_matching_size(pads, seed, tol=tol)
+                rows = extract_matching_size(pads, seed, tol=tol, outlines=outlines)
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text(
             "{0} n={1}\n".format(action, len(rows)), encoding="utf-8"
@@ -521,6 +547,18 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "align-pad":
         n = align_to_pads(placements, selected)
+        dump_plc(placements, dest)
+        return {"action": action, "n": n, "out": str(dest)}
+
+    if action == "align-cad-pads":
+        from .board_ops import pads_from_box_text
+        from .pad_geom import pads_from_view_layers
+
+        pads = pads_from_box_text(kw.get("boxes") or "")
+        if not pads and kw.get("cache"):
+            layers, _, _ = _load_cache(kw)
+            pads, _out = pads_from_view_layers(layers, layer_name=str(kw.get("layer") or ""))
+        n = align_cad_to_pads(placements, pads, selected)
         dump_plc(placements, dest)
         return {"action": action, "n": n, "out": str(dest)}
 

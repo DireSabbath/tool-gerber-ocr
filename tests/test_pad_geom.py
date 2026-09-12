@@ -10,6 +10,7 @@ from gerber_ocr.pad_geom import (
     item_hits_marquee_mm,
     pad_hits_rect,
     pad_size_key,
+    pads_from_view_layers,
     pads_main_angle,
     pads_obb,
     prim_hits_rect,
@@ -176,3 +177,49 @@ def test_same_size_groups_filter_seed_wh():
     assert len(groups) == 2
     assert all(len(g) == 2 for g in groups)
     assert all(pads[i][2] == 0.5 for g in groups for i in g)
+
+
+def test_main_angle_polarity_uses_light_side():
+    left_light = [
+        (0.0, 0.0, 0.4, 0.4),
+        (2.0, 0.0, 1.2, 0.6),
+    ]
+    right_light = [
+        (0.0, 0.0, 1.2, 0.6),
+        (2.0, 0.0, 0.4, 0.4),
+    ]
+    assert abs(pads_main_angle(left_light) % 360.0) < 1.0
+    ang = pads_main_angle(right_light) % 360.0
+    assert abs(ang - 180.0) < 1.0
+
+
+def test_obb_uses_poly_vertices_not_fat_box():
+    pads = [(0.0, 0.0, 4.0, 4.0), (3.0, 0.0, 4.0, 4.0)]
+    fat = pads_obb(pads)
+    outlines = (
+        ((-2.0, -0.2), (2.0, -0.2), (2.0, 0.2), (-2.0, 0.2)),
+        ((1.0, -0.2), (5.0, -0.2), (5.0, 0.2), (1.0, 0.2)),
+    )
+    thin = pads_obb(pads, outlines=outlines)
+    assert thin[3] < fat[3]
+    assert abs(thin[0] - 1.5) < 0.2
+    assert thin[3] < 1.0
+
+def test_pads_from_view_layers_prefers_paste():
+    flashes = [Flash("paste", 1.0, 2.0, 0.6, 0.6, "C", 10)]
+    layer = GerberLayer(
+        path="x.gtp",
+        unit="mm",
+        decimals=4,
+        apertures={},
+        flashes=flashes,
+        regions=[],
+        draws=[],
+    )
+    paste = SimpleNamespace(name="paste", kind="paste", visible=True, parsed=layer)
+    silk = SimpleNamespace(name="silk", kind="silk", visible=True, parsed=layer)
+    pads, outlines = pads_from_view_layers([silk, paste])
+    assert len(pads) == 1
+    assert abs(pads[0][0] - 1.0) < 1e-9
+    assert outlines and len(outlines[0]) >= 3
+

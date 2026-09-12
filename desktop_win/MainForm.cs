@@ -50,6 +50,8 @@ sealed class MainForm : Form
     string _tileTable = "";
     bool _includeSamples = true;
     double _primTol = 0.02;
+    readonly List<int> _findHits = new();
+    int _findAt;
 
     public MainForm(Args args)
     {
@@ -395,6 +397,7 @@ sealed class MainForm : Form
         item(comp, Gv.DeleteSel, DeleteSelected);
         item(comp, Gv.EditComp, EditComp);
         item(comp, Gv.FindComp, FindComp);
+        item(comp, Gv.FindNext, FindNextComp);
         item(comp, Gv.JumpIndex, JumpIndex);
         item(comp, Gv.Locate, LocateSelected);
         item(comp, Gv.Insert, InsertAtCross);
@@ -674,7 +677,17 @@ sealed class MainForm : Form
         Flash(Gv.SameSizeDone);
     }
 
-    void AlignPads() => RunJob("align-pad", SelectedArg(), Gv.AlignPad);
+    void AlignPads()
+    {
+        if (HasCadOverlay())
+        {
+            string boxes = SelectedGraphicBoxes();
+            if (string.IsNullOrEmpty(boxes)) { Flash(Gv.NeedGraphic); return; }
+            RunJob("align-cad-pads", SelectedArg() + " --boxes " + Q(boxes) + PreviewCacheArg(), Gv.AlignPad);
+            return;
+        }
+        RunJob("align-pad", SelectedArg(), Gv.AlignPad);
+    }
 
     void GuessArray(out double dx, out double dy, out int nx, out int ny)
     {
@@ -1690,12 +1703,21 @@ sealed class MainForm : Form
         Flash(Gv.PrimTol + " " + _primTol.ToString("0.###", CultureInfo.InvariantCulture));
     }
 
+    string PreviewCacheArg()
+    {
+        if (string.IsNullOrEmpty(_previewPng)) return "";
+        string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+        if (!File.Exists(cache)) return "";
+        return " --cache " + Q(cache);
+    }
+
     void ExtractPadsJob(string action, string extra, string done, bool replace = false)
     {
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-extract.plc");
         string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc) + " -o " + Q(outp);
+        extra = (extra ?? "") + PreviewCacheArg();
         if (!string.IsNullOrEmpty(extra)) args += " " + extra;
         StartPython(args, done, () =>
         {
@@ -1919,7 +1941,10 @@ sealed class MainForm : Form
         if (hit == null && _board.Parts.Count > 0) hit = _board.Parts[0];
         if (hit == null) { Flash(Gv.NoParts); return; }
         _board.ShowMarkers = true;
-        _board.CenterOnMm(hit.X, hit.Y);
+        _board.ShowLabels = true;
+        double hw = Math.Max(Math.Abs(hit.W), 1.6);
+        double hh = Math.Max(Math.Abs(hit.H), 1.6);
+        _board.ZoomToMm(hit.X - hw, hit.Y - hh, hit.X + hw, hit.Y + hh);
         Flash(Gv.Locate);
     }
 
@@ -2404,7 +2429,7 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-crb.plc");
         string args = "-m gerber_ocr job --action crb-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
-        StartPython(args, Gv.ImportCrb, () => { LoadParts(outp); Flash(Gv.CadImported); });
+        StartPython(args, Gv.ImportCrb, () => { LoadParts(outp); _board.ShowMarkers = true; _board.ShowLabels = true; Flash(Gv.CadImported); });
     }
 
     void ImportYamahaYgx()
@@ -2416,7 +2441,7 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-ygx.plc");
         string args = "-m gerber_ocr job --action ygx-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
-        StartPython(args, Gv.ImportYgx, () => { LoadParts(outp); Flash(Gv.CadImported); });
+        StartPython(args, Gv.ImportYgx, () => { LoadParts(outp); _board.ShowMarkers = true; _board.ShowLabels = true; Flash(Gv.CadImported); });
     }
 
     void ImportSamsungOpt()
@@ -2428,7 +2453,7 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-opt.plc");
         string args = "-m gerber_ocr job --action opt-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
-        StartPython(args, Gv.ImportOpt, () => { LoadParts(outp); Flash(Gv.CadImported); });
+        StartPython(args, Gv.ImportOpt, () => { LoadParts(outp); _board.ShowMarkers = true; _board.ShowLabels = true; Flash(Gv.CadImported); });
     }
 
     void ImportGencad()
@@ -2860,8 +2885,40 @@ sealed class MainForm : Form
     {
         string? name = AskText(Gv.FindComp, "");
         if (string.IsNullOrEmpty(name)) return;
-        foreach (var p in _board.Parts)
-            p.Selected = string.Equals(p.Refdes, name, StringComparison.OrdinalIgnoreCase);
+        string needle = name!.Trim();
+        _findHits.Clear();
+        for (int i = 0; i < _board.Parts.Count; i++)
+        {
+            string rd = _board.Parts[i].Refdes ?? "";
+            if (rd.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+                _findHits.Add(i);
+        }
+        if (_findHits.Count == 0)
+        {
+            Flash(Gv.NoParts);
+            return;
+        }
+        _findAt = 0;
+        RefreshCoordList();
+        FocusFound(_findHits[0]);
+    }
+
+    void FindNextComp()
+    {
+        if (_findHits.Count == 0)
+        {
+            FindComp();
+            return;
+        }
+        _findAt = (_findAt + 1) % _findHits.Count;
+        FocusFound(_findHits[_findAt]);
+    }
+
+    void FocusFound(int i)
+    {
+        if (i < 0 || i >= _board.Parts.Count) return;
+        foreach (var p in _board.Parts) p.Selected = false;
+        _board.Parts[i].Selected = true;
         RefreshCoordList();
         LocateSelected();
         _board.Invalidate();
@@ -3434,12 +3491,12 @@ sealed class MainForm : Form
                 return;
             }
             string all = AllGraphicBoxes();
-            if (string.IsNullOrEmpty(all))
+            if (string.IsNullOrEmpty(all) && string.IsNullOrEmpty(PreviewCacheArg()))
             {
                 finish();
                 return;
             }
-            string extra = "--boxes " + Q(all);
+            string extra = string.IsNullOrEmpty(all) ? "" : "--boxes " + Q(all);
             int nSel = 0;
             foreach (var gp in _board.GraphicPads)
             {
@@ -3451,6 +3508,8 @@ sealed class MainForm : Form
             }
             if (nSel > 0) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
             if (!_includeSamples) extra += " --visible 0";
+            string layer = SelectedLayerName();
+            if (layer.Length > 0) extra += " --layer " + Q(layer);
             ExtractPadsJob("extract-pad-recog", extra, Gv.Recognize, replace: true);
         }
         if (_board.GraphicPads.Count == 0)
@@ -4085,6 +4144,11 @@ sealed class MainForm : Form
         if (keyData == (Keys.S | Keys.Control))
         {
             QuickSave();
+            return true;
+        }
+        if (keyData == Keys.F3)
+        {
+            FindNextComp();
             return true;
         }
         if (keyData == Keys.F4)

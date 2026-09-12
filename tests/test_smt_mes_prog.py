@@ -103,3 +103,32 @@ def test_extract_pad_recog_lamp_and_seed(tmp_path: Path):
     boxes = "0,0,0.8,0.8;1.4,0,0.8,0.8;0,1.4,0.8,0.8;1.4,1.4,0.8,0.8;20,20,0.8,0.8"
     job = run_job(action="extract-pad-recog", boxes=boxes, out=str(tmp_path / "r.plc"))
     assert job["count"] >= 2
+
+
+def test_align_cad_to_pads_shifts_overlay(tmp_path: Path):
+    from gerber_ocr.job_ops import align_cad_to_pads, dump_plc, load_plc_ex
+    from gerber_ocr.match import Placement
+
+    rows = [
+        Placement("R1", 10.0, 20.0, 0, 0, 0.0, 0.0, 0.9, "CRB", extra={"cad": "1"}),
+        Placement("R2", 11.0, 21.0, 0, 0, 0.0, 0.0, 0.9, "CRB", extra={"cad": "1"}),
+    ]
+    src = tmp_path / "cad.plc"
+    dump_plc(rows, src)
+    n = align_cad_to_pads(rows, [(0.0, 0.0, 1.0, 1.0), (1.4, 0.0, 1.0, 1.0)], indices=[0])
+    assert n == 2
+    assert abs(rows[0].x - 0.7) < 0.05
+    assert abs(rows[0].y - 0.0) < 0.05
+    assert abs(rows[1].x - rows[0].x - 1.0) < 1e-9
+    job = run_job(
+        action="align-cad-pads",
+        plc=str(src),
+        out=str(tmp_path / "aligned.plc"),
+        boxes="0,0,1,1;1.4,0,1,1",
+        selected="0",
+    )
+    assert job["n"] == 2
+    back = {p.refdes: p for p in load_plc_ex(job["out"])}
+    assert abs(back["R1"].x - 0.7) < 0.05
+    assert abs(back["R2"].x - 1.7) < 0.05
+

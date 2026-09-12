@@ -173,12 +173,12 @@ def save_preview_outputs(
         parsed_layer = getattr(layer, "parsed", None)
         if parsed_layer is None or not getattr(layer, "visible", True):
             continue
-        for x, y, w, h in pad_features(parsed_layer)[:2000]:
+        for x, y, w, h in pad_features(parsed_layer):
             pad_lines.append("{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}".format(x, y, w, h, layer.name))
             n_pads += 1
-            if n_pads >= 4000:
+            if n_pads >= 20000:
                 break
-        if n_pads >= 4000:
+        if n_pads >= 20000:
             break
     out_png.with_suffix(".pads").write_text("\n".join(pad_lines) + "\n", encoding="utf-8")
     try:

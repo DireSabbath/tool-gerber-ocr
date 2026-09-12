@@ -63,6 +63,7 @@ static class Gv
     public const string Insert = "插入";
     public const string FollowRot = "跟随鼠标旋转";
     public const string FindComp = "查找元件";
+    public const string FindNext = "\u67e5\u627e\u4e0b\u4e00\u4e2a";
     public const string JumpIndex = "跳到序号";
     public const string LockCross = "锁定十字";
     public const string FillFromTile = "从拼块填入";
