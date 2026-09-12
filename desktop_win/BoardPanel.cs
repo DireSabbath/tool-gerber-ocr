@@ -89,6 +89,8 @@ sealed class BoardPanel : Panel
     public bool AbsStatus;
     public bool HideArray;
     public bool GraphicMode;
+    public string GraphicLayer = "";
+    public bool GraphicLayerVisible = true;
     public bool FollowRot;
     public bool AdditiveMarquee;
     public bool CoordLayerOn = true;
@@ -857,22 +859,25 @@ sealed class BoardPanel : Panel
         using var txt = new SolidBrush(Color.FromArgb(242, 225, 74));
         pad.Width = 1f / Math.Max(ScaleFactorX, 0.01f);
         sel.Width = pad.Width;
-        using var gpen = new Pen(Color.FromArgb(80, 180, 220), 0f);
-        gpen.Width = pad.Width;
         DrawPcbFrame(g, pad.Width);
+        using var glowPad = new SolidBrush(Color.FromArgb(90, 255, 255, 255));
         foreach (var gp in GraphicPads)
         {
+            if (!gp.Selected) continue;
             var outline = ScreenPoly(gp);
-            var gcol = gp.Selected ? sel : gpen;
             if (outline.Length >= 3)
-                g.DrawPolygon(gcol, outline);
+            {
+                g.FillPolygon(glowPad, outline);
+                g.DrawPolygon(sel, outline);
+            }
             else
             {
                 float gw = (float)(Math.Max(gp.W, 0.2) * Ppm);
                 float gh = (float)(Math.Max(gp.H, 0.2) * Ppm);
                 float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
                 float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-                g.DrawRectangle(gcol, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
+                g.FillRectangle(glowPad, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
+                g.DrawRectangle(sel, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
             }
         }
         foreach (var p in Parts)
@@ -1153,14 +1158,28 @@ sealed class BoardPanel : Panel
         MmAtClient(client, out double x, out double y);
         if (GraphicMode)
         {
+            if (!GraphicLayerVisible)
+            {
+                ToolFlash?.Invoke("layer-hidden");
+                return;
+            }
             GraphicPad? ghit = null;
+            double best = 1e18;
             foreach (var gp in GraphicPads)
             {
-                if (HitsGraphicPoint(gp, x, y))
+                if (!PassesGraphicLayer(gp)) continue;
+                if (!HitsGraphicPoint(gp, x, y)) continue;
+                double d = (gp.X - x) * (gp.X - x) + (gp.Y - y) * (gp.Y - y);
+                if (d < best)
+                {
+                    best = d;
                     ghit = gp;
+                }
             }
             foreach (var gp in GraphicPads)
                 gp.Selected = ghit != null && ReferenceEquals(gp, ghit);
+            if (ghit == null)
+                ToolFlash?.Invoke("pad-miss");
             return;
         }
         BoardPart? hit = null;
@@ -1180,12 +1199,27 @@ sealed class BoardPanel : Panel
         bool add = AdditiveMarquee || (Control.ModifierKeys & Keys.Control) != 0;
         if (GraphicMode)
         {
+            if (!GraphicLayerVisible)
+            {
+                ToolFlash?.Invoke("layer-hidden");
+                return;
+            }
+            int n = 0;
             foreach (var gp in GraphicPads)
             {
+                if (!PassesGraphicLayer(gp))
+                {
+                    if (!add) gp.Selected = false;
+                    continue;
+                }
                 bool hit = HitsGraphic(gp, mm);
                 gp.Selected = hit || (add && gp.Selected);
-                if (!add && !hit) gp.Selected = false;
+                if (hit) n++;
             }
+            if (n == 0)
+                ToolFlash?.Invoke("marquee-miss");
+            else
+                ToolFlash?.Invoke("boxed-pads:" + n.ToString());
             return;
         }
         foreach (var p in Parts)
@@ -1317,21 +1351,18 @@ sealed class BoardPanel : Panel
         return left <= mm.Right && right >= mm.Left && bottom <= mm.Bottom && top >= mm.Top;
     }
 
-    static bool HitsGraphic(GraphicPad gp, RectangleF mm)
+    public bool PassesGraphicLayer(GraphicPad gp)
     {
-        if (gp.Pts != null && gp.Pts.Length >= 3)
-        {
-            double xmin = gp.Pts[0].X, xmax = gp.Pts[0].X, ymin = gp.Pts[0].Y, ymax = gp.Pts[0].Y;
-            for (int i = 1; i < gp.Pts.Length; i++)
-            {
-                xmin = Math.Min(xmin, gp.Pts[i].X);
-                xmax = Math.Max(xmax, gp.Pts[i].X);
-                ymin = Math.Min(ymin, gp.Pts[i].Y);
-                ymax = Math.Max(ymax, gp.Pts[i].Y);
-            }
-            return xmin <= mm.Right && xmax >= mm.Left && ymin <= mm.Bottom && ymax >= mm.Top;
-        }
-        return HitsPad(gp.X, gp.Y, gp.W, gp.H, mm);
+        if (string.IsNullOrEmpty(GraphicLayer)) return true;
+        return string.Equals(gp.Layer, GraphicLayer, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// smt-mes: left-drag marquee hits a pad only when its center is inside the box.
+    /// </summary>
+    public static bool HitsGraphic(GraphicPad gp, RectangleF mm)
+    {
+        return gp.X >= mm.Left && gp.X <= mm.Right && gp.Y >= mm.Top && gp.Y <= mm.Bottom;
     }
 
     static bool IsArrayCopy(string name)
@@ -1492,13 +1523,18 @@ sealed class BoardPanel : Panel
             foreach (var p in Parts) p.Selected = !p.Selected;
             return;
         }
-        foreach (var gp in GraphicPads) gp.Selected = !gp.Selected;
+        foreach (var gp in GraphicPads)
+        {
+            if (!PassesGraphicLayer(gp)) continue;
+            gp.Selected = !gp.Selected;
+        }
         Invalidate();
     }
 
     public void SelectAllGraphics()
     {
-        foreach (var gp in GraphicPads) gp.Selected = true;
+        foreach (var gp in GraphicPads)
+            gp.Selected = PassesGraphicLayer(gp);
         Invalidate();
     }
 

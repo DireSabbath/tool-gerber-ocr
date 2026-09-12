@@ -232,7 +232,12 @@ static class Gv
     public const string FeederSetup = "上料表";
     public const string FeederCheck = "上料核对";
     public const string ExtractedPads = "已提取焊盘";
-    public const string NeedGraphic = "请先框选光绘焊盘";
+    public const string NeedGraphic = "\u8bf7\u5148\u7528\u9f20\u6807\u5de6\u952e\u5355\u51fb/\u6846\u9009\u710a\u76d8\uff08\u5f53\u524d\u9009\u4e2d\u56fe\u5c42\uff09";
+    public const string MarqueeMissPads = "\u6846\u9009\u8303\u56f4\u5185\u6ca1\u6709\u710a\u76d8\uff08\u9700\u6846\u4f4f\u710a\u76d8\u4e2d\u5fc3\uff09";
+    public const string ClickMissPad = "\u672a\u70b9\u4e2d\u710a\u76d8\uff08\u53ef\u70b9\u51fb\u710a\u76d8\u4f4d\u7f6e\uff0c\u6216\u6309\u4f4f\u5de6\u952e\u6846\u9009\uff09";
+    public const string BoxedPads = "\u5df2\u6846\u9009\u710a\u76d8";
+    public const string PickLayerFirst = "\u8bf7\u5148\u70b9\u51fb\u5de6\u4fa7\u56fe\u5c42\u540d\u9009\u4e2d\u56fe\u5c42\uff0c\u518d\u9009\u62e9\u710a\u76d8";
+    public const string LayerHiddenPick = "\u9009\u4e2d\u56fe\u5c42\u5f53\u524d\u4e0d\u53ef\u89c1\uff0c\u8bf7\u52fe\u9009\u663e\u793a";
     public const string YsupExport = "导出YSUP程式";
     public const string SiemensGroup = "西门子YH_System";
     public const string JobDb = "档案数据库";

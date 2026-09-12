@@ -209,6 +209,8 @@ def test_winforms_project_is_gerview_stack():
     assert "FinishProgramImport" in src
     assert "FilterCoordSide" in src
     assert "HitsGraphic" in src
+    assert "GraphicLayer" in src
+    assert "marquee-miss" in src
     assert "UndoDeletedPads" in src
     assert "LiveChanged" in src
     assert "InsertAtCross" in src
@@ -789,6 +791,17 @@ def test_marquee_aabb_hits_body_not_just_center():
     # Tiny part still has 0.4mm body, so a nearby box can clip it.
     assert _hits_marquee_aabb(10, 10, 0, 0, 10.15, 9.9, 12, 11)
     assert not _hits_marquee_aabb(10, 10, 0, 0, 10.21, 9.9, 12, 11)
+
+
+def _hits_graphic_center(x, y, mm_left, mm_top, mm_right, mm_bottom):
+    """Mirror BoardPanel.HitsGraphic: pad center inside closed marquee."""
+    return mm_left <= x <= mm_right and mm_top <= y <= mm_bottom
+
+
+def test_graphic_marquee_hits_center_not_outline():
+    # 2x2mm pad at (10,10). A box that only clips the right edge must miss.
+    assert not _hits_graphic_center(10, 10, 11, 9, 14, 12)
+    assert _hits_graphic_center(10, 10, 9.5, 9.5, 10.5, 10.5)
 
 
 def test_export_cli_from_preview_plc(tmp_path):

@@ -112,6 +112,14 @@ def test_layer_prims_include_flash_poly_and_path():
     assert prim_hits_rect(flash, 0.9, 0.9, 1.1, 1.1)
 
 
+def test_prim_marquee_is_center_only():
+    from gerber_ocr.pad_geom import LayerPrim, rect_poly
+
+    flash = LayerPrim("flash", 0.0, 0.0, 2.0, 0.6, rect_poly(0.0, 0.0, 2.0, 0.6))
+    assert not prim_hits_rect(flash, 0.4, -0.4, 1.1, 0.4)
+    assert prim_hits_rect(flash, -0.1, -0.1, 0.1, 0.1)
+
+
 def test_long_draw_is_not_a_pad_prim():
     draws = [Draw("copper", 0.0, 0.0, 40.0, 0.0, 0.2)]
     layer = GerberLayer("x.gtl", "mm", 4, {}, [], [], draws=draws)
