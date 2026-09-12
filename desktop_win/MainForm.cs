@@ -292,90 +292,25 @@ sealed class MainForm : Form
         item(file, Gv.LoadArchive, LoadArchive);
         item(file, Gv.ImportOverlay, OpenGerber);
         item(file, Gv.ImportBom, ImportBom);
-        item(file, Gv.ImportNet, ImportNetlist);
-        item(file, Gv.Ipc356Export, ExportIpc356);
-        item(file, Gv.ImportIpc2581, ImportIpc2581);
-        item(file, Gv.ImportOdb, ImportOdb);
         item(file, Gv.ImportPnp, ImportPnp);
-        item(file, Gv.ImportGencad, ImportGencad);
-        item(file, Gv.ImportIdf, ImportIdf);
-        item(file, Gv.IdfOutline, ImportIdfOutline);
-        item(file, Gv.ImportDsn, ImportDsn);
-        item(file, Gv.ImportPads, ImportPadsAscii);
-        item(file, Gv.ImportEagle, ImportEagleMnt);
-        item(file, Gv.ImportOrcad, ImportOrcadMax);
-        item(file, Gv.ImportCadence, ImportCadenceReport);
-        item(file, Gv.ImportKicad, ImportKicadPos);
-        item(file, Gv.ImportZuken, ImportZukenFte);
-        item(file, Gv.ImportAltium, ImportAltiumPnp);
-        item(file, Gv.ImportEasyeda, ImportEasyeda);
-        item(file, Gv.ImportExpedition, ImportExpedition);
-        item(file, Gv.ImportProteus, ImportProteus);
-        item(file, Gv.ImportDiptrace, ImportDiptrace);
-        item(file, Gv.ImportPcad, ImportPcad);
-        item(file, Gv.ImportTarget, ImportTarget);
-        item(file, Gv.ImportPulsonix, ImportPulsonix);
-        item(file, Gv.ImportHyperlynx, ImportHyperlynx);
-        item(file, Gv.ImportBoardstation, ImportBoardstation);
-        item(file, Gv.ImportDesignspark, ImportDesignspark);
-        item(file, Gv.ImportGeda, ImportGeda);
-        item(file, Gv.ImportLibrepcb, ImportLibrepcb);
-        item(file, Gv.ImportMentor, ImportMentorNeu);
-        item(file, Gv.ImportIdx, ImportIdx);
-        item(file, Gv.OdbPads, ExtractOdbPads);
-        item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
-        item(file, Gv.EasyedaPads, ExtractEasyedaPads);
-        item(file, Gv.KicadPads, ExtractKicadPads);
-        item(file, Gv.EaglePads, ExtractEaglePads);
-        item(file, Gv.DiptracePads, ExtractDiptracePads);
-        item(file, Gv.GencadPads, ExtractGencadPads);
-        item(file, Gv.PadsPads, ExtractPadsPads);
-        item(file, Gv.DsnPads, ExtractDsnPads);
-        item(file, Gv.GedaPads, ExtractGedaPads);
-        item(file, Gv.ApplyGbrjob, ApplyGbrjob);
-        item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
-        item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
-        item(file, Gv.OdbPanel, ApplyOdbPanel);
+        item(file, Gv.ImportCrb, ImportPanasonicCrb);
+        item(file, Gv.ImportYgx, ImportYamahaYgx);
+        item(file, Gv.ImportOpt, ImportSamsungOpt);
         item(file, Gv.ImportStock, ImportStock);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
         item(file, Gv.CoordCheck, CheckCoords);
         item(file, Gv.ImportCoordCheck, ImportCoordCheck);
+        item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.YamahaCad, () => ExportYamaha("yamaha-cad"));
         item(file, Gv.YamahaBom, () => ExportYamaha("yamaha-bom"));
         item(file, Gv.YamahaExport, () => ExportYamaha("yamaha-export"));
         item(file, Gv.YsupExport, ExportYsup);
         item(file, Gv.SiemensGroup, ExportSiemens);
-        item(file, Gv.JukiExport, ExportJuki);
         item(file, Gv.CentroidExport, ExportCentroid);
         item(file, Gv.PanasonicExport, ExportPanasonic);
-        item(file, Gv.FujiExport, ExportFuji);
-        item(file, Gv.MycronicExport, ExportMycronic);
         item(file, Gv.SamsungExport, ExportSamsung);
-        item(file, Gv.SiplaceExport, ExportSiplace);
-        item(file, Gv.AssembleonExport, ExportAssembleon);
-        item(file, Gv.UniversalExport, ExportUniversal);
-        item(file, Gv.AoiExport, ExportAoi);
-        item(file, Gv.EuroplacerExport, ExportEuroplacer);
-        item(file, Gv.IpulseExport, ExportIpulse);
-        item(file, Gv.EssemtecExport, ExportEssemtec);
-        item(file, Gv.NeodenExport, ExportNeoden);
-        item(file, Gv.AutotronikExport, ExportAutotronik);
-        item(file, Gv.QuadExport, ExportQuad);
-        item(file, Gv.CharmhighExport, ExportCharmhigh);
-        item(file, Gv.MiraeExport, ExportMirae);
-        item(file, Gv.LpkfExport, ExportLpkf);
-        item(file, Gv.OpenpnpExport, ExportOpenpnp);
-        item(file, Gv.NovastarExport, ExportNovastar);
-        item(file, Gv.LiteplacerExport, ExportLiteplacer);
-        item(file, Gv.ManncorpExport, ExportManncorp);
-        item(file, Gv.EtonExport, ExportEton);
-        item(file, Gv.QiheExport, ExportQihe);
-        item(file, Gv.HondeExport, ExportHonde);
-        item(file, Gv.Tm220Export, ExportTm220);
-        item(file, Gv.ApertureList, ExportApertures);
-        item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -481,7 +416,7 @@ sealed class MainForm : Form
         var job = top("作业");
         item(job, Gv.Grab, GrabCoords);
         item(job, Gv.Recognize, Recognize);
-        item(job, Gv.AutoMark, Recognize);
+        item(job, Gv.AutoMark, SilkOcr);
         item(job, Gv.FrontBack, ApplyFrontBack);
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
@@ -637,7 +572,7 @@ sealed class MainForm : Form
         if (files.Length == 0) { Flash(Gv.NoGerber); return; }
         if (independent)
         {
-            StartPreview(files, ocr: true, after: () =>
+            StartPreview(files, ocr: false, after: () =>
             {
                 string cache = string.IsNullOrEmpty(_previewPng) ? "" : Path.ChangeExtension(_previewPng!, ".job.pkl");
                 if (!string.IsNullOrEmpty(cache) && File.Exists(cache))
@@ -1009,13 +944,16 @@ sealed class MainForm : Form
         if (string.IsNullOrEmpty(all)) { Extract("same-size"); return; }
         string extra = "--boxes " + Q(all)
             + " --pitch " + _primTol.ToString(CultureInfo.InvariantCulture);
+        int nSel = 0;
         foreach (var gp in _board.GraphicPads)
         {
             if (!gp.Selected) continue;
-            extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
-                + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
-            break;
+            nSel++;
+            if (nSel == 1)
+                extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
+                    + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
         }
+        if (nSel > 1) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
         if (!_includeSamples) extra += " --visible 0";
         ExtractPadsJob("extract-same-size", extra, Gv.ExtractSameSize);
     }
@@ -2444,6 +2382,42 @@ sealed class MainForm : Form
         StartPython(args, Gv.ImportPnp, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
+    void ImportPanasonicCrb()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportCrb, Filter = "Panasonic CRB / ZIP|*.crb;*.zip;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-crb.plc");
+        string args = "-m gerber_ocr job --action crb-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportCrb, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportYamahaYgx()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportYgx, Filter = "Yamaha YGX / ZIP|*.ygx;*.xml;*.zip|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-ygx.plc");
+        string args = "-m gerber_ocr job --action ygx-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportYgx, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportSamsungOpt()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportOpt, Filter = "Samsung OPT / ZIP|*.opt;*.zip|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-opt.plc");
+        string args = "-m gerber_ocr job --action opt-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportOpt, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
     void ImportGencad()
     {
         using var dlg = new OpenFileDialog { Title = Gv.ImportGencad, Filter = "GenCAD|*.cad;*.gcd;*.txt|*.*|*.*" };
@@ -3412,6 +3386,28 @@ sealed class MainForm : Form
     }
 
     void Recognize()
+    {
+        if (string.IsNullOrEmpty(_source))
+        {
+            OpenGerber();
+            return;
+        }
+        void finish()
+        {
+            _board.ShowMarkers = true;
+            _board.ShowLabels = true;
+            RefreshCoordList();
+            _meta.Text = "识别完成 " + _board.Parts.Count;
+        }
+        if (_board.GraphicPads.Count > 0 || _board.Parts.Count > 0)
+        {
+            finish();
+            return;
+        }
+        StartPreview(new[] { _source! }, ocr: false, after: finish);
+    }
+
+    void SilkOcr()
     {
         if (string.IsNullOrEmpty(_source))
         {

@@ -522,7 +522,7 @@ def align_to_pads(placements: list[Placement], indices=None) -> int:
         cx, cy, w, h, rot = pads_obb(p.pads)
         p.x, p.y = cx, cy
         p.width, p.height = w, h
-        p.rotation = snap_angle(rot)
+        p.rotation = rot
         n += 1
     return n
 

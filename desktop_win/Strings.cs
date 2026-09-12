@@ -324,6 +324,9 @@ static class Gv
     public const string PadsPads = "\u6293\u53d6PADS\u710a\u76d8";
     public const string DsnPads = "\u6293\u53d6DSN\u710a\u76d8";
     public const string GedaPads = "\u6293\u53d6gEDA\u710a\u76d8";
+    public const string ImportCrb = "\u5bfc\u5165\u677e\u4e0bCRB";
+    public const string ImportYgx = "\u5bfc\u5165\u96c5\u9a6c\u54c1YGX";
+    public const string ImportOpt = "\u5bfc\u5165\u4e09\u661fOPT";
 }
 
 

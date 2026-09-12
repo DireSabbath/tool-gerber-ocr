@@ -5,7 +5,7 @@ from collections import defaultdict
 
 from .gerview import same_material_pad_key
 from .match import Placement, group_key
-from .pad_geom import cluster_lamp_quads, group_same_size, isolated_pad_indices, pads_obb
+from .pad_geom import cluster_lamp_quads, group_same_size, isolated_pad_indices, pads_center_mean, pads_obb
 
 DUP_MARK = "重复位号"
 EXTRACT_MARK = "提取焊盘"
@@ -82,7 +82,29 @@ def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P") -> list[P
 
 def extract_lamp(pads) -> list[Placement]:
     groups = cluster_lamp_quads(pads)
-    return placements_from_pad_groups(groups, pads, prefix="LED")
+    out: list[Placement] = []
+    for i, idxs in enumerate(groups, start=1):
+        group = [pads[j] for j in idxs]
+        if not group:
+            continue
+        mean = pads_center_mean(group)
+        _cx, _cy, w, h, rot = pads_obb(group)
+        cx, cy = mean if mean is not None else (_cx, _cy)
+        out.append(
+            Placement(
+                refdes="LED{0}".format(i),
+                x=cx,
+                y=cy,
+                rotation=rot,
+                pad_count=len(group),
+                width=w,
+                height=h,
+                score=0.4,
+                match=EXTRACT_MARK,
+                pads=list(group),
+            )
+        )
+    return out
 
 
 def extract_isolated(pads) -> list[Placement]:
@@ -91,8 +113,8 @@ def extract_isolated(pads) -> list[Placement]:
     return placements_from_pad_groups(groups, pads, prefix="TP")
 
 
-def extract_same_size(pads, n: int) -> list[Placement]:
-    groups = group_same_size(pads, n)
+def extract_same_size(pads, n: int, seed=None, *, tol: float = 0.001) -> list[Placement]:
+    groups = group_same_size(pads, n, seed=seed, tol=tol)
     return placements_from_pad_groups(groups, pads, prefix="P")
 
 

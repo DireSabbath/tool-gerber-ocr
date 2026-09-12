@@ -6,9 +6,11 @@ from gerber_ocr.pad_geom import (
     cluster_lamp_quads,
     flash_poly,
     group_same_size,
+    isolated_pad_indices,
     item_hits_marquee_mm,
     pad_hits_rect,
     pad_size_key,
+    pads_main_angle,
     pads_obb,
     prim_hits_rect,
 )
@@ -128,3 +130,49 @@ def test_lamp_quads_and_same_size_groups():
     groups = group_same_size(pads, 4)
     assert len(groups) == 2
     assert all(len(g) == 4 for g in groups)
+
+
+def test_lamp_quad_ignores_stray_and_isolated_is_far_pad():
+    pads = [
+        (0.0, 0.0, 0.8, 0.8),
+        (1.4, 0.0, 0.8, 0.8),
+        (0.0, 1.4, 0.8, 0.8),
+        (1.4, 1.4, 0.8, 0.8),
+        (0.2, 0.2, 0.8, 0.8),
+        (20.0, 20.0, 0.8, 0.8),
+    ]
+    quads = cluster_lamp_quads(pads)
+    assert len(quads) == 1
+    assert len(quads[0]) == 4
+    iso = isolated_pad_indices(pads)
+    assert 5 in iso
+    assert not any(i in iso for i in quads[0])
+
+
+def test_main_angle_keeps_tilt_without_snap():
+    import math
+
+    rad = math.radians(8.27)
+    pads = [
+        (math.cos(rad) * i, math.sin(rad) * i, 0.6, 0.4)
+        for i in (0.0, 2.0, 4.0, 6.0)
+    ]
+    ang = pads_main_angle(pads)
+    assert abs(ang - 8.27) < 0.5 or abs(ang - 188.27) < 0.5
+    ox, oy, _w, _h, a = pads_obb(pads)
+    assert abs(a - 8.27) < 0.5 or abs(a - 188.27) < 0.5
+    assert abs(ox - sum(p[0] for p in pads) / 4) < 0.4
+
+
+def test_same_size_groups_filter_seed_wh():
+    pads = [
+        (0.0, 0.0, 0.5, 0.4),
+        (2.0, 0.0, 0.5, 0.4),
+        (4.0, 0.0, 1.2, 1.2),
+        (0.0, 2.0, 0.5, 0.4),
+        (2.0, 2.0, 0.5, 0.4),
+    ]
+    groups = group_same_size(pads, 2, seed=(0.0, 0.0, 0.5, 0.4))
+    assert len(groups) == 2
+    assert all(len(g) == 2 for g in groups)
+    assert all(pads[i][2] == 0.5 for g in groups for i in g)

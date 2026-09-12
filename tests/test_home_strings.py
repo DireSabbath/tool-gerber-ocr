@@ -256,6 +256,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "KittingCheck",
         "SameBarcode",
         "ImportPnp",
+        "ImportCrb",
+        "ImportYgx",
+        "ImportOpt",
         "ImportGencad",
         "ImportIdf",
         "SameSide",
@@ -626,6 +629,42 @@ def test_excel_table_hooks_in_yamaha():
     assert "_read_xlsx_rows" in ysrc
     assert "*.xlsx" in CS
     assert "*.xls" in CS
+
+
+def test_menu_keeps_ocr_and_smt_mes_only():
+    src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    job_src = Path(ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
+    assert "item(job, Gv.Grab" in src
+    assert "item(job, Gv.Recognize" in src
+    assert "item(graphic, Gv.ExtractPadCenter" in src
+    assert "item(file, Gv.ImportCrb" in src
+    assert "item(file, Gv.ImportYgx" in src
+    assert "item(file, Gv.ImportOpt" in src
+    assert "item(file, Gv.YamahaExport" in src
+    assert "item(file, Gv.PanasonicExport" in src
+    assert "item(file, Gv.SamsungExport" in src
+    for extra in (
+        "ImportOrcad",
+        "ImportKicad",
+        "ImportEasyeda",
+        "EuroplacerExport",
+        "NeodenExport",
+        "OpenpnpExport",
+        "JukiExport",
+        "FujiExport",
+        "MycronicExport",
+    ):
+        assert "item(file, Gv.{0}".format(extra) not in src, extra
+    assert "crb-import" in job_src
+    assert "ygx-import" in job_src
+    assert "opt-import" in job_src
+    assert "smt-import" in job_src
+    assert "def parse_crb_text" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    assert "void SilkOcr()" in src
+    assert "StartPreview(new[] { _source! }, ocr: false, after: finish)" in src
+    assert "item(job, Gv.AutoMark, SilkOcr)" in src
+    assert src.count("ocr: true") == 1
 
 
 def test_drop_helpers_have_no_tk():

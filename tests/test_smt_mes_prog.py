@@ -1,0 +1,80 @@
+import struct
+from pathlib import Path
+from zipfile import ZipFile
+
+from gerber_ocr.job_cli import run_job
+from gerber_ocr.job_ops import dump_plc, load_plc_ex
+from gerber_ocr.smt_prog import parse_crb_text, parse_samsung_opt_bytes, parse_smt_program, parse_ygx_text
+
+CRB = """[LotNames]
+LotNum	Lot	Lane
+1	LOT1	0
+[PartsData]
+IDNUM	NAME	C	FA	FE
+1	R0603	10k	FA0010	8
+[PatternData<1>]
+C	F
+R2	1
+[PositionData<1>]
+X	Y	A	C	PARTS	SIDE
+10.0	20.0	90	R1	1	T
+11.0	21.0	0	R2	1	T
+"""
+
+YGX = """<Machine>
+  <Board_000 SizeX="100" SizeY="50" SizeZ="1.6" OriginX="0" OriginY="0"/>
+  <Parts>
+    <Part No="1">
+      <Part_001 PartsName="R0603" Comment="10k"/>
+      <Part_013 BodyX="1.6" BodyY="0.8" BodyZ="0.45"/>
+    </Part>
+  </Parts>
+  <Mount X="10" Y="20" R="90" Comment="R1" Comp="1"/>
+</Machine>
+"""
+
+
+def test_crb_and_ygx_and_opt(tmp_path: Path):
+    crb = parse_crb_text(CRB)
+    by = {p.refdes: p for p in crb}
+    assert abs(by["R1"].x - 10) < 1e-9
+    assert abs(by["R1"].y - 20) < 1e-9
+    assert abs(by["R1"].rotation - 90) < 1e-9
+    assert by["R1"].part == "R0603"
+    assert by["R2"].extra.get("skip") == "1"
+    src = tmp_path / "a.crb"
+    src.write_text(CRB, encoding="utf-8")
+    job = run_job(action="crb-import", input=str(src), out=str(tmp_path / "c.plc"))
+    assert job["added"] == 2
+    back = {p.refdes: p for p in load_plc_ex(job["out"])}
+    assert abs(back["R1"].x - 10) < 1e-9
+
+    ygx = parse_ygx_text(YGX, path="top.ygx")
+    assert ygx[0].refdes == "R1"
+    assert abs(ygx[0].x - 10) < 1e-9
+    assert ygx[0].part == "R0603"
+    ysrc = tmp_path / "t.ygx"
+    ysrc.write_text(YGX, encoding="utf-8")
+    yjob = run_job(action="ygx-import", input=str(ysrc), out=str(tmp_path / "y.plc"))
+    assert yjob["added"] == 1
+
+    blob = b"CPlaceCad" + (b"\x00" * 80)
+    rec = bytearray(82)
+    struct.pack_into("<ii", rec, 4, 10000, 20000)
+    struct.pack_into("<i", rec, 12, 90000)
+    blob = blob + bytes(rec) + b"R10\x00" + b"1234567890"
+    opt = parse_samsung_opt_bytes(blob)
+    assert len(opt) >= 1
+    assert abs(opt[0].x - 10) < 1e-6
+    assert abs(opt[0].y - 20) < 1e-6
+    op = tmp_path / "s.opt"
+    op.write_bytes(blob)
+    ojob = run_job(action="opt-import", input=str(op), out=str(tmp_path / "o.plc"))
+    assert ojob["added"] >= 1
+
+    zpath = tmp_path / "prog.zip"
+    with ZipFile(zpath, "w") as zf:
+        zf.writestr("board.crb", CRB)
+    zjob = run_job(action="smt-import", input=str(zpath), out=str(tmp_path / "z.plc"))
+    assert zjob["added"] == 2
+    assert parse_smt_program(src)[0].refdes == "R1"

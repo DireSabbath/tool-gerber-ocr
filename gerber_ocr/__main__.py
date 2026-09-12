@@ -309,6 +309,7 @@ def cmd_job(args: argparse.Namespace) -> int:
         lib_root=getattr(args, "lib_root", "") or "",
         visible=getattr(args, "visible", "") or "",
         axis=getattr(args, "axis", "") or "",
+        count=getattr(args, "count", 0) or 0,
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
@@ -551,6 +552,7 @@ def main(argv: list[str] | None = None) -> int:
     job.add_argument("--lib-root", default="")
     job.add_argument("--visible", default="")
     job.add_argument("--axis", default="")
+    job.add_argument("--count", type=int, default=0)
     job.set_defaults(func=cmd_job)
 
 

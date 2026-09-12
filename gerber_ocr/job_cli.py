@@ -243,6 +243,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             extract_matching_size,
             extract_pad_centers,
             extract_same_material,
+            extract_same_size,
             filter_sample_pads,
             pads_from_box_text,
         )
@@ -295,7 +296,11 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                     seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
                 except ValueError:
                     seed = None
-            rows = extract_matching_size(pads, seed, tol=tol)
+            n = int(kw.get("count") or 0)
+            if n > 1:
+                rows = extract_same_size(pads, n, seed=seed, tol=tol or 0.001)
+            else:
+                rows = extract_matching_size(pads, seed, tol=tol)
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text(
             "{0} n={1}\n".format(action, len(rows)), encoding="utf-8"
@@ -2221,6 +2226,28 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
         return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action in ("crb-import", "ygx-import", "opt-import", "smt-import"):
+        from .smt_prog import parse_crb, parse_samsung_opt, parse_smt_program, parse_ygx
+
+        srcp = Path(kw.get("input") or plc)
+        if action == "crb-import":
+            imported = parse_crb(srcp)
+        elif action == "ygx-import":
+            imported = parse_ygx(srcp)
+        elif action == "opt-import":
+            imported = parse_samsung_opt(srcp)
+        else:
+            imported = parse_smt_program(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
 
     raise SystemExit("unknown job action %s" % action)
 
