@@ -552,6 +552,38 @@ def align_cad_to_pads(placements: list[Placement], pads, indices=None) -> int:
     return len(placements)
 
 
+def apply_cad_xform(placements: list[Placement], *, deg=0, mx=1, my=1, origin=(0.0, 0.0)) -> int:
+    """Bake SMT-MES CAD overlay: mx/my first, then rotate about origin."""
+    try:
+        angle = float(deg or 0)
+    except (TypeError, ValueError):
+        angle = 0.0
+    try:
+        mx_v = float(1 if mx is None or mx == "" else mx)
+    except (TypeError, ValueError):
+        mx_v = 1.0
+    try:
+        my_v = float(my if my not in (None, "") else 1)
+    except (TypeError, ValueError):
+        my_v = 1.0
+    mx_on = mx_v < 0
+    my_on = my_v < 0
+    if not placements:
+        return 0
+    if not mx_on and not my_on and abs(angle) < 1e-12:
+        return 0
+    swap_wh = abs((abs(angle) % 180.0) - 90.0) < 0.5
+    ox, oy = origin if origin is not None else (0.0, 0.0)
+    for i, p in enumerate(placements):
+        q = transform_placement(
+            p, mirror_x=mx_on, mirror_y=my_on, angle=angle, origin=(float(ox), float(oy))
+        )
+        if swap_wh:
+            q = replace(q, width=q.height, height=q.width)
+        placements[i] = q
+    return len(placements)
+
+
 def teach_any_angle(placements: list[Placement], indices=None) -> int:
     """任意角度示教: principal pad axis, snap by GerView 0.02 deg."""
     n = 0

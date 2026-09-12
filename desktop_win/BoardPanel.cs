@@ -44,6 +44,9 @@ sealed class BoardPanel : Panel
     Point _scroll;
     int _hudTick;
     bool _hidingBars;
+    readonly Timer _findTimer = new() { Interval = 280 };
+    bool _findPulse;
+    int _findPulseLeft;
     public float ScaleFactorX = 1f;
     public float ScaleFactorY = 1f;
     public Point CrossLocation => _last;
@@ -138,6 +141,7 @@ sealed class BoardPanel : Panel
         Resize += PcbImagePanel_Resize;
         Scroll += PcbImagePanel_Scroll;
         HandleCreated += (_, _) => HideScrollBars();
+        _findTimer.Tick += (_, _) => OnFindPulseTick();
     }
 
     protected override CreateParams CreateParams
@@ -779,6 +783,11 @@ sealed class BoardPanel : Panel
             float bx = (float)((p.X - Origin[0]) * Ppm) - bw / 2f;
             float by = (float)((Origin[3] - p.Y) * Ppm) - bh / 2f;
             var r = new RectangleF(bx, by, Math.Max(bw, 1f), Math.Max(bh, 1f));
+            if (_findPulse && p.Selected)
+            {
+                using var glow = new SolidBrush(Color.FromArgb(160, 242, 225, 74));
+                g.FillRectangle(glow, r);
+            }
             g.DrawRectangle(p.Selected ? sel : pad, r.X, r.Y, r.Width, r.Height);
             if (p.Selected)
             {
@@ -1275,6 +1284,30 @@ sealed class BoardPanel : Panel
         DropFrame();
         Invalidate();
         ViewIdle?.Invoke();
+    }
+
+    public void PulseFind()
+    {
+        _findPulseLeft = 8;
+        _findPulse = true;
+        _findTimer.Stop();
+        _findTimer.Start();
+        if (IsHandleCreated)
+            Invalidate();
+    }
+
+    void OnFindPulseTick()
+    {
+        _findPulseLeft--;
+        if (_findPulseLeft <= 0)
+        {
+            _findPulse = false;
+            _findTimer.Stop();
+        }
+        else
+            _findPulse = !_findPulse;
+        if (IsHandleCreated)
+            Invalidate();
     }
 
     public void ZoomToMm(double x0, double y0, double x1, double y1)

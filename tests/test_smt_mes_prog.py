@@ -132,3 +132,47 @@ def test_align_cad_to_pads_shifts_overlay(tmp_path: Path):
     assert abs(back["R1"].x - 0.7) < 0.05
     assert abs(back["R2"].x - 1.7) < 0.05
 
+
+def test_cad_xform_rotate_mirror_and_job(tmp_path: Path):
+    from gerber_ocr.job_ops import apply_cad_xform, dump_plc, load_plc_ex
+    from gerber_ocr.match import Placement
+
+    rows = [
+        Placement("R1", 10.0, 4.0, 0, 0, 2.0, 1.0, 0.9, "CRB", extra={"cad": "1"}),
+        Placement("R2", 11.0, 4.0, 90, 0, 2.0, 1.0, 0.9, "CRB", extra={"cad": "1"}),
+    ]
+    n = apply_cad_xform(rows, deg=90)
+    assert n == 2
+    assert abs(rows[0].x - (-4.0)) < 1e-9
+    assert abs(rows[0].y - 10.0) < 1e-9
+    assert abs(rows[0].rotation - 90) < 1e-9
+    assert abs(rows[0].width - 1.0) < 1e-9
+    assert abs(rows[0].height - 2.0) < 1e-9
+    assert abs(rows[1].x - (-4.0)) < 1e-9
+    assert abs(rows[1].y - 11.0) < 1e-9
+    assert abs(rows[1].rotation - 180) < 1e-9
+
+    mirrored = [
+        Placement("R1", 10.0, 4.0, 30, 0, 2.0, 1.0, 0.9, "CRB", extra={"cad": "1"}),
+    ]
+    apply_cad_xform(mirrored, mx=-1)
+    assert abs(mirrored[0].x - (-10.0)) < 1e-9
+    assert abs(mirrored[0].y - 4.0) < 1e-9
+    assert abs(mirrored[0].rotation - 150.0) < 1e-9
+
+    src = tmp_path / "cad.plc"
+    dump_plc(
+        [Placement("R1", 3.0, 1.0, 0, 0, 1.0, 0.5, 0.9, "CRB", extra={"cad": "1"})],
+        src,
+    )
+    job = run_job(action="cad-xform", plc=str(src), out=str(tmp_path / "rot.plc"), deg=90)
+    assert job["n"] == 1
+    back = load_plc_ex(job["out"])
+    assert abs(back[0].x - (-1.0)) < 1e-9
+    assert abs(back[0].y - 3.0) < 1e-9
+    myjob = run_job(action="cad-xform", plc=str(src), out=str(tmp_path / "my.plc"), my=-1)
+    back_y = load_plc_ex(myjob["out"])
+    assert abs(back_y[0].x - 3.0) < 1e-9
+    assert abs(back_y[0].y - (-1.0)) < 1e-9
+
+

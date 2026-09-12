@@ -223,3 +223,34 @@ def test_pads_from_view_layers_prefers_paste():
     assert abs(pads[0][0] - 1.0) < 1e-9
     assert outlines and len(outlines[0]) >= 3
 
+
+
+def test_lamp_ring_quads_keep_12_on_circle():
+    import math
+
+    def led(cx, cy, pitch=1.4, s=0.8):
+        h = pitch / 2.0
+        return [
+            (cx - h, cy - h, s, s),
+            (cx + h, cy - h, s, s),
+            (cx - h, cy + h, s, s),
+            (cx + h, cy + h, s, s),
+        ]
+
+    pads = []
+    radius = 6.0
+    for i in range(12):
+        ang = 2.0 * math.pi * i / 12.0
+        pads.extend(led(radius * math.cos(ang), radius * math.sin(ang)))
+    quads = cluster_lamp_quads(pads)
+    assert len(quads) == 12
+    assert all(len(q) == 4 for q in quads)
+
+    tight = []
+    radius = 5.0
+    for i in range(12):
+        ang = 2.0 * math.pi * i / 12.0
+        tight.extend(led(radius * math.cos(ang), radius * math.sin(ang)))
+    tight_quads = cluster_lamp_quads(tight)
+    assert len(tight_quads) >= 10
+    assert all(len(q) == 4 for q in tight_quads)

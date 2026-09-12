@@ -398,6 +398,7 @@ sealed class MainForm : Form
         item(comp, Gv.EditComp, EditComp);
         item(comp, Gv.FindComp, FindComp);
         item(comp, Gv.FindNext, FindNextComp);
+        item(comp, Gv.FindPrev, FindPrevComp);
         item(comp, Gv.JumpIndex, JumpIndex);
         item(comp, Gv.Locate, LocateSelected);
         item(comp, Gv.Insert, InsertAtCross);
@@ -424,6 +425,9 @@ sealed class MainForm : Form
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
         item(job, Gv.TwoPoint, BeginTwoPoint);
+        item(job, Gv.CadRot90, () => RunJob("cad-xform", "--deg 90", Gv.CadRot90));
+        item(job, Gv.CadMirrorX, () => RunJob("cad-xform", "--mx=-1", Gv.CadMirrorX));
+        item(job, Gv.CadMirrorY, () => RunJob("cad-xform", "--my=-1", Gv.CadMirrorY));
         item(job, Gv.SetOrigin, SetAutoOrigin);
         item(job, Gv.FiducialOrigin, FiducialOrigin);
         item(job, Gv.Locate, LocateSelected);
@@ -2889,9 +2893,9 @@ sealed class MainForm : Form
         _findHits.Clear();
         for (int i = 0; i < _board.Parts.Count; i++)
         {
-            string rd = _board.Parts[i].Refdes ?? "";
-            if (rd.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
-                _findHits.Add(i);
+            if (!PartPassesFind(_board.Parts[i], needle))
+                continue;
+            _findHits.Add(i);
         }
         if (_findHits.Count == 0)
         {
@@ -2901,6 +2905,25 @@ sealed class MainForm : Form
         _findAt = 0;
         RefreshCoordList();
         FocusFound(_findHits[0]);
+    }
+
+    bool PartPassesFind(BoardPart p, string needle)
+    {
+        if (_sideFilter && !string.IsNullOrEmpty(_side))
+        {
+            string side = ExtraOf(p, "side");
+            if (side.Length > 0
+                && !string.Equals(side.Substring(0, 1), _side, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        string rd = p.Refdes ?? "";
+        if (rd.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+            return true;
+        string mat = p.Mat ?? "";
+        if (mat.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+            return true;
+        string part = p.Part ?? "";
+        return part.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     void FindNextComp()
@@ -2914,6 +2937,17 @@ sealed class MainForm : Form
         FocusFound(_findHits[_findAt]);
     }
 
+    void FindPrevComp()
+    {
+        if (_findHits.Count == 0)
+        {
+            FindComp();
+            return;
+        }
+        _findAt = (_findAt - 1 + _findHits.Count) % _findHits.Count;
+        FocusFound(_findHits[_findAt]);
+    }
+
     void FocusFound(int i)
     {
         if (i < 0 || i >= _board.Parts.Count) return;
@@ -2921,6 +2955,7 @@ sealed class MainForm : Form
         _board.Parts[i].Selected = true;
         RefreshCoordList();
         LocateSelected();
+        _board.PulseFind();
         _board.Invalidate();
     }
 
@@ -4146,6 +4181,16 @@ sealed class MainForm : Form
             QuickSave();
             return true;
         }
+        if (keyData == (Keys.F | Keys.Control))
+        {
+            FindComp();
+            return true;
+        }
+        if (keyData == (Keys.F3 | Keys.Shift))
+        {
+            FindPrevComp();
+            return true;
+        }
         if (keyData == Keys.F3)
         {
             FindNextComp();
@@ -4175,16 +4220,26 @@ sealed class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    int CoordPartIndex(ListViewItem it)
+    {
+        if (it.Tag is int idx)
+            return idx;
+        return it.Index;
+    }
+
     void OnCoordLabelEdit(object? sender, LabelEditEventArgs e)
     {
         if (e.Label == null) return;
         string name = e.Label.Trim();
-        if (name.Length == 0 || e.Item < 0 || e.Item >= _board.Parts.Count)
+        int i = -1;
+        if (e.Item >= 0 && e.Item < _coords.Items.Count)
+            i = CoordPartIndex(_coords.Items[e.Item]);
+        if (name.Length == 0 || i < 0 || i >= _board.Parts.Count)
         {
             e.CancelEdit = true;
             return;
         }
-        _board.Parts[e.Item].Refdes = name;
+        _board.Parts[i].Refdes = name;
         Flash(Gv.EditedComp);
     }
 
@@ -4192,23 +4247,34 @@ sealed class MainForm : Form
     {
         var hit = _coords.HitTest(e.Location);
         if (hit.Item == null) return;
-        int i = hit.Item.Index;
+        int i = CoordPartIndex(hit.Item);
         if (i < 0 || i >= _board.Parts.Count) return;
         foreach (var p in _board.Parts) p.Selected = false;
         _board.Parts[i].Selected = true;
         LocateSelected();
+        _board.PulseFind();
     }
 
     void OnCoordSel()
     {
         if (_coordSync) return;
         foreach (var p in _board.Parts) p.Selected = false;
+        int first = -1;
+        int nSel = 0;
         foreach (ListViewItem it in _coords.SelectedItems)
         {
-            if (it.Index >= 0 && it.Index < _board.Parts.Count)
-                _board.Parts[it.Index].Selected = true;
+            int i = CoordPartIndex(it);
+            if (i < 0 || i >= _board.Parts.Count) continue;
+            _board.Parts[i].Selected = true;
+            if (first < 0) first = i;
+            nSel++;
         }
         _board.InvalidateOverlay();
+        if (nSel == 1 && first >= 0)
+        {
+            LocateSelected();
+            _board.PulseFind();
+        }
     }
 
     void ApplyPlcSelection(string path)
@@ -4233,14 +4299,23 @@ sealed class MainForm : Form
         try
         {
             _coords.Items.Clear();
-            foreach (var p in _board.Parts)
+            for (int i = 0; i < _board.Parts.Count; i++)
             {
+                var p = _board.Parts[i];
+                if (_sideFilter && !string.IsNullOrEmpty(_side))
+                {
+                    string side = ExtraOf(p, "side");
+                    if (side.Length > 0
+                        && !string.Equals(side.Substring(0, 1), _side, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
                 var item = new ListViewItem(new[]
                 {
                     p.Refdes,
                     p.X.ToString("0.000", CultureInfo.InvariantCulture),
                     p.Y.ToString("0.000", CultureInfo.InvariantCulture),
                 });
+                item.Tag = i;
                 if (p.Selected)
                     item.Selected = true;
                 _coords.Items.Add(item);

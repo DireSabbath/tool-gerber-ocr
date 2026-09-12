@@ -209,6 +209,7 @@ def test_winforms_project_is_gerview_stack():
     assert "--visible" in main_py
     assert "--axis" in main_py
     assert "ZoomToMm" in src
+    assert "PulseFind" in src
     assert "layer-offset" in src
     assert "rotate-align" in src
     assert "teach-check" in src

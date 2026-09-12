@@ -666,6 +666,8 @@ def led_collect_quads(
         in_cluster.update(c)
         if len(c) < 4:
             noise.extend(c)
+        elif len(c) >= 10:
+            noise.extend(i for i in c if i not in taken)
     noise.extend(i for i in range(n) if i not in in_cluster)
     noise = [i for i in dict.fromkeys(noise) if i not in taken]
     if len(noise) >= 4:

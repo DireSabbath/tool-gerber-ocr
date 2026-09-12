@@ -672,9 +672,16 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "PreviewCacheArg" in src
     assert "ZoomToMm" in src
     assert "FindNextComp" in src
+    assert "FindPrevComp" in src
     assert "IndexOf(needle" in src
+    assert "PartPassesFind" in src
+    assert "PulseFind" in src
+    assert "cad-xform" in src
+    assert "--mx=-1" in src
     assert "def pads_from_view_layers" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
     assert "def align_cad_to_pads" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "def apply_cad_xform" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "cad-xform" in job_src
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

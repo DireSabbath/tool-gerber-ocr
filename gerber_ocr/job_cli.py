@@ -9,6 +9,7 @@ from .job_ops import (
     align_cad_to_pads,
     align_to_pads,
     apply_board_entry,
+    apply_cad_xform,
     apply_bom,
     apply_front_back,
     array_method1,
@@ -560,6 +561,17 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             pads, _out = pads_from_view_layers(layers, layer_name=str(kw.get("layer") or ""))
         n = align_cad_to_pads(placements, pads, selected)
         dump_plc(placements, dest)
+        return {"action": action, "n": n, "out": str(dest)}
+
+    if action == "cad-xform":
+        n = apply_cad_xform(
+            placements,
+            deg=kw.get("deg") or 0,
+            mx=kw.get("mx", 1),
+            my=kw.get("my", 1),
+        )
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("n={0}\n".format(n), encoding="utf-8")
         return {"action": action, "n": n, "out": str(dest)}
 
     if action == "teach-any":
