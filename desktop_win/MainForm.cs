@@ -303,6 +303,7 @@ sealed class MainForm : Form
         item(file, Gv.ImportPads, ImportPadsAscii);
         item(file, Gv.ImportEagle, ImportEagleMnt);
         item(file, Gv.ImportOrcad, ImportOrcadMax);
+        item(file, Gv.ImportCadence, ImportCadenceReport);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -1985,6 +1986,18 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action eagle-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.ImportEagle, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportCadenceReport()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportCadence, Filter = "Cadence|*.txt;*.rpt;*.csv|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-cadence.plc");
+        string args = "-m gerber_ocr job --action cadence-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportCadence, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
     void ImportOrcadMax()

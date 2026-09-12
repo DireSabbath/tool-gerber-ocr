@@ -7,6 +7,7 @@ CMP / $NETS records used by industrial CAM and SMT CAD.
 
 from __future__ import annotations
 
+import math
 import re
 import shlex
 from pathlib import Path
@@ -1094,6 +1095,38 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
                 "D",
             )
         )
+    for el in root.iter():
+        if _local(el.tag) != "Arc":
+            continue
+        x0 = _attr(el, "startX", "x1", "xStart")
+        y0 = _attr(el, "startY", "y1", "yStart")
+        x1 = _attr(el, "endX", "x2", "xEnd")
+        y1 = _attr(el, "endY", "y2", "yEnd")
+        cx = _attr(el, "centerX", "cx", "xCenter")
+        cy = _attr(el, "centerY", "cy", "yCenter")
+        if "" in {x0, y0, x1, y1, cx, cy}:
+            continue
+        fx0, fy0 = _float(x0) * scale, _float(y0) * scale
+        fx1, fy1 = _float(x1) * scale, _float(y1) * scale
+        fcx, fcy = _float(cx) * scale, _float(cy) * scale
+        cw = _attr(el, "clockwise", "cw").lower() in {"true", "1", "cw"}
+        a0 = math.atan2(fy0 - fcy, fx0 - fcx)
+        a1 = math.atan2(fy1 - fcy, fx1 - fcx)
+        if cw:
+            if a1 >= a0:
+                a1 -= 2 * math.pi
+        else:
+            if a1 <= a0:
+                a1 += 2 * math.pi
+        rad = math.hypot(fx0 - fcx, fy0 - fcy) or 0.15
+        wline = (_float(_attr(el, "lineWidth", "width", "LineWidth")) or 0.15) * scale
+        steps = 16
+        prev = (fcx + rad * math.cos(a0), fcy + rad * math.sin(a0))
+        for i in range(1, steps + 1):
+            t = a0 + (a1 - a0) * i / steps
+            cur = (fcx + rad * math.cos(t), fcy + rad * math.sin(t))
+            draws.append(Draw("ipc2581", prev[0], prev[1], cur[0], cur[1], wline, "D"))
+            prev = cur
     for feat in root.iter():
         if _local(feat.tag) != "LayerFeature":
             continue
@@ -1242,3 +1275,64 @@ def parse_orcad_max_text(text: str) -> list[Placement]:
 
 def parse_orcad_max(path: str | Path) -> list[Placement]:
     return parse_orcad_max_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+
+def parse_cadence_text(text: str, *, path: str = "") -> list[Placement]:
+    """Cadence Allegro / OrCAD PCB component report (mils unless UNITS say otherwise)."""
+    scale = _cad_unit_scale(text, 0.0254)
+    side0 = "B" if re.search(r"(bot|bottom)", Path(path).name.lower()) else "T"
+    rows: list[Placement] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line[0] in {";", "#", "%", "!"}:
+            continue
+        bits = [tok for tok in line.replace(",", " ").replace("\t", " ").split() if tok]
+        if len(bits) < 4:
+            continue
+        if bits[0].upper() in {"REFDES", "REF", "DESIGNATOR", "COMPONENT"}:
+            continue
+        if not re.match(r"^[A-Za-z]+", bits[0]):
+            continue
+        # REF pkg x y rot [side]  OR  REF x y rot [side]
+        idx = 1
+        pkg = ""
+        try:
+            float(bits[1])
+        except ValueError:
+            pkg = bits[1]
+            idx = 2
+        if len(bits) < idx + 3:
+            continue
+        try:
+            x, y, rot = float(bits[idx]), float(bits[idx + 1]), float(bits[idx + 2])
+        except (ValueError, IndexError):
+            continue
+        side = side0
+        for tok in bits[idx + 3:]:
+            if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                side = _pads_side(tok)
+        extra = {"cad": "ALLEGRO", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(
+                bits[0],
+                x * scale,
+                y * scale,
+                rot,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "ALLEGRO",
+                part=str(pkg or ""),
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_cadence(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_cadence_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

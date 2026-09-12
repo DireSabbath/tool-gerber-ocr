@@ -78,6 +78,7 @@ from .cad_cam import (
     parse_ipc2581_pads,
     parse_eagle_mnt,
     parse_orcad_max,
+    parse_cadence,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
@@ -1391,6 +1392,19 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     if action == "eagle-import":
         srcp = Path(kw.get("input") or plc)
         imported = parse_eagle_mnt(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "cadence-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_cadence(srcp)
         placements, info = apply_cad_placements(placements, imported)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text(

@@ -255,6 +255,7 @@ static class Gv
     public const string SamsungExport = "\u5bfc\u51faSamsung";
     public const string ImportEagle = "\u5bfc\u5165Eagle";
     public const string ImportOrcad = "\u5bfc\u5165OrCAD";
+    public const string ImportCadence = "\u5bfc\u5165Cadence";
     public const string SiplaceExport = "\u5bfc\u51faSIPLACE";
     public const string AssembleonExport = "\u5bfc\u51faAssembleon";
     public const string UniversalExport = "\u5bfc\u51faUniversal";

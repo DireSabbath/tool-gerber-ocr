@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from gerber_ocr.cad_cam import (
+    parse_cadence_text,
     parse_eagle_mnt_text,
     parse_ipc2581_pads_text,
     parse_orcad_max_text,
@@ -165,3 +166,32 @@ def test_mes_ticket_roundtrip(tmp_path: Path):
     (folder / "t.json").write_text(ticket.read_text(encoding="utf-8"), encoding="utf-8")
     hot = run_job(action="mes-import", plc=str(plc), input=str(folder), out=str(tmp_path / "hot.plc"))
     assert hot["matched"] == 1
+
+
+def test_cadence_allegro_and_ipc_arc(tmp_path: Path):
+    text = (
+        "# Units: Mils\n"
+        "REFDES SYM_NAME X Y ROTATION LAYER\n"
+        "R1 RES0603 1000 2000 90 TOP\n"
+        "C1 CAP0402 1500 3000 0 BOTTOM\n"
+    )
+    rows = {p.refdes: p for p in parse_cadence_text(text)}
+    assert abs(rows["R1"].x - 25.4) < 1e-6
+    assert abs(rows["R1"].y - 50.8) < 1e-6
+    assert abs(rows["R1"].rotation - 90) < 1e-9
+    assert rows["R1"].part == "RES0603"
+    assert rows["C1"].extra.get("side") == "B"
+    src = tmp_path / "cmp.txt"
+    src.write_text(text, encoding="ascii")
+    imp = run_job(action="cadence-import", input=str(src), out=str(tmp_path / "cadence.plc"))
+    assert imp["added"] == 2
+    xml = """<?xml version="1.0"?>
+<IPC-2581>
+  <CadHeader units="MILLIMETER"/>
+  <CadData>
+    <Arc startX="1" startY="0" endX="0" endY="1" centerX="0" centerY="0" clockwise="false" lineWidth="0.15"/>
+  </CadData>
+</IPC-2581>
+"""
+    g = parse_ipc2581_pads_text(xml)
+    assert len(g.draws) >= 8
