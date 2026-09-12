@@ -22,7 +22,11 @@ static class Program
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new MainForm(Args.Parse(args)));
+        var parsed = Args.Parse(args);
+        if (parsed.Home)
+            Application.Run(new HomeForm(parsed));
+        else
+            Application.Run(new MainForm(parsed));
     }
 }
 
@@ -32,6 +36,7 @@ sealed class Args
     public string? Python;
     public string? Image;
     public string? Root;
+    public bool Home;
 
     public static Args Parse(string[] args)
     {
@@ -44,6 +49,7 @@ sealed class Args
             else if (n == "--python" && v != null) { a.Python = CleanPath(v); i++; }
             else if (n == "--image" && v != null) { a.Image = CleanPath(v); i++; }
             else if (n == "--root" && v != null) { a.Root = CleanPath(v); i++; }
+            else if (n == "--home") a.Home = true;
             else if (!n.StartsWith("-") && a.Samples == null) a.Samples = CleanPath(n);
         }
         return a;

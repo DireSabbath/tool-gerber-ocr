@@ -1,320 +1,637 @@
 from pathlib import Path
 
-def test_home_and_new_modules_keep_product_title():
-    from gerber_ocr import archive, bench, desktop, dnd, dxf_io, home, layer_ops, layer_panel, library, packages, panel, viewer_tools, view_input, yamaha
-    assert home.APP_TITLE == "Gerber 位号识别"
+from gerber_ocr import archive, bench, desktop, dnd, dxf_io, layer_ops, library, packages, panel, view_input, yamaha
+from gerber_ocr import gerview, board_ops, table_cli, teach, job_ops, job_cli, cam_ops
+
+ROOT = Path(__file__).resolve().parents[1]
+CS = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "desktop_win").glob("*.cs"))
+PY_MODS = (archive, bench, desktop, dnd, dxf_io, layer_ops, library, packages, panel, view_input, yamaha, gerview, board_ops, table_cli, teach, job_ops, job_cli, cam_ops)
+
+
+def test_product_title_and_no_forbidden_marks():
     assert desktop.APP_TITLE == "Gerber 位号识别"
-    assert viewer_tools.APP_TITLE == "Gerber 位号识别"
-    for mod in (home, yamaha, dxf_io, panel, desktop, archive, packages, layer_ops, viewer_tools, library, layer_panel, bench, dnd, view_input):
+    assert "Gerber 位号识别" in CS
+    for mod in PY_MODS:
         src = Path(mod.__file__).read_text(encoding="utf-8")
         assert "cad与bom" not in src
         assert "by_QQ" not in src
-    src = Path(home.__file__).read_text(encoding="utf-8")
-    for s in ("选择BOM文件", "转化yamahaCAD模板", "转化yamahaBOM模板", "处理Gerber或Dxf", "合并CAD与BOM", "目录备份", "查看PDF与坐标", "导入设备库"):
-        assert s in src
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    for s in ("打开文件", "清空图层", "存档", "读档", "选中元件", "相对坐标", "焊盘反识别", "正反拼板", "任意角度示教", "编辑元件", "复制画面", "导入图纸", "导入BOM", "一键反选", "同类元件", "删除空位号", "重复位号标注", "导入球位", "导出球位", "元件定位", "光绘动作", "元件动作", "光绘全选中", "提取选中焊盘中心", "提取相同尺寸焊盘", "提取孤立焊盘", "一键提取灯板", "元件中心对齐焊盘", "元件全选中", "一键反选光绘", "选中同站位", "选中同部基准", "选中同坏板标记", "用户数据库", "COMMON数据库", "移动量", "主视图 正面", "子视图 反面", "插入", "跟随鼠标旋转", "查找元件", "跳到序号", "锁定十字", "从拼块填入", "已记下对齐点1", "图纸已对齐", "已记下旋转点1", "图纸已旋转对齐", "已导入图纸", "F5步进", "到剪贴板", "已复制到剪贴板", "供料器", "吸嘴", "标记帮助", "元件帮助", "应用正反坐标", "局部", "保存（S）", "x={x:.3f}:y={y:.3f}", "自动示教 检查结果", "因无法继续而未执行", "库号码", "坐标核对", "已核对", "全部核对 OK", "导入坐标核对", "选择已另存的 DXF", "逆设置", "已设置", "已复制并设置", "PDF 信息", "页数", "图样名", "错误内容", "基准角", "放置角"):
-        assert s in tools
-    assert "独立识别" in tools
-    assert "图层合并" in tools
-    assert "XOR 合并差" in tools
-    assert "库号码" in tools
-    assert "镜像正面" in tools
-    assert "生产线" in tools
-    assert "机器控制" in tools
-    assert "已设置机器控制" in tools
-    assert "def open_machine_control" in tools
+        assert "tkinter" not in src
+    assert "tkinter" not in CS.lower()
+    assert "class CadApp" not in Path(desktop.__file__).read_text(encoding="utf-8")
+
+
+def test_home_and_gerview_commands_live_in_winforms():
+    for s in (
+        "选择BOM文件",
+        "转化yamahaCAD模板",
+        "转化yamahaBOM模板",
+        "处理Gerber或Dxf",
+        "合并CAD与BOM",
+        "目录备份",
+        "查看PDF与坐标",
+        "导入设备库",
+        "雅马哈数据库",
+        "打开文件",
+        "清空图层",
+        "存档",
+        "读档",
+        "选中元件",
+        "相对坐标",
+        "焊盘反识别",
+        "正反拼板",
+        "任意角度示教",
+        "编辑元件",
+        "复制画面",
+        "导入图纸",
+        "导入BOM",
+        "一键反选",
+        "同类元件",
+        "删除空位号",
+        "重复位号标注",
+        "导入球位",
+        "导出球位",
+        "元件定位",
+        "光绘动作",
+        "元件动作",
+        "光绘全选中",
+        "提取选中焊盘中心",
+        "提取相同尺寸焊盘",
+        "提取孤立焊盘",
+        "一键提取灯板",
+        "元件中心对齐焊盘",
+        "元件全选中",
+        "一键反选光绘",
+        "选中同站位",
+        "选中同部基准",
+        "选中同坏板标记",
+        "用户数据库",
+        "COMMON数据库",
+        "移动量",
+        "主视图 正面",
+        "子视图 反面",
+        "插入",
+        "跟随鼠标旋转",
+        "查找元件",
+        "跳到序号",
+        "锁定十字",
+        "从拼块填入",
+        "已记下对齐点1",
+        "图纸已对齐",
+        "已记下旋转点1",
+        "图纸已旋转对齐",
+        "已导入图纸",
+        "F5步进",
+        "到剪贴板",
+        "已复制到剪贴板",
+        "供料器",
+        "吸嘴",
+        "标记帮助",
+        "元件帮助",
+        "应用正反坐标",
+        "局部",
+        "保存（S）",
+        "x={x:.3f}:y={y:.3f}",
+        "自动示教 检查结果",
+        "因无法继续而未执行",
+        "库号码",
+        "坐标核对",
+        "已核对",
+        "全部核对 OK",
+        "导入坐标核对",
+        "选择已另存的 DXF",
+        "逆设置",
+        "已设置",
+        "已复制并设置",
+        "PDF 信息",
+        "页数",
+        "图样名",
+        "错误内容",
+        "基准角",
+        "放置角",
+        "独立识别",
+        "图层合并",
+        "XOR 合并差",
+        "镜像正面",
+        "生产线",
+        "机器控制",
+        "已设置机器控制",
+        "测距",
+        "正片（暗层）",
+        "块复制",
+        "几何匹配",
+        "已导入BOM",
+        "导入PDF",
+        "状态栏显示绝对坐标",
+        "光绘框选",
+        "元件框选",
+        "Ctrl框选元件",
+        "Alt框选光绘",
+        "隐藏阵列",
+        "90度R",
+        "F9两点对齐",
+        "方法1 确认扩展",
+        "方法2 块复制",
+        "位号OCR实时校正",
+        "下一个(F2)",
+        "上一个(F1)",
+        "OpenMachineControl",
+        "HomeForm",
+        "OcrForm",
+        "--home",
+        "PreviewSide",
+        "RunJob",
+        "LibForm",
+        "LoadGraphics",
+        "BeginF9",
+        "BeginMeasure",
+        "RunCam",
+        "IndependentRecog",
+        "ImportPdfOverlay",
+        "delete-graphic",
+        "set-color",
+        "check-coords",
+        "pdf-info",
+        "--boxes",
+        "side-view",
+        "ArrayForm",
+        "pcbImagePanelBack",
+        "导出站位表",
+        "SplitContainer",
+        "CopyAndSetLib",
+        "FeederForm",
+        "LibEditForm",
+        "copy-and-set",
+        "lib-set",
+        "set-visible",
+        "PrepDwg",
+        "*.dwg",
+        "复制并设置",
+        "MES 在制品",
+        "双击单元格可改供料器和元件类别",
+        "MesWipForm",
+        "keepMarks",
+        "_sub.LockCross = false",
+        "CenterOnMm",
+        "SetArrayGhosts",
+        "UndoDeletedPads",
+        "设零点",
+        "阵列预览",
+        "图层偏移",
+        "图层镜像",
+        "图层旋转180",
+        "图纸旋转对齐",
+        "ZoomToMm",
+        "layer-offset",
+        "rotate-align",
+        "teach-check",
+        "BeginDrawRot",
+        "LocalZoom",
+        "invert-set",
+        "两点映射",
+        "BeginTwoPoint",
+        "two-point",
+        'ClickTool = "map"',
+        "OnLayerDoubleClick",
+        "GuessArray",
+        "AfterLabelEdit",
+        "OnCoordLabelEdit",
+        "CompForm",
+        "MergeCadBom",
+        "merge-cad-bom",
+        "ApplyClicked",
+        "NextRefdes",
+        "ApplyPlcSelection",
+        "OpenArrayPanel",
+        ".hits",
+        "F9AlignJob",
+        "AlignDrawingJob",
+        "ExportYamaha",
+        "ImportCoordCheck",
+        "f9-done:",
+        "Picked",
+        ".issues",
+        "ApplyLib",
+        "ApplyLibRow",
+        "DeleteUnderCross",
+        "FillFromTiles",
+        "TileForm",
+        "ExtraGet",
+        "YamahaExport",
+        "MesJob",
+        "simplify-bom",
+        "apply-lib",
+        "mes-job",
+        "Keys.Delete",
+        "基准角[{6}]",
+        "应用到选中",
+        "ExtractPadCenters",
+        "ExtractRandomBga",
+        "FeederSetup",
+        "extract-centers",
+        "extract-bga",
+        "随机球栅",
+        "上料表",
+        "含样品",
+        "图元，容差",
+        "YsupExport",
+        "JobDbForm",
+        "extract-isolated",
+        "extract-lamp",
+        "extract-same-material",
+        "ExtractSameMaterial",
+        "JobDb",
+        "ExtractFiducials",
+        "SkipSel",
+        "JukiExport",
+        "CentroidExport",
+        "PanasonicExport",
+        "LayerScale",
+        "extract-fiducials",
+        "ImportNet",
+        "ipc356-import",
+        "SameNet",
+        "ImportIpc2581",
+        "ImportOdb",
+        "Kitting",
+        "KittingCheck",
+        "SameBarcode",
+        "ImportPnp",
+        "ImportGencad",
+        "ImportIdf",
+        "SameSide",
+        "ImportDsn",
+        "ImportStock",
+        "Shortage",
+        "OdbPads",
+        "Ipc2581Layers",
+        "ImportPads",
+        "ApplyGbrjob",
+        "Ipc2581Pads",
+        "MycronicExport",
+        "SamsungExport",
+        "ImportEagle",
+        "ImportOrcad",
+        "SiplaceExport",
+        "AssembleonExport",
+        "UniversalExport",
+        "ImportMes",
+        "ImportCadence",
+        "Ipc2581Panel",
+        "OdbPanel",
+        "AoiExport",
+        "NozzleSetup",
+        "AssignNozzle",
+        "ImportKicad",
+        "ImportZuken",
+        "SpiExport",
+        "FiducialExport",
+        "BadmarkExport",
+        "ImportSkip",
+        "AssignHead",
+        "ImportAltium",
+        "ImportEasyeda",
+        "ImportExpedition",
+        "ImportProteus",
+        "Changeover",
+        "AssignHeight",
+        "AssignFeeder",
+        "EuroplacerExport",
+        "ImportDiptrace",
+        "ImportPcad",
+        "OptimizePath",
+        "IpulseExport",
+        "EssemtecExport",
+        "NeodenExport",
+        "LpkfExport",
+        "ImportDesignspark",
+        "ImportGeda",
+        "OpenpnpExport",
+        "ImportLibrepcb",
+        "ImportMentor",
+        "NovastarExport",
+        "LiteplacerExport",
+        "ImportIdx",
+        "ManncorpExport",
+        "EtonExport",
+        "QiheExport",
+        "IdfOutline",
+        "ApertureList",
+        "EasyedaPads",
+        "KicadPads",
+        "HondeExport",
+    ):
+        assert s in CS, s
+
+
+def test_remaining_python_feature_hooks():
     pkg = Path(packages.__file__).read_text(encoding="utf-8")
-    for s in ("负压确认", "提前取料", "传送装置Y轴速度", "传送电机的速度（%）", "运行模式", "跳过重试", "贴装/正式点胶"):
+    for s in ("负压确认", "提前取料", "传送装置Y轴速度", "传送电机的速度（%）", "运行模式", "跳过重试", "贴装/正式点胶", "Ball元件", "简易BGA", "简易倒装片", "invert_pick_angle"):
         assert s in pkg
-    desk = Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "块复制" in desk
-    assert "几何匹配" in desk
-    assert "已导入BOM" in desk
-    assert "导入BOM" in desk
-    assert "导入PDF" in desk
-    assert "状态栏显示绝对坐标" in desk
-    assert "光绘框选" in desk
-    assert "元件框选" in desk
-    assert "Ctrl框选元件" in desk
-    assert "Alt框选光绘" in desk
-    assert "解析" in desk
-    assert "移动量" in desk
-    assert "90度R" in desk
-    assert "隐藏阵列" in desk
-    assert "从拼块填入" in desk
-    assert "F9两点对齐" in desk
-    assert "到剪贴板" in desk
-    assert "方法1 确认扩展" in desk
-    assert "方法2 块复制" in desk
-    assert "查找元件" in desk
-    assert "跳到序号" in desk
-    assert "锁定十字" in desk
-    assert "导出" in desk
-    assert "跟随鼠标旋转" in desk
-    assert "已选" in desk
-    assert "松开完成" in desk
-    assert "测距" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "正片（暗层）" in Path(layer_panel.__file__).read_text(encoding="utf-8")
-    assert "用户数据库" in Path(library.__file__).read_text(encoding="utf-8")
-    assert "COMMON数据库" in Path(library.__file__).read_text(encoding="utf-8")
-    assert "Ball元件" in Path(packages.__file__).read_text(encoding="utf-8")
-    assert "简易BGA" in Path(packages.__file__).read_text(encoding="utf-8")
-    assert "简易倒装片" in Path(packages.__file__).read_text(encoding="utf-8")
-    assert "含样品" in desk
-    assert "图元，容差" in desk
-    assert "已全选" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "删除选中元件" in desk
+    lib = Path(library.__file__).read_text(encoding="utf-8")
+    assert "FULL_YSUP_LIB_EDITOR = False" in lib
+    assert "不需要完整 YSUP 元件库编辑器" in lib
+    assert "用户数据库" in lib
+    assert "COMMON数据库" in lib
+    assert "part_from_fdx_row" in lib
+    assert "copy_and_set" in lib
+    assert "set_lib_cell" in lib
+    assert "tkinter" not in lib
     ysrc = Path(yamaha.__file__).read_text(encoding="utf-8")
     assert "检测到问题" in ysrc
     assert "仍然继续" in ysrc
     assert "取消（先处理）" in ysrc
-    assert "同名 .dxf" in Path(dxf_io.__file__).read_text(encoding="utf-8")
-    assert "1-yg200" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "1-yg200" in ysrc or "yg200" in ysrc
     assert "YSUPLine3-555" in ysrc
     assert "ysup_line_path" in ysrc
-    assert "雅马哈数据库" in Path(home.__file__).read_text(encoding="utf-8")
-    assert "part_from_fdx_row" in Path(library.__file__).read_text(encoding="utf-8")
-    assert "invert_pick_angle" in Path(packages.__file__).read_text(encoding="utf-8")
-    assert "ysup_line_path" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-
-    assert "_show_common_db" in Path(home.__file__).read_text(encoding="utf-8")
-    assert "COMMON\u6570\u636e\u5e93" in Path(home.__file__).read_text(encoding="utf-8")
-    assert "数据准备中" in Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "_paint_load_hud" in Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "已提取元件" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "已清空" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "90度R" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "merge_done_text" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "合并完成" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "BOM组" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "文件加载中" in Path(desktop.__file__).read_text(encoding="utf-8")
-
-    assert "<ButtonPress-2>" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "def _lpress" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "_drain_job" in Path(desktop.__file__).read_text(encoding="utf-8")
-
-    assert "_dual_comp_menu" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "_dual_gfx_menu" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "元件动作" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "光绘框选" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    home_src = Path(home.__file__).read_text(encoding="utf-8")
-    assert "askopenfilename" in home_src[home_src.find("def _view_pdf"):]
-    assert "import_overlay(path)" in home_src
-    assert "withdraw()" in home_src
-    assert "master=self.root" in home_src
-    assert "launch_winforms" in home_src[home_src.find("def _launch_cad"):home_src.find("def _open_drawings")]
-    assert "winforms_argv" in home_src
-    assert ".3f} mm" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "删除选中光绘" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "已示教位置" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "拼块信息" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "已设零点" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "十字跟随" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "已反识别" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "_jump_tile" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "x+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "X+" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "struct.pack" in Path(yamaha.__file__).read_text(encoding="utf-8")
-
-    assert "中心 (" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-
-    desk = Path(desktop.__file__).read_text(encoding="utf-8")
-    i = desk.find("comp = tk.Menu(menu, tearoff=0, font=FONT_UI)")
-    j = desk.find('menu.add_cascade(label="元件动作"', i)
-    block = desk[i:j]
-    for s in ("同类元件", "一键同宽高", "选中同位号", "选中同编码", "选中同规格"):
-        assert s in block
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    for s in ("已复制画面", "已选同类", "已同宽高", "已删除空位号", "重复位号"):
-        assert s in tools
-
-    desk = Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "已扩展" in desk
-    assert "已块复制" in desk
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert 'flash(f"F5步进 {step:g}")' in tools
-
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "自定义旋转" in tools
-    assert "已任意角度示教" in tools
-    assert "取消跟随旋转" in tools
-
-    assert "_dual_xy_mm" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "_dual_local_zoom" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "def _hover" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-
-    assert "def copy_and_set" in Path(library.__file__).read_text(encoding="utf-8")
-    assert "已复制并设置" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-
-    assert "apply_taught_angle" in Path(packages.__file__).read_text(encoding="utf-8")
-    assert "def _teach_pattern_name" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-
-    assert "ysup_count_line" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "\u8d34\u88c5\u70b9\u6570" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "def _fit_local" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-
-    assert "def apply_back_mirror" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "\u5df2\u5e94\u7528\u53cd\u9762\u955c\u50cf" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-
-    assert "def merge_result_lines" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "show_merge_result" in Path(home.__file__).read_text(encoding="utf-8")
-    assert "CAD\u6709/BOM\u65e0" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "def show_export_list" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "YSFD" in Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "show_export_list" in Path(home.__file__).read_text(encoding="utf-8")
+    assert "merge_done_text" in ysrc
+    assert "CAD有/BOM无" in ysrc
+    assert "A工作台" in ysrc
+    assert "TYPE-201" in ysrc
+    assert "tkinter" not in ysrc
+    assert "同名 .dxf" in Path(dxf_io.__file__).read_text(encoding="utf-8")
     assert "def time_parse" in Path(bench.__file__).read_text(encoding="utf-8")
-    assert "cmd_bench" in Path(__import__("gerber_ocr.__main__", fromlist=["main"]).__file__).read_text(encoding="utf-8")
-    assert "open_placement_list()" in Path(viewer_tools.__file__).read_text(encoding="utf-8").split("def apply_front_back", 1)[1]
-    assert "\u57fa\u51c6\uff08" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "{ox:.3f},{oy:.3f}" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "def _flash_status" in Path(home.__file__).read_text(encoding="utf-8")
-    assert "\u5df2\u8f7d\u5165" in Path(home.__file__).read_text(encoding="utf-8")
-    assert "\u5df2\u5907\u4efd\u5230" in Path(home.__file__).read_text(encoding="utf-8")
-    assert "def ellipse_points" in Path(dxf_io.__file__).read_text(encoding="utf-8")
-    assert "expand_insert" in Path(dxf_io.__file__).read_text(encoding="utf-8")
-    desk_src = Path(desktop.__file__).read_text(encoding="utf-8")
-    i = desk_src.find("def _apply_loaded")
-    j = desk_src.find("def _index_pad_shapes")
-    assert "showinfo" not in desk_src[i:j]
-    assert "_flash_hud(dxf_note)" in desk_src[i:j]
-    assert "\u5df2\u5bfc\u5165 DXF" in desk_src
-    assert "callable(flash) and msg" in Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "def write_binary_dxf" in Path(dxf_io.__file__).read_text(encoding="utf-8")
-    assert "AutoCAD Binary DXF" in Path(dxf_io.__file__).read_text(encoding="utf-8")
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "a.visible = False" in tools
-    assert "b.visible = False" in tools
-    assert "\u5e93\u53f7\u7801[]\u7269\u6599\u7f16\u7801[]" in tools
-    i = tools.find("def reverse_sot")
-    j = tools.find("def open_bga_editor")
-    assert "showinfo" not in tools[i:j]
+    assert "cmd_bench" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "cmd_table" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "cmd_ops" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "cmd_list_import" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "cmd_job" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "add_parser(\"job\"" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    from gerber_ocr.export import CSV_FIELDS
+    assert "工作台" in CSV_FIELDS and "TYPE" in CSV_FIELDS
+    assert "PACKAGE_OPTIMIZE_LED_FIRST" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "CHIP_PREFIX" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "MES_MACHINES" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "arrange_bom_name" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def f9_align" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_station_list" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def run_job" in Path(job_cli.__file__).read_text(encoding="utf-8")
+    assert "def delete_flashes_in_boxes" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def apply_export_profile" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def set_lib_row" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "def copy_and_set_many" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "def set_layer_visible" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    job_src = Path(job_cli.__file__).read_text(encoding="utf-8")
+    assert 'action == "lib-set"' in job_src
+    assert 'action == "copy-and-set"' in job_src
+    assert 'action == "feeder-list"' in job_src
+    assert 'action == "dwg-prep"' in job_src
+    assert 'action == "set-visible"' in job_src
+    assert 'action == "layer-offset"' in job_src
+    assert 'action == "rotate-align"' in job_src
+    assert 'action == "teach-check"' in job_src
+    assert 'action == "infer-array"' in job_src
+    assert "def infer_pitch_from_selected" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def insert_at" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def merge_cad_bom_files" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def yamaha_export_files" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_mes_wip" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def f9_layers" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def map_layers" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def next_refdes" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert 'action == "merge-cad-bom"' in job_src or "merge-cad-bom" in job_src
+    assert 'action == "insert"' in job_src
+    assert "yamaha-export" in job_src
+    assert "def sort_for_run" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def rotate_align" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def shift_named_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "def rotate_layers_about" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert 'action == "apply-lib"' in job_src
+    assert 'action == "mes-job"' in job_src
+    assert 'action == "simplify-bom"' in job_src
+    assert 'action == "backup-dir"' in job_src
+    assert 'action == "precheck-bom"' in job_src
+    assert "def apply_lib_to_selected" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "def write_mes_job" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def dwg_converter_commands" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert "dwgread" in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert '"-O"' in Path(dxf_io.__file__).read_text(encoding="utf-8")
+    assert 'action == "extract-centers"' in job_src or "extract-centers" in job_src
+    assert "extract-bga" in job_src
+    assert "feeder-setup" in job_src
+    assert "def extract_pad_centers" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_feeder_setup" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "AM_SAMPLE_COUNT" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "ysup-export" in job_src
+    assert "siemens-group" in job_src
+    assert "mes-report" in job_src
+    assert "db-save" in job_src
+    assert "extract-isolated" in job_src
+    assert "extract-same-material" in job_src
+    assert "def write_ysup_program" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "def write_siemens_group" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "def write_mes_report" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def save_job_db" in Path(archive.__file__).read_text(encoding="utf-8")
+    assert "def extract_same_material" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "SR_RE" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
+    assert "looks_like_excellon" in Path(ROOT / "gerber_ocr" / "excellon.py").read_text(encoding="utf-8")
+    assert "extract-fiducials" in job_src
+    assert "juki-export" in job_src
+    assert "centroid-export" in job_src
+    assert "panasonic-export" in job_src
+    assert "fuji-export" in job_src
+    assert "layer-scale" in job_src
+    assert "def for_run" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def is_skipped" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def scale_named_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "file_function" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
+    assert "_x2_named_pads" in Path(ROOT / "gerber_ocr" / "pads.py").read_text(encoding="utf-8")
+    assert "current_c" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
+    assert "def write_juki_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def extract_fiducials" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "ipc356-import" in job_src
+    assert "def parse_ipc356_text" in Path(ROOT / "gerber_ocr" / "netlist.py").read_text(encoding="utf-8")
+    assert "ipc2581-import" in job_src
+    assert "odb-import" in job_src
+    assert "kitting-check" in job_src
+    assert "def parse_ipc2581" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_kitting_list" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "pnp-import" in job_src
+    assert "gencad-import" in job_src
+    assert "def parse_gencad" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "idf-import" in job_src
+    assert "def parse_idf" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "dsn-import" in job_src
+    assert "def parse_specctra" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "midx" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "stock-import" in job_src
+    assert "odb-pads" in job_src
+    assert "ipc2581-layers" in job_src
+    assert "shortage" in job_src
+    assert "def gerber_from_odb_features" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
+    assert "def load_inventory" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def apply_layer_roles" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "pads-import" in job_src
+    assert "gbrjob-apply" in job_src
+    assert "ipc2581-pads" in job_src
+    assert "mycronic-export" in job_src
+    assert "samsung-export" in job_src
+    assert "def parse_pads_ascii" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_gbrjob" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_mycronic_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_samsung_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "eagle-import" in job_src
+    assert "orcad-import" in job_src
+    assert "siplace-export" in job_src
+    assert "def parse_eagle_mnt" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_orcad_max" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_siplace_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "assembleon-export" in job_src
+    assert "universal-export" in job_src
+    assert "def write_assembleon_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_universal_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "mes-import" in job_src
+    assert "def load_mes_ticket" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "cadence-import" in job_src
+    assert "def parse_cadence" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "ipc2581-panel" in job_src
+    assert "odb-panel" in job_src
+    assert "aoi-export" in job_src
+    assert "def parse_ipc2581_panel" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_aoi_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "assign-nozzle" in job_src
+    assert "nozzle-setup" in job_src
+    assert "kicad-import" in job_src
+    assert "zuken-import" in job_src
+    assert "spi-export" in job_src
+    assert "def assign_nozzles" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_nozzle_setup" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_kicad_pos" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_zuken_fte" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_odb_profile_box" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
+    assert "def write_spi_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "fiducial-export" in job_src
+    assert "badmark-export" in job_src
+    assert "def write_fiducial_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_kicad_nets" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_odb_tools_text" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
+    assert "skip-import" in job_src
+    assert "assign-head" in job_src
+    assert "def load_skip_list" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def assign_heads" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "altium-import" in job_src
+    assert "easyeda-import" in job_src
+    assert "expedition-import" in job_src
+    assert "proteus-import" in job_src
+    assert "changeover" in job_src
+    assert "assign-height" in job_src
+    assert "assign-feeder" in job_src
+    assert "europlacer-export" in job_src
+    assert "nozzle-list" in job_src
+    assert "def parse_altium_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_expedition" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_proteus_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_changeover" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def assign_feeders" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_odb_eda_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def load_nozzle_types" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "diptrace-import" in job_src
+    assert "pcad-import" in job_src
+    assert "optimize-path" in job_src
+    assert "ipulse-export" in job_src
+    assert "essemtec-export" in job_src
+    assert "neoden-export" in job_src
+    assert "def parse_diptrace_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_pcad_ascii" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def optimize_path" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def write_ipulse_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "target-import" in job_src
+    assert "pulsonix-import" in job_src
+    assert "hyperlynx-import" in job_src
+    assert "autotronik-export" in job_src
+    assert "quad-export" in job_src
+    assert "assign-station" in job_src
+    assert "fiducial-origin" in job_src
+    assert "polar-from-pads" in job_src
+    assert "def parse_target3001" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_pulsonix" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_hyperlynx" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def assign_stations" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def origin_from_fiducials" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def stamp_polar_from_pads" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_autotronik_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_quad_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "assign-slot" in job_src
+    assert "apply-polarity" in job_src
+    assert "boardstation-import" in job_src
+    assert "charmhigh-export" in job_src
+    assert "mirae-export" in job_src
+    assert "def assign_slots" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def apply_polarity" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_boardstation" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_charmhigh_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_mirae_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "lpkf-export" in job_src
+    assert "def write_lpkf_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_kicad_pcb" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_eagle_brd" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "designspark-import" in job_src
+    assert "geda-import" in job_src
+    assert "openpnp-export" in job_src
+    assert "def parse_designspark_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_geda_pcb" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_openpnp_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "librepcb-import" in job_src
+    assert "mentor-import" in job_src
+    assert "novastar-export" in job_src
+    assert "liteplacer-export" in job_src
+    assert "def parse_librepcb_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_mentor_neu" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_novastar_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_liteplacer_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "idx-import" in job_src
+    assert "manncorp-export" in job_src
+    assert "def parse_easyeda_json_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_idx_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_manncorp_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_hpgl_text" in Path(ROOT / "gerber_ocr" / "hpgl.py").read_text(encoding="utf-8")
+    assert "eton-export" in job_src
+    assert "qihe-export" in job_src
+    assert "def write_eton_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_qihe_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_rs274d_text" in Path(ROOT / "gerber_ocr" / "rs274d.py").read_text(encoding="utf-8")
+    assert "idf-outline" in job_src
+    assert "aperture-list" in job_src
+    assert "def parse_idf_outline_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_aperture_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def append_parsed_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "easyeda-pads" in job_src
+    assert "kicad-pads" in job_src
+    assert "honde-export" in job_src
+    assert "def parse_easyeda_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_kicad_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_honde_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "eagle-pads" in job_src
+    assert "diptrace-pads" in job_src
+    assert "tm220-export" in job_src
+    assert "def parse_eagle_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_diptrace_xml_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_diptrace_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_tm220_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "gencad-pads" in job_src
+    assert "def parse_gencad_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "pads-pads" in job_src
+    assert "dsn-pads" in job_src
+    assert "geda-pads" in job_src
+    assert "def parse_pads_ascii_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_specctra_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_geda_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
 
 
-def test_excel_table_hooks_in_home_and_yamaha():
-    from gerber_ocr import home, yamaha
-    home_src = Path(home.__file__).read_text(encoding="utf-8")
-    i = home_src.find("def _pick_csv")
-    j = home_src.find("def _process_bom")
-    assert "*.xlsx" in home_src[i:j]
-    assert "*.xls" in home_src[i:j]
+def test_excel_table_hooks_in_yamaha():
     ysrc = Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "\u8d34\u7247\u4f4d\u7f6e" in ysrc
+    assert "贴片位置" in ysrc
     assert "load_workbook" in ysrc
     assert "xlrd" in ysrc
     assert "_glued_refdes" in ysrc
     assert "_read_xlsx_rows" in ysrc
-    assert "_read_xls_rows" in ysrc
+    assert "*.xlsx" in CS
+    assert "*.xls" in CS
 
 
-def test_drop_and_empty_gerber_hud_hooks():
-    from gerber_ocr import desktop, dnd, home
-    home_src = Path(home.__file__).read_text(encoding="utf-8")
-    assert "csv\u6216Excel" in home_src
-    assert "def _ingest_tables" in home_src
-    assert "bind_file_drop" in home_src
-    desk = Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "def _on_os_drop" in desk
-    i = desk.find("def _load_files")
-    j = desk.find("from .archive import is_archive")
-    assert "showerror" not in desk[i:j]
-    assert "\u672a\u627e\u5230 Gerber \u6587\u4ef6" in desk[i:j]
-    assert "bind_file_drop" in Path(dnd.__file__).read_text(encoding="utf-8")
-    assert "split_drop_data" in Path(dnd.__file__).read_text(encoding="utf-8")
-    assert "_bind_x11_xdnd" in Path(dnd.__file__).read_text(encoding="utf-8")
-    assert "send_xdnd_drop" in Path(dnd.__file__).read_text(encoding="utf-8")
-
-
-def test_drop_folder_hud_string_in_desktop():
-    from gerber_ocr import desktop
-    desk = Path(desktop.__file__).read_text(encoding="utf-8")
-    i = desk.find("def _on_os_drop")
-    j = desk.find("def _load_files")
-    assert "\u5df2\u62d6\u5165" in desk[i:j]
-    assert "len(files)" in desk[i:j]
-
-
-def test_delete_hud_strings_in_desktop_and_tools():
-    from gerber_ocr import desktop, viewer_tools
-    desk = Path(desktop.__file__).read_text(encoding="utf-8")
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    i = desk.find("def _delete_boxed")
-    j = desk.find("def _nudge_angle")
-    assert "askokcancel" not in desk[i:j]
-    assert "\u5220\u9664\u9009\u4e2d\u5143\u4ef6" in desk[i:j]
-    assert "\u5df2\u5220\u9664\u9f20\u6807\u4e0b\u5143\u4ef6" in tools
-    assert "\u64a4\u9500\u5df2\u5220\u9664\u710a\u76d8" in tools
-    di = tools.find("def _dual_delete_boxed")
-    dj = tools.find("def _dual_nearest_at")
-    assert di != -1 and dj != -1
-    assert "askokcancel" not in tools[di:dj]
-    assert "\u5220\u9664\u9009\u4e2d\u5143\u4ef6" in tools[di:dj]
-    assert "def _dual_on_delete" in tools
-    assert "def _dual_undo_pads" in tools
-    assert "win.bind(\"<Shift-Delete>\"" in tools
-    assert "win.bind(\"<Control-z>\"" in tools
-
-
-def test_ysup_lib_table_and_board_entry_hooks():
-    from gerber_ocr import desktop, home, library, viewer_tools
-    lib = Path(library.__file__).read_text(encoding="utf-8")
-    assert "pack_lib_table" in lib
-    assert "FEEDER_TYPES" in lib
-    assert "def set_lib_cell" in lib
-    assert "def bind_lib_table_edit" in lib
-    assert "def begin_lib_cell_edit" in lib
-    assert "def load_feeder_types" in lib
-    assert "def save_feeder_types" in lib
-    assert "def open_feeder_catalog" in lib
-    assert "元件类别" in lib
-    assert "R0805" in lib
-    assert "R1806" in lib
-    assert "FULL_YSUP_LIB_EDITOR = False" in lib
-    assert "不需要完整 YSUP 元件库编辑器" in lib
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "进板方式" in tools
-    assert "def rotate_board_entry" in tools
-    assert "def set_board_entry" in tools
-    assert "def open_board_entry" in tools
-    assert "def _mirror_under_cursor" in tools
-    assert "ttk.Combobox" in tools
-    assert "FEEDER_TYPES" in tools
-    assert "load_feeder_types" in tools
-    assert "open_feeder_catalog" in tools
-    assert "不需要完整 YSUP 元件库编辑器" in tools
-    assert "供料器种类" in tools
-    assert 'self.rotate_board_entry()' in tools
-    desk = Path(desktop.__file__).read_text(encoding="utf-8")
-    assert "进板方式" in desk
-    assert "open_board_entry" in desk
-    assert "没有元件" in desk
-    home_src = Path(home.__file__).read_text(encoding="utf-8")
-    assert "pack_lib_table" in home_src
-    assert "open_feeder_catalog" in home_src
-    assert "供料器种类" in home_src
-    assert "双击单元格可改供料器和元件类别" in home_src
-    assert "lib_row_text" not in home_src[home_src.find("def _show_common_db"):home_src.find("def _import_fdx")]
-
-
-def test_work_table_and_nozzle_type_hooks():
-    from gerber_ocr import yamaha, viewer_tools
-    ysrc = Path(yamaha.__file__).read_text(encoding="utf-8")
-    assert "A工作台" in ysrc
-    assert "B工作台" in ysrc
-    assert "TYPE-201" in ysrc
-    assert "def ysup_work_table" in ysrc
-    assert "def stamp_work_table" in ysrc
-    tools = Path(viewer_tools.__file__).read_text(encoding="utf-8")
-    assert "工作台" in tools
-    assert "TYPE-201" in tools
-    assert "stamp_work_table(front" in tools
-    assert "stamp_work_table(back" in tools
-    assert 'back=bool(st.get("mirror"))' in tools
-    i = tools.find("def _dual_comp_menu")
-    j = tools.find("def _dual_gfx_menu")
-    block = tools[i:j]
-    assert "编辑元件" in block
-    assert "机器控制" in block
-    assert "已编辑元件" in tools
-    from gerber_ocr.export import CSV_FIELDS
-    assert "工作台" in CSV_FIELDS and "TYPE" in CSV_FIELDS
+def test_drop_helpers_have_no_tk():
+    src = Path(dnd.__file__).read_text(encoding="utf-8")
+    assert "split_drop_data" in src
+    assert "uris_to_paths" in src
+    assert "tkinter" not in src
+    assert "DragDrop" in CS
+    assert "FileDrop" in CS

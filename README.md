@@ -17,7 +17,7 @@
 ## 安装
 
 ```bash
-sudo apt-get install -y tesseract-ocr python3-tk
+sudo apt-get install -y tesseract-ocr
 pip install -r requirements.txt
 ```
 
@@ -69,6 +69,7 @@ python -m pytest tests -q
 未下载业务 Gerber 时，依赖 `111/`、`DS2L02196A/`、`灯板.gbx` 的用例会 **skip**（不会让 CI 变红），skip 原因里有下载命令。本地要跑完整板级测试：
 
 ```bash
+gh release download refs-media --pattern 'yuhua-smt-install.zip' --dir .
 gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 unzip -o business-gerber-data.zip
 python -m pytest tests -q
@@ -93,11 +94,12 @@ python -m pytest tests -q
 
 ## 参考资料 / 大文件
 
-下列内容已移出 Git 树，改放到私有预发布 [refs-media](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/refs-media)（**不要**覆盖已有标签 `windows-portable` 或 `yuhua-ref`）。测试与 CI **不需要**这些文件；缺省时不要当产品故障。
+下列内容已移出 Git 树，改放到私有预发布 [refs-media](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/refs-media)（**不要**覆盖已有标签 `windows-portable`）。原 `yuhua-ref` 已并入该 Release 的 `yuhua-smt-install.zip`。测试与 CI **不需要**这些文件；缺省时不要当产品故障。
 
 | 原路径 | Release 资源 | 说明 |
 |--------|----------------|------|
 | `SMT生产管理系统/` | `smt-mes.zip` | 参考用 MES 安装包（约 41MB exe + 卸载器）。**仅现场对照，不是产品。** 不要把破解/第三方安装包打进便携包或其它产品 Release。 |
+| 原 `yuhua-ref` | `yuhua-smt-install.zip` | 羽华 SMT 快速编程系统 / GerView 安装包（布局与 Gerber 管线对照）。**不是产品，不要打进便携包。** 含 SQL 配置，勿把 ini 提交进 Git。 |
 | `demo.mp4` | `demo.mp4` | 演示录像（约 12.5MB） |
 | `video/`（28 个 `.mp4`，原 Git LFS） | `video.zip` | 参考演示视频合集（约 550MB） |
 | `111/`、`DS2L02196A/`、`灯板.gbx` | `business-gerber-data.zip` | 业务 Gerber 数据（一个 zip，解压回仓库根目录即可） |
@@ -110,6 +112,7 @@ gh release download refs-media --dir refs-media
 
 # 或按文件名
 gh release download refs-media --pattern 'smt-mes.zip' --dir .
+gh release download refs-media --pattern 'yuhua-smt-install.zip' --dir .
 gh release download refs-media --pattern 'demo.mp4' --dir .
 gh release download refs-media --pattern 'video.zip' --dir .
 gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
@@ -121,7 +124,7 @@ gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 
 ## Windows 便携包（无需安装 Python）
 
-把程序和 64 位 Python、Tcl/Tk、OCR 模型打进一个文件夹，拷到 Windows 10/11 即可双击运行。
+把程序和 64 位 Python、OCR 模型与 WinForms 图纸窗口打进一个文件夹，拷到 Windows 10/11 即可双击运行。
 
 在仓库根目录生成：
 

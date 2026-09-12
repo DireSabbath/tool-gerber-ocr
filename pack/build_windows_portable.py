@@ -1,4 +1,4 @@
-"""Build a portable Windows folder with embedded CPython, Tcl/Tk, and wheels.
+"""Build a portable Windows folder with embedded CPython and wheels.
 
 Run from the repository root (Linux or Windows):
 
@@ -28,11 +28,6 @@ EMBED_URL = (
     f"https://www.python.org/ftp/python/{PYTHON_VERSION}/"
     f"python-{PYTHON_VERSION}-embed-amd64.zip"
 )
-TKINTER_EMBED_URL = (
-    "https://files.pythonhosted.org/packages/"
-    "3b/21/d2b18c7be4dc27ba2ddf92c0af1e37ced502a8754c04cf2eabf02c7a5d67/"
-    "tkinter_embed-3.12.0.tar.gz"
-)
 REQ_FILE = ROOT / "pack" / "windows-requirements.txt"
 README_NAME = "\u4f7f\u7528\u8bf4\u660e.txt"
 
@@ -41,12 +36,7 @@ RUNTIME_MARKERS = (
     "runtime/pythonw.exe",
     "runtime/python312.dll",
     "runtime/python312._pth",
-    "runtime/_tkinter.pyd",
     "runtime/vcruntime140.dll",
-    "runtime/tcl86t.dll",
-    "runtime/tk86t.dll",
-    "runtime/tcl/tcl8.6/init.tcl",
-    "runtime/tkinter/__init__.py",
     "runtime/Lib/site-packages",
     "gerber_ocr/desktop.py",
     "gerber_ocr/fonts/DejaVuSans-Bold.ttf",
@@ -111,8 +101,6 @@ def _launcher_env(*, pythonpath: bool) -> str:
         "set \"PYTHONUTF8=1\"\r\n"
         "set \"PYTHONIOENCODING=utf-8\"\r\n"
         + path_line
-        + "set \"TCL_LIBRARY=%~dp0runtime\\tcl\\tcl8.6\"\r\n"
-        "set \"TK_LIBRARY=%~dp0runtime\\tcl\\tk8.6\"\r\n"
     )
 
 
@@ -120,22 +108,19 @@ def write_launchers(folder: Path) -> None:
     bat = (
         _launcher_env(pythonpath=True)
         + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
-        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\"\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\" --home\r\n"
         ") else (\r\n"
-        "  \"%~dp0runtime\\pythonw.exe\" -m gerber_ocr serve --samples \"%~dp0.\"\r\n"
-        ")\r\n"
-        "if errorlevel 1 (\r\n"
-        "  echo Launch failed, retrying with a console window...\r\n"
-        "  \"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0.\"\r\n"
-        "  pause\r\n"
+        "  echo Missing GerberOcr.Desktop.exe\r\n"
+        "  exit /b 1\r\n"
         ")\r\n"
     )
     console = (
         _launcher_env(pythonpath=True)
         + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
-        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\"\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\" --home\r\n"
         ") else (\r\n"
-        "  \"%~dp0runtime\\python.exe\" -m gerber_ocr serve --samples \"%~dp0.\"\r\n"
+        "  echo Missing GerberOcr.Desktop.exe\r\n"
+        "  exit /b 1\r\n"
         ")\r\n"
         "if errorlevel 1 pause\r\n"
     )
@@ -172,7 +157,6 @@ def write_launchers(folder: Path) -> None:
         "    if ROOT not in paths:\n"
         "        print('app root not on sys.path', ROOT, sys.path, file=sys.stderr)\n"
         "        return 1\n"
-        "    import tkinter\n"
         "    import numpy\n"
         "    import cv2\n"
         "    import scipy\n"
@@ -222,7 +206,7 @@ def write_launchers(folder: Path) -> None:
         "Gerber \u4f4d\u53f7\u8bc6\u522b \u2014 Windows \u4fbf\u643a\u7248\r\n"
         "================================\r\n"
         "\r\n"
-        "\u672c\u6587\u4ef6\u5939\u5df2\u5185\u7f6e 64 \u4f4d Python 3.12\u3001Tcl/Tk\u3001OCR \u6a21\u578b\u4e0e\u5168\u90e8 Python \u5e93\u3002\r\n"
+        "\u672c\u6587\u4ef6\u5939\u5df2\u5185\u7f6e 64 \u4f4d Python 3.12\u3001OCR \u6a21\u578b\u4e0e WinForms \u56fe\u7eb8\u7a97\u53e3\u3002\r\n"
         "\u4e0d\u9700\u8981\u5b89\u88c5 Python\u3001pip\u3001Tesseract \u6216\u5176\u5b83\u8f6f\u4ef6\u3002\r\n\u56fe\u7eb8\u7a97\u53e3\u4e3a WinForms\uff08\u4e0e\u53c2\u8003 GerView \u540c\u6808\uff09\uff0c\u51c6\u5fc3\u4e3a GDI XOR \u7ec6\u7ebf\u3002\r\n"
         "\r\n"
         "\u7cfb\u7edf\u8981\u6c42\uff1aWindows 10/11 64 \u4f4d\u3002\u628a\u6574\u4e2a\u6587\u4ef6\u5939\u62f7\u5230\u4efb\u610f\u76d8\u5373\u53ef\uff0c\u4e0d\u8981\u62c6\u6563 runtime\u3002\r\n"
@@ -252,30 +236,6 @@ def extract_embed(zip_path: Path, runtime: Path) -> None:
     with zipfile.ZipFile(zip_path) as zf:
         zf.extractall(runtime)
     write_pth(runtime)
-
-
-def extract_tkinter(tarball: Path, runtime: Path) -> None:
-    import tarfile
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as tmp:
-        with tarfile.open(tarball, "r:gz") as tf:
-            tf.extractall(tmp)
-        data_zip = next(Path(tmp).rglob("data.zip"))
-        with zipfile.ZipFile(data_zip) as zf:
-            for member in zf.namelist():
-                if not member.startswith(f"{PY_TAG}/"):
-                    continue
-                rel = member[len(f"{PY_TAG}/") :]
-                if not rel:
-                    continue
-                dest = runtime / rel
-                if member.endswith("/"):
-                    dest.mkdir(parents=True, exist_ok=True)
-                    continue
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(member) as src, dest.open("wb") as out:
-                    shutil.copyfileobj(src, out)
 
 
 def download_wheels(wheel_dir: Path) -> list[Path]:
@@ -411,9 +371,7 @@ def build(out_dir: Path | None = None) -> Path:
     runtime = out_dir / "runtime"
 
     embed_zip = _download(EMBED_URL, CACHE / Path(EMBED_URL).name)
-    tk_tar = _download(TKINTER_EMBED_URL, CACHE / "tkinter_embed-3.12.0.tar.gz")
     extract_embed(embed_zip, runtime)
-    extract_tkinter(tk_tar, runtime)
 
     wheels = download_wheels(CACHE / "wheels")
     unpack_wheels(wheels, runtime / "Lib" / "site-packages")

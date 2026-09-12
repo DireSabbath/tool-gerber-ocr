@@ -9,6 +9,8 @@ from pathlib import Path
 APP_TITLE = "Gerber 位号识别"
 
 FULL_YSUP_LIB_EDITOR = False  # 不需要完整 YSUP 元件库编辑器
+FEEDER_CATALOG_TITLE = "供料器种类"
+LIB_TABLE_HINT = "双击单元格可改供料器和元件类别"
 
 FEEDER_TYPES = (
     "8mm带式",
@@ -28,6 +30,13 @@ PART_KINDS = (
     "简易倒装芯片",
     "简易倒装片",
 )
+NOZZLE_TYPES = (
+    "TYPE-201",
+    "TYPE-202",
+    "TYPE-203",
+    "TYPE-204",
+)
+
 LIB_TABLE_COLUMNS = ("序号", "库号码", "名称", "供料器", "元件类别", "W", "H")
 LIB_TABLE_KEYS = ("seq", "library", "name", "feeder", "kind", "w", "h")
 
@@ -119,6 +128,7 @@ def _write_catalog(data: dict, root: str | Path | None = None) -> Path:
         "app": APP_TITLE,
         "feeders": list(data.get("feeders") or []),
         "kinds": list(data.get("kinds") or []),
+        "nozzles": list(data.get("nozzles") or []),
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
@@ -163,6 +173,23 @@ def save_part_kinds(items, root: str | Path | None = None) -> Path:
     return _write_catalog(data, root)
 
 
+def load_nozzle_types(root: str | Path | None = None) -> tuple[str, ...]:
+    data = _read_catalog(root)
+    if "nozzles" not in data:
+        return tuple(NOZZLE_TYPES)
+    return _clean_names(data.get("nozzles"), NOZZLE_TYPES)
+
+
+def save_nozzle_types(items, root: str | Path | None = None) -> Path:
+    data = _read_catalog(root)
+    data["nozzles"] = list(_clean_names(items, NOZZLE_TYPES))
+    if "feeders" not in data or not data["feeders"]:
+        data["feeders"] = list(FEEDER_TYPES)
+    if "kinds" not in data or not data["kinds"]:
+        data["kinds"] = list(PART_KINDS)
+    return _write_catalog(data, root)
+
+
 def add_feeder_type(name: str, root: str | Path | None = None) -> tuple[str, ...]:
     cur = list(load_feeder_types(root))
     s = str(name or "").strip()
@@ -177,83 +204,6 @@ def remove_feeder_type(name: str, root: str | Path | None = None) -> tuple[str, 
     cur = [x for x in load_feeder_types(root) if x != s]
     save_feeder_types(cur, root)
     return load_feeder_types(root)
-
-
-def open_feeder_catalog(parent, root: str | Path | None = None, *, on_change=None):
-    """Add/remove feeder names; Combobox and table editors reread the saved list."""
-    import tkinter as tk
-
-    prev = getattr(parent, "_feeder_cat_win", None)
-    if prev is not None:
-        try:
-            if prev.winfo_exists():
-                prev.lift()
-                prev.focus_force()
-                return prev
-        except tk.TclError:
-            pass
-    win = tk.Toplevel(parent)
-    win.title(APP_TITLE)
-    win.geometry("440x380")
-    lab = "\u4f9b\u6599\u5668\u79cd\u7c7b"
-    tk.Label(win, text=lab, font=("TkDefaultFont", 10)).pack(anchor="w", padx=8, pady=4)
-    items = list(load_feeder_types(root))
-    lb = tk.Listbox(win, height=10, font=("TkFixedFont", 10))
-    lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
-    for name in items:
-        lb.insert(tk.END, name)
-    row = tk.Frame(win)
-    row.pack(fill=tk.X, padx=8, pady=2)
-    var = tk.StringVar()
-    ent = tk.Entry(row, textvariable=var, font=("TkDefaultFont", 10))
-    ent.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-    def _notify() -> None:
-        if callable(on_change):
-            on_change(tuple(items))
-
-    def _refresh_lb() -> None:
-        lb.delete(0, tk.END)
-        for name in items:
-            lb.insert(tk.END, name)
-
-    def _add(_evt=None) -> None:
-        name = (var.get() or "").strip()
-        if not name:
-            return
-        if name not in items:
-            items.append(name)
-            save_feeder_types(items, root)
-            _refresh_lb()
-            _notify()
-        var.set("")
-
-    def _delete() -> None:
-        sel = lb.curselection()
-        if not sel or len(items) <= 1:
-            return
-        items.pop(int(sel[0]))
-        save_feeder_types(items, root)
-        _refresh_lb()
-        _notify()
-
-    def _ok() -> None:
-        save_feeder_types(items, root)
-        _notify()
-        win.destroy()
-
-    tk.Button(row, text="\u6dfb\u52a0", command=_add).pack(side=tk.LEFT, padx=2)
-    tk.Button(row, text="\u5220\u9664", command=_delete).pack(side=tk.LEFT, padx=2)
-    bot = tk.Frame(win)
-    bot.pack(pady=6)
-    tk.Button(bot, text="\u786e\u5b9a", command=_ok).pack(side=tk.LEFT, padx=4)
-    tk.Button(bot, text="\u5173\u95ed", command=win.destroy).pack(side=tk.LEFT, padx=4)
-    ent.bind("<Return>", _add)
-    win._feeder_list = lb
-    win._feeder_entry = ent
-    win._feeder_items = items
-    parent._feeder_cat_win = win
-    return win
 
 
 def upsert_part(part: LibPart, which: str = "user", root: str | Path | None = None) -> list[LibPart]:
@@ -321,18 +271,6 @@ def lib_table_values(part: LibPart, index: int = 0) -> tuple[str, ...]:
     )
 
 
-def selected_lib_index(tree) -> int | None:
-    sel = getattr(tree, "selection", lambda: ())()
-    if not sel:
-        return None
-    iid = str(sel[0])
-    try:
-        return int(iid)
-    except ValueError:
-        kids = list(tree.get_children())
-        return kids.index(iid) if iid in kids else None
-
-
 def set_lib_cell(part: LibPart, column: str, value: str) -> None:
     """Write one YSUP table cell back onto a library part."""
     raw = str(value or "").strip()
@@ -356,158 +294,56 @@ def set_lib_cell(part: LibPart, column: str, value: str) -> None:
             pass
 
 
-def _lib_editor_commit(tree) -> None:
-    import tkinter as tk
-
-    wdg = getattr(tree, "_lib_editor", None)
-    if wdg is None:
-        return
-    iid = getattr(tree, "_lib_edit_iid", None)
-    col = getattr(tree, "_lib_edit_col", None)
-    try:
-        val = wdg.get()
-    except tk.TclError:
-        val = ""
-    try:
-        wdg.destroy()
-    except tk.TclError:
-        pass
-    tree._lib_editor = None
-    tree._lib_edit_iid = None
-    tree._lib_edit_col = None
-    parts = list(getattr(tree, "_lib_parts", None) or [])
-    if iid is None or col is None:
-        return
-    try:
-        i = int(iid)
-    except (TypeError, ValueError):
-        return
-    if not (0 <= i < len(parts)):
-        return
-    set_lib_cell(parts[i], col, val)
-    try:
-        tree.item(iid, values=lib_table_values(parts[i], i))
-    except tk.TclError:
-        pass
-    cb = getattr(tree, "_lib_on_commit", None)
-    if callable(cb):
-        cb(parts[i], i, col)
+def _which_common(which: str) -> bool:
+    return str(which or "").lower().startswith("common")
 
 
-def begin_lib_cell_edit(tree, iid, column: str):
-    """Place an Entry or Combobox over one library-table cell."""
-    import tkinter as tk
-    from tkinter import ttk
+def set_lib_row(
+    which: str,
+    row: int,
+    column: str,
+    value: str,
+    root: str | Path | None = None,
+) -> LibPart:
+    """Load one library, write a YSUP table cell, persist."""
+    parts = load_db(which, root, fill_defaults=_which_common(which))
+    idx = int(row)
+    if idx < 0 or idx >= len(parts):
+        raise ValueError("lib row out of range")
+    set_lib_cell(parts[idx], column, value)
+    save_db(parts, which, root)
+    return parts[idx]
 
-    if column in ("seq",):
-        return None
-    if getattr(tree, "_lib_editor", None) is not None:
-        _lib_editor_commit(tree)
-    tree.update_idletasks()
-    bbox = tree.bbox(iid, column)
-    if not bbox:
-        try:
-            tree.see(iid)
-            tree.update_idletasks()
-        except tk.TclError:
-            pass
-        bbox = tree.bbox(iid, column)
-    if not bbox:
-        return None
-    x, y, bw, bh = bbox
-    cur = ""
-    try:
-        cur = str(tree.set(iid, column) or "")
-    except tk.TclError:
-        pass
-    var = tk.StringVar(value=cur)
-    root = getattr(tree, "_lib_root", None)
-    combo = {"feeder": load_feeder_types(root), "kind": load_part_kinds(root)}
-    if column in combo:
-        wdg = ttk.Combobox(tree, textvariable=var, values=combo[column], font=("TkFixedFont", 9))
-        wdg.bind("<<ComboboxSelected>>", lambda e: _lib_editor_commit(tree))
+
+def copy_and_set_many(
+    placements,
+    which: str = "user",
+    root: str | Path | None = None,
+    selected=None,
+) -> tuple[int, Path]:
+    """Copy selected (or all) board parts into the user/COMMON library."""
+    n = 0
+    if selected is None:
+        idxs = list(range(len(placements or [])))
     else:
-        wdg = tk.Entry(tree, textvariable=var, font=("TkFixedFont", 9))
-        wdg.bind("<FocusOut>", lambda e: _lib_editor_commit(tree))
-    wdg.place(x=x, y=y, width=max(int(bw), 72), height=max(int(bh), 20))
-    wdg.bind("<Return>", lambda e: _lib_editor_commit(tree))
-    wdg.bind("<Escape>", lambda e: (_lib_cancel(tree)))
-    try:
-        wdg.focus_set()
-    except tk.TclError:
-        pass
-    tree._lib_editor = wdg
-    tree._lib_edit_iid = str(iid)
-    tree._lib_edit_col = column
-    return wdg
-
-
-def _lib_cancel(tree) -> None:
-    import tkinter as tk
-
-    wdg = getattr(tree, "_lib_editor", None)
-    tree._lib_editor = None
-    tree._lib_edit_iid = None
-    tree._lib_edit_col = None
-    if wdg is not None:
-        try:
-            wdg.destroy()
-        except tk.TclError:
-            pass
-
-
-def bind_lib_table_edit(tree, parts, *, on_commit=None):
-    """Double-click a cell to edit feeder/kind (Combobox) or other fields."""
-    import tkinter as tk
-
-    tree._lib_parts = parts
-    tree._lib_on_commit = on_commit
-
-    def _dbl(evt):
-        region = tree.identify("region", evt.x, evt.y)
-        if region != "cell":
-            return
-        iid = tree.identify_row(evt.y)
-        col_id = tree.identify_column(evt.x)
-        if not iid or not col_id:
-            return
-        try:
-            idx = int(str(col_id).lstrip("#")) - 1
-        except ValueError:
-            return
-        if not (0 <= idx < len(LIB_TABLE_KEYS)):
-            return
-        begin_lib_cell_edit(tree, iid, LIB_TABLE_KEYS[idx])
-
-    tree.bind("<Double-1>", _dbl)
-    return tree
-
-
-def pack_lib_table(parent, parts, *, height: int = 14, on_commit=None, lib_root=None):
-    """COMMON/user database as a column table, not a one-line Listbox."""
-    import tkinter as tk
-    from tkinter import ttk
-
-    wrap = tk.Frame(parent)
-    wrap.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
-    cols = LIB_TABLE_KEYS
-    tree = ttk.Treeview(wrap, columns=cols, show="headings", height=height)
-    widths = (52, 100, 180, 120, 110, 70, 70)
-    for col, head, w in zip(cols, LIB_TABLE_COLUMNS, widths):
-        tree.heading(col, text=head)
-        tree.column(col, width=w, anchor="w", stretch=True)
-    vsb = tk.Scrollbar(wrap, orient=tk.VERTICAL, command=tree.yview)
-    tree.configure(yscrollcommand=vsb.set)
-    tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-    vsb.pack(side=tk.RIGHT, fill=tk.Y)
-    for i, part in enumerate(parts):
-        tree.insert("", "end", iid=str(i), values=lib_table_values(part, i))
-    parent._lib_tree = tree
-    if lib_root is None:
-        lib_root = getattr(parent, "_lib_root", None)
-    tree._lib_root = lib_root
-    bind_lib_table_edit(tree, parts, on_commit=on_commit)
-    return tree
+        idxs = [int(i) for i in selected]
+    for i in idxs:
+        if i < 0 or i >= len(placements):
+            continue
+        p = placements[i]
+        extra = dict(getattr(p, "extra", None) or {})
+        seed = part_from_placement(p)
+        copy_and_set(
+            p,
+            seed,
+            which,
+            root,
+            kind=str(extra.get("kind") or ""),
+            feeder=str(extra.get("feeder") or ""),
+            pads=getattr(p, "pads", None),
+        )
+        n += 1
+    return n, db_path(which, root)
 
 
 def default_common_parts() -> list[LibPart]:
@@ -591,7 +427,7 @@ def part_from_placement(p, *, kind: str = "标准片式元件") -> LibPart:
     )
 
 
-def apply_part(placement, part: LibPart) -> None:
+def apply_part(placement, part: LibPart, *, overwrite: bool = False) -> None:
     if part.width:
         placement.width = float(part.width)
     if part.height:
@@ -605,11 +441,51 @@ def apply_part(placement, part: LibPart) -> None:
         extra["feeder"] = part.feeder
     if part.kind:
         extra["kind"] = part.kind
-    if part.extra.get("part") and not getattr(placement, "part", ""):
-        placement.part = str(part.extra["part"])
+    name = str(part.extra.get("part") or "")
+    if overwrite:
+        name = name or str(part.name or "")
+    if name and (overwrite or not getattr(placement, "part", "")):
+        placement.part = name
     pads = part.extra.get("pads")
     if pads:
         extra["pads"] = [tuple(x) for x in pads]
         placement.pads = [tuple(x) for x in pads]
         placement.pad_count = len(placement.pads)
     placement.extra = extra
+
+
+def apply_lib_to_selected(
+    placements,
+    which: str = "user",
+    root: str | Path | None = None,
+    selected=None,
+    row: int = 0,
+    name: str = "",
+) -> tuple[int, str]:
+    """Stamp one COMMON/user library row onto selected board parts."""
+    parts = load_db(which, root, fill_defaults=_which_common(which))
+    part = None
+    want = str(name or "").strip()
+    if want:
+        for item in parts:
+            if str(item.name or "") == want:
+                part = item
+                break
+    if part is None and parts:
+        idx = int(row or 0)
+        if idx < 0 or idx >= len(parts):
+            raise ValueError("lib row out of range")
+        part = parts[idx]
+    if part is None:
+        return 0, ""
+    if selected is None:
+        idxs = list(range(len(placements or [])))
+    else:
+        idxs = [int(i) for i in selected]
+    n = 0
+    for i in idxs:
+        if i < 0 or i >= len(placements):
+            continue
+        apply_part(placements[i], part, overwrite=True)
+        n += 1
+    return n, str(part.name or "")

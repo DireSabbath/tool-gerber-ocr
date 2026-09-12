@@ -30,10 +30,8 @@ def find_desktop_exe() -> Path | None:
     return None
 
 
-def winforms_argv(samples_root: Path, *, python: str | None = None) -> list[str] | None:
+def winforms_argv(samples_root: Path, *, python: str | None = None, home: bool = False) -> list[str] | None:
     """Command line for the GerView-stack viewer, or None if the stack is unavailable."""
-    if os.environ.get("GERBER_OCR_TK") == "1":
-        return None
     exe = find_desktop_exe()
     if exe is None:
         return None
@@ -47,6 +45,8 @@ def winforms_argv(samples_root: Path, *, python: str | None = None) -> list[str]
         "--root",
         str(app_root),
     ]
+    if home:
+        tail.append("--home")
     if sys.platform == "win32":
         return tail
     mono = shutil.which("mono")
@@ -55,9 +55,9 @@ def winforms_argv(samples_root: Path, *, python: str | None = None) -> list[str]
     return [mono, *tail]
 
 
-def launch_winforms(samples_root: Path, *, python: str | None = None) -> bool:
+def launch_winforms(samples_root: Path, *, python: str | None = None, home: bool = False) -> bool:
     """Start GerView-stack viewer. Returns False when the exe/runtime is missing."""
-    cmd = winforms_argv(samples_root, python=python)
+    cmd = winforms_argv(samples_root, python=python, home=home)
     if not cmd:
         return False
     import subprocess

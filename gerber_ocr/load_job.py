@@ -38,6 +38,18 @@ def parse_import_path(path: str, *, pick_dxf=None):
         note = IMPORTED_DXF if suf == ".dwg" else ""
         return "dxf", (drawing, note)
     try:
+        raw = Path(path).read_bytes()[:8000].decode("latin-1", errors="replace")
+    except OSError:
+        raw = ""
+    if raw:
+        from .odb import looks_like_odb_features, gerber_from_odb_features
+
+        if looks_like_odb_features(raw) or Path(path).name.lower() in {"features", "features2"}:
+            try:
+                return "gerber", gerber_from_odb_features(path)
+            except Exception:
+                pass
+    try:
         return "gerber", parse_gerber(path)
     except Exception:
         return "skip", None
@@ -49,13 +61,14 @@ def assemble_loaded_job(
     dxf_parsed: dict,
     *,
     do_ocr: bool,
+    side: str | None = None,
 ) -> tuple[PipelineResult, list, tuple, float, str]:
     gerber_files = [f for f in files if Path(f).suffix.lower() not in SKIP_PARSE]
     dxf_files = [f for f in files if Path(f).suffix.lower() in DXF_SUF]
     note = ""
     if gerber_files:
         result = run_pipeline(
-            gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr, parsed=parsed
+            gerber_files, do_ocr=do_ocr, roi_ocr=do_ocr, parsed=parsed, side=side
         )
     else:
         result = PipelineResult(

@@ -38,32 +38,93 @@ def _progress(i: int, n: int, name: str) -> None:
     sys.stdout.flush()
 
 
-def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
+def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None = None) -> dict:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     from .load_job import assemble_loaded_job, parse_import_path
-    from .view_layers import compose_view
 
     files, name = _files_for(src)
     parsed: dict = {}
     dxf_parsed: dict = {}
     n = max(len(files), 1)
-    for i, path in enumerate(files, start=1):
+    workers = min(8, max(1, len(files)))
+    if len(files) <= 1:
+        jobs = [(1, files[0], parse_import_path(files[0]))] if files else []
+    else:
+        jobs = []
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = {pool.submit(parse_import_path, path): (i, path) for i, path in enumerate(files, start=1)}
+            for fut in as_completed(futs):
+                i, path = futs[fut]
+                jobs.append((i, path, fut.result()))
+        jobs.sort(key=lambda row: row[0])
+    for i, path, (kind, value) in jobs:
         _progress(i, n, Path(path).name)
-        kind, value = parse_import_path(path)
         if kind == "gerber":
             parsed[path] = value
         elif kind == "dxf":
             drawing, _note = value
             dxf_parsed[path] = drawing
+    try:
+        from .cad_cam import apply_gbrjob_file_functions, find_gbrjob, parse_gbrjob
+
+        job = None
+        for path in files:
+            if Path(path).suffix.lower() == ".gbrjob":
+                job = Path(path)
+                break
+        if job is None and files:
+            job = find_gbrjob(Path(files[0]).parent)
+        if job is not None:
+            apply_gbrjob_file_functions(parsed, parse_gbrjob(job))
+    except Exception:
+        pass
     if do_ocr:
         _progress(n, n, "ocr")
     result, layers, origin, ppm, _note = assemble_loaded_job(
-        files, parsed, dxf_parsed, do_ocr=do_ocr
+        files, parsed, dxf_parsed, do_ocr=do_ocr, side=side
     )
-    img = compose_view(layers)
+    if side:
+        from .view_layers import layer_side
+
+        want = "back" if str(side).upper().startswith("B") else "front"
+        for layer in layers:
+            s = layer_side(layer)
+            if s not in ("both", "none", want) and getattr(layer, "kind", "") != "coord":
+                layer.visible = False
+    placements = list(getattr(result, "placements", []) or [])
+    notes = list(getattr(result, "notes", []) or [])
+    return save_preview_outputs(
+        out_png,
+        layers,
+        origin,
+        ppm,
+        placements=placements,
+        layer_name=name,
+        notes=notes,
+    )
+
+
+def save_preview_outputs(
+    out_png,
+    layers,
+    origin,
+    ppm,
+    *,
+    placements=None,
+    layer_name: str = "",
+    notes=None,
+) -> dict:
+    from .gerber import pad_features
+    from .job_ops import dump_plc
+    from .view_layers import compose_view
+
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
+    img = compose_view(layers)
     img.save(out_png)
-    placements = list(getattr(result, "placements", []) or [])
+    placements = list(placements or [])
+    origin_l = [float(x) for x in origin]
     layer_rows = []
     for layer in layers:
         layer_rows.append(
@@ -76,24 +137,26 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
         )
     meta = {
         "ppm": float(ppm),
-        "origin": [float(x) for x in origin],
-        "layer_name": name,
+        "origin": origin_l,
+        "layer_name": layer_name or "",
         "png": str(out_png),
         "placements": len(placements),
         "named": sum(1 for p in placements if getattr(p, "refdes", "")),
         "layers": layer_rows,
+        "notes": list(notes or []),
     }
     out_png.with_suffix(".json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    origin = meta["origin"]
     lines = [
         "ppm={0}".format(meta["ppm"]),
-        "origin={0},{1},{2},{3}".format(*origin),
+        "origin={0},{1},{2},{3}".format(*origin_l),
         "layer_name={0}".format(meta["layer_name"]),
         "placements={0}".format(meta["placements"]),
         "named={0}".format(meta["named"]),
     ]
+    if notes:
+        lines.append("notes={0}".format(" | ".join(str(n) for n in notes)))
     out_png.with_suffix(".meta").write_text("\n".join(lines) + "\n", encoding="utf-8")
     layer_txt = []
     for row in layer_rows:
@@ -103,33 +166,44 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False) -> dict:
             )
         )
     out_png.with_suffix(".layers").write_text("\n".join(layer_txt) + "\n", encoding="utf-8")
-    plc = ["refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat"]
-    for p in placements:
-        plc.append(
-            "\t".join(
-                [
-                    str(getattr(p, "refdes", "") or "").replace("\t", " "),
-                    "{0:.4f}".format(float(p.x)),
-                    "{0:.4f}".format(float(p.y)),
-                    "{0:.2f}".format(float(p.rotation)),
-                    "{0:.4f}".format(float(p.width)),
-                    "{0:.4f}".format(float(p.height)),
-                    str(int(p.pad_count)),
-                    "{0:.3f}".format(float(p.score)),
-                    str(getattr(p, "match", "") or ""),
-                    str(getattr(p, "ocr_text", "") or "").replace("\t", " "),
-                    str(getattr(p, "part", "") or "").replace("\t", " "),
-                    str(getattr(p, "library", "") or "").replace("\t", " "),
-                    str(getattr(p, "material", "") or "").replace("\t", " "),
-                ]
-            )
-        )
-    out_png.with_suffix(".plc").write_text("\n".join(plc) + "\n", encoding="utf-8")
+    dump_plc(placements, out_png.with_suffix(".plc"))
+    pad_lines = ["x\ty\tw\th\tlayer"]
+    n_pads = 0
+    for layer in layers:
+        parsed_layer = getattr(layer, "parsed", None)
+        if parsed_layer is None or not getattr(layer, "visible", True):
+            continue
+        for x, y, w, h in pad_features(parsed_layer)[:2000]:
+            pad_lines.append("{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}".format(x, y, w, h, layer.name))
+            n_pads += 1
+            if n_pads >= 4000:
+                break
+        if n_pads >= 4000:
+            break
+    out_png.with_suffix(".pads").write_text("\n".join(pad_lines) + "\n", encoding="utf-8")
     try:
-        write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin, ppm)
+        write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin_l, ppm)
     except Exception as exc:
         sys.stderr.write("job-cache: {0}\n".format(exc))
+    meta["dual"] = write_face_pngs(layers, out_png)
     return meta
+
+
+def write_face_pngs(layers, out_png) -> bool:
+    """GerView 主视图/子视图: write .T.png and .B.png when both faces exist."""
+    from .view_layers import compose_side, layer_side
+
+    sides = set()
+    for layer in layers or []:
+        if getattr(layer, "kind", "") != "gerber":
+            continue
+        sides.add(layer_side(layer))
+    if "front" not in sides or "back" not in sides:
+        return False
+    out_png = Path(out_png)
+    compose_side(layers, "front").save(out_png.with_name(out_png.stem + ".T.png"))
+    compose_side(layers, "back").save(out_png.with_name(out_png.stem + ".B.png"))
+    return True
 
 
 def write_job_cache(path, layers, origin, ppm) -> None:

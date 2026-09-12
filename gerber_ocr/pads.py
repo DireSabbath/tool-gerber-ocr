@@ -20,6 +20,9 @@ class Component:
     height: float
     pads: list[tuple[float, float, float, float]] = field(default_factory=list)
     source: str = "paste"
+    refdes: str = ""
+    part: str = ""
+    pins: str = ""
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -644,16 +647,62 @@ def split_round_quads(comps: list[Component]) -> list[Component]:
     return out
 
 
+def _x2_named_pads(
+    layers: list[GerberLayer],
+) -> tuple[dict[str, list[tuple[float, float, float, float]]], dict[str, str], dict[str, list[str]]]:
+    """Group D03 flashes that carry Gerber X2 %TO.C / %TO.P."""
+    skip = ("cut", "outline", "profile", "board", "cutting", "gko", "border")
+    named: dict[str, list[tuple[float, float, float, float]]] = {}
+    parts: dict[str, str] = {}
+    pins: dict[str, list[str]] = {}
+    for layer in layers or []:
+        for f in getattr(layer, "flashes", []) or []:
+            if any(k in str(f.layer).lower() for k in skip):
+                continue
+            rd = str(getattr(f, "refdes", "") or "").strip()
+            if not rd:
+                continue
+            up = rd.upper()
+            if up.startswith(("FID", "FM", "MARK", "MK", "BM", "BAD")):
+                continue
+            named.setdefault(rd, []).append((float(f.x), float(f.y), float(f.width), float(f.height)))
+            pn = str(getattr(f, "part", "") or "").strip()
+            if pn and rd not in parts:
+                parts[rd] = pn
+            pin = str(getattr(f, "pin", "") or "").strip()
+            if pin:
+                pins.setdefault(rd, []).append(pin)
+    return named, parts, pins
+
+
+def _pad_key(pad) -> tuple:
+    return (round(float(pad[0]), 4), round(float(pad[1]), 4), round(float(pad[2]), 4), round(float(pad[3]), 4))
+
+
 def components_from_layers(
     layers: list[GerberLayer], source: str = "paste"
 ) -> list[Component]:
+    named, parts, pins = _x2_named_pads(layers)
+    used = set()
+    comps: list[Component] = []
+    for rd, group in named.items():
+        c = _component_from_pads(group, source)
+        c.refdes = rd
+        c.part = parts.get(rd, "")
+        c.pins = ",".join(pins.get(rd, []))
+        comps.append(c)
+        used.update(_pad_key(p) for p in group)
     pads: list[tuple[float, float, float, float]] = []
     for layer in layers:
-        pads.extend(pad_features(layer))
-    clusters = _split_compact_pad_groups(
-        pads,
-        _split_round_discretes(pads, _peel_discretes_from_ics(pads, cluster_pads(pads))),
-    )
-    comps = [_component_from_pads([pads[i] for i in idxs], source) for idxs in clusters]
+        for pad in pad_features(layer):
+            if _pad_key(pad) in used:
+                continue
+            pads.append(pad)
+    if pads:
+        clusters = _split_compact_pad_groups(
+            pads,
+            _split_round_discretes(pads, _peel_discretes_from_ics(pads, cluster_pads(pads))),
+        )
+        comps.extend(_component_from_pads([pads[i] for i in idxs], source) for idxs in clusters)
     comps.sort(key=lambda c: (-c.y, c.x))
     return comps

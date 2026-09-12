@@ -6,6 +6,13 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+from .gerview import (
+    CHIP_KINDS,
+    PACKAGE_OPTIMIZE_LED_FIRST,
+    is_chip_refdes,
+    looks_like_led_package,
+    snap_angle,
+)
 from .ocr import OcrHit, REFDES_RE
 from .pads import Component
 
@@ -48,7 +55,32 @@ class Placement:
             "吸嘴": str((getattr(self, "extra", None) or {}).get("nozzle") or ""),
             "工作台": str((getattr(self, "extra", None) or {}).get("work_table") or (getattr(self, "extra", None) or {}).get("工作台") or ""),
             "TYPE": str((getattr(self, "extra", None) or {}).get("nozzle_type") or (getattr(self, "extra", None) or {}).get("TYPE") or ""),
+            "元件高度": float((getattr(self, "extra", None) or {}).get("comp_height") or 0) or "",
+            "极性": str((getattr(self, "extra", None) or {}).get("polarity") or ""),
+            "基板固定": str((getattr(self, "extra", None) or {}).get("board_fix") or ""),
         }
+
+
+def _q(value: float, step: float) -> float:
+    return round(round(float(value) / step) * step, 3)
+
+
+def group_key(item) -> tuple:
+    """按焊盘数量、焊盘大小和封装外形分组（与位号无关）。"""
+    pads = tuple(getattr(item, "pads", None) or ())
+    w = float(getattr(item, "width", 0) or 0)
+    h = float(getattr(item, "height", 0) or 0)
+    n = len(pads) or int(getattr(item, "pad_count", 0) or 0)
+    span = (_q(min(w, h), 1.0), _q(max(w, h), 1.0))
+    if pads:
+        mins = [min(float(p[2]), float(p[3])) for p in pads]
+        maxs = [max(float(p[2]), float(p[3])) for p in pads]
+        pad = (_q(sum(mins) / len(mins), 0.2), _q(sum(maxs) / len(maxs), 0.2))
+        return ("p", n, pad, span)
+    return ("s", n, span)
+
+
+_group_key = group_key
 
 
 def _hit_prefix(text: str) -> str:
@@ -143,6 +175,17 @@ def _compat_penalty(comp: Component, text: str) -> float:
         return 24.0
     if pref in ("S", "M", "W", "K", "X"):
         return 30.0
+    if not is_chip_refdes(text) and n == 2:
+        span = max(comp.width, comp.height)
+        thin = min(comp.width, comp.height)
+        if looks_like_led_package(pad_count=n, width=comp.width, height=comp.height):
+            return 0.0 if pref == "LED" else 4.0
+        if span <= 2.2 and thin <= 1.2:
+            return 28.0
+    if pref == "LED":
+        if looks_like_led_package(pad_count=n, width=comp.width, height=comp.height):
+            return 0.0
+        return 10.0
     return 0.0
 
 
@@ -187,6 +230,8 @@ def _cardinal_deg(rot: float) -> float:
 
 def _prefix_rank(text: str) -> int:
     pref = _hit_prefix(text)
+    if PACKAGE_OPTIMIZE_LED_FIRST and pref == "LED":
+        return -1
     if pref == "U":
         return 0
     if pref in ("J", "Q"):
@@ -244,6 +289,15 @@ def _refdes_for_comp(text: str, comp: Component) -> str:
     return text
 
 
+def _comp_extra(comp: Component) -> dict:
+    extra: dict = {}
+    pins = str(getattr(comp, "pins", "") or "").strip()
+    if pins:
+        extra["pins"] = pins
+        extra["pin"] = pins.split(",")[0].strip()
+    return extra
+
+
 def match_hits_to_components(
     components: list[Component],
     hits: list[OcrHit],
@@ -267,6 +321,11 @@ def match_hits_to_components(
                 cost -= 0.07 * min(n, 36)
             elif pref == "Q" and n == 3:
                 cost -= 1.5
+            elif PACKAGE_OPTIMIZE_LED_FIRST and pref == "LED":
+                if looks_like_led_package(pad_count=n, width=comp.width, height=comp.height):
+                    cost -= 2.2
+                else:
+                    cost += 1.5
             if cost > limit + 4.0:
                 continue
             pairs.append((cost, d, -h.score, ci, hi))
@@ -383,38 +442,44 @@ def match_hits_to_components(
 
     placements: list[Placement] = []
     for ci, comp in enumerate(components):
+        x2 = str(getattr(comp, "refdes", "") or "").strip()
+        extra = _comp_extra(comp)
         if ci in chosen:
             h = unused[chosen[ci]]
             placements.append(
                 Placement(
-                    refdes=_refdes_for_comp(h.text, comp),
+                    refdes=x2 or _refdes_for_comp(h.text, comp),
                     x=comp.x,
                     y=comp.y,
-                    rotation=comp.rotation,
+                    rotation=snap_angle(comp.rotation),
                     pad_count=comp.pad_count,
                     width=comp.width,
                     height=comp.height,
-                    score=h.score,
-                    match=h.source,
+                    score=h.score if not x2 else max(h.score, 0.9),
+                    match="X2" if x2 else h.source,
                     ocr_text=h.text,
                     source=comp.source,
                     pads=list(comp.pads or ()),
+                    part=str(getattr(comp, "part", "") or ""),
+                    extra=extra,
                 )
             )
         else:
             placements.append(
                 Placement(
-                    refdes="",
+                    refdes=x2,
                     x=comp.x,
                     y=comp.y,
-                    rotation=comp.rotation,
+                    rotation=snap_angle(comp.rotation),
                     pad_count=comp.pad_count,
                     width=comp.width,
                     height=comp.height,
-                    score=0.0,
-                    match="坐标未匹配",
+                    score=0.9 if x2 else 0.0,
+                    match="X2" if x2 else "坐标未匹配",
                     source=comp.source,
                     pads=list(comp.pads or ()),
+                    part=str(getattr(comp, "part", "") or ""),
+                    extra=extra,
                 )
             )
 
@@ -435,7 +500,7 @@ def match_hits_to_components(
                 refdes=h.text,
                 x=round(h.x, 4),
                 y=round(h.y, 4),
-                rotation=h.rotation,
+                rotation=snap_angle(h.rotation),
                 pad_count=0,
                 width=h.width,
                 height=h.height,
@@ -462,6 +527,10 @@ def _prefix_kind(comp: Component) -> str:
     if n == 3:
         return "Q"
     if n == 2:
+        if PACKAGE_OPTIMIZE_LED_FIRST and looks_like_led_package(
+            pad_count=n, width=comp.width, height=comp.height
+        ):
+            return "LED"
         if span >= 4.5 and min(comp.width, comp.height) >= 4.0:
             return "EC"
         if span >= 3.5:

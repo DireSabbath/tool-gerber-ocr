@@ -126,8 +126,44 @@ def find_dwg_sidecar(path: str | Path) -> Path | None:
     return None
 
 
+def dwg_converter_commands(exe: str, dwg: Path, dest: Path) -> list[list[str]]:
+    """LibreDWG dwgread/dwg2dxf and ODA/Teigha folder converter flags."""
+    name = Path(exe).name.lower()
+    dwg_s, dest_s = str(dwg), str(dest)
+    if "oda" in name or "teigha" in name:
+        return [[exe, str(dwg.parent), str(dest.parent), "ACAD2018", "DXF", "0", "1", dwg.name]]
+    if "dwgread" in name:
+        return [
+            [exe, "-O", "DXF", "-o", dest_s, dwg_s],
+            [exe, "-O", "dxf", "-o", dest_s, dwg_s],
+        ]
+    if "dwg2dxf" in name:
+        return [
+            [exe, "-o", dest_s, dwg_s],
+            [exe, "-y", "-o", dest_s, dwg_s],
+        ]
+    return [
+        [exe, "-o", dest_s, dwg_s],
+        [exe, dwg_s, dest_s],
+    ]
+
+
+def _try_python_dwg(path: Path, dest: Path) -> Path | None:
+    try:
+        from ezdxf.addons import odafc  # type: ignore
+    except Exception:
+        return None
+    try:
+        odafc.convert(str(path), str(dest))
+    except Exception:
+        return None
+    if dest.is_file() and dest.stat().st_size > 32:
+        return dest
+    return None
+
+
 def convert_dwg(path: str | Path) -> Path:
-    """二进制 DWG 尽量转成 DXF：同名 sidecar、系统转换器，否则保持原路径或报错。"""
+    """Binary DWG -> DXF via sidecar, LibreDWG/ODA, or ezdxf odafc."""
     import shutil
     import subprocess
     import tempfile
@@ -142,40 +178,31 @@ def convert_dwg(path: str | Path) -> Path:
         return sidecar
     out_dir = Path(tempfile.mkdtemp(prefix="dwg2dxf-"))
     dest = out_dir / (path.stem + ".dxf")
+    hit = _try_python_dwg(path, dest)
+    if hit is not None:
+        return hit
     bins = []
     for name in (
         "dwg2dxf",
+        "dwgread",
         "ODAFileConverter",
         "odafileconverter",
         "dwg2dxf.exe",
         "TeighaFileConverter",
         "teighafileconverter",
-        "dwgread",
     ):
         found = shutil.which(name)
         if found:
             bins.append(found)
     for exe in bins:
-        try:
-            if "oda" in Path(exe).name.lower():
-                subprocess.run(
-                    [exe, str(path.parent), str(out_dir), "ACAD2018", "DXF", "0", "1", path.name],
-                    check=False,
-                    capture_output=True,
-                    timeout=60,
-                )
-            else:
-                subprocess.run(
-                    [exe, str(path), str(dest)],
-                    check=False,
-                    capture_output=True,
-                    timeout=60,
-                )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        found = dest if dest.is_file() else next(out_dir.glob("*.dxf"), None)
-        if found and found.is_file() and found.stat().st_size > 32:
-            return found
+        for cmd in dwg_converter_commands(exe, path, dest):
+            try:
+                subprocess.run(cmd, check=False, capture_output=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            found = dest if dest.is_file() else next(out_dir.glob("*.dxf"), None)
+            if found and found.is_file() and found.stat().st_size > 32:
+                return found
     raise ValueError("DWG 需先另存为 DXF 再导入（可把同名 .dxf 放在旁边）")
 
 

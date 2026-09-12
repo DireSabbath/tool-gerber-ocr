@@ -48,6 +48,7 @@ sealed class BoardPanel : Panel
     public float ScaleFactorY = 1f;
     public Point CrossLocation => _last;
     public Point MouseMovePos => _last;
+    public const double SelectCrossMm = 0.2;
     public double Ppm = 7.086614173228346;
     public double[] Origin = new double[] { 0, 0, 1, 1 };
     public string HudText = "(0.00, 0.00)";
@@ -78,7 +79,22 @@ sealed class BoardPanel : Panel
         }
     }
     public readonly List<BoardPart> Parts = new();
+    public readonly List<GraphicPad> GraphicPads = new();
+    public readonly List<BoardPart> ArrayGhosts = new();
+    public bool LockCross;
+    public bool AbsStatus;
+    public bool HideArray;
+    public bool GraphicMode;
+    public bool FollowRot;
+    public bool AdditiveMarquee;
+    public bool CoordLayerOn = true;
+    public string ClickTool = "select";
+    public double BoardEntryDeg { get; set; }
+    public string ProductionLine = "";
+    public Point MouseClient => _mouse;
+    Point _mouse;
     public event Action<Point>? CrossMoved;
+    public event Action<string>? ToolFlash;
     public event Action<RectangleF>? MarqueeDone;
     public event Action? ViewIdle;
     const int DstInvert = 0x00550009;
@@ -134,6 +150,7 @@ sealed class BoardPanel : Panel
         }
     }
 
+    public bool Negative;
     public Image? BoardImage => _board;
 
     bool UseFrameCache()
@@ -183,7 +200,7 @@ sealed class BoardPanel : Panel
         }
     }
 
-    public void SetBoard(Bitmap? bmp)
+    public void SetBoard(Bitmap? bmp, bool keepMarks = false)
     {
         HideCross();
         DropAa();
@@ -191,11 +208,14 @@ sealed class BoardPanel : Panel
         var old = _board;
         _board = bmp;
         old?.Dispose();
-        _userZoom = false;
-        ShowMarkers = false;
-        ShowLabels = false;
-        Parts.Clear();
-        FitView();
+        if (!keepMarks)
+        {
+            _userZoom = false;
+            ShowMarkers = false;
+            ShowLabels = false;
+            Parts.Clear();
+            FitView();
+        }
         Invalidate();
     }
 
@@ -616,7 +636,21 @@ sealed class BoardPanel : Panel
                 float srcY = (vis.Y - dy) / sy;
                 float srcW = vis.Width / sx;
                 float srcH = vis.Height / sy;
-                g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
+                if (Negative)
+                {
+                    using var ia = new ImageAttributes();
+                    ia.SetColorMatrix(new ColorMatrix(new float[][]
+                    {
+                        new float[] { -1, 0, 0, 0, 0 },
+                        new float[] { 0, -1, 0, 0, 0 },
+                        new float[] { 0, 0, -1, 0, 0 },
+                        new float[] { 0, 0, 0, 1, 0 },
+                        new float[] { 1, 1, 1, 0, 1 },
+                    }));
+                    g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel, ia);
+                }
+                else
+                    g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
         if (_showMarkers && Parts.Count > 0)
@@ -726,8 +760,20 @@ sealed class BoardPanel : Panel
         using var txt = new SolidBrush(Color.FromArgb(242, 225, 74));
         pad.Width = 1f / Math.Max(ScaleFactorX, 0.01f);
         sel.Width = pad.Width;
+        using var gpen = new Pen(Color.FromArgb(80, 180, 220), 0f);
+        gpen.Width = pad.Width;
+        foreach (var gp in GraphicPads)
+        {
+            float gw = (float)(Math.Max(gp.W, 0.2) * Ppm);
+            float gh = (float)(Math.Max(gp.H, 0.2) * Ppm);
+            float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
+            float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
+            g.DrawRectangle(gp.Selected ? sel : gpen, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
+        }
         foreach (var p in Parts)
         {
+            if (HideArray && IsArrayCopy(p.Refdes))
+                continue;
             float bw = (float)(p.W * Ppm);
             float bh = (float)(p.H * Ppm);
             float bx = (float)((p.X - Origin[0]) * Ppm) - bw / 2f;
@@ -736,7 +782,7 @@ sealed class BoardPanel : Panel
             g.DrawRectangle(p.Selected ? sel : pad, r.X, r.Y, r.Width, r.Height);
             if (p.Selected)
             {
-                float half = (float)(0.2 * Ppm);
+                float half = (float)(SelectCrossMm * Ppm);
                 float cx = (float)((p.X - Origin[0]) * Ppm);
                 float cy = (float)((Origin[3] - p.Y) * Ppm);
                 g.DrawLine(sel, cx - half, cy, cx + half, cy);
@@ -744,6 +790,20 @@ sealed class BoardPanel : Panel
             }
             if (ShowLabels && !string.IsNullOrEmpty(p.Refdes))
                 g.DrawString(p.Refdes, Font, txt, r.X, r.Y);
+        }
+        if (!HideArray && ArrayGhosts.Count > 0)
+        {
+            using var ghost = new Pen(Color.FromArgb(120, 242, 225, 74), 0f);
+            ghost.Width = pad.Width;
+            ghost.DashStyle = DashStyle.Dash;
+            foreach (var p in ArrayGhosts)
+            {
+                float bw = (float)(Math.Max(p.W, 0.2) * Ppm);
+                float bh = (float)(Math.Max(p.H, 0.2) * Ppm);
+                float bx = (float)((p.X - Origin[0]) * Ppm) - bw / 2f;
+                float by = (float)((Origin[3] - p.Y) * Ppm) - bh / 2f;
+                g.DrawRectangle(ghost, bx, by, Math.Max(bw, 1f), Math.Max(bh, 1f));
+            }
         }
     }
 
@@ -870,7 +930,7 @@ sealed class BoardPanel : Panel
                 SelectInMm(mm);
                 MarqueeDone?.Invoke(mm);
             }
-            else
+            else if (!HandleToolClick(e.Location))
                 SelectAtClient(e.Location);
             PresentBoardAndHair();
         }
@@ -916,7 +976,11 @@ sealed class BoardPanel : Panel
             NotifyCross();
             return;
         }
+        if (FollowRot)
+            ApplyFollowRot(e.Location);
         ShowCrossAt(e.Location);
+        if (FollowRot && !_marquee)
+            PresentBoardAndHair();
         NotifyCross();
     }
 
@@ -980,6 +1044,18 @@ sealed class BoardPanel : Panel
     void SelectAtClient(Point client)
     {
         MmAtClient(client, out double x, out double y);
+        if (GraphicMode)
+        {
+            GraphicPad? ghit = null;
+            foreach (var gp in GraphicPads)
+            {
+                if (Math.Abs(gp.X - x) <= Math.Max(gp.W, 0.4) / 2.0 && Math.Abs(gp.Y - y) <= Math.Max(gp.H, 0.4) / 2.0)
+                    ghit = gp;
+            }
+            foreach (var gp in GraphicPads)
+                gp.Selected = ghit != null && ReferenceEquals(gp, ghit);
+            return;
+        }
         BoardPart? hit = null;
         foreach (var p in Parts)
         {
@@ -992,8 +1068,318 @@ sealed class BoardPanel : Panel
 
     public void SelectInMm(RectangleF mm)
     {
+        bool add = AdditiveMarquee || (Control.ModifierKeys & Keys.Control) != 0;
+        if (GraphicMode)
+        {
+            foreach (var gp in GraphicPads)
+            {
+                bool hit = HitsPad(gp.X, gp.Y, gp.W, gp.H, mm);
+                gp.Selected = hit || (add && gp.Selected);
+                if (!add && !hit) gp.Selected = false;
+            }
+            return;
+        }
         foreach (var p in Parts)
-            p.Selected = HitsMarquee(p, mm);
+        {
+            bool hit = HitsMarquee(p, mm);
+            if (hit) p.Selected = true;
+            else if (!add) p.Selected = false;
+        }
+    }
+
+    public static bool HitsPad(double x, double y, double w, double h, RectangleF mm)
+    {
+        float bw = (float)Math.Max(w, 0.4);
+        float bh = (float)Math.Max(h, 0.4);
+        float left = (float)x - bw * 0.5f;
+        float right = (float)x + bw * 0.5f;
+        float bottom = (float)y - bh * 0.5f;
+        float top = (float)y + bh * 0.5f;
+        return left <= mm.Right && right >= mm.Left && bottom <= mm.Bottom && top >= mm.Top;
+    }
+
+    static bool IsArrayCopy(string name)
+    {
+        int u = name.LastIndexOf('_');
+        if (u <= 0) return false;
+        for (int i = u + 1; i < name.Length; i++)
+            if (!char.IsDigit(name[i])) return false;
+        return name.Length - u > 1;
+    }
+
+    bool HandleToolClick(Point client)
+    {
+        MmAtClient(client, out double x, out double y);
+        if (ClickTool == "measure")
+        {
+            if (_measureA == null)
+            {
+                _measureA = new PointD(x, y);
+                ToolFlash?.Invoke("measure-1");
+            }
+            else
+            {
+                double dx = x - _measureA.Value.X;
+                double dy = y - _measureA.Value.Y;
+                double dist = Math.Sqrt(dx * dx + dy * dy);
+                ToolFlash?.Invoke(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "dx={0:0.000} dy={1:0.000} L={2:0.000}mm", dx, dy, dist));
+                _measureA = null;
+                ClickTool = "select";
+            }
+            return true;
+        }
+        if (ClickTool == "f9")
+        {
+            if (_alignA == null)
+            {
+                _alignA = new PointD(x, y);
+                ToolFlash?.Invoke("f9-1");
+            }
+            else
+            {
+                string pts = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "f9-done:{0:0.###},{1:0.###},{2:0.###},{3:0.###}",
+                    _measureOr(_alignA).X, _measureOr(_alignA).Y, x, y);
+                _alignA = null;
+                ClickTool = "select";
+                ToolFlash?.Invoke(pts);
+            }
+            return true;
+        }
+        if (ClickTool == "pick")
+        {
+            SelectAtClient(client);
+            ClickTool = "select";
+            ToolFlash?.Invoke("picked");
+            return true;
+        }
+        if (ClickTool == "rot")
+        {
+            if (_rotA == null)
+            {
+                _rotA = new PointD(x, y);
+                ToolFlash?.Invoke("rot-1");
+            }
+            else
+            {
+                string pts = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "rot-done:{0:0.###},{1:0.###},{2:0.###},{3:0.###}",
+                    _measureOr(_rotA).X, _measureOr(_rotA).Y, x, y);
+                _rotA = null;
+                ClickTool = "select";
+                ToolFlash?.Invoke(pts);
+            }
+            return true;
+        }
+        if (ClickTool == "map")
+        {
+            if (_mapA == null)
+            {
+                _mapA = new PointD(x, y);
+                ToolFlash?.Invoke("map-1");
+            }
+            else if (_mapB == null)
+            {
+                _mapB = new PointD(x, y);
+                ToolFlash?.Invoke("map-2");
+            }
+            else if (_mapC == null)
+            {
+                _mapC = new PointD(x, y);
+                ToolFlash?.Invoke("map-3");
+            }
+            else
+            {
+                string pts = string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "map-done:{0:0.###},{1:0.###},{2:0.###},{3:0.###},{4:0.###},{5:0.###},{6:0.###},{7:0.###}",
+                    _measureOr(_mapA).X, _measureOr(_mapA).Y,
+                    _measureOr(_mapB).X, _measureOr(_mapB).Y,
+                    _measureOr(_mapC).X, _measureOr(_mapC).Y,
+                    x, y);
+                _mapA = _mapB = _mapC = null;
+                ClickTool = "select";
+                ToolFlash?.Invoke(pts);
+            }
+            return true;
+        }
+        return false;
+    }
+
+    PointD? _measureA;
+    PointD? _alignA;
+    PointD? _rotA;
+    PointD? _mapA;
+    PointD? _mapB;
+    PointD? _mapC;
+
+    PointD _measureOr(PointD? a) => a ?? new PointD(0, 0);
+
+    public void ApplyF9(PointD a, double x2, double y2)
+    {
+        double x1 = a.X, y1 = a.Y;
+        double ang = Math.Atan2(y2 - y1, x2 - x1);
+        double c = Math.Cos(-ang), s = Math.Sin(-ang);
+        foreach (var p in Parts)
+        {
+            double rx = p.X - x1, ry = p.Y - y1;
+            p.X = rx * c - ry * s;
+            p.Y = rx * s + ry * c;
+            p.Rot = (p.Rot - ang * 180.0 / Math.PI) % 360;
+        }
+        Invalidate();
+    }
+
+    void ApplyFollowRot(Point client)
+    {
+        MmAtClient(client, out double x, out double y);
+        foreach (var p in Parts)
+        {
+            if (!p.Selected) continue;
+            p.Rot = Math.Atan2(y - p.Y, x - p.X) * 180.0 / Math.PI;
+            if (p.Rot < 0) p.Rot += 360;
+        }
+    }
+
+    public void InvertGraphicsSel()
+    {
+        if (GraphicPads.Count == 0)
+        {
+            foreach (var p in Parts) p.Selected = !p.Selected;
+            return;
+        }
+        foreach (var gp in GraphicPads) gp.Selected = !gp.Selected;
+        Invalidate();
+    }
+
+    public void SelectAllGraphics()
+    {
+        foreach (var gp in GraphicPads) gp.Selected = true;
+        Invalidate();
+    }
+
+    public void DeleteSelectedGraphics()
+    {
+        GraphicPads.RemoveAll(gp => gp.Selected);
+        Invalidate();
+    }
+
+    public void CenterOnMm(double x, double y)
+    {
+        if (_board == null || ClientSize.Width < 8)
+            return;
+        _userZoom = true;
+        float bx = (float)((x - Origin[0]) * Ppm);
+        float by = (float)((Origin[3] - y) * Ppm);
+        KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        DropFrame();
+        Invalidate();
+        ViewIdle?.Invoke();
+    }
+
+    public void ZoomToMm(double x0, double y0, double x1, double y1)
+    {
+        if (_board == null || ClientSize.Width < 8 || Ppm <= 0)
+            return;
+        double minX = Math.Min(x0, x1);
+        double maxX = Math.Max(x0, x1);
+        double minY = Math.Min(y0, y1);
+        double maxY = Math.Max(y0, y1);
+        double w = Math.Max(0.4, maxX - minX);
+        double h = Math.Max(0.4, maxY - minY);
+        minX -= w * 0.15;
+        maxX += w * 0.15;
+        minY -= h * 0.15;
+        maxY += h * 0.15;
+        w = maxX - minX;
+        h = maxY - minY;
+        float zx = (float)(ClientSize.Width / Math.Max(1.0, w * Ppm));
+        float zy = (float)(ClientSize.Height / Math.Max(1.0, h * Ppm));
+        float s = Math.Max(0.05f, Math.Min(64f, Math.Min(zx, zy)));
+        _userZoom = true;
+        ScaleFactorX = ScaleFactorY = s;
+        SyncScrollSize();
+        float cx = (float)((minX + maxX) / 2.0);
+        float cy = (float)((minY + maxY) / 2.0);
+        float bx = (float)((cx - Origin[0]) * Ppm);
+        float by = (float)((Origin[3] - cy) * Ppm);
+        KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        DropAa();
+        DropFrame();
+        Invalidate();
+        ViewIdle?.Invoke();
+    }
+
+    public void ClearArrayGhosts()
+    {
+        if (ArrayGhosts.Count == 0) return;
+        ArrayGhosts.Clear();
+        Invalidate();
+    }
+
+    public void SetArrayGhosts(double dx, double dy, int nx, int ny, bool selectedOnly)
+    {
+        ArrayGhosts.Clear();
+        nx = nx < 1 ? 1 : nx;
+        ny = ny < 1 ? 1 : ny;
+        var src = new List<BoardPart>();
+        foreach (var p in Parts)
+        {
+            if (selectedOnly && !p.Selected) continue;
+            src.Add(p);
+        }
+        if (src.Count == 0)
+        {
+            foreach (var p in Parts) src.Add(p);
+        }
+        for (int iy = 0; iy < ny; iy++)
+        {
+            for (int ix = 0; ix < nx; ix++)
+            {
+                if (ix == 0 && iy == 0) continue;
+                foreach (var p in src)
+                {
+                    ArrayGhosts.Add(new BoardPart
+                    {
+                        Refdes = p.Refdes,
+                        X = p.X + ix * dx,
+                        Y = p.Y + iy * dy,
+                        W = p.W,
+                        H = p.H,
+                        Rot = p.Rot,
+                    });
+                }
+            }
+        }
+        Invalidate();
+    }
+
+    static bool gpSel(GraphicPad g) => g.Selected;
+
+    public void ApplyBoardEntry(double deg)
+    {
+        BoardEntryDeg = deg;
+        double a = deg * Math.PI / 180.0;
+        double c = Math.Cos(a), s = Math.Sin(a);
+        foreach (var p in Parts)
+        {
+            double x = p.X, y = p.Y;
+            p.X = x * c - y * s;
+            p.Y = x * s + y * c;
+            p.Rot = (p.Rot + deg) % 360;
+        }
+        Invalidate();
+    }
+
+    public void MirrorFront()
+    {
+        double mid = (Origin[0] + Origin[2]) / 2.0;
+        foreach (var p in Parts)
+        {
+            p.X = 2 * mid - p.X;
+            p.Rot = (180 - p.Rot) % 360;
+        }
+        Invalidate();
     }
 
     /// <summary>
@@ -1035,6 +1421,12 @@ sealed class BoardPanel : Panel
 
     void ShowCrossAt(Point client)
     {
+        _mouse = client;
+        if (LockCross && _crossOn)
+        {
+            NotifyCross();
+            return;
+        }
         if (_crossOn && client == _last && !_marquee)
             return;
         Point old = _last;
@@ -1156,4 +1548,26 @@ sealed class BoardPart
     public string Lib = "";
     public string Mat = "";
     public bool Selected;
+    public Dictionary<string, string> Extra = new(StringComparer.OrdinalIgnoreCase);
+    public string PadsXy = "";
+    public string Station = "";
+    public string Fid = "";
+    public string Bad = "";
+}
+
+sealed class GraphicPad
+{
+    public double X;
+    public double Y;
+    public double W = 0.4;
+    public double H = 0.4;
+    public bool Selected;
+    public string Layer = "";
+}
+
+readonly struct PointD
+{
+    public readonly double X;
+    public readonly double Y;
+    public PointD(double x, double y) { X = x; Y = y; }
 }

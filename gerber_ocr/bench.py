@@ -51,20 +51,27 @@ def expand_to_n(files: list[Path], n: int, work: str | Path | None = None) -> li
     return out[:n]
 
 
-def time_parse(files, progress=None) -> dict:
-    from .gerber import clear_parse_cache, parse_gerber
+def time_parse(files, progress=None, *, parallel: bool = True) -> dict:
+    from .gerber import clear_parse_cache, parse_gerber, parse_gerbers
 
     paths = [Path(p) for p in files]
     clear_parse_cache()
     per: list[float] = []
     t0 = time.perf_counter()
-    for i, path in enumerate(paths, start=1):
+    if parallel and len(paths) > 1:
         if callable(progress):
-            progress(i, len(paths), path.name)
-        s = time.perf_counter()
-        parse_gerber(path)
-        per.append(time.perf_counter() - s)
-    elapsed = time.perf_counter() - t0
+            progress(0, len(paths), "parallel")
+        parse_gerbers(paths)
+        elapsed = time.perf_counter() - t0
+        per = [elapsed / len(paths)] * len(paths)
+    else:
+        for i, path in enumerate(paths, start=1):
+            if callable(progress):
+                progress(i, len(paths), path.name)
+            s = time.perf_counter()
+            parse_gerber(path)
+            per.append(time.perf_counter() - s)
+        elapsed = time.perf_counter() - t0
     n = len(paths)
     return {
         "n": n,

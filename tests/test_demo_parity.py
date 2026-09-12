@@ -401,7 +401,7 @@ def test_set_machine_fields_and_archive_extra(tmp_path: Path):
 
 
 def test_teach_inspect_row_aligns_columns():
-    from gerber_ocr.viewer_tools import _disp_w, teach_inspect_header, teach_inspect_row, collect_teach_issues
+    from gerber_ocr.teach import _disp_w, teach_inspect_header, teach_inspect_row, collect_teach_issues
     header = teach_inspect_header()
     row = teach_inspect_row(1, 16, "153QB16", "XY", "1-yg200", "贴装")
     assert header.find("机器") >= 0
@@ -1063,9 +1063,10 @@ def test_full_ysup_lib_editor_stays_out_of_scope():
     from gerber_ocr.library import FULL_YSUP_LIB_EDITOR
     assert FULL_YSUP_LIB_EDITOR is False
     from pathlib import Path
-    from gerber_ocr import library, viewer_tools
+    from gerber_ocr import library
     phrase = "\u4e0d\u9700\u8981\u5b8c\u6574 YSUP \u5143\u4ef6\u5e93\u7f16\u8f91\u5668"
     assert phrase in Path(library.__file__).read_text(encoding="utf-8")
-    assert phrase in Path(viewer_tools.__file__).read_text(encoding="utf-8")
+    cs = "".join(q.read_text(encoding="utf-8") for q in (Path(__file__).resolve().parents[1] / "desktop_win").glob("*.cs"))
+    assert "tkinter" not in cs.lower()
     readme = Path(__file__).resolve().parents[1] / "README.md"
     assert phrase in readme.read_text(encoding="utf-8")

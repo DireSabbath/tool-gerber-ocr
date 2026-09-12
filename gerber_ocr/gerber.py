@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -27,6 +27,10 @@ ADD_MACRO_RE = re.compile(
 )
 AM_BLOCK_RE = re.compile(r"%AM([^*%]+)([^%]*)%", re.I)
 G04_FILE_RE = re.compile(r'G04[^\n]*"([^"]+)"')
+SR_RE = re.compile(
+    r"^SR(?:X(\d+))?(?:Y(\d+))?(?:I([+-]?\d*\.?\d+))?(?:J([+-]?\d*\.?\d+))?",
+    re.I,
+)
 LAYER_EXT_RE = re.compile(
     r"(?:^|[.\s_\"/\\-])(gto|gbo|gtp|gbp|gtl|gbl|gts|gbs|gko|gm1)(?:[.\s\"_]|$)",
     re.I,
@@ -52,6 +56,10 @@ class Flash:
     kind: str
     dcode: int
     outline: tuple[tuple[float, float], ...] = ()
+    function: str = ""
+    refdes: str = ""
+    part: str = ""
+    pin: str = ""
 
 
 @dataclass
@@ -118,6 +126,7 @@ class GerberLayer:
     draws: list[Draw] = field(default_factory=list)
     layers: list[str] = field(default_factory=list)
     source_names: list[str] = field(default_factory=list)
+    file_function: str = ""
 
     @property
     def bounds(self) -> tuple[float, float, float, float]:
@@ -267,6 +276,17 @@ def _parse_am_primitive(
         hx, hy = _rotate_xy(dia / 2.0, dia / 2.0, rot)
         xs.extend([cx - abs(hx), cx + abs(hx)])
         ys.extend([cy - abs(hy), cy + abs(hy)])
+        try:
+            from .gerview import AM_SAMPLE_COUNT, INCLUDE_SAMPLES
+            n = int(AM_SAMPLE_COUNT if INCLUDE_SAMPLES else 4)
+        except Exception:
+            n = 16
+        n = max(4, n)
+        rad = dia / 2.0
+        for i in range(n):
+            ang = (360.0 * i / n) + rot
+            px, py = _rotate_xy(rad, 0.0, ang)
+            outline.append((cx + px, cy + py))
     elif kind == 4 and len(nums) >= 7:
         n = int(nums[2])
         pts: list[tuple[float, float]] = []
@@ -357,6 +377,60 @@ def _quoted_source_names(text: str) -> list[str]:
     return names
 
 
+
+def _scan_int(s: str, i: int, n: int) -> tuple[int | None, int]:
+    """Parse an optional-sign integer starting at i. Returns (value, new_index)."""
+    if i >= n:
+        return None, i
+    sign = 1
+    if s[i] in "+-":
+        if s[i] == "-":
+            sign = -1
+        i += 1
+        if i >= n or not ("0" <= s[i] <= "9"):
+            return None, i - 1
+    j = i
+    while j < n and "0" <= s[j] <= "9":
+        j += 1
+    if j == i:
+        return None, i
+    return sign * int(s[i:j]), j
+
+
+_EXT_PREFIX = frozenset({
+    "FS", "MO", "AD", "AM", "LP", "LR", "LS", "SR", "TF", "TA", "TO", "TD",
+    "IR", "IN", "IP", "OF", "SF", "MI", "AS", "LN", "AB", "LM", "IC", "IO",
+})
+
+
+def iter_gerber_commands(text: str):
+    """Yield RS-274X commands split on %...% and * (not newlines)."""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r\n":
+            i += 1
+            continue
+        if ch == "%":
+            nxt = i + 1
+            while nxt < n and text[nxt] in " \t":
+                nxt += 1
+            code = text[nxt : nxt + 2].upper()
+            if code in _EXT_PREFIX:
+                j = text.find("%", i + 1)
+                if j < 0:
+                    return
+                yield text[i : j + 1]
+                i = j + 1
+                continue
+        j = text.find("*", i)
+        if j < 0:
+            return
+        yield text[i : j + 1]
+        i = j + 1
+
+
 _PARSE_CACHE: dict[tuple[str, int, int], GerberLayer] = {}
 
 
@@ -364,26 +438,24 @@ def clear_parse_cache() -> None:
     _PARSE_CACHE.clear()
 
 
-def parse_gerber(path: str | Path) -> GerberLayer:
-    path = Path(path)
+
+def _cache_key(path: Path) -> tuple[str, int, int]:
     try:
         st = path.stat()
-        key = (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
+        return (str(path.resolve()), int(st.st_mtime_ns), int(st.st_size))
     except OSError:
-        key = (str(path), 0, 0)
-    hit = _PARSE_CACHE.get(key)
-    if hit is not None:
-        return hit
-    text = path.read_text(encoding="latin-1", errors="replace")
+        return (str(path), 0, 0)
+
+
+def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
+    """Parse RS-274X from an already-read latin-1 string (star-terminated commands)."""
     fs = re.search(r"%FS([LT])([AI])X(\d)(\d)Y(\d)(\d)\*%", text)
     if not fs:
-        raise ValueError(f"无法解析坐标格式: {path}")
+        raise ValueError(f"\u65e0\u6cd5\u89e3\u6790\u5750\u6807\u683c\u5f0f: {path}")
     x_dec = int(fs.group(4))
     y_dec = int(fs.group(6))
-    if x_dec != y_dec:
-        # 仍按 X 小数位处理，实际样本均为 X25Y25
-        pass
     decimals = x_dec
+    incremental = fs.group(2).upper() == "I"
     unit = "IN" if "%MOIN*%" in text else "MM"
     to_mm = 25.4 if unit == "IN" else 1.0
     macros = _parse_am_macros(text, to_mm)
@@ -414,14 +486,48 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     regions: list[Region] = []
     draws: list[Draw] = []
     layer_names: list[str] = []
-    current_layer = path.stem
+    current_layer = Path(path).stem
     polarity = "D"
     current_d: int | None = None
     x = y = 0.0
     in_region = False
     region_pts: list[tuple[float, float]] = []
-    interp = "1"  # G01 linear
-    op = "2"  # D02 move is default until D01/D03
+    interp = "1"
+    op = "2"
+    x_scale = to_mm / (10 ** decimals)
+    y_scale = to_mm / (10 ** y_dec)
+    sr_nx, sr_ny, sr_i, sr_j = 1, 1, 0.0, 0.0
+    ls_x = 1.0
+    ls_y = 1.0
+    lr = 0.0
+    lm_a = False
+    lm_b = False
+    file_function = ""
+    current_ta = ""
+    aper_fn: dict[int, str] = {}
+    current_c = ""
+    current_n = ""
+    current_p = ""
+
+    def sr_xy(px: float, py: float):
+        if sr_nx <= 1 and sr_ny <= 1:
+            yield px, py
+            return
+        for iy in range(max(sr_ny, 1)):
+            for ix in range(max(sr_nx, 1)):
+                yield px + ix * sr_i, py + iy * sr_j
+
+    def gfx_xy(px: float, py: float) -> tuple[float, float]:
+        ax, ay = float(px), float(py)
+        if lm_a:
+            ax = -ax
+        if lm_b:
+            ay = -ay
+        if lr:
+            rad = math.radians(lr)
+            c, s = math.cos(rad), math.sin(rad)
+            ax, ay = ax * c - ay * s, ax * s + ay * c
+        return ax * ls_x, ay * ls_y
 
     def aperture_width() -> float:
         ap = apertures.get(current_d or -1)
@@ -431,28 +537,29 @@ def parse_gerber(path: str | Path) -> GerberLayer:
 
     def emit_flash() -> None:
         ap = apertures.get(current_d or -1)
-        if ap is None:
-            flashes.append(Flash(current_layer, x, y, 0.2, 0.2, "C", current_d or 0))
-        else:
-            flashes.append(
-                Flash(
-                    current_layer,
-                    x,
-                    y,
-                    ap.width_mm,
-                    ap.height_mm,
-                    ap.kind,
-                    ap.dcode,
-                    ap.outline,
-                )
-            )
+        w = ap.width_mm if ap is not None else 0.2
+        h = ap.height_mm if ap is not None else 0.2
+        kind = ap.kind if ap is not None else "C"
+        dcode = ap.dcode if ap is not None else (current_d or 0)
+        outline = ap.outline if ap is not None else ()
+        gx, gy = gfx_xy(x, y)
+        aw, ah = w * abs(ls_x), h * abs(ls_y)
+        fn = aper_fn.get(dcode, "")
+        out = outline
+        if out and (abs(ls_x - 1.0) > 1e-12 or abs(ls_y - 1.0) > 1e-12):
+            out = tuple((ox * ls_x, oy * ls_y) for ox, oy in out)
+        for px, py in sr_xy(gx, gy):
+            flashes.append(Flash(current_layer, px, py, aw, ah, kind, dcode, out, fn, current_c, current_n, current_p))
 
     def emit_draw(x0: float, y0: float, x1: float, y1: float) -> None:
         if abs(x1 - x0) < 1e-9 and abs(y1 - y0) < 1e-9:
             return
-        draws.append(
-            Draw(current_layer, x0, y0, x1, y1, aperture_width(), polarity)
-        )
+        gx0, gy0 = gfx_xy(x0, y0)
+        gx1, gy1 = gfx_xy(x1, y1)
+        dx, dy = gx1 - gx0, gy1 - gy0
+        w = aperture_width() * max(abs(ls_x), abs(ls_y))
+        for px, py in sr_xy(gx0, gy0):
+            draws.append(Draw(current_layer, px, py, px + dx, py + dy, w, polarity))
 
     def emit_arc(x0: float, y0: float, x1: float, y1: float, i: float, j: float, clockwise: bool) -> None:
         cx, cy = x0 + i, y0 + j
@@ -478,102 +585,208 @@ def parse_gerber(path: str | Path) -> GerberLayer:
             px, py = nx, ny
         emit_draw(px, py, x1, y1)
 
-    for nline, raw in enumerate(text.splitlines()):
-        if nline & 8191 == 0:
-            time.sleep(0)
-        line = raw.strip()
-        if not line:
+    for raw in iter_gerber_commands(text):
+        if raw.startswith("%"):
+            body = raw[1:-1] if raw.endswith("%") else raw[1:]
+            if body.endswith("*"):
+                body = body[:-1]
+            if body.startswith("LN"):
+                current_layer = body[2:]
+                if current_layer not in layer_names:
+                    layer_names.append(current_layer)
+            elif body.startswith("LP") and len(body) >= 3:
+                polarity = body[2]
+            elif body.startswith("SR"):
+                m = SR_RE.match(body)
+                if not m or body.strip().upper() in {"SR", "SRX1Y1", "SRX1Y1I0J0", "SRX1Y1I0.0J0.0"}:
+                    sr_nx, sr_ny, sr_i, sr_j = 1, 1, 0.0, 0.0
+                else:
+                    sr_nx = max(1, int(m.group(1) or 1))
+                    sr_ny = max(1, int(m.group(2) or 1))
+                    sr_i = float(m.group(3) or 0) * to_mm
+                    sr_j = float(m.group(4) or 0) * to_mm
+                    if sr_nx == 1 and sr_ny == 1:
+                        sr_i = sr_j = 0.0
+            elif body.startswith("LS"):
+                try:
+                    ls_x = ls_y = float(body[2:] or 1) or 1.0
+                except ValueError:
+                    ls_x = ls_y = 1.0
+            elif body.startswith("SF"):
+                ma = re.search(r"A([+-]?\d*\.?\d+)", body, re.I)
+                mb = re.search(r"B([+-]?\d*\.?\d+)", body, re.I)
+                if ma:
+                    try:
+                        ls_x = float(ma.group(1) or 1) or 1.0
+                    except ValueError:
+                        ls_x = 1.0
+                if mb:
+                    try:
+                        ls_y = float(mb.group(1) or 1) or 1.0
+                    except ValueError:
+                        ls_y = 1.0
+            elif body.startswith("LR"):
+                try:
+                    lr = float(body[2:] or 0)
+                except ValueError:
+                    lr = 0.0
+            elif body.startswith("LM") or body.startswith("MI"):
+                ma = re.search(r"A(\d)", body, re.I)
+                mb = re.search(r"B(\d)", body, re.I)
+                if ma:
+                    lm_a = ma.group(1) != "0"
+                if mb:
+                    lm_b = mb.group(1) != "0"
+            elif body.startswith("TA"):
+                if "AperFunction" in body:
+                    current_ta = body[2:]
+            elif body.startswith("TD"):
+                rest = body[2:]
+                if (not rest) or ("AperFunction" in rest):
+                    current_ta = ""
+            elif body.startswith("ADD"):
+                m = re.match(r"ADD(\d+)", body)
+                if m:
+                    aper_fn[int(m.group(1))] = current_ta
+            elif body.startswith("TF"):
+                tf = body[2:]
+                if "FileFunction" in tf or tf.upper().startswith(".FILEFUNCTION"):
+                    file_function = tf
+            elif body.startswith("TO"):
+                rest = body[2:]
+                if rest.startswith("."):
+                    rest = rest[1:]
+                key, _, val = rest.partition(",")
+                k = key.strip().upper()
+                v = val.split(",")[0].strip()
+                if k == "C":
+                    current_c = v
+                elif k == "N":
+                    current_n = v
+                elif k == "P":
+                    bits = [x.strip() for x in val.split(",")]
+                    if len(bits) >= 2:
+                        if bits[0]:
+                            current_c = bits[0]
+                        current_p = bits[1]
+                    elif bits:
+                        current_p = bits[0]
             continue
-        if line.startswith("%LN") and line.endswith("*%"):
-            current_layer = line[3:-2]
-            if current_layer not in layer_names:
-                layer_names.append(current_layer)
+        cmd = raw[:-1] if raw.endswith("*") else raw
+        if not cmd:
             continue
-        if line.startswith("%LP") and line.endswith("*%"):
-            polarity = line[3]
-            continue
-        if line.startswith("%"):
-            continue
-        if line.startswith("G04"):
-            continue
-        if line in ("G74*", "G75*", "M02*", "M00*", "G90*", "G71*", "G70*"):
-            continue
-        if line in ("G01*", "G1*"):
-            interp = "1"
-            continue
-        if line in ("G02*", "G2*"):
-            interp = "2"
-            continue
-        if line in ("G03*", "G3*"):
-            interp = "3"
-            continue
-        if line.startswith("G36"):
-            in_region = True
-            region_pts = []
-            continue
-        if line.startswith("G37"):
-            if region_pts:
-                regions.append(Region(current_layer, polarity, region_pts[:]))
-            in_region = False
-            region_pts = []
-            continue
-
-        # D01/D02/D03 是操作码，不是孔径
-        mop = re.match(r"D0([123])\*$", line)
-        if mop:
-            op = mop.group(1)
-            if not in_region and op == "3":
-                emit_flash()
-            continue
-
-        m54 = re.match(r"(?:G54)?D(\d+)\*$", line)
-        if m54:
-            code = int(m54.group(1))
-            if code >= 10:
-                current_d = code
-            elif code in (1, 2, 3):
-                op = str(code)
-                if not in_region and code == 3:
-                    emit_flash()
-            else:
-                current_d = code
-            continue
-
-        m = COORD_RE.match(line)
-        if not m:
-            continue
-        if m.group("interp"):
-            interp = m.group("interp")
+        n = len(cmd)
+        i = 0
+        saw_coord = False
+        i_off = 0.0
+        j_off = 0.0
+        saw_ij = False
         ox, oy = x, y
-        if m.group("x") is not None:
-            x = _decode_coord(m.group("x"), decimals) * to_mm
-        if m.group("y") is not None:
-            y = _decode_coord(m.group("y"), y_dec) * to_mm
-        i_off = (
-            _decode_coord(m.group("i"), decimals) * to_mm if m.group("i") is not None else 0.0
-        )
-        j_off = (
-            _decode_coord(m.group("j"), y_dec) * to_mm if m.group("j") is not None else 0.0
-        )
-        if m.group("d"):
-            op = m.group("d")
+        d_op: str | None = None
+        while i < n:
+            c = cmd[i]
+            if c in " \t":
+                i += 1
+                continue
+            uc = c.upper()
+            if uc == "G":
+                num, i = _scan_int(cmd, i + 1, n)
+                if num is None:
+                    i += 1
+                    continue
+                if num in (1, 2, 3):
+                    interp = str(num)
+                elif num == 36:
+                    in_region = True
+                    region_pts = []
+                elif num == 37:
+                    if region_pts:
+                        gfx_pts = [gfx_xy(ax, ay) for ax, ay in region_pts]
+                        for ox, oy in sr_xy(0.0, 0.0):
+                            pts = [(ax + ox, ay + oy) for ax, ay in gfx_pts]
+                            regions.append(Region(current_layer, polarity, pts))
+                    in_region = False
+                    region_pts = []
+                elif num == 4:
+                    up = cmd.upper()
+                    if "TO.C" in up:
+                        m = re.search(r"TO\.C(?:,([^,*]*))?", cmd, re.I)
+                        if m:
+                            current_c = (m.group(1) or "").strip()
+                    if "TO.N" in up:
+                        m = re.search(r"TO\.N(?:,([^,*]*))?", cmd, re.I)
+                        if m:
+                            current_n = (m.group(1) or "").strip()
+                    if "TO.P" in up:
+                        m = re.search(r"TO\.P(?:,([^*]*))?", cmd, re.I)
+                        if m:
+                            bits = [x.strip() for x in (m.group(1) or "").split(",")]
+                            if len(bits) >= 2:
+                                if bits[0]:
+                                    current_c = bits[0]
+                                current_p = bits[1]
+                            elif bits:
+                                current_p = bits[0]
+                    break
+                continue
+            if uc == "X":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    nv = val * x_scale
+                    x = x + nv if incremental else nv
+                    saw_coord = True
+                continue
+            if uc == "Y":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    nv = val * y_scale
+                    y = y + nv if incremental else nv
+                    saw_coord = True
+                continue
+            if uc == "I":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    i_off = val * x_scale
+                    saw_ij = True
+                continue
+            if uc == "J":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is not None:
+                    j_off = val * y_scale
+                    saw_ij = True
+                continue
+            if uc == "D":
+                val, i = _scan_int(cmd, i + 1, n)
+                if val is None:
+                    i += 1
+                    continue
+                if val in (1, 2, 3):
+                    op = str(val)
+                    d_op = op
+                elif val >= 10:
+                    current_d = val
+                else:
+                    current_d = val
+                continue
+            i += 1
         if in_region:
-            region_pts.append((x, y))
+            if saw_coord:
+                region_pts.append((x, y))
             continue
-        if op == "3":
+        if op == "3" and (saw_coord or d_op == "3"):
             emit_flash()
-        elif op == "1":
-            if interp in ("2", "3") and (m.group("i") is not None or m.group("j") is not None):
+        elif op == "1" and saw_coord:
+            if interp in ("2", "3") and saw_ij:
                 emit_arc(ox, oy, x, y, i_off, j_off, clockwise=interp == "2")
             else:
                 emit_draw(ox, oy, x, y)
 
-    layers = layer_names or [path.stem]
+    layers = layer_names or [Path(path).stem]
     source_names = _quoted_source_names(text)
     for ln in layers:
         if ln not in source_names:
             source_names.append(ln)
-    layer = GerberLayer(
+    return GerberLayer(
         path=str(path),
         unit=unit,
         decimals=decimals,
@@ -583,11 +796,60 @@ def parse_gerber(path: str | Path) -> GerberLayer:
         draws=draws,
         layers=layers,
         source_names=source_names,
+        file_function=file_function,
     )
+
+
+def parse_gerber(path: str | Path) -> GerberLayer:
+    path = Path(path)
+    key = _cache_key(path)
+    hit = _PARSE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    text = path.read_text(encoding="latin-1", errors="replace")
+    from .excellon import looks_like_excellon, parse_excellon_text
+
+    if looks_like_excellon(text, str(path)):
+        layer = parse_excellon_text(text, path=str(path))
+    else:
+        from .odb import gerber_from_odb_features_text, looks_like_odb_features
+
+        name = path.name.lower()
+        if looks_like_odb_features(text) or name in {"features", "features2"}:
+            layer = gerber_from_odb_features_text(text, path=str(path))
+        else:
+            from .hpgl import looks_like_hpgl, parse_hpgl_text
+
+            if looks_like_hpgl(text, str(path)):
+                layer = parse_hpgl_text(text, path=str(path))
+            else:
+                from .rs274d import looks_like_rs274d, parse_rs274d_text
+
+                if looks_like_rs274d(text, str(path)):
+                    layer = parse_rs274d_text(text, path=str(path))
+                else:
+                    layer = parse_gerber_text(text, path=str(path))
     _PARSE_CACHE[key] = layer
     if len(_PARSE_CACHE) > 512:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
     return layer
+
+
+def parse_gerbers(paths, *, workers: int | None = None) -> dict[str, GerberLayer]:
+    """Parse many Gerber files (GerView-style parallel read). Cache-aware."""
+    items = [str(p) for p in paths]
+    if not items:
+        return {}
+    workers = max(1, int(workers or min(8, len(items))))
+    if len(items) == 1 or workers == 1:
+        return {items[0]: parse_gerber(items[0])}
+    out: dict[str, GerberLayer] = {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = {pool.submit(parse_gerber, p): p for p in items}
+        for fut in as_completed(futs):
+            p = futs[fut]
+            out[p] = fut.result()
+    return out
 
 
 PASTE_HINTS = (
@@ -626,7 +888,7 @@ def _suffix(name: str) -> str:
     n = name.lower()
     # LV46260.gtl.gbx → gtl；foo.gto → gto
     parts = Path(n).name.split(".")
-    for ext in ("gto", "gbo", "gtp", "gbp", "gtl", "gbl", "gts", "gbs", "gko", "gm1", "gbr", "gbx", "ger"):
+    for ext in ("gto", "gbo", "gtp", "gbp", "gtl", "gbl", "gts", "gbs", "gko", "gm1", "gbr", "gbx", "ger", "drl", "xln", "exc"):
         if ext in parts:
             return ext
     return parts[-1] if parts else ""
@@ -634,7 +896,10 @@ def _suffix(name: str) -> str:
 
 def path_side(path: str) -> str:
     """front / back / both from filename (gtl vs gbl, 表面 vs 里面)."""
-    name = Path(str(path)).name.lower()
+    pth = Path(str(path))
+    name = pth.name.lower()
+    parent = pth.parent.name.lower()
+    blob = name + " " + parent
     ext = _suffix(name)
     if ext in {"gko", "gm1"}:
         return "both"
@@ -643,11 +908,15 @@ def path_side(path: str) -> str:
     if ext in {"gtl", "gto", "gts", "gtp"}:
         return "front"
     stem = Path(name).stem
-    if any(k in name for k in ("bottom", "backside", "反面", "里面", "背面")):
+    if any(k in blob for k in ("bottom", "backside", "反面", "里面", "背面")):
+        return "back"
+    if parent in {"bot", "back"} or parent.endswith(("-bot", "_bot", "-back", "_bottom", "-bottom")):
         return "back"
     if stem in {"bot", "back"} or stem.endswith("-bot") or stem.endswith("_bot") or stem.endswith("-back"):
         return "back"
-    if "top" in name or "正面" in name or "表面" in name:
+    if parent.endswith("bot") or "_bot" in parent or "-bot" in parent:
+        return "back"
+    if "top" in blob or "正面" in blob or "表面" in blob:
         return "front"
     return "front"
 
@@ -671,9 +940,13 @@ def has_stroke_silk(layer: GerberLayer) -> bool:
     return False
 
 
-def guess_roles(paths: list[str]) -> dict[str, list[str]]:
+def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[str]]:
     """根据文件名、层注释与内容把 Gerber 分成 silk / paste / pads。"""
-    parsed = [(p, parse_gerber(p)) for p in paths]
+    parsed_map = {str(k): v for k, v in dict(parsed or {}).items()}
+    missing = [p for p in paths if str(p) not in parsed_map]
+    if missing:
+        parsed_map.update(parse_gerbers(missing))
+    parsed = [(p, parsed_map[str(p)]) for p in paths if str(p) in parsed_map]
     roles: dict[str, list[str]] = {"silk": [], "paste": [], "pads": [], "outline": []}
     remaining: list[tuple[str, GerberLayer]] = []
     by_path = {p: g for p, g in parsed}
@@ -683,6 +956,27 @@ def guess_roles(paths: list[str]) -> dict[str, list[str]]:
         layers = " ".join(g.layers).lower()
         ext = _suffix(name)
         emb = _embedded_exts(g)
+        ff = str(getattr(g, "file_function", "") or "").lower()
+        if "paste" in ff:
+            roles["paste"].append(p)
+            continue
+        if "legend" in ff or "silk" in ff:
+            roles["silk"].append(p)
+            continue
+        if "profile" in ff or "outline" in ff:
+            roles["outline"].append(p)
+            continue
+        if "component" in ff:
+            continue
+        if "copper" in ff:
+            roles["pads"].append(p)
+            continue
+        if "mask" in ff or "resist" in ff:
+            roles["silk"].append(p)
+            continue
+        if ext in ("drl", "xln", "exc") or "drill" in low or "excellon" in low or "npth" in low:
+            roles["pads"].append(p)
+            continue
         if "solderpaste" in layers or "paste" in layers:
             roles["paste"].append(p)
             continue
@@ -804,7 +1098,10 @@ def pad_features(layer: GerberLayer) -> list[tuple[float, float, float, float]]:
     for f in layer.flashes:
         if any(k in f.layer.lower() for k in skip):
             continue
-        if "fiducial" in f.layer.lower():
+        if "fiducial" in f.layer.lower() or "fiducial" in str(getattr(f, "function", "") or "").lower():
+            continue
+        rd = str(getattr(f, "refdes", "") or "").upper()
+        if rd.startswith(("FID", "FM", "MARK", "MK", "BM", "BAD")):
             continue
         out.append((f.x, f.y, f.width, f.height))
     for r in layer.regions:

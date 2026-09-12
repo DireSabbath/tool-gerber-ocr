@@ -817,3 +817,48 @@ def extract_char_boxes(silk: GerberLayer) -> list[tuple[float, float, float, flo
             x0, y0, x1, y1 = r.bbox
             boxes.append((x0, y0, x1, y1))
     return boxes
+
+
+def ocr_index_caption(total: int, idx: int) -> str:
+    """Video 11/21 corner index: total:current, last item is n:n."""
+    n = max(0, int(total))
+    if n <= 0:
+        return "0:0"
+    cur = max(0, min(n - 1, int(idx))) + 1
+    return f"{n}:{cur}"
+
+
+def ocr_split_char_boxes(x0, y0, x1, y1, text: str) -> list:
+    """Split a silk label box into one rectangle per glyph for Delete."""
+    s = str(text or "")
+    if not s:
+        return []
+    n = len(s)
+    fx0, fy0, fx1, fy1 = float(x0), float(y0), float(x1), float(y1)
+    wide = abs(fx1 - fx0) >= abs(fy1 - fy0)
+    out = []
+    for i, ch in enumerate(s):
+        if wide:
+            a = fx0 + (fx1 - fx0) * i / n
+            b = fx0 + (fx1 - fx0) * (i + 1) / n
+            out.append((a, fy0, b, fy1, ch, i))
+        else:
+            a = fy0 + (fy1 - fy0) * i / n
+            b = fy0 + (fy1 - fy0) * (i + 1) / n
+            out.append((fx0, a, fx1, b, ch, i))
+    return out
+
+
+def pick_char_at(boxes, x: float, y: float):
+    """Return the smallest box containing (x, y), or None."""
+    best = None
+    best_a = 1e18
+    xx, yy = float(x), float(y)
+    for hit in boxes or ():
+        hx0, hy0, hx1, hy1 = hit[0], hit[1], hit[2], hit[3]
+        if hx0 - 2 <= xx <= hx1 + 2 and hy0 - 2 <= yy <= hy1 + 2:
+            area = max(1.0, (hx1 - hx0) * (hy1 - hy0))
+            if area < best_a:
+                best_a = area
+                best = hit
+    return best

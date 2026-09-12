@@ -162,16 +162,278 @@ def test_winforms_project_is_gerview_stack():
     assert "LANCZOS" in preview
     assert "compose_window" in preview
     assert "write_job_cache" in preview
+    assert "save_preview_outputs" in preview
+    assert "write_face_pngs" in preview
     assert "layer_vector_window" in preview
     assert "_tile_lit" in preview
     assert "im.height - 1 - iy1" in preview
     main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "--gerber" in main_py
     assert "--cache" in main_py
+    assert "--boxes" in main_py
+    assert "--png" in main_py
     assert 'add_parser("export"' in main_py or "add_parser('export'" in main_py
     assert "cmd_export" in main_py
     assert "gerber_ocr tile" in src
-    assert "gerber_ocr export" in src
+    assert "gerber_ocr job" in src
+    assert "delete-graphic" in src
+    assert "RunCam" in src
+    assert "side-view" in src
+    assert "check-coords" in src
+    assert "SplitContainer" in src
+    assert "pcbImagePanelBack" in src
+    assert "ArrayForm" in src
+    assert "LoadFaceBitmaps" in src
+    assert "PreviewSide" in src
+    assert "CopyAndSetLib" in src
+    assert "FeederForm" in src
+    assert "LibEditForm" in src
+    assert "copy-and-set" in src
+    assert "lib-set" in src
+    assert "set-visible" in src
+    assert "PrepDwg" in src
+    assert "*.dwg" in src
+    assert "PaintLayerSubItem" in src
+    assert "MesWipForm" in src
+    assert "keepMarks" in src
+    assert "_sub.LockCross = false" in src
+    assert "_sub.CrossMoved" in src
+    assert ".notes" in src
+    assert "CenterOnMm" in src
+    assert "SetArrayGhosts" in src
+    assert "UndoDeletedPads" in src
+    assert "LiveChanged" in src
+    assert "InsertAtCross" in src
+    assert "--lib-row" in main_py
+    assert "--lib-root" in main_py
+    assert "--visible" in main_py
+    assert "--axis" in main_py
+    assert "ZoomToMm" in src
+    assert "layer-offset" in src
+    assert "rotate-align" in src
+    assert "teach-check" in src
+    assert 'ClickTool = "rot"' in src
+    assert 'ClickTool = "map"' in src
+    assert "two-point" in src
+    assert "OnLayerDoubleClick" in src
+    assert "OnLayerRightClick" in src
+    assert "GuessArray" in src
+    assert "new ArrayForm(Gv.Method1" in src
+    assert "CompForm" in src
+    assert "AfterLabelEdit" in src
+    assert "merge-cad-bom" in src
+    assert "ApplyClicked" in src
+    assert "NextRefdes" in src
+    assert "OpenArrayPanel" in src
+    assert "--cad" in main_py
+    assert "F9AlignJob" in src
+    assert "ExportYamaha" in src
+    assert "ImportCoordCheck" in src
+    assert "f9-done:" in src
+    assert "yamaha-export" in (ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
+    assert "yamaha-export" in src
+    assert "apply-lib" in src
+    assert "mes-job" in src
+    assert "DeleteUnderCross" in src
+    assert "TileForm" in src
+    assert "ApplyRow" in src
+    assert "ExtractPadCenters" in src
+    assert "extract-centers" in src
+    assert "feeder-setup" in src
+    assert "ysup-export" in src
+    assert "JobDbForm" in src
+    assert "extract-isolated" in src
+    assert "extract-same-material" in src
+    assert "extract-fiducials" in src
+    assert "juki-export" in src
+    assert "panasonic-export" in src
+    assert "ipc356-import" in src
+    assert "ImportNetlist" in src
+    assert "ipc2581-import" in src
+    assert "odb-import" in src
+    assert "ImportIpc2581" in src
+    assert "ExportKitting" in src
+    assert "kitting-check" in src
+    assert "pnp-import" in src
+    assert "gencad-import" in src
+    assert "ImportPnp" in src
+    assert "ImportGencad" in src
+    assert "idf-import" in src
+    assert "ImportIdf" in src
+    assert "SameSide" in src
+    assert "dsn-import" in src
+    assert "ImportDsn" in src
+    assert "stock-import" in src
+    assert "odb-pads" in src
+    assert "ipc2581-layers" in src
+    assert "ImportStock" in src
+    assert "ExtractOdbPads" in src
+    assert "ExportShortage" in src
+    assert "ApplyIpc2581Layers" in src
+    assert "pads-import" in src
+    assert "gbrjob-apply" in src
+    assert "ipc2581-pads" in src
+    assert "mycronic-export" in src
+    assert "samsung-export" in src
+    assert "ImportPadsAscii" in src
+    assert "ApplyGbrjob" in src
+    assert "ExtractIpc2581Pads" in src
+    assert "ExportMycronic" in src
+    assert "ExportSamsung" in src
+    assert "eagle-import" in src
+    assert "orcad-import" in src
+    assert "siplace-export" in src
+    assert "ImportEagleMnt" in src
+    assert "ImportOrcadMax" in src
+    assert "ExportSiplace" in src
+    assert "assembleon-export" in src
+    assert "universal-export" in src
+    assert "ExportAssembleon" in src
+    assert "ExportUniversal" in src
+    assert "mes-import" in src
+    assert "ImportMesTicket" in src
+    assert "cadence-import" in src
+    assert "ImportCadenceReport" in src
+    assert "ipc2581-panel" in src
+    assert "odb-panel" in src
+    assert "aoi-export" in src
+    assert "ApplyIpc2581Panel" in src
+    assert "ApplyOdbPanel" in src
+    assert "ExportAoi" in src
+    assert "assign-nozzle" in src
+    assert "nozzle-setup" in src
+    assert "kicad-import" in src
+    assert "zuken-import" in src
+    assert "spi-export" in src
+    assert "ExportNozzleSetup" in src
+    assert "AssignNozzles" in src
+    assert "ImportKicadPos" in src
+    assert "ImportZukenFte" in src
+    assert "ExportSpi" in src
+    assert "fiducial-export" in src
+    assert "badmark-export" in src
+    assert "ExportFiducials" in src
+    assert "ExportBadmarksCsv" in src
+    assert "skip-import" in src
+    assert "assign-head" in src
+    assert "ImportSkipList" in src
+    assert "AssignHeads" in src
+    assert "altium-import" in src
+    assert "easyeda-import" in src
+    assert "expedition-import" in src
+    assert "proteus-import" in src
+    assert "changeover" in src
+    assert "assign-height" in src
+    assert "assign-feeder" in src
+    assert "europlacer-export" in src
+    assert "ImportAltiumPnp" in src
+    assert "ImportEasyeda" in src
+    assert "ImportExpedition" in src
+    assert "ImportProteus" in src
+    assert "ExportChangeover" in src
+    assert "AssignHeights" in src
+    assert "AssignFeeders" in src
+    assert "ExportEuroplacer" in src
+    assert "diptrace-import" in src
+    assert "pcad-import" in src
+    assert "optimize-path" in src
+    assert "ipulse-export" in src
+    assert "essemtec-export" in src
+    assert "neoden-export" in src
+    assert "ImportDiptrace" in src
+    assert "ImportPcad" in src
+    assert "OptimizePath" in src
+    assert "ExportIpulse" in src
+    assert "ExportEssemtec" in src
+    assert "ExportNeoden" in src
+    assert "target-import" in src
+    assert "pulsonix-import" in src
+    assert "hyperlynx-import" in src
+    assert "autotronik-export" in src
+    assert "quad-export" in src
+    assert "assign-station" in src
+    assert "fiducial-origin" in src
+    assert "polar-from-pads" in src
+    assert "ImportTarget" in src
+    assert "ImportPulsonix" in src
+    assert "ImportHyperlynx" in src
+    assert "ExportAutotronik" in src
+    assert "ExportQuad" in src
+    assert "AssignStations" in src
+    assert "FiducialOrigin" in src
+    assert "PolarFromPads" in src
+    assert "assign-slot" in src
+    assert "apply-polarity" in src
+    assert "boardstation-import" in src
+    assert "charmhigh-export" in src
+    assert "mirae-export" in src
+    assert "AssignSlots" in src
+    assert "ApplyPolarity" in src
+    assert "ImportBoardstation" in src
+    assert "ExportCharmhigh" in src
+    assert "ExportMirae" in src
+    assert "lpkf-export" in src
+    assert "ExportLpkf" in src
+    assert "designspark-import" in src
+    assert "geda-import" in src
+    assert "openpnp-export" in src
+    assert "ImportDesignspark" in src
+    assert "ImportGeda" in src
+    assert "ExportOpenpnp" in src
+    assert "librepcb-import" in src
+    assert "mentor-import" in src
+    assert "novastar-export" in src
+    assert "liteplacer-export" in src
+    assert "ImportLibrepcb" in src
+    assert "ImportMentorNeu" in src
+    assert "ExportNovastar" in src
+    assert "ExportLiteplacer" in src
+    assert "idx-import" in src
+    assert "manncorp-export" in src
+    assert "ImportIdx" in src
+    assert "ExportManncorp" in src
+    assert "eton-export" in src
+    assert "qihe-export" in src
+    assert "ExportEton" in src
+    assert "ExportQihe" in src
+    assert "idf-outline" in src
+    assert "aperture-list" in src
+    assert "ImportIdfOutline" in src
+    assert "ExportApertures" in src
+    assert "easyeda-pads" in src
+    assert "kicad-pads" in src
+    assert "honde-export" in src
+    assert "ExtractEasyedaPads" in src
+    assert "ExtractKicadPads" in src
+    assert "ExportHonde" in src
+    assert "eagle-pads" in src
+    assert "diptrace-pads" in src
+    assert "tm220-export" in src
+    assert "ExtractEaglePads" in src
+    assert "ExtractDiptracePads" in src
+    assert "ExportTm220" in src
+    assert "gencad-pads" in src
+    assert "ExtractGencadPads" in src
+    assert "pads-pads" in src
+    assert "dsn-pads" in src
+    assert "geda-pads" in src
+    assert "ExtractPadsPads" in src
+    assert "ExtractDsnPads" in src
+    assert "ExtractGedaPads" in src
+    assert "*.xml;*.dip" in src
+    assert "*.kicad_pcb" in src
+    assert "*.brd" in src
+    assert "SameSlot" in src
+    assert "SamePolar" in src
+    assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
+    assert "SkipSelected" in src
+    assert "LayerScale" in src
+    assert "_board.ProductionLine" in src
+    assert "Q(_line" not in src
+    assert "AllGraphicBoxes" in src
+    assert "MesWipForm" in src
+    assert r"\u95f4\u8dddX" in src
+    assert "GraphicPads" in src
     assert "请先抓取坐标或识别" in src
     assert "--plc=" in src
     assert "--side=" in src
@@ -216,23 +478,21 @@ def test_winforms_host_title_and_launch_hook():
     assert "cad与bom" not in host
     assert "by_QQ" not in host
     assert "launch_winforms" in desk
-    assert "CadApp(" in desk[desk.find("def launch") :]
+    assert "CadApp(" not in desk
+    assert "class CadApp" not in desk
+    assert "tkinter" not in desk
     assert "--root" in host
     assert "net472" in host
+    assert "GerberOcr.Desktop.exe" in desk
     assert "缺少 GerberOcr.Desktop.exe" in desk
     assert "winforms_argv" in host
     assert "shutil.which" in host
     assert "mono" in host
+    assert "GERBER_OCR_TK" not in host
     assert 'GERBER_OCR_WINFORMS")' not in host
-    chrome = desk[desk.find("def _ensure_chrome") : desk.find("def _sync_cross")]
-    assert "tk.Canvas(self.canvas" not in chrome
-    assert "0, iy, w, iy" in desk[desk.find("def _sync_cross") : desk.find("def _on_configure")]
-    from gerber_ocr import home
-    home_src = Path(home.__file__).read_text(encoding="utf-8")
-    launch_cad = home_src[home_src.find("def _launch_cad") : home_src.find("def _open_drawings")]
-    assert "launch_winforms" in launch_cad
-    assert "winforms_argv" in launch_cad
-    assert "if overlay is None" in launch_cad
+    cs = "\n".join(q.read_text(encoding="utf-8") for q in (ROOT / "desktop_win").glob("*.cs"))
+    assert "HomeForm" in cs
+    assert "--home" in cs
 
 
 def test_autoload_cleans_cmd_escaped_quote_samples_path():
@@ -254,7 +514,6 @@ def test_autoload_cleans_cmd_escaped_quote_samples_path():
 def test_winforms_argv_uses_mono_off_windows(monkeypatch):
     import sys
 
-    monkeypatch.delenv("GERBER_OCR_TK", raising=False)
     cmd = winforms_host.winforms_argv(ROOT)
     exe = winforms_host.find_desktop_exe()
     if exe is None:
@@ -266,36 +525,15 @@ def test_winforms_argv_uses_mono_off_windows(monkeypatch):
         assert cmd is not None
         assert "mono" in cmd[0]
         assert cmd[1] == str(exe)
-    monkeypatch.setenv("GERBER_OCR_TK", "1")
-    assert winforms_host.winforms_argv(ROOT) is None
 
 
 def test_home_open_drawings_prefers_winforms(monkeypatch):
-    import os
-    import pytest
-    from gerber_ocr.home import HomeWindow
-
-    if not os.environ.get("DISPLAY"):
-        pytest.skip("needs DISPLAY")
-
-    called = {}
-
-    def fake_argv(root, python=None):
-        called["argv"] = str(root)
-        return ["mono", "GerberOcr.Desktop.exe"]
-
-    def fake_launch(root, python=None):
-        called["launch"] = str(root)
-        return True
-
-    monkeypatch.setattr("gerber_ocr.winforms_host.winforms_argv", fake_argv)
-    monkeypatch.setattr("gerber_ocr.winforms_host.launch_winforms", fake_launch)
-    win = HomeWindow(ROOT)
-    win.root.update_idletasks()
-    win._open_drawings()
-    assert called.get("launch")
-    assert getattr(win, "_cad_app", None) is None
-    win.root.destroy()
+    src = (ROOT / "desktop_win" / "Program.cs").read_text(encoding="utf-8")
+    assert "HomeForm" in src
+    assert "--home" in src
+    assert "MainForm" in src
+    host = Path(winforms_host.__file__).read_text(encoding="utf-8")
+    assert "home" in host
 
 
 def test_winforms_preview_writes_bitmap(tmp_path):

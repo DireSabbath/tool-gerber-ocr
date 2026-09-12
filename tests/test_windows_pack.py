@@ -20,7 +20,7 @@ def test_windows_pack_recipe_covers_runtime_and_ocr():
     assert "flask" not in req
     assert "pytest" not in req
     assert "pytesseract" not in req
-    assert "runtime/_tkinter.pyd" in RUNTIME_MARKERS
+    assert "runtime/_tkinter.pyd" not in RUNTIME_MARKERS
     assert "runtime/python312._pth" in RUNTIME_MARKERS
     assert "runtime/vcruntime140.dll" in RUNTIME_MARKERS
     assert "GerberOCR-smoke.cmd" in RUNTIME_MARKERS
@@ -42,7 +42,6 @@ def test_windows_launchers_are_self_contained(tmp_path):
     pth = (tmp_path / "python312._pth").read_text(encoding="utf-8")
     readme = (tmp_path / README_NAME).read_text(encoding="utf-8-sig")
     pth_lines = [ln.strip() for ln in pth.splitlines() if ln.strip()]
-    assert "pythonw.exe" in bat
     assert "python.exe" in console
     assert "GerberOcr.Desktop.exe" in bat
     pack = Path("pack/build_windows_portable.py").read_text(encoding="utf-8")
@@ -57,8 +56,10 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert '--samples "%~dp0"' not in bat.replace('%~dp0.', '')
     assert '--samples "%~dp0."' in console
     assert '--root "%~dp0."' in console
-    assert "-m gerber_ocr serve" in bat
-    assert "TCL_LIBRARY" in bat and "TK_LIBRARY" in bat
+    assert "GerberOcr.Desktop.exe" in bat
+    assert "--home" in bat
+    assert "-m gerber_ocr serve" not in bat
+    assert "TCL_LIBRARY" not in bat and "TK_LIBRARY" not in bat
     assert "PYTHONUTF8=1" in bat and "PYTHONUTF8=1" in console
     assert "PYTHONIOENCODING=utf-8" in bat
     assert "PYTHONUTF8=1" in smoke_cmd
