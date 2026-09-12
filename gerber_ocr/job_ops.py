@@ -2244,6 +2244,30 @@ def write_honde_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     return path
 
 
+def write_tm220_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Neoden TM220 / China desktop SMT pick-and-place CSV."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#TM220", "Designator,X,Y,Rotation,Layer,Comment"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                "Top" if sd != "B" else "Bottom",
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def write_aperture_csv(parsed_layers, path: str | Path) -> Path:
     """Ucamco / CAM350-class D-code aperture report."""
     from collections import Counter

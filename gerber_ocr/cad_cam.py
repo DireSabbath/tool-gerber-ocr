@@ -50,6 +50,29 @@ def _float(text, default: float = 0.0) -> float:
         return default
 
 
+def _xml_field(el, *names: str) -> str:
+    v = _attr(el, *names)
+    if v:
+        return v
+    want = {n.lower() for n in names}
+    for ch in list(el):
+        if _local(ch.tag).lower() in want:
+            t = (ch.text or "").strip()
+            if t:
+                return t
+    return ""
+
+
+def _place_local(lx: float, ly: float, ex: float, ey: float, ang: float, *, mirror: bool = False) -> tuple[float, float]:
+    if mirror:
+        lx = -float(lx)
+    else:
+        lx = float(lx)
+    rad = math.radians(float(ang) or 0.0)
+    c, s = math.cos(rad), math.sin(rad)
+    return ex + lx * c - ly * s, ey + lx * s + ly * c
+
+
 def _ipc2581_scale(root) -> float:
     for el in root.iter():
         name = _local(el.tag)
@@ -1560,6 +1583,110 @@ def parse_eagle_brd(path: str | Path) -> list[Placement]:
     return parse_eagle_brd_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
 
 
+def parse_eagle_pads_text(text: str, *, path: str = "eagle") -> "GerberLayer":
+    """Autodesk Eagle .brd package SMD/pad instantiated at each element (mm)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "eagle"
+    xml = re.sub(r"<!DOCTYPE[^>]*>", "", text or "", count=1, flags=re.I)
+    xml = xml.lstrip("\ufeff")
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        root = None
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    packages: dict[str, list[tuple]] = {}
+    if root is not None:
+        for pkg_el in root.iter():
+            if _local(pkg_el.tag).lower() != "package":
+                continue
+            name = _attr(pkg_el, "name")
+            if not name:
+                continue
+            pads = []
+            for ch in pkg_el:
+                tag = _local(ch.tag).lower()
+                pin = _attr(ch, "name")
+                if tag == "smd":
+                    lx = _float(_attr(ch, "x"))
+                    ly = _float(_attr(ch, "y"))
+                    w = abs(_float(_attr(ch, "dx")))
+                    h = abs(_float(_attr(ch, "dy")))
+                    if w <= 0 and h <= 0:
+                        continue
+                    if w <= 0:
+                        w = h
+                    if h <= 0:
+                        h = w
+                    rnd = _float(_attr(ch, "roundness"))
+                    kind = "C" if (abs(w - h) < 1e-9 and rnd >= 99) or (_attr(ch, "roundness") == "100" and abs(w - h) < 1e-6) else ("O" if rnd > 0 else "R")
+                    if kind == "C":
+                        h = w
+                    pads.append((lx, ly, w, h, kind, pin))
+                elif tag == "pad":
+                    lx = _float(_attr(ch, "x"))
+                    ly = _float(_attr(ch, "y"))
+                    drill = _float(_attr(ch, "drill"))
+                    dia = _float(_attr(ch, "diameter"))
+                    if dia <= 0:
+                        dia = drill * 1.6 if drill > 0 else 0.8
+                    shape = (_attr(ch, "shape") or "round").lower()
+                    kind = "R" if shape in {"square", "offset", "long"} else "C"
+                    w = h = abs(dia)
+                    if kind == "R" and shape == "long":
+                        w = abs(dia) * 2.0
+                    pads.append((lx, ly, w, h, kind, pin))
+            packages[name] = pads
+        for el in root.iter():
+            if _local(el.tag).lower() != "element":
+                continue
+            pkg = _attr(el, "package")
+            pads = packages.get(pkg) or []
+            if not pads:
+                continue
+            ex = _float(_attr(el, "x"))
+            ey = _float(_attr(el, "y"))
+            ru = (_attr(el, "rot") or "R0").upper()
+            mirror = "M" in ru
+            ang = 0.0
+            rm = re.search(r"(-?\d+(?:\.\d*)?)", ru.replace("M", ""))
+            if rm:
+                ang = float(rm.group(1))
+            for lx, ly, w, h, kind, pin in pads:
+                bx, by = _place_local(lx, ly, ex, ey, ang, mirror=mirror)
+                d = dcode(kind, w, h)
+                flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", "", "", pin))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "eagle"],
+    )
+
+
+def parse_eagle_pads(path: str | Path):
+    path = Path(path)
+    return parse_eagle_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
 def looks_like_eagle_brd(text: str) -> bool:
     blob = (text or "")[:262144].lower()
     return "<eagle" in blob and "<element" in blob
@@ -2481,11 +2608,171 @@ def parse_proteus_pnp(path: str | Path) -> list[Placement]:
     return parse_proteus_pnp_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
 
 
+
+def looks_like_diptrace_xml(text: str) -> bool:
+    head = (text or "").lstrip("\ufeff")[:8192]
+    if re.search(r"<DipTrace\b", head, re.I):
+        return True
+    low = head.lower()
+    if "cadheader" in low or "ipc-2581" in low or "<eagle" in low:
+        return False
+    return bool(re.search(r"<(?:Component|Item)\b[^>]*RefDes", head, re.I))
+
+
+def _diptrace_units_scale(root) -> float:
+    for el in root.iter():
+        if _local(el.tag).lower() not in {"units", "unit"}:
+            continue
+        u = ((el.text or "") + " " + _attr(el, "value", "units", "unit")).upper()
+        if "MIL" in u:
+            return 0.0254
+        if "INCH" in u or re.search(r"\bIN\b", u):
+            return 25.4
+        if "MM" in u:
+            return 1.0
+    return 1.0
+
+
+def _diptrace_comp_ref(el) -> str:
+    tag = _local(el.tag).lower()
+    if tag not in {"item", "component"}:
+        return ""
+    ref = _xml_field(el, "RefDes", "Designator")
+    if not ref and tag == "component":
+        ref = _xml_field(el, "Name")
+    if not re.match(r"^[A-Za-z]+", ref or ""):
+        return ""
+    if _xml_field(el, "Width") and _xml_field(el, "Height") and not _xml_field(el, "RefDes", "Designator", "Pattern", "Value"):
+        return ""
+    return ref
+
+
+def parse_diptrace_xml_text(text: str, *, path: str = "") -> list[Placement]:
+    """DipTrace native XML board components (mm unless Units=mil/inch)."""
+    xml = (text or "").lstrip("\ufeff")
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return []
+    scale = _diptrace_units_scale(root)
+    rows: list[Placement] = []
+    seen: set[str] = set()
+    for el in root.iter():
+        ref = _diptrace_comp_ref(el)
+        if not ref or ref in seen:
+            continue
+        seen.add(ref)
+        x = _float(_xml_field(el, "X", "MidX", "PosX")) * scale
+        y = _float(_xml_field(el, "Y", "MidY", "PosY")) * scale
+        rot = _float(_xml_field(el, "Angle", "Rotation", "Rot", "Rotate"))
+        side = _pads_side(_xml_field(el, "Side", "Layer") or "T")
+        pkg = _xml_field(el, "Pattern", "Footprint", "Package")
+        val = _xml_field(el, "Value", "Comment") or pkg
+        extra = {"cad": "DIPTRACE", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(Placement(ref, x, y, rot, 0, 0.0, 0.0, 0.9, "DIPTRACE", part=str(val or ""), extra=extra))
+    return rows
+
+
+def _diptrace_pad_children(comp):
+    out = []
+    for ch in list(comp):
+        tag = _local(ch.tag).lower()
+        if tag == "pads":
+            out.extend(list(ch))
+        elif tag == "pad":
+            out.append(ch)
+    return out
+
+
+def parse_diptrace_pads_text(text: str, *, path: str = "diptrace") -> "GerberLayer":
+    """DipTrace XML component pads as millimetre flashes (grab path)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "diptrace"
+    xml = (text or "").lstrip("\ufeff")
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        root = None
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    if root is not None:
+        scale = _diptrace_units_scale(root)
+        seen: set[str] = set()
+        for el in root.iter():
+            ref = _diptrace_comp_ref(el)
+            if not ref or ref in seen:
+                continue
+            seen.add(ref)
+            pads = _diptrace_pad_children(el)
+            if not pads:
+                continue
+            ex = _float(_xml_field(el, "X", "MidX", "PosX")) * scale
+            ey = _float(_xml_field(el, "Y", "MidY", "PosY")) * scale
+            ang = _float(_xml_field(el, "Angle", "Rotation", "Rot", "Rotate"))
+            side = _pads_side(_xml_field(el, "Side", "Layer") or "T")
+            mirror = side == "B"
+            for pad in pads:
+                lx = _float(_xml_field(pad, "X", "MidX")) * scale
+                ly = _float(_xml_field(pad, "Y", "MidY")) * scale
+                w = abs(_float(_xml_field(pad, "Width", "DX", "W")))
+                h = abs(_float(_xml_field(pad, "Height", "DY", "H")))
+                if w <= 0 and h <= 0:
+                    hole = abs(_float(_xml_field(pad, "Hole", "Drill")))
+                    if hole <= 0:
+                        continue
+                    w = h = hole * 1.6
+                if w <= 0:
+                    w = h
+                if h <= 0:
+                    h = w
+                sh = (_xml_field(pad, "Shape") or "").lower()
+                kind = "C" if sh in {"circle", "round"} or (sh in {"oval", "oblong"} and abs(w - h) < 1e-6) else ("O" if sh in {"oval", "oblong"} else "R")
+                if kind == "C":
+                    h = w
+                bx, by = _place_local(lx, ly, ex, ey, ang, mirror=mirror)
+                d = dcode(kind, w, h)
+                pin = _xml_field(pad, "Name", "Pin", "Number")
+                flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", ref, "", pin))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "diptrace"],
+    )
+
+
+def parse_diptrace_pads(path: str | Path):
+    path = Path(path)
+    return parse_diptrace_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
 def parse_diptrace_pnp_text(text: str, *, path: str = "") -> list[Placement]:
-    """DipTrace pick-and-place CSV (RefDes, Name, X, Y, Side, Rotate)."""
+    """DipTrace pick-and-place CSV or native XML (RefDes, Name, X, Y, Side, Rotate)."""
     import csv
     from io import StringIO
 
+    if looks_like_diptrace_xml(text or ""):
+        return parse_diptrace_xml_text(text, path=path)
     scale = _cad_unit_scale(text, 1.0)
     rows: list[Placement] = []
     header = None

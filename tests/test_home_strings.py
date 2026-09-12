@@ -600,6 +600,13 @@ def test_remaining_python_feature_hooks():
     assert "def parse_easyeda_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def parse_kicad_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def write_honde_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "eagle-pads" in job_src
+    assert "diptrace-pads" in job_src
+    assert "tm220-export" in job_src
+    assert "def parse_eagle_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_diptrace_xml_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_diptrace_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_tm220_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

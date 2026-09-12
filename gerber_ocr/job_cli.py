@@ -70,6 +70,7 @@ from .job_ops import (
     write_eton_csv,
     write_qihe_csv,
     write_honde_csv,
+    write_tm220_csv,
     write_aperture_csv,
     assign_feeders,
     assign_stations,
@@ -125,6 +126,8 @@ from .cad_cam import (
     parse_easyeda,
     parse_easyeda_pads,
     parse_kicad_pads,
+    parse_eagle_pads,
+    parse_diptrace_pads,
     parse_idx,
     parse_expedition,
     parse_proteus_pnp,
@@ -2127,6 +2130,39 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "honde-export":
         path = write_honde_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "eagle-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_eagle_pads(srcp)
+        comps = components_from_layers([g], source="eagle")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "diptrace-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_diptrace_pads(srcp)
+        comps = components_from_layers([g], source="diptrace")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "tm220-export":
+        path = write_tm220_csv(
             placements,
             dest if dest.suffix else dest.with_suffix(".csv"),
             side=kw.get("side") or "T",

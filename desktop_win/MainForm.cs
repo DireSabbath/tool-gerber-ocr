@@ -326,6 +326,8 @@ sealed class MainForm : Form
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.EasyedaPads, ExtractEasyedaPads);
         item(file, Gv.KicadPads, ExtractKicadPads);
+        item(file, Gv.EaglePads, ExtractEaglePads);
+        item(file, Gv.DiptracePads, ExtractDiptracePads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
         item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
@@ -367,6 +369,7 @@ sealed class MainForm : Form
         item(file, Gv.EtonExport, ExportEton);
         item(file, Gv.QiheExport, ExportQihe);
         item(file, Gv.HondeExport, ExportHonde);
+        item(file, Gv.Tm220Export, ExportTm220);
         item(file, Gv.ApertureList, ExportApertures);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
@@ -1192,7 +1195,7 @@ sealed class MainForm : Form
 
     void ImportDiptrace()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportDiptrace, Filter = "DipTrace|*.csv;*.txt|*.*|*.*" };
+        using var dlg = new OpenFileDialog { Title = Gv.ImportDiptrace, Filter = "DipTrace|*.csv;*.txt;*.xml;*.dip|*.*|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1551,6 +1554,19 @@ sealed class MainForm : Form
             + " --side " + (_side ?? "T")
             + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.HondeExport, () => Flash(Gv.HondeExport));
+    }
+
+    void ExportTm220()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.Tm220Export, Filter = "CSV|*.csv|*.*|*.*", FileName = "tm220.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action tm220-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.Tm220Export, () => Flash(Gv.Tm220Export));
     }
 
     void ExportApertures()
@@ -2630,6 +2646,24 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-kicad-pads.plc");
         string args = "-m gerber_ocr job --action kicad-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.KicadPads, () => { LoadParts(outp); Flash(Gv.KicadPads); });
+    }
+
+    void ExtractEaglePads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.EaglePads, Filter = "Eagle|*.brd;*.xml|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-eagle-pads.plc");
+        string args = "-m gerber_ocr job --action eagle-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.EaglePads, () => { LoadParts(outp); Flash(Gv.EaglePads); });
+    }
+
+    void ExtractDiptracePads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.DiptracePads, Filter = "DipTrace XML|*.xml;*.dip|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-diptrace-pads.plc");
+        string args = "-m gerber_ocr job --action diptrace-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.DiptracePads, () => { LoadParts(outp); Flash(Gv.DiptracePads); });
     }
 
     void ApplyGbrjob()

@@ -317,6 +317,9 @@ static class Gv
     public const string EasyedaPads = "\u6293\u53d6EasyEDA\u710a\u76d8";
     public const string KicadPads = "\u6293\u53d6KiCad\u710a\u76d8";
     public const string HondeExport = "\u5bfc\u51faHONDE";
+    public const string EaglePads = "\u6293\u53d6Eagle\u710a\u76d8";
+    public const string DiptracePads = "\u6293\u53d6DipTrace\u710a\u76d8";
+    public const string Tm220Export = "\u5bfc\u51faTM220";
 }
 
 
