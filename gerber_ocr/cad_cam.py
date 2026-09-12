@@ -1501,3 +1501,164 @@ def apply_cad_panel(placements, spec: dict | None):
     )
     rows = extend_array(list(placements or []), ps)
     return rows, {"copies": nx * ny, "nx": nx, "ny": ny}
+
+
+def parse_kicad_pos_text(text: str, *, path: str = "") -> list[Placement]:
+    """KiCad footprint position file (.pos): Ref,Val,Package,PosX,PosY,Rot,Side."""
+    import csv
+    from io import StringIO
+
+    scale = _cad_unit_scale(text, 1.0)
+    side0 = "B" if re.search(r"(bot|bottom)", Path(path).name.lower()) else "T"
+    buf = []
+    for raw in (text or "").splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        buf.append(raw)
+    rows: list[Placement] = []
+    if not buf:
+        return rows
+    reader = csv.reader(StringIO("\n".join(buf)))
+    header = None
+
+    def _num(rec, by, *keys, index=None):
+        for key in keys:
+            val = by.get(key)
+            if val not in (None, ""):
+                try:
+                    return float(val)
+                except ValueError:
+                    continue
+        if index is not None and index < len(rec):
+            try:
+                return float(rec[index])
+            except (ValueError, TypeError):
+                return 0.0
+        return 0.0
+
+    for rec in reader:
+        rec = [str(c or "").strip().strip('"') for c in rec]
+        if not rec or not rec[0]:
+            continue
+        low = [re.sub(r"\s+", "", c.lower()) for c in rec]
+        if header is None and any(h in {"ref", "refdes", "designator", "reference"} for h in low):
+            header = low
+            continue
+        if not re.match(r"^[A-Za-z]+", rec[0]):
+            continue
+        if header:
+            by = {header[i]: (rec[i] if i < len(rec) else "") for i in range(len(header))}
+            ref = by.get("ref") or by.get("refdes") or by.get("designator") or by.get("reference") or rec[0]
+            val = by.get("val") or by.get("value") or by.get("comment") or ""
+            pkg = by.get("package") or by.get("footprint") or by.get("pkg") or ""
+            x = _num(rec, by, "posx", "midx", "x", "centerx", index=3)
+            y = _num(rec, by, "posy", "midy", "y", "centery", index=4)
+            rot = _num(rec, by, "rot", "rotation", "angle", index=5)
+            side = _pads_side(by.get("side") or by.get("layer") or side0)
+        else:
+            if len(rec) < 6:
+                continue
+            ref, val, pkg = rec[0], rec[1], rec[2]
+            try:
+                x, y, rot = float(rec[3]), float(rec[4]), float(rec[5])
+            except (ValueError, IndexError):
+                continue
+            side = _pads_side(rec[6]) if len(rec) > 6 else side0
+        extra = {"cad": "KICAD", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(
+                ref,
+                x * scale,
+                y * scale,
+                rot,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "KICAD",
+                part=str(val or pkg or ""),
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_kicad_pos(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_kicad_pos_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_zuken_fte_text(text: str, *, path: str = "") -> list[Placement]:
+    """Zuken CR-5000 / CR-8000 FTE component list (REF PKG X Y ROT SIDE)."""
+    scale = _cad_unit_scale(text, 1.0)
+    side0 = "B" if re.search(r"(bot|bottom)", Path(path).name.lower()) else "T"
+    rows: list[Placement] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line[0] in {";", "#"}:
+            continue
+        if line.startswith("."):
+            continue
+        if line.upper().split()[0] in {"REFDES", "REF", "UNITS", "UNIT"}:
+            continue
+        bits = [tok for tok in line.replace(",", " ").replace("\t", " ").split() if tok]
+        if len(bits) < 4 or not re.match(r"^[A-Za-z]+", bits[0]):
+            continue
+        pkg = ""
+        rest: list[str] = []
+        try:
+            x, y, rot = float(bits[1]), float(bits[2]), float(bits[3])
+            rest = bits[4:]
+            pkg = rest[0] if rest else ""
+        except ValueError:
+            pkg = bits[1]
+            if len(bits) < 4:
+                continue
+            try:
+                x, y = float(bits[2]), float(bits[3])
+            except (ValueError, IndexError):
+                continue
+            rot = 0.0
+            rest = bits[4:]
+            if rest:
+                try:
+                    rot = float(rest[0])
+                    rest = rest[1:]
+                except ValueError:
+                    pass
+        side = side0
+        cleaned_pkg = pkg
+        for tok in rest:
+            if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                side = _pads_side(tok)
+                if tok == cleaned_pkg:
+                    cleaned_pkg = ""
+        if cleaned_pkg.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+            cleaned_pkg = ""
+        extra = {"cad": "ZUKEN", "side": side}
+        if cleaned_pkg:
+            extra["footprint"] = cleaned_pkg
+        rows.append(
+            Placement(
+                bits[0],
+                x * scale,
+                y * scale,
+                rot,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "ZUKEN",
+                part=str(cleaned_pkg or ""),
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_zuken_fte(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_zuken_fte_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

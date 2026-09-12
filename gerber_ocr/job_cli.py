@@ -47,6 +47,9 @@ from .job_ops import (
     write_assembleon_csv,
     write_universal_csv,
     write_aoi_csv,
+    write_spi_csv,
+    assign_nozzles,
+    write_nozzle_setup,
     assign_barcodes,
     check_kitting,
     write_kitting_list,
@@ -80,11 +83,14 @@ from .cad_cam import (
     parse_eagle_mnt,
     parse_orcad_max,
     parse_cadence,
+    parse_kicad_pos,
+    parse_zuken_fte,
     parse_ipc2581_panel,
     parse_odb_stephdr,
     find_odb_stephdr,
     apply_cad_panel,
 )
+from .odb import parse_odb_profile_box
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
     apply_export_profile,
@@ -1202,6 +1208,11 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         nets = parse_odb_nets(srcp)
         if nets:
             info["nets"] = apply_cad_nets(placements, nets).get("matched", 0)
+        box = parse_odb_profile_box(srcp)
+        if box:
+            stamp_board_box(placements, box)
+            info["board_w"] = round(box[2] - box[0], 4)
+            info["board_h"] = round(box[3] - box[1], 4)
         hdr = find_odb_stephdr(srcp)
         if hdr is not None:
             placements, pan = apply_cad_panel(placements, parse_odb_stephdr(hdr))
@@ -1467,6 +1478,67 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         placements, info = apply_cad_panel(placements, spec)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text("copies={0}\n".format(info.get("copies")), encoding="utf-8")
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+
+    if action == "assign-nozzle":
+        n = assign_nozzles(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("assigned={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "nozzle-setup":
+        n = assign_nozzles(placements)
+        path = write_nozzle_setup(
+            placements,
+            dest.with_suffix(".xlsx"),
+            program=kw.get("stem") or "",
+            side=kw.get("side") or "T",
+            machine=kw.get("line") or "",
+        )
+        dump_plc(placements, dest.with_suffix(".plc"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {
+            "action": action,
+            "out": str(path),
+            "xlsx": str(path),
+            "plc": str(dest.with_suffix(".plc")),
+            "assigned": n,
+        }
+
+    if action == "spi-export":
+        path = write_spi_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "kicad-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_kicad_pos(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "zuken-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_zuken_fte(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
         info["action"] = action
         info["out"] = str(dest)
         return info

@@ -300,6 +300,16 @@ def test_winforms_project_is_gerview_stack():
     assert "ApplyIpc2581Panel" in src
     assert "ApplyOdbPanel" in src
     assert "ExportAoi" in src
+    assert "assign-nozzle" in src
+    assert "nozzle-setup" in src
+    assert "kicad-import" in src
+    assert "zuken-import" in src
+    assert "spi-export" in src
+    assert "ExportNozzleSetup" in src
+    assert "AssignNozzles" in src
+    assert "ImportKicadPos" in src
+    assert "ImportZukenFte" in src
+    assert "ExportSpi" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

@@ -322,3 +322,84 @@ def gerbers_from_odb_job(path: str | Path) -> dict[str, GerberLayer]:
             g.file_function = spec["function"]
         out[str(feat)] = g
     return out
+
+
+_PROFILE_PARENTS = (
+    "profile",
+    "outline",
+    "board_outline",
+    "board-outline",
+    "rout",
+    "route",
+    "dimension",
+)
+
+
+def _odb_job_roots(path: Path) -> list[Path]:
+    roots: list[Path] = []
+    if path.is_file():
+        cur = path.parent
+        roots.append(cur)
+        for _ in range(10):
+            if (cur / "matrix").exists() or (cur / "steps").is_dir() or (cur / "layers").is_dir():
+                if cur not in roots:
+                    roots.append(cur)
+                break
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        return roots
+    return [path]
+
+
+def find_odb_profile(path: str | Path) -> Path | None:
+    """Valor ODB++ profile / outline features (board outline)."""
+    path = Path(path)
+    if path.is_file():
+        parent = path.parent.name.lower()
+        low = path.name.lower()
+        if parent in _PROFILE_PARENTS or low in _PROFILE_PARENTS:
+            return path
+    wanted: set[str] = set()
+    for root in _odb_job_roots(path):
+        for row in parse_odb_matrix(root):
+            name = str(row.get("name") or "").lower()
+            blob = " ".join(
+                str(row.get(k) or "") for k in ("name", "type", "function", "role")
+            ).lower()
+            if "comp" in name:
+                continue
+            if any(tok in blob for tok in ("profile", "outline", "rout")):
+                wanted.add(name)
+        hits: list[Path] = []
+        try:
+            for child in root.rglob("*"):
+                if not child.is_file():
+                    continue
+                low = child.name.lower()
+                parent = child.parent.name.lower()
+                if parent in _PROFILE_PARENTS and low in {"features", "features2"}:
+                    hits.append(child)
+                    continue
+                if low in _PROFILE_PARENTS:
+                    hits.append(child)
+                    continue
+                if parent in wanted and low in {"features", "features2"}:
+                    hits.append(child)
+        except OSError:
+            continue
+        if hits:
+            hits.sort(key=lambda p: (0 if p.parent.name.lower() == "profile" else 1, str(p)))
+            return hits[0]
+    return None
+
+
+def parse_odb_profile_box(path: str | Path):
+    feat = find_odb_profile(path)
+    if feat is None:
+        return None
+    g = gerber_from_odb_features(feat)
+    box = g.bounds
+    if abs(box[2] - box[0]) < 1e-9 and abs(box[3] - box[1]) < 1e-9:
+        return None
+    return box

@@ -279,6 +279,11 @@ def test_home_and_gerview_commands_live_in_winforms():
         "Ipc2581Panel",
         "OdbPanel",
         "AoiExport",
+        "NozzleSetup",
+        "AssignNozzle",
+        "ImportKicad",
+        "ImportZuken",
+        "SpiExport",
     ):
         assert s in CS, s
 
@@ -448,6 +453,17 @@ def test_remaining_python_feature_hooks():
     assert "aoi-export" in job_src
     assert "def parse_ipc2581_panel" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def write_aoi_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "assign-nozzle" in job_src
+    assert "nozzle-setup" in job_src
+    assert "kicad-import" in job_src
+    assert "zuken-import" in job_src
+    assert "spi-export" in job_src
+    assert "def assign_nozzles" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_nozzle_setup" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_kicad_pos" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_zuken_fte" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_odb_profile_box" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
+    assert "def write_spi_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

@@ -304,6 +304,8 @@ sealed class MainForm : Form
         item(file, Gv.ImportEagle, ImportEagleMnt);
         item(file, Gv.ImportOrcad, ImportOrcadMax);
         item(file, Gv.ImportCadence, ImportCadenceReport);
+        item(file, Gv.ImportKicad, ImportKicadPos);
+        item(file, Gv.ImportZuken, ImportZukenFte);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -331,6 +333,7 @@ sealed class MainForm : Form
         item(file, Gv.AssembleonExport, ExportAssembleon);
         item(file, Gv.UniversalExport, ExportUniversal);
         item(file, Gv.AoiExport, ExportAoi);
+        item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -447,6 +450,8 @@ sealed class MainForm : Form
         item(job, Gv.ImportMes, ImportMesTicket);
         item(job, Gv.FeederSetup, ExportFeederSetup);
         item(job, Gv.FeederCheck, CheckFeederSetup);
+        item(job, Gv.NozzleSetup, ExportNozzleSetup);
+        item(job, Gv.AssignNozzle, AssignNozzles);
         item(job, Gv.Kitting, ExportKitting);
         item(job, Gv.KittingCheck, CheckKitting);
         item(job, Gv.Shortage, ExportShortage);
@@ -1249,6 +1254,65 @@ sealed class MainForm : Form
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
         RunJob("feeder-check", "", Gv.FeederCheck);
     }
+
+    void ExportNozzleSetup()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new SaveFileDialog { Title = Gv.NozzleSetup, Filter = "Excel|*.xlsx", FileName = "nozzle.xlsx" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action nozzle-setup --plc " + Q(plc)
+            + " --side " + opt.Side
+            + " --line " + Q(opt.Machine)
+            + " --stem " + Q(opt.Program)
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.NozzleSetup, () => Flash(Gv.NozzleSetup + " " + opt.Machine));
+    }
+
+    void AssignNozzles()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("assign-nozzle", "", Gv.AssignNozzle);
+    }
+
+    void ImportKicadPos()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportKicad, Filter = "KiCad POS|*.pos;*.csv;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-kicad.plc");
+        string args = "-m gerber_ocr job --action kicad-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportKicad, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportZukenFte()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportZuken, Filter = "Zuken FTE|*.fte;*.txt;*.csv|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-zuken.plc");
+        string args = "-m gerber_ocr job --action zuken-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportZuken, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ExportSpi()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.SpiExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "spi.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action spi-export --plc " + Q(plc) + " --side=" + Q(_side) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.SpiExport, () => Flash(Gv.SpiExport));
+    }
+
 
     void DeleteGraphic()
     {

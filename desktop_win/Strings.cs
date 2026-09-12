@@ -262,6 +262,11 @@ static class Gv
     public const string SiplaceExport = "\u5bfc\u51faSIPLACE";
     public const string AssembleonExport = "\u5bfc\u51faAssembleon";
     public const string UniversalExport = "\u5bfc\u51faUniversal";
+    public const string NozzleSetup = "\u5438\u5634\u8868";
+    public const string AssignNozzle = "\u5206\u914d\u5438\u5634";
+    public const string ImportKicad = "\u5bfc\u5165KiCad";
+    public const string ImportZuken = "\u5bfc\u5165Zuken";
+    public const string SpiExport = "\u5bfc\u51faSPI";
 }
 
 

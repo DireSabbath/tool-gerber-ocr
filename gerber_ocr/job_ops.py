@@ -33,6 +33,7 @@ from .gerview import (
     extra_get,
     for_run,
     is_skipped,
+    looks_like_led_package,
     next_refdes,
     panel_count,
     parse_bom_fields,
@@ -976,6 +977,173 @@ def check_feeder_setup(placements) -> dict:
     }
 
 
+def _eia_chip_size(text: str) -> str:
+    u = str(text or "").upper().replace("-", "").replace("_", "")
+    for token in ("01005", "2512", "2010", "1210", "1206", "0805", "0603", "0402", "0201"):
+        if token in u:
+            return token
+    metric = {"1005": "0402", "1608": "0603", "2012": "0805", "3216": "1206", "3225": "1210"}
+    for token, eia in metric.items():
+        if token in u:
+            return eia
+    return ""
+
+
+def infer_nozzle(p) -> tuple[str, str]:
+    """Yamaha CN nozzle + TYPE from IPC-7351 body / EIA name / LED / IC."""
+    extra = dict(getattr(p, "extra", None) or {})
+    part = " ".join(
+        [
+            str(getattr(p, "part", "") or ""),
+            str(getattr(p, "material", "") or ""),
+            str(extra.get("footprint") or extra.get("pkg") or extra.get("package") or ""),
+            str(getattr(p, "refdes", "") or ""),
+        ]
+    )
+    n = int(getattr(p, "pad_count", 0) or len(getattr(p, "pads", ()) or ()) or 0)
+    w = float(getattr(p, "width", 0) or 0)
+    h = float(getattr(p, "height", 0) or 0)
+    span = max(w, h)
+    kind = str(extra.get("kind") or extra.get("bga_kind") or "").lower()
+    u = part.upper()
+    if extra.get("bga") or "BGA" in u or "LGA" in u or n >= 16 or kind in {"bga", "lga"}:
+        return "CN220", "TYPE-204"
+    if (
+        looks_like_led_package(pad_count=max(n, 2) if n else 2, width=w, height=h)
+        or "LED" in u
+        or any(tok in u for tok in ("2835", "3528", "5050", "3014", "5730"))
+        or str(getattr(p, "refdes", "") or "").upper().startswith("LED")
+    ):
+        return "CN140", "TYPE-203"
+    if "SOT" in u and n <= 6:
+        return "CN140", "TYPE-201"
+    if n >= 8 or kind in {"ic", "qfp", "qfn", "sop"} or any(
+        tok in u for tok in ("QFP", "QFN", "SOP", "SOIC", "SSOP", "TSSOP", "LQFP", "TQFP", "PLCC")
+    ):
+        return "CN220", "TYPE-202"
+    eia = _eia_chip_size(part)
+    eia_map = {
+        "01005": ("CN040", "TYPE-201"),
+        "0201": ("CN040", "TYPE-201"),
+        "0402": ("CN065", "TYPE-201"),
+        "0603": ("CN100", "TYPE-201"),
+        "0805": ("CN140", "TYPE-201"),
+        "1206": ("CN220", "TYPE-201"),
+        "1210": ("CN220", "TYPE-201"),
+        "2010": ("CN220", "TYPE-201"),
+        "2512": ("CN220", "TYPE-201"),
+    }
+    if eia in eia_map:
+        return eia_map[eia]
+    if span <= 0.01:
+        return "CN100", "TYPE-201"
+    if span <= 0.7:
+        return "CN040", "TYPE-201"
+    if span <= 1.2:
+        return "CN065", "TYPE-201"
+    if span <= 1.8:
+        return "CN100", "TYPE-201"
+    if span <= 2.4:
+        return "CN140", "TYPE-201"
+    return "CN220", "TYPE-201"
+
+
+def assign_nozzles(placements, *, overwrite: bool = False) -> int:
+    """Stamp extra nozzle / nozzle_type. Keep a user value unless overwrite."""
+    n = 0
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        if not overwrite and (extra.get("nozzle") or extra.get("nozzle_type") or extra.get("TYPE")):
+            continue
+        nozzle, ntype = infer_nozzle(p)
+        extra["nozzle"] = nozzle
+        extra["nozzle_type"] = ntype
+        p.extra = extra
+        n += 1
+    return n
+
+
+def write_nozzle_setup(
+    placements,
+    path: str | Path,
+    *,
+    machine: str = "",
+    side: str = "T",
+    program: str = "",
+) -> Path:
+    """Yamaha / GerView nozzle magazine sheet (\u5438\u5634\u8868)."""
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    assign_nozzles(placements)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    groups: dict[tuple[str, str], list] = {}
+    order = []
+    for p in placements:
+        if is_skipped(p):
+            continue
+        ntype = extra_get(p, "nozzle_type", "TYPE") or "TYPE-201"
+        nozzle = extra_get(p, "nozzle") or infer_nozzle(p)[0]
+        key = (ntype, nozzle)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(p)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "\u5438\u5634\u8868"[:31]
+    ws["A1"] = "\u5438\u5634\u8868"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or ""
+    ws["C5"] = machine
+    ws["E3"] = side_u
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    ws["F5"] = len(order)
+    headers = [
+        "\u5438\u5634\u7c7b\u578b",
+        "\u5438\u5634",
+        "\u7269\u6599\u7f16\u7801",
+        "\u89c4\u683c\u578b\u53f7",
+        "\u7528\u91cf",
+        "\u4f4d\u53f7",
+        "\u9762\u522b",
+        "\u673a\u53f0",
+        "\u7a0b\u5f0f",
+    ]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(7, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    for n, key in enumerate(order, start=1):
+        ntype, nozzle = key
+        rows = groups[key]
+        mats = ",".join(sorted({(p.material or p.part or p.refdes or "-") for p in rows}))
+        refs = ",".join(p.refdes or "" for p in rows)
+        ws.cell(7 + n, 1, ntype)
+        ws.cell(7 + n, 2, nozzle)
+        ws.cell(7 + n, 3, mats)
+        ws.cell(7 + n, 4, rows[0].part or mats)
+        ws.cell(7 + n, 5, len(rows))
+        ws.cell(7 + n, 6, refs)
+        ws.cell(7 + n, 7, side_u)
+        ws.cell(7 + n, 8, machine)
+        ws.cell(7 + n, 9, program or "")
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 16
+    wb.save(path)
+    return path
+
+
 def write_mes_report(
     placements,
     path: str | Path,
@@ -1355,6 +1523,32 @@ def write_aoi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
                 float(getattr(p, "rotation", 0) or 0),
                 sd,
                 getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_spi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Solder-paste inspection centroid CSV (Koh Young / TRI class)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#SPI", "Ref,X,Y,R,Side,Part,W,H"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5},{6:.4f},{7:.4f}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                sd,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+                float(getattr(p, "width", 0) or 0),
+                float(getattr(p, "height", 0) or 0),
             )
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
