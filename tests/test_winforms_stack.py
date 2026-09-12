@@ -569,6 +569,11 @@ def test_winforms_preview_writes_bitmap(tmp_path):
     assert COORD_NAME in names
     layers_txt = png.with_suffix(".layers").read_text(encoding="utf-8")
     assert COORD_NAME in layers_txt
+    pads_txt = png.with_suffix(".pads").read_text(encoding="utf-8")
+    assert pads_txt.splitlines()[0].startswith("x\ty\tw\th\tlayer")
+    assert "\tpts" in pads_txt.splitlines()[0]
+    assert "DrawPolygon" in _cs()
+    assert "DrawPolarDot" in _cs()
     plc = png.with_suffix(".plc").read_text(encoding="utf-8")
     assert plc.splitlines()[0].startswith("refdes")
     assert meta["placements"] >= 1

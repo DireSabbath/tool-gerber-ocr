@@ -332,6 +332,7 @@ sealed class MainForm : Form
         item(view, Gv.PositiveDark, () => SetPolarity(false));
         item(view, Gv.FrontView, () => PreviewSide("T"));
         item(view, Gv.BackView, () => PreviewSide("B"));
+        item(view, Gv.AllSides, ShowAllSides);
         item(view, Gv.LockCross, ToggleLockCross);
         item(view, Gv.CrossFollow, () => { _board.LockCross = false; Flash(Gv.CrossFollow); });
         item(view, Gv.AbsStatus, () => { _board.AbsStatus = !_board.AbsStatus; _sub.AbsStatus = _board.AbsStatus; Flash(Gv.AbsStatus); });
@@ -360,6 +361,10 @@ sealed class MainForm : Form
         item(graphic, Gv.ExtractLamp, ExtractLampPads);
         item(graphic, Gv.ExtractSameMaterial, ExtractSameMaterialPads);
         item(graphic, Gv.ExtractFiducials, ExtractFiducialPads);
+        item(graphic, Gv.SetMark1, () => SetMarkFromPads(1));
+        item(graphic, Gv.SetMark2, () => SetMarkFromPads(2));
+        item(graphic, Gv.SetMark3, () => SetMarkFromPads(3));
+        item(graphic, Gv.SetMark4, () => SetMarkFromPads(4));
         item(graphic, Gv.FiducialExport, ExportFiducials);
         item(graphic, Gv.PolarFromPads, PolarFromPads);
         item(graphic, Gv.ExtractBadmarks, ExtractBadmarkPads);
@@ -502,6 +507,10 @@ sealed class MainForm : Form
         add(Gv.DeletedUnder, DeleteUnderCross);
         add(Gv.MachineCtrl, OpenMachineControl);
         add(Gv.ToClip, CopyCoords);
+        add(Gv.SetMark1, () => SetMarkFromPads(1));
+        add(Gv.SetMark2, () => SetMarkFromPads(2));
+        add(Gv.SetMark3, () => SetMarkFromPads(3));
+        add(Gv.SetMark4, () => SetMarkFromPads(4));
         return m;
 
         void item(ContextMenuStrip p, string t, Action c) => add(t, c);
@@ -1034,13 +1043,19 @@ sealed class MainForm : Form
         return t == Gv.CoordLayer || string.Equals(t, "coord", StringComparison.OrdinalIgnoreCase);
     }
 
+    static string LayerKey(ListViewItem it)
+    {
+        if (!string.IsNullOrEmpty(it.Name)) return it.Name;
+        return it.Text ?? "";
+    }
+
     string FirstPadLayerName()
     {
         string copper = "";
         string other = "";
         foreach (ListViewItem it in _layers.Items)
         {
-            string t = it.Text ?? "";
+            string t = LayerKey(it);
             if (IsCoordLayerName(t)) continue;
             string low = t.ToLowerInvariant();
             if (low.IndexOf("gko") >= 0 || low.IndexOf("gm1") >= 0) continue;
@@ -1063,7 +1078,7 @@ sealed class MainForm : Form
     {
         if (_layers.SelectedItems.Count > 0)
         {
-            string t = _layers.SelectedItems[0].Text;
+            string t = LayerKey(_layers.SelectedItems[0]);
             if (!IsCoordLayerName(t)) return t;
         }
         return FirstPadLayerName();
@@ -2020,7 +2035,13 @@ sealed class MainForm : Form
         foreach (var gp in _board.GraphicPads)
         {
             if (!gp.Selected) continue;
-            _overlayUndo.Add(new GraphicPad { X = gp.X, Y = gp.Y, W = gp.W, H = gp.H, Layer = gp.Layer });
+            var copy = new GraphicPad { X = gp.X, Y = gp.Y, W = gp.W, H = gp.H, Layer = gp.Layer };
+            if (gp.Pts != null && gp.Pts.Length > 0)
+            {
+                copy.Pts = new PointD[gp.Pts.Length];
+                Array.Copy(gp.Pts, copy.Pts, gp.Pts.Length);
+            }
+            _overlayUndo.Add(copy);
         }
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng!)) return;
         try
@@ -3053,6 +3074,12 @@ sealed class MainForm : Form
 
     bool PartPassesFind(BoardPart p, string needle)
     {
+        if (IsMarkLike(p))
+        {
+            if (needle.IndexOf("MARK", StringComparison.OrdinalIgnoreCase) < 0
+                && needle.IndexOf("FID", StringComparison.OrdinalIgnoreCase) < 0)
+                return false;
+        }
         if (_sideFilter && !string.IsNullOrEmpty(_side))
         {
             string side = ExtraOf(p, "side");
@@ -3068,6 +3095,58 @@ sealed class MainForm : Form
             return true;
         string part = p.Part ?? "";
         return part.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    static bool IsMarkLike(BoardPart p)
+    {
+        string rd = (p.Refdes ?? "").ToUpperInvariant();
+        if (rd.StartsWith("MARK") || rd.StartsWith("FID")) return true;
+        if (!string.IsNullOrEmpty(p.Fid)) return true;
+        string fid;
+        return p.Extra.TryGetValue("fid", out fid) && fid.Length > 0 && fid != "0";
+    }
+
+    void ShowAllSides()
+    {
+        _sideFilter = false;
+        RefreshCoordList();
+        Flash(Gv.AllSides);
+    }
+
+    void SetMarkFromPads(int n)
+    {
+        if (n < 1) n = 1;
+        if (n > 4) n = 4;
+        double sx = 0, sy = 0;
+        int c = 0;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            sx += gp.X;
+            sy += gp.Y;
+            c++;
+        }
+        if (c == 0) { Flash(Gv.NeedGraphic); return; }
+        string name = "MARK" + n.ToString(CultureInfo.InvariantCulture);
+        _board.Parts.RemoveAll(p => string.Equals(p.Refdes, name, StringComparison.OrdinalIgnoreCase));
+        var mark = new BoardPart
+        {
+            Refdes = name,
+            X = sx / c,
+            Y = sy / c,
+            W = 1.0,
+            H = 1.0,
+            Fid = "1",
+            Match = "MARK",
+        };
+        mark.Extra["fid"] = "1";
+        mark.Extra["cad"] = "MARK";
+        mark.Extra["side"] = string.IsNullOrEmpty(_side) ? "T" : _side;
+        _board.Parts.Add(mark);
+        _board.ShowMarkers = true;
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(name);
     }
 
     void FindNextComp()
@@ -4135,7 +4214,11 @@ sealed class MainForm : Form
                 if (raw.Length == 0) continue;
                 var cols = raw.Split('\t');
                 if (cols.Length < 2) continue;
-                var item = new ListViewItem(new[] { cols[0], cols[1] });
+                string key = cols[0];
+                string label = cols.Length > 4 ? cols[4] : "";
+                string shown = (label.Length > 0 && label != key) ? label + "  " + key : key;
+                var item = new ListViewItem(new[] { shown, cols[1] });
+                item.Name = key;
                 bool vis = cols.Length < 4 || cols[3] != "0";
                 item.Tag = vis ? "1" : "0";
                 _layers.Items.Add(item);
@@ -4152,7 +4235,7 @@ sealed class MainForm : Form
             string want = FirstPadLayerName();
             foreach (ListViewItem it in _layers.Items)
             {
-                if (it.Text != want) continue;
+                if (LayerKey(it) != want) continue;
                 it.Selected = true;
                 break;
             }
@@ -4236,7 +4319,7 @@ sealed class MainForm : Form
         bool on = (row.Tag as string) != "1";
         row.Tag = on ? "1" : "0";
         _layers.Invalidate(row.Bounds);
-        string extra = "--layer " + Q(row.Text) + " --visible " + (on ? "1" : "0");
+        string extra = "--layer " + Q(LayerKey(row)) + " --visible " + (on ? "1" : "0");
         RunCam("set-visible", extra, on ? Gv.LayerShown : Gv.LayerHidden);
     }
 
@@ -4315,6 +4398,21 @@ sealed class MainForm : Form
             double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.W);
             double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.H);
             if (c.Length > 4) gp.Layer = c[4];
+            if (c.Length > 5 && c[5].Length > 0)
+            {
+                var bits = c[5].Split(';');
+                var pts = new System.Collections.Generic.List<PointD>();
+                for (int i = 0; i < bits.Length; i++)
+                {
+                    var xy = bits[i].Split(',');
+                    if (xy.Length < 2) continue;
+                    double px, py;
+                    if (!double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out px)) continue;
+                    if (!double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) continue;
+                    pts.Add(new PointD(px, py));
+                }
+                if (pts.Count >= 3) gp.Pts = pts.ToArray();
+            }
             _board.GraphicPads.Add(gp);
         }
     }

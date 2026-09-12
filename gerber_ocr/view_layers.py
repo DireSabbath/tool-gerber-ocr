@@ -96,6 +96,55 @@ def view_kind_from_function(ff: str, fallback: str = "unknown") -> str:
     return fallback
 
 
+def layer_display_name(name: str, view_kind: str = "", *, kind: str = "") -> str:
+    """SMT-MES _layer_display_name: gtl/gto/gtp role labels."""
+    if str(kind or "") == "coord" or str(name or "") == COORD_NAME:
+        return COORD_NAME
+    ext = _suffix(name)
+    by_ext = {
+        'gtl': "\u9876\u5c42\u7ebf\u8def",
+        'gbl': "\u5e95\u5c42\u7ebf\u8def",
+        'gts': "\u9876\u5c42\u963b\u710a",
+        'gbs': "\u5e95\u5c42\u963b\u710a",
+        'gto': "\u9876\u5c42\u4e1d\u5370",
+        'gbo': "\u5e95\u5c42\u4e1d\u5370",
+        'gtp': "\u9876\u5c42\u9521\u818f",
+        'gbp': "\u5e95\u5c42\u9521\u818f",
+        'gpt': "\u9876\u5c42\u9521\u818f(\u8f85)",
+        'gpb': "\u5e95\u5c42\u9521\u818f(\u8f85)",
+        'gko': "\u677f\u8fb9/\u7981\u5e03",
+        'gm1': "\u673a\u68b0\u5c421",
+        'gm2': "\u673a\u68b0\u5c422",
+        'gm3': "\u673a\u68b0\u5c423",
+        'gm4': "\u673a\u68b0\u5c424",
+        'gm5': "\u673a\u68b0\u5c425",
+        'gm6': "\u673a\u68b0\u5c426",
+        'gm7': "\u673a\u68b0\u5c427",
+        'gm8': "\u673a\u68b0\u5c428",
+        'gm9': "\u673a\u68b0\u5c429",
+        'gm10': "\u673a\u68b0\u5c4210",
+        'gm11': "\u673a\u68b0\u5c4211",
+        'gm12': "\u673a\u68b0\u5c4212",
+        'gm13': "\u673a\u68b0\u5c4213",
+        'gm14': "\u673a\u68b0\u5c4214",
+        'drl': "\u94bb\u5b54",
+        'xln': "\u94bb\u5b54",
+        'exc': "\u94bb\u5b54",
+    }
+    if ext in by_ext:
+        return by_ext[ext]
+    vk = str(view_kind or "").lower()
+    by_kind = {
+        'paste': "\u9521\u818f",
+        'silk': "\u4e1d\u5370",
+        'copper': "\u7ebf\u8def",
+        'mask': "\u963b\u710a",
+        'outline': "\u677f\u8fb9/\u7981\u5e03",
+        "coord": COORD_NAME,
+    }
+    return by_kind.get(vk, "")
+
+
 def layer_side(layer: ViewLayer) -> str:
     """front / back / both / none from filename (gtl vs gbl, 表面 vs 里面)."""
     if getattr(layer, "kind", "") == "coord":

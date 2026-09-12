@@ -19,6 +19,10 @@ _ATTR_RE = re.compile(r'([A-Za-z_]\w*)\s*=\s*"([^"]*)"')
 _SECT_RE = re.compile(r"^\[([^\]]+)\]\s*$")
 _POS_RE = re.compile(r"^PositionData<(\d+)>$", re.I)
 _PAT_RE = re.compile(r"^PatternData<(\d+)>$", re.I)
+_PATTR_RE = re.compile(r"^PatternAttribute<(\d+)>$", re.I)
+_BOARD_RE = re.compile(r"<Board_000\b([^>]*)>", re.I)
+_BOARD_ANY_RE = re.compile(r"<Board_\d+\b([^>]*)>", re.I)
+_BODY_TAGS = ("Part_013", "Part_016", "Part_012", "Part_014")
 _REF_RE = re.compile(r"^[A-Za-z]{1,8}\d{1,5}[A-Za-z]?$")
 _PN10_RE = re.compile(r"(?<!\d)(\d{10})(?!\d)")
 
@@ -55,10 +59,15 @@ def _cell(bits: list[str], idx: dict[str, int], *keys: str) -> str:
 
 
 def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
-    """Panasonic NPM/DGS CRB: PositionData X/Y/A plus PartsData names."""
+    """Panasonic NPM/DGS CRB: PositionData X/Y/A plus PartsData names.
+
+    PatternAttribute IDNUM->PNUM: overlay/BOM uses panel 1 only (SMT-MES).
+    """
     skip: set[str] = set()
     parts_name: dict[str, str] = {}
     parts_spec: dict[str, str] = {}
+    pnum_of: dict[str, int] = {}
+    panel_xy: dict[str, tuple[float, float, float]] = {}
     section = ""
     header: dict[str, int] | None = None
     rows: list[Placement] = []
@@ -101,6 +110,25 @@ def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
             except ValueError:
                 pass
             continue
+        if _PATTR_RE.match(section):
+            bits = _split_row(line)
+            if header is None:
+                header = _header_map(bits)
+                continue
+            idnum = _cell(bits, header, "IDNUM", "ID")
+            pnum_s = _cell(bits, header, "PNUM", "P")
+            if not idnum:
+                continue
+            try:
+                pnum_of[idnum] = int(float(pnum_s or "1"))
+            except ValueError:
+                pnum_of[idnum] = 1
+            panel_xy[idnum] = (
+                _num(_cell(bits, header, "OX")),
+                _num(_cell(bits, header, "OY")),
+                _num(_cell(bits, header, "ROT", "A")),
+            )
+            continue
         if _POS_RE.match(section) or section.upper().startswith("POSITIONDATA"):
             bits = _split_row(line)
             if header is None:
@@ -110,7 +138,14 @@ def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
             y = _num(_cell(bits, header, "Y"))
             rot = _num(_cell(bits, header, "A", "R", "ROT", "ANGLE"))
             ref = _cell(bits, header, "C", "REF", "REFDES", "COMMENT", "PU")
-            pid = _cell(bits, header, "PARTS", "PART", "B")
+            pid = _cell(bits, header, "PARTS", "PART")
+            panel_id = _cell(bits, header, "B")
+            if not pid and not pnum_of:
+                pid = panel_id
+            if pnum_of and panel_id:
+                pnum = pnum_of.get(panel_id, 1)
+                if pnum != 1:
+                    continue
             side = _cell(bits, header, "SIDE") or ("T" if pos_id == "1" else "B")
             side = "B" if str(side).upper()[:1] in {"B", "2", "S"} else "T"
             if not ref or not re.match(r"^[A-Za-z]", ref):
@@ -119,6 +154,13 @@ def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
             extra = {"cad": "CRB", "side": side, "program": "panasonic"}
             if pid:
                 extra["parts_id"] = pid
+            if panel_id:
+                extra["panel_id"] = panel_id
+                extra["pnum"] = str(pnum_of.get(panel_id, 1))
+                ox, oy, prot = panel_xy.get(panel_id, (0.0, 0.0, 0.0))
+                extra["panel_ox"] = str(ox)
+                extra["panel_oy"] = str(oy)
+                extra["panel_rot"] = str(prot)
             if ref.upper() in skip:
                 extra["skip"] = "1"
             rows.append(
@@ -139,14 +181,62 @@ def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
     return rows
 
 
+def _ygx_body(blob: str) -> tuple[float, float, float]:
+    bx = by = bz = 0.0
+    for tag in _BODY_TAGS:
+        m = re.search(r"<{0}\b([^>]*)>".format(tag), blob or "", re.I)
+        if m is None:
+            continue
+        attrs = _attr_map(m.group(1))
+        if attrs.get("BodyX"):
+            bx = _num(attrs.get("BodyX"))
+        if attrs.get("BodyY"):
+            by = _num(attrs.get("BodyY"))
+        if attrs.get("BodyZ"):
+            bz = _num(attrs.get("BodyZ"))
+    return bx, by, bz
+
+
+def _ygx_board(text: str) -> dict[str, str]:
+    m = _BOARD_RE.search(text or "") or _BOARD_ANY_RE.search(text or "")
+    if m is None:
+        return {}
+    a = _attr_map(m.group(1))
+    out: dict[str, str] = {}
+    sx = a.get("SizeX") or a.get("BoardSizeX") or a.get("Length")
+    sy = a.get("SizeY") or a.get("BoardSizeY") or a.get("Width")
+    sz = a.get("SizeZ") or a.get("Thickness") or a.get("BoardHeight") or a.get("BoardThickness") or a.get("Height")
+    ox = a.get("OriginX") or a.get("OffsetX")
+    oy = a.get("OriginY") or a.get("OffsetY")
+    if sx:
+        out["board_x"] = str(_num(sx))
+    if sy:
+        out["board_y"] = str(_num(sy))
+    if sz:
+        out["board_z"] = str(_num(sz))
+    if ox:
+        out["origin_x"] = str(_num(ox))
+    if oy:
+        out["origin_y"] = str(_num(oy))
+    return out
+
+
 def parse_ygx_text(text: str, *, path: str = "") -> list[Placement]:
-    """Yamaha YGX XML: Mount X/Y/R Comment=refdes Comp=part index."""
-    parts: dict[str, tuple[str, str]] = {}
+    """Yamaha YGX XML: Mount X/Y/R Comment=refdes, BodyX/Y, Board_000 size."""
+    parts: dict[str, dict] = {}
     for m in _PART_RE.finditer(text or ""):
         body = m.group(2)
         name_m = re.search(r'PartsName="([^"]*)"', body, re.I)
         cmt_m = re.search(r'Comment="([^"]*)"', body, re.I)
-        parts[m.group(1)] = (name_m.group(1) if name_m else "", cmt_m.group(1) if cmt_m else "")
+        bx, by, bz = _ygx_body(body)
+        parts[m.group(1)] = {
+            "name": name_m.group(1) if name_m else "",
+            "comment": cmt_m.group(1) if cmt_m else "",
+            "w": bx,
+            "h": by,
+            "z": bz,
+        }
+    board = _ygx_board(text or "")
     side = "B" if re.search(r"(?:^|[\\/_-])(?:d2|bot|bottom|b)(?:[._-]|\.|$)", str(path or ""), re.I) else "T"
     rows: list[Placement] = []
     for m in _MOUNT_RE.finditer(text or ""):
@@ -158,12 +248,29 @@ def parse_ygx_text(text: str, *, path: str = "") -> list[Placement]:
         y = _num(attrs.get("Y"))
         rot = _num(attrs.get("R") or attrs.get("A") or attrs.get("Rotation"))
         comp = attrs.get("Comp") or attrs.get("Part") or ""
-        pkg, cmt = parts.get(comp, ("", ""))
+        rec = parts.get(comp) or {}
+        pkg = str(rec.get("name") or "")
+        cmt = str(rec.get("comment") or "")
         extra = {"cad": "YGX", "side": side, "program": "yamaha"}
+        extra.update(board)
         if cmt:
             extra["comment"] = cmt
+        if rec.get("z"):
+            extra["thick"] = str(rec["z"])
         rows.append(
-            Placement(ref, x, y, rot, 0, 0.0, 0.0, 0.9, "YGX", part=str(pkg or cmt or ""), extra=extra)
+            Placement(
+                ref,
+                x,
+                y,
+                rot,
+                0,
+                float(rec.get("w") or 0.0),
+                float(rec.get("h") or 0.0),
+                0.9,
+                "YGX",
+                part=str(pkg or cmt or ""),
+                extra=extra,
+            )
         )
     return rows
 

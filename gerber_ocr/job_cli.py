@@ -2320,6 +2320,16 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
         return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
 
+    if action == "set-mark":
+        from .board_ops import pads_from_box_text, set_mark_from_pads
+
+        pads = pads_from_box_text(kw.get("boxes") or "")
+        n = int(kw.get("count") or 1) or 1
+        placements = set_mark_from_pads(placements, pads, n)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("mark=MARK{0}\n".format(max(1, min(n, 4))), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(placements)}
+
     if action in ("crb-import", "ygx-import", "opt-import", "smt-import"):
         from .smt_prog import parse_crb, parse_samsung_opt, parse_smt_program, parse_ygx
 

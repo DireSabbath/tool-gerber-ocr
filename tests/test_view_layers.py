@@ -194,3 +194,15 @@ def test_stencil_sy_is_paste_not_silk():
     assert view_kind_for("top.sy") == "silk"
     assert view_kind_for("board.gtp") == "paste"
     assert view_kind_for("board.gtl") == "copper"
+
+
+def test_layer_display_name_roles():
+    from gerber_ocr.view_layers import COORD_NAME, layer_display_name
+
+    assert layer_display_name("top.gtl", "copper") == "\u9876\u5c42\u7ebf\u8def"
+    assert layer_display_name("top.gtp", "paste") == "\u9876\u5c42\u9521\u818f"
+    assert layer_display_name("silk.gto", "silk") == "\u9876\u5c42\u4e1d\u5370"
+    assert layer_display_name("steel.gbr", "paste") == "\u9521\u818f"
+    assert layer_display_name(COORD_NAME, kind="coord") == COORD_NAME
+    assert layer_display_name("mech.gm2") == "\u673a\u68b0\u5c422"
+    assert layer_display_name("holes.drl") == "\u94bb\u5b54"

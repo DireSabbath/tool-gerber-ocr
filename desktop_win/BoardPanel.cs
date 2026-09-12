@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -129,8 +130,7 @@ sealed class BoardPanel : Panel
 
     public void CadDrawSize(BoardPart p, out double w, out double h)
     {
-        w = Math.Abs(p.W * CadScale);
-        h = Math.Abs(p.H * CadScale);
+        CadBodySize(p, out w, out h);
         double a = Math.Abs(CadRot);
         a = a - Math.Floor(a / 180.0) * 180.0;
         if (Math.Abs(a - 90.0) < 0.5)
@@ -139,6 +139,12 @@ sealed class BoardPanel : Panel
             w = h;
             h = t;
         }
+    }
+
+    public void CadBodySize(BoardPart p, out double w, out double h)
+    {
+        w = Math.Abs(p.W * CadScale);
+        h = Math.Abs(p.H * CadScale);
     }
 
     public void ResetCadOverlay()
@@ -817,29 +823,34 @@ sealed class BoardPanel : Panel
         gpen.Width = pad.Width;
         foreach (var gp in GraphicPads)
         {
-            float gw = (float)(Math.Max(gp.W, 0.2) * Ppm);
-            float gh = (float)(Math.Max(gp.H, 0.2) * Ppm);
-            float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
-            float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-            g.DrawRectangle(gp.Selected ? sel : gpen, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
+            var outline = ScreenPoly(gp);
+            var gcol = gp.Selected ? sel : gpen;
+            if (outline.Length >= 3)
+                g.DrawPolygon(gcol, outline);
+            else
+            {
+                float gw = (float)(Math.Max(gp.W, 0.2) * Ppm);
+                float gh = (float)(Math.Max(gp.H, 0.2) * Ppm);
+                float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
+                float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
+                g.DrawRectangle(gcol, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
+            }
         }
         foreach (var p in Parts)
         {
             if (HideArray && IsArrayCopy(p.Refdes))
                 continue;
             CadWorld(p, out double px, out double py);
-            CadDrawSize(p, out double pw, out double ph);
-            float bw = (float)(pw * Ppm);
-            float bh = (float)(ph * Ppm);
-            float bx = (float)((px - Origin[0]) * Ppm) - bw / 2f;
-            float by = (float)((Origin[3] - py) * Ppm) - bh / 2f;
-            var r = new RectangleF(bx, by, Math.Max(bw, 1f), Math.Max(bh, 1f));
+            CadBodySize(p, out double pw, out double ph);
+            double deg = p.Rot + CadRot;
+            PointF[] box = WorldBoxScreen(px, py, pw, ph, deg);
             if (_findPulse && p.Selected)
             {
                 using var glow = new SolidBrush(Color.FromArgb(160, 242, 225, 74));
-                g.FillRectangle(glow, r);
+                g.FillPolygon(glow, box);
             }
-            g.DrawRectangle(p.Selected ? sel : pad, r.X, r.Y, r.Width, r.Height);
+            g.DrawPolygon(p.Selected ? sel : pad, box);
+            DrawPolarDot(g, p, px, py, pw, ph, deg, sel);
             if (p.Selected)
             {
                 float half = (float)(SelectCrossMm * Ppm);
@@ -849,7 +860,7 @@ sealed class BoardPanel : Panel
                 g.DrawLine(sel, cx, cy - half, cx, cy + half);
             }
             if (ShowLabels && !string.IsNullOrEmpty(p.Refdes))
-                g.DrawString(p.Refdes, Font, txt, r.X, r.Y);
+                g.DrawString(p.Refdes, Font, txt, box[0].X, box[0].Y);
         }
         if (!HideArray && ArrayGhosts.Count > 0)
         {
@@ -858,11 +869,8 @@ sealed class BoardPanel : Panel
             ghost.DashStyle = DashStyle.Dash;
             foreach (var p in ArrayGhosts)
             {
-                float bw = (float)(Math.Max(p.W, 0.2) * Ppm);
-                float bh = (float)(Math.Max(p.H, 0.2) * Ppm);
-                float bx = (float)((p.X - Origin[0]) * Ppm) - bw / 2f;
-                float by = (float)((Origin[3] - p.Y) * Ppm) - bh / 2f;
-                g.DrawRectangle(ghost, bx, by, Math.Max(bw, 1f), Math.Max(bh, 1f));
+                PointF[] box = WorldBoxScreen(p.X, p.Y, p.W, p.H, p.Rot);
+                g.DrawPolygon(ghost, box);
             }
         }
     }
@@ -1109,7 +1117,7 @@ sealed class BoardPanel : Panel
             GraphicPad? ghit = null;
             foreach (var gp in GraphicPads)
             {
-                if (Math.Abs(gp.X - x) <= Math.Max(gp.W, 0.4) / 2.0 && Math.Abs(gp.Y - y) <= Math.Max(gp.H, 0.4) / 2.0)
+                if (HitsGraphicPoint(gp, x, y))
                     ghit = gp;
             }
             foreach (var gp in GraphicPads)
@@ -1120,8 +1128,8 @@ sealed class BoardPanel : Panel
         foreach (var p in Parts)
         {
             CadWorld(p, out double px, out double py);
-            CadDrawSize(p, out double pw, out double ph);
-            if (Math.Abs(px - x) <= Math.Max(pw, 0.4) / 2.0 && Math.Abs(py - y) <= Math.Max(ph, 0.4) / 2.0)
+            CadBodySize(p, out double pw, out double ph);
+            if (HitsRotated(px, py, pw, ph, p.Rot + CadRot, x, y))
                 hit = p;
         }
         foreach (var p in Parts)
@@ -1150,6 +1158,113 @@ sealed class BoardPanel : Panel
             if (hit) p.Selected = true;
             else if (!add) p.Selected = false;
         }
+    }
+
+    PointF[] ScreenPoly(GraphicPad gp)
+    {
+        if (gp.Pts == null || gp.Pts.Length < 3)
+            return new PointF[0];
+        var pts = new PointF[gp.Pts.Length];
+        for (int i = 0; i < gp.Pts.Length; i++)
+        {
+            pts[i] = new PointF(
+                (float)((gp.Pts[i].X - Origin[0]) * Ppm),
+                (float)((Origin[3] - gp.Pts[i].Y) * Ppm));
+        }
+        return pts;
+    }
+
+    PointF[] WorldBoxScreen(double cx, double cy, double w, double h, double deg)
+    {
+        double hw = Math.Max(w, 0.2) / 2.0;
+        double hh = Math.Max(h, 0.2) / 2.0;
+        double rad = deg * Math.PI / 180.0;
+        double c = Math.Cos(rad), s = Math.Sin(rad);
+        double[] lx = { -hw, hw, hw, -hw };
+        double[] ly = { -hh, -hh, hh, hh };
+        var pts = new PointF[4];
+        for (int i = 0; i < 4; i++)
+        {
+            double wx = cx + lx[i] * c - ly[i] * s;
+            double wy = cy + lx[i] * s + ly[i] * c;
+            pts[i] = new PointF(
+                (float)((wx - Origin[0]) * Ppm),
+                (float)((Origin[3] - wy) * Ppm));
+        }
+        return pts;
+    }
+
+    static bool HitsGraphicPoint(GraphicPad gp, double x, double y)
+    {
+        if (gp.Pts != null && gp.Pts.Length >= 3)
+            return PtInPoly(gp.Pts, x, y);
+        return Math.Abs(gp.X - x) <= Math.Max(gp.W, 0.4) / 2.0
+            && Math.Abs(gp.Y - y) <= Math.Max(gp.H, 0.4) / 2.0;
+    }
+
+    static bool HitsRotated(double cx, double cy, double w, double h, double deg, double x, double y)
+    {
+        double hw = Math.Max(w, 0.4) / 2.0;
+        double hh = Math.Max(h, 0.4) / 2.0;
+        double rad = -deg * Math.PI / 180.0;
+        double c = Math.Cos(rad), s = Math.Sin(rad);
+        double dx = x - cx, dy = y - cy;
+        double lx = dx * c - dy * s;
+        double ly = dx * s + dy * c;
+        return Math.Abs(lx) <= hw && Math.Abs(ly) <= hh;
+    }
+
+    static bool PtInPoly(PointD[] pts, double x, double y)
+    {
+        bool inside = false;
+        int n = pts.Length;
+        int j = n - 1;
+        for (int i = 0; i < n; i++)
+        {
+            double yi = pts[i].Y, yj = pts[j].Y;
+            double xi = pts[i].X, xj = pts[j].X;
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi + 1e-18) + xi)
+                inside = !inside;
+            j = i;
+        }
+        return inside;
+    }
+
+    void DrawPolarDot(Graphics g, BoardPart p, double px, double py, double pw, double ph, double deg, Pen sel)
+    {
+        double dx = pw / 2.0;
+        double dy = ph / 2.0;
+        if (p.Extra.TryGetValue("polar_x", out string? sx)
+            && p.Extra.TryGetValue("polar_y", out string? sy)
+            && double.TryParse(sx, NumberStyles.Float, CultureInfo.InvariantCulture, out double ox)
+            && double.TryParse(sy, NumberStyles.Float, CultureInfo.InvariantCulture, out double oy))
+        {
+            dx = ox * CadScale * CadMx;
+            dy = oy * CadScale * CadMy;
+            if (Math.Abs(CadRot) > 1e-12)
+            {
+                double rad = CadRot * Math.PI / 180.0;
+                double c = Math.Cos(rad), s = Math.Sin(rad);
+                double nx = dx * c - dy * s;
+                double ny = dx * s + dy * c;
+                dx = nx;
+                dy = ny;
+            }
+        }
+        else
+        {
+            double rad = deg * Math.PI / 180.0;
+            double c = Math.Cos(rad), s = Math.Sin(rad);
+            double lx = -pw / 2.0, ly = -ph / 2.0;
+            dx = lx * c - ly * s;
+            dy = lx * s + ly * c;
+        }
+        float zx = (float)((px + dx - Origin[0]) * Ppm);
+        float zy = (float)((Origin[3] - (py + dy)) * Ppm);
+        float rr = Math.Max(2f, (float)(0.25 * Ppm));
+        using var fill = new SolidBrush(Color.FromArgb(220, 242, 225, 74));
+        g.FillEllipse(fill, zx - rr, zy - rr, rr * 2f, rr * 2f);
+        g.DrawEllipse(sel, zx - rr, zy - rr, rr * 2f, rr * 2f);
     }
 
     public static bool HitsPad(double x, double y, double w, double h, RectangleF mm)
@@ -1660,6 +1775,7 @@ sealed class GraphicPad
     public double H = 0.4;
     public bool Selected;
     public string Layer = "";
+    public PointD[] Pts = new PointD[0];
 }
 
 readonly struct PointD

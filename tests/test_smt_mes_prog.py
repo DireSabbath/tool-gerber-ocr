@@ -53,6 +53,11 @@ def test_crb_and_ygx_and_opt(tmp_path: Path):
     assert ygx[0].refdes == "R1"
     assert abs(ygx[0].x - 10) < 1e-9
     assert ygx[0].part == "R0603"
+    assert abs(ygx[0].width - 1.6) < 1e-9
+    assert abs(ygx[0].height - 0.8) < 1e-9
+    assert abs(float(ygx[0].extra.get("board_x") or 0) - 100) < 1e-9
+    assert abs(float(ygx[0].extra.get("board_y") or 0) - 50) < 1e-9
+    assert abs(float(ygx[0].extra.get("thick") or 0) - 0.45) < 1e-9
     ysrc = tmp_path / "t.ygx"
     ysrc.write_text(YGX, encoding="utf-8")
     yjob = run_job(action="ygx-import", input=str(ysrc), out=str(tmp_path / "y.plc"))
@@ -94,6 +99,9 @@ def test_extract_pad_recog_lamp_and_seed(tmp_path: Path):
     rows = extract_pad_recog(lamp)
     assert any(r.refdes.startswith("LED") for r in rows)
     assert any(r.refdes.startswith("TP") for r in rows)
+    led = next(r for r in rows if r.refdes.startswith("LED"))
+    assert "polar_x" in (led.extra or {})
+    assert "polar_y" in (led.extra or {})
 
     mixed = [(0.0, 0.0, 0.5, 0.4), (2.0, 0.0, 0.5, 0.4), (8.0, 0.0, 1.2, 1.2)]
     assert extract_pad_recog(mixed) == []
@@ -259,3 +267,59 @@ def test_extract_same_size_seed_boxes_skips_mirror(tmp_path: Path):
         out=str(tmp_path / "same.plc"),
     )
     assert job["count"] == 2
+
+
+CRB_PANEL = """[LotNames]
+LotNum	Lot	Lane
+1	LOT1	0
+[PartsData]
+IDNUM	NAME	C	FA	FE
+1	R0603	10k	FA0010	8
+[PatternAttribute<1>]
+IDNUM	PNUM	OX	OY	ROT
+1	1	0	0	0
+2	2	100	0	0
+[PositionData<1>]
+X	Y	A	C	PARTS	SIDE	B
+10.0	20.0	90	R1	1	T	1
+110.0	20.0	90	R1	1	T	2
+11.0	21.0	0	C1	1	T	1
+111.0	21.0	0	C1	1	T	2
+"""
+
+
+def test_crb_pattern_attribute_keeps_first_panel():
+    rows = parse_crb_text(CRB_PANEL)
+    refs = sorted(p.refdes for p in rows)
+    assert refs == ["C1", "R1"]
+    by = {p.refdes: p for p in rows}
+    assert abs(by["R1"].x - 10) < 1e-9
+    assert by["R1"].extra.get("pnum") == "1"
+    assert abs(float(by["R1"].extra.get("panel_ox") or 0)) < 1e-9
+
+
+def test_set_mark_from_selected_pads(tmp_path: Path):
+    from gerber_ocr.job_ops import load_plc_ex
+
+    job = run_job(
+        action="set-mark",
+        boxes="1,2,0.8,0.8;3,2,0.8,0.8",
+        count=1,
+        out=str(tmp_path / "m.plc"),
+    )
+    rows = load_plc_ex(job["out"])
+    assert len(rows) == 1
+    assert rows[0].refdes == "MARK1"
+    assert abs(rows[0].x - 2.0) < 1e-9
+    assert abs(rows[0].y - 2.0) < 1e-9
+    assert rows[0].extra.get("fid") == "1"
+    job2 = run_job(
+        action="set-mark",
+        plc=str(job["out"]),
+        boxes="8,9,1,1",
+        count=2,
+        out=str(tmp_path / "m2.plc"),
+    )
+    back = {p.refdes: p for p in load_plc_ex(job2["out"])}
+    assert "MARK1" in back and "MARK2" in back
+    assert abs(back["MARK2"].x - 8.0) < 1e-9

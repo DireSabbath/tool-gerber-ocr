@@ -640,6 +640,17 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "item(file, Gv.ImportCrb" in src
     assert "item(file, Gv.ImportYgx" in src
     assert "item(file, Gv.ImportOpt" in src
+    assert "item(view, Gv.AllSides" in src
+    assert "item(graphic, Gv.SetMark1" in src
+    assert "item(graphic, Gv.SetMark4" in src
+    assert "void SetMarkFromPads" in src
+    assert "void ShowAllSides" in src
+    assert "static bool IsMarkLike" in src
+    assert "CadBodySize" in CS
+    assert "def set_mark_from_pads" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "_PATTR_RE" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    assert "BodyX" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    assert 'action == "set-mark"' in job_src
     assert "item(file, Gv.YamahaExport" in src
     assert "item(file, Gv.PanasonicExport" in src
     assert "item(file, Gv.SamsungExport" in src
@@ -704,6 +715,11 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "--seed-boxes" in src
     assert "--seed-boxes" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "layer-rot90" in job_src
+    assert "DrawPolygon" in CS
+    assert "DrawPolarDot" in CS
+    assert "static string LayerKey" in src
+    assert "def pad_overlay_prims" in pg
+    assert "def layer_display_name" in Path(ROOT / "gerber_ocr" / "view_layers.py").read_text(encoding="utf-8")
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

@@ -202,7 +202,7 @@ def _extent_corners(pad: Pad, outline: Poly | None = None) -> list[tuple[float, 
 def pads_obb(
     pads: Sequence[Pad], outlines: Sequence[Poly | None] | None = None
 ) -> tuple[float, float, float, float, float]:
-    """AABB of pad extents (SMT-MES component center) plus PCA angle of centers."""
+    """AABB center of pad extents; W/H = center span on PCA + 2*axial radius."""
     if not pads:
         return 0.0, 0.0, 0.0, 0.0, 0.0
     if len(pads) == 1 and not (outlines and outlines[0] and len(outlines[0]) >= 3):
@@ -859,6 +859,18 @@ def _layer_role(ly) -> str:
         if vk == role or k == role:
             return role
     return vk or k or "unknown"
+
+
+def pad_overlay_prims(layer, *, skip_path: bool = True) -> list[LayerPrim]:
+    """Graphic overlay pads: flash/poly, skip thin fragments (SMT-MES _led_collect_pads)."""
+    out: list[LayerPrim] = []
+    for prim in collect_layer_prims(layer):
+        if skip_path and prim.kind == "path":
+            continue
+        if min(abs(float(prim.w)), abs(float(prim.h))) < MIN_PAD_EDGE:
+            continue
+        out.append(prim)
+    return out
 
 
 def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = True):

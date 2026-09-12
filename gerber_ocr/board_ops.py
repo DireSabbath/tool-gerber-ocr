@@ -56,6 +56,13 @@ def mark_duplicate_refdes(items) -> int:
     return n
 
 
+def _stamp_polar_offset(row: Placement, group, cx: float, cy: float) -> None:
+    extra = dict(row.extra or {})
+    extra["polar_x"] = str(round(float(group[0][0]) - float(cx), 4))
+    extra["polar_y"] = str(round(float(group[0][1]) - float(cy), 4))
+    row.extra = extra
+
+
 def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P", outlines=None) -> list[Placement]:
     out: list[Placement] = []
     for i, idxs in enumerate(pad_groups, start=1):
@@ -66,20 +73,20 @@ def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P", outlines=
         if outlines is not None:
             group_out = [outlines[j] for j in idxs]
         cx, cy, w, h, rot = pads_obb(group, outlines=group_out)
-        out.append(
-            Placement(
-                refdes=f"{prefix}{i}",
-                x=cx,
-                y=cy,
-                rotation=rot,
-                pad_count=len(group),
-                width=w,
-                height=h,
-                score=0.4,
-                match=EXTRACT_MARK,
-                pads=list(group),
-            )
+        row = Placement(
+            refdes=f"{prefix}{i}",
+            x=cx,
+            y=cy,
+            rotation=rot,
+            pad_count=len(group),
+            width=w,
+            height=h,
+            score=0.4,
+            match=EXTRACT_MARK,
+            pads=list(group),
         )
+        _stamp_polar_offset(row, group, cx, cy)
+        out.append(row)
     return out
 
 
@@ -94,20 +101,20 @@ def extract_lamp(pads, outlines=None) -> list[Placement]:
         group_out = [outlines[j] for j in idxs] if outlines is not None else None
         _cx, _cy, w, h, rot = pads_obb(group, outlines=group_out)
         cx, cy = mean if mean is not None else (_cx, _cy)
-        out.append(
-            Placement(
-                refdes="LED{0}".format(i),
-                x=cx,
-                y=cy,
-                rotation=rot,
-                pad_count=len(group),
-                width=w,
-                height=h,
-                score=0.4,
-                match=EXTRACT_MARK,
-                pads=list(group),
-            )
+        row = Placement(
+            refdes="LED{0}".format(i),
+            x=cx,
+            y=cy,
+            rotation=rot,
+            pad_count=len(group),
+            width=w,
+            height=h,
+            score=0.4,
+            match=EXTRACT_MARK,
+            pads=list(group),
         )
+        _stamp_polar_offset(row, group, cx, cy)
+        out.append(row)
     return out
 
 
@@ -336,3 +343,33 @@ def select_same_wh(items, seed: int) -> set[int]:
         if {round(float(getattr(it, "width", 0) or 0), 2), round(float(getattr(it, "height", 0) or 0), 2)}
         == {w, h}
     }
+
+
+def set_mark_from_pads(placements, pads, n: int = 1) -> list:
+    """SMT-MES MARK{n} from selected pad centroids."""
+    n = int(n or 1)
+    if n < 1:
+        n = 1
+    if n > 4:
+        n = 4
+    pads = list(pads or [])
+    if not pads:
+        return list(placements or [])
+    cx = sum(float(p[0]) for p in pads) / len(pads)
+    cy = sum(float(p[1]) for p in pads) / len(pads)
+    ref = "MARK{0}".format(n)
+    mark = Placement(
+        ref,
+        cx,
+        cy,
+        0.0,
+        len(pads),
+        1.0,
+        1.0,
+        1.0,
+        "MARK",
+        extra={"fid": "1", "cad": "MARK", "side": "T"},
+    )
+    out = [p for p in (placements or []) if str(getattr(p, "refdes", "") or "").upper() != ref]
+    out.append(mark)
+    return out

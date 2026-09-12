@@ -12,6 +12,7 @@ from gerber_ocr.pad_geom import (
     item_hits_marquee_mm,
     pad_hits_rect,
     pad_size_key,
+    pad_overlay_prims,
     pads_from_view_layers,
     pads_main_angle,
     pads_obb,
@@ -304,3 +305,32 @@ def test_pads_from_view_layers_drops_thin_fragments():
     assert MIN_PAD_EDGE == 0.15
     assert len(pads) == 1
     assert abs(pads[0][0] - 3.0) < 1e-9
+
+
+def test_pad_overlay_prims_has_poly():
+    flashes = [Flash("paste", 1.0, 2.0, 0.8, 0.8, "C", 10)]
+    layer = GerberLayer("x.gtp", "mm", 4, {}, flashes, [], [])
+    prims = pad_overlay_prims(layer)
+    assert len(prims) == 1
+    assert len(prims[0].poly) >= 8
+    thin = GerberLayer(
+        "x.gtp",
+        "mm",
+        4,
+        {},
+        [Flash("p", 0.0, 0.0, 0.10, 2.0, "R", 1), Flash("p", 3.0, 0.0, 0.6, 0.6, "C", 2)],
+        [],
+        [],
+    )
+    kept = pad_overlay_prims(thin)
+    assert len(kept) == 1
+    assert abs(kept[0].x - 3.0) < 1e-9
+
+
+def test_obb_size_is_center_span_plus_radius():
+    pads = [(0.0, 0.0, 1.0, 1.0), (2.0, 0.0, 1.0, 1.0)]
+    ox, oy, w, h, _a = pads_obb(pads)
+    assert abs(ox - 1.0) < 1e-9
+    assert abs(oy - 0.0) < 1e-9
+    assert abs(w - 3.0) < 1e-6
+    assert abs(h - 1.0) < 1e-6
