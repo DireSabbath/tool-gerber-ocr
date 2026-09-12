@@ -1336,3 +1336,168 @@ def parse_cadence_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_cadence(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_cadence_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+
+def parse_ipc2581_panel_text(text: str) -> dict:
+    """IPC-2581 StepRepeat -> GerView panel pitch/count (or instance list)."""
+    root = ET.fromstring(text)
+    scale = _ipc2581_scale(root)
+    insts: list[dict] = []
+    grid = None
+    for el in root.iter():
+        if _local(el.tag) != "StepRepeat":
+            continue
+        x = _float(_attr(el, "x", "xOffset")) * scale
+        y = _float(_attr(el, "y", "yOffset")) * scale
+        nx = int(_float(_attr(el, "nx", "column", "columns")) or 0)
+        ny = int(_float(_attr(el, "ny", "row", "rows")) or 0)
+        dx = _float(_attr(el, "dx", "incrementX", "pitchX")) * scale
+        dy = _float(_attr(el, "dy", "incrementY", "pitchY")) * scale
+        rot = _float(_attr(el, "rotation", "rot", "angle"))
+        if nx > 1 or ny > 1 or abs(dx) > 1e-9 or abs(dy) > 1e-9:
+            grid = {
+                "nx": max(1, nx or 1),
+                "ny": max(1, ny or 1),
+                "dx": dx,
+                "dy": dy,
+                "ox": x,
+                "oy": y,
+                "rot": rot,
+            }
+        else:
+            insts.append({"x": x, "y": y, "rot": rot, "mirror": False})
+    if grid:
+        return grid
+    if len(insts) > 1:
+        return {"instances": insts}
+    return {}
+
+
+def parse_ipc2581_panel(path: str | Path) -> dict:
+    return parse_ipc2581_panel_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_odb_stephdr_text(text: str) -> dict:
+    """ODB++ stephdr REPEAT / NX,NY,DX,DY (Valor panel)."""
+    scale = 1.0
+    if re.search(r"(?im)^UNITS\s*=\s*INCH", text or ""):
+        scale = 25.4
+    insts: list[dict] = []
+    nx = ny = 1
+    dx = dy = 0.0
+    in_repeat = False
+    cur: dict = {}
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up.startswith("REPEAT") and "{" in line:
+            in_repeat = True
+            cur = {"x": 0.0, "y": 0.0, "rot": 0.0, "mirror": False}
+            continue
+        if in_repeat and line.startswith("}"):
+            insts.append(cur)
+            in_repeat = False
+            cur = {}
+            continue
+        m = re.match(r"^(\w+)\s*=\s*(.*)$", line)
+        if not m:
+            continue
+        key, val = m.group(1).upper(), m.group(2).strip()
+        if in_repeat:
+            if key == "X":
+                cur["x"] = _float(val) * scale
+            elif key == "Y":
+                cur["y"] = _float(val) * scale
+            elif key in {"ANGLE", "ROT", "ROTATION"}:
+                cur["rot"] = _float(val)
+            elif key == "MIRROR":
+                cur["mirror"] = val.upper()[:1] in {"Y", "1", "T"}
+            continue
+        if key == "NX":
+            nx = int(_float(val) or 1)
+        elif key == "NY":
+            ny = int(_float(val) or 1)
+        elif key == "DX":
+            dx = _float(val) * scale
+        elif key == "DY":
+            dy = _float(val) * scale
+    if len(insts) > 1:
+        return {"instances": insts}
+    if nx * ny > 1:
+        return {"nx": nx, "ny": ny, "dx": dx, "dy": dy}
+    return {}
+
+
+def parse_odb_stephdr(path: str | Path) -> dict:
+    return parse_odb_stephdr_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def find_odb_stephdr(path: str | Path) -> Path | None:
+    path = Path(path)
+    if path.is_file():
+        if path.name.lower() == "stephdr":
+            return path
+        path = path.parent
+    try:
+        for child in path.rglob("*"):
+            if child.is_file() and child.name.lower() == "stephdr":
+                return child
+    except OSError:
+        return None
+    return None
+
+
+def apply_cad_panel(placements, spec: dict | None):
+    """Expand a single-cell placement list by CAD panel / StepRepeat."""
+    from .panel import PanelSpec, extend_array
+
+    spec = spec or {}
+    insts = spec.get("instances") or []
+    if insts:
+        useful = [
+            inst
+            for inst in insts
+            if abs(float(inst.get("x") or 0)) > 1e-9
+            or abs(float(inst.get("y") or 0)) > 1e-9
+            or abs(float(inst.get("rot") or 0)) > 1e-9
+            or inst.get("mirror")
+        ]
+        if not useful and len(insts) <= 1:
+            return list(placements or []), {"copies": 1}
+        out = []
+        for i, inst in enumerate(insts):
+            cell = PanelSpec(
+                offset_x=float(inst.get("x") or 0),
+                offset_y=float(inst.get("y") or 0),
+                angle=float(inst.get("rot") or 0),
+                count_x=1,
+                count_y=1,
+                mirror_x=bool(inst.get("mirror")),
+            )
+            copies = extend_array(list(placements or []), cell)
+            if i:
+                for p in copies:
+                    extra = dict(getattr(p, "extra", None) or {})
+                    extra["panel"] = str(i)
+                    p.extra = extra
+                    if p.refdes:
+                        p.refdes = "{0}_{1}".format(p.refdes, i)
+            out.extend(copies)
+        return out, {"copies": len(insts)}
+    nx = max(1, int(spec.get("nx") or 1))
+    ny = max(1, int(spec.get("ny") or 1))
+    if nx * ny <= 1:
+        return list(placements or []), {"copies": 1}
+    ps = PanelSpec(
+        offset_x=float(spec.get("ox") or 0),
+        offset_y=float(spec.get("oy") or 0),
+        pitch_x=float(spec.get("dx") or 0),
+        pitch_y=float(spec.get("dy") or 0),
+        count_x=nx,
+        count_y=ny,
+    )
+    rows = extend_array(list(placements or []), ps)
+    return rows, {"copies": nx * ny, "nx": nx, "ny": ny}

@@ -276,6 +276,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "UniversalExport",
         "ImportMes",
         "ImportCadence",
+        "Ipc2581Panel",
+        "OdbPanel",
+        "AoiExport",
     ):
         assert s in CS, s
 
@@ -440,6 +443,11 @@ def test_remaining_python_feature_hooks():
     assert "def load_mes_ticket" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "cadence-import" in job_src
     assert "def parse_cadence" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "ipc2581-panel" in job_src
+    assert "odb-panel" in job_src
+    assert "aoi-export" in job_src
+    assert "def parse_ipc2581_panel" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_aoi_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

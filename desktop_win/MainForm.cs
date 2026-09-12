@@ -308,6 +308,8 @@ sealed class MainForm : Form
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
+        item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
+        item(file, Gv.OdbPanel, ApplyOdbPanel);
         item(file, Gv.ImportStock, ImportStock);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
@@ -328,6 +330,7 @@ sealed class MainForm : Form
         item(file, Gv.SiplaceExport, ExportSiplace);
         item(file, Gv.AssembleonExport, ExportAssembleon);
         item(file, Gv.UniversalExport, ExportUniversal);
+        item(file, Gv.AoiExport, ExportAoi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -1916,6 +1919,49 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-odb-pads.plc");
         string args = "-m gerber_ocr job --action odb-pads --input " + Q(src) + " -o " + Q(outp);
         StartPython(args, Gv.OdbPads, () => { LoadParts(outp); Flash(Gv.OdbPads); });
+    }
+
+    void ApplyIpc2581Panel()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.Ipc2581Panel, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-panel.plc");
+        string args = "-m gerber_ocr job --action ipc2581-panel --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.Ipc2581Panel, () => { LoadParts(outp); Flash(Gv.Ipc2581Panel); });
+    }
+
+    void ApplyOdbPanel()
+    {
+        using var dlg = new FolderBrowserDialog { Description = Gv.OdbPanel };
+        string src = "";
+        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
+            src = dlg.SelectedPath;
+        else
+        {
+            using var file = new OpenFileDialog { Title = Gv.OdbPanel, Filter = "ODB++|stephdr|*.*|*.*" };
+            if (file.ShowDialog(this) != DialogResult.OK) return;
+            src = file.FileName;
+        }
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-odb-panel.plc");
+        string args = "-m gerber_ocr job --action odb-panel --plc " + Q(plc)
+            + " --input " + Q(src) + " -o " + Q(outp);
+        StartPython(args, Gv.OdbPanel, () => { LoadParts(outp); Flash(Gv.OdbPanel); });
+    }
+
+    void ExportAoi()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.AoiExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "aoi.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action aoi-export --plc " + Q(plc) + " --side=" + Q(_side) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.AoiExport, () => Flash(Gv.AoiExport));
     }
 
     void ApplyIpc2581Layers()

@@ -294,6 +294,12 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportMesTicket" in src
     assert "cadence-import" in src
     assert "ImportCadenceReport" in src
+    assert "ipc2581-panel" in src
+    assert "odb-panel" in src
+    assert "aoi-export" in src
+    assert "ApplyIpc2581Panel" in src
+    assert "ApplyOdbPanel" in src
+    assert "ExportAoi" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

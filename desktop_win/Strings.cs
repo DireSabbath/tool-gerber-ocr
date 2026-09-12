@@ -256,6 +256,9 @@ static class Gv
     public const string ImportEagle = "\u5bfc\u5165Eagle";
     public const string ImportOrcad = "\u5bfc\u5165OrCAD";
     public const string ImportCadence = "\u5bfc\u5165Cadence";
+    public const string Ipc2581Panel = "\u5e94\u7528IPC2581\u62fc\u677f";
+    public const string OdbPanel = "\u5e94\u7528ODB\u62fc\u677f";
+    public const string AoiExport = "\u5bfc\u51faAOI";
     public const string SiplaceExport = "\u5bfc\u51faSIPLACE";
     public const string AssembleonExport = "\u5bfc\u51faAssembleon";
     public const string UniversalExport = "\u5bfc\u51faUniversal";

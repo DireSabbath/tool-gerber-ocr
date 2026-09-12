@@ -46,6 +46,7 @@ from .job_ops import (
     write_siplace_csv,
     write_assembleon_csv,
     write_universal_csv,
+    write_aoi_csv,
     assign_barcodes,
     check_kitting,
     write_kitting_list,
@@ -79,6 +80,10 @@ from .cad_cam import (
     parse_eagle_mnt,
     parse_orcad_max,
     parse_cadence,
+    parse_ipc2581_panel,
+    parse_odb_stephdr,
+    find_odb_stephdr,
+    apply_cad_panel,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
@@ -1142,6 +1147,15 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
 
+    if action == "aoi-export":
+        path = write_aoi_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
     if action == "ipc356-import":
         recs = parse_ipc356(kw.get("input") or plc)
         info = apply_ipc356(placements, recs)
@@ -1168,6 +1182,10 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             stamp_board_box(placements, box)
             info["board_w"] = round(box[2] - box[0], 4)
             info["board_h"] = round(box[3] - box[1], 4)
+        panel = parse_ipc2581_panel(srcp)
+        if panel:
+            placements, pan = apply_cad_panel(placements, panel)
+            info.update(pan)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text(
             "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
@@ -1184,6 +1202,10 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         nets = parse_odb_nets(srcp)
         if nets:
             info["nets"] = apply_cad_nets(placements, nets).get("matched", 0)
+        hdr = find_odb_stephdr(srcp)
+        if hdr is not None:
+            placements, pan = apply_cad_panel(placements, parse_odb_stephdr(hdr))
+            info.update(pan)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text(
             "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
@@ -1424,6 +1446,27 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
             encoding="utf-8",
         )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "ipc2581-panel":
+        srcp = Path(kw.get("input") or plc)
+        spec = parse_ipc2581_panel(srcp)
+        placements, info = apply_cad_panel(placements, spec)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("copies={0}\n".format(info.get("copies")), encoding="utf-8")
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "odb-panel":
+        srcp = Path(kw.get("input") or plc)
+        hdr = find_odb_stephdr(srcp) or srcp
+        spec = parse_odb_stephdr(hdr)
+        placements, info = apply_cad_panel(placements, spec)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("copies={0}\n".format(info.get("copies")), encoding="utf-8")
         info["action"] = action
         info["out"] = str(dest)
         return info

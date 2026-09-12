@@ -1337,6 +1337,30 @@ def write_universal_csv(placements, path: str | Path) -> Path:
     return path
 
 
+def write_aoi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """SPI / AOI inspection centroid CSV (industrial when GerView has no AOI exporter)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#AOI", "Ref,X,Y,R,Side,Part"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                sd,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def assign_barcodes(placements, *, program: str = "") -> int:
     """SMT kitting barcode: material (or program-material) when missing."""
     n = 0
