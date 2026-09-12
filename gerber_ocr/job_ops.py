@@ -528,7 +528,7 @@ def align_to_pads(placements: list[Placement], indices=None) -> int:
 
 
 def align_cad_to_pads(placements: list[Placement], pads, indices=None) -> int:
-    """SMT-MES align_comp_to_pads: shift the whole CAD overlay onto pad AABB center."""
+    """SMT-MES align_comp_to_pads: shift the overlay onto pad-extent OBB center."""
     if not placements or not pads:
         return 0
     cx, cy, _w, _h, _rot = pads_obb(pads)

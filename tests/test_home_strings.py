@@ -741,6 +741,14 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "TopSideOnly" in CS
     assert "BotSideOnly" in CS
     assert "p.Rot + pr" in CS
+    assert "HitsGraphic" in CS
+    assert "gp.Pts" in src[src.find("void AlignCadOverlay") : src.find("void GuessArray")]
+    assert "add(Gv.ExtractLamp, ExtractLampPads)" in src
+    assert "add(Gv.AlignPad, AlignPads)" in src
+    assert '"extract-lamp"' in job_src
+    assert '"extract-isolated"' in job_src
+    lamp = Path(ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
+    assert "extract-same-size" in lamp[lamp.find("if action in (") : lamp.find("elif not pads and cache_pads")]
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

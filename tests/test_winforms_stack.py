@@ -208,6 +208,7 @@ def test_winforms_project_is_gerview_stack():
     assert "DrawPcbFrame" in src
     assert "FinishProgramImport" in src
     assert "FilterCoordSide" in src
+    assert "HitsGraphic" in src
     assert "UndoDeletedPads" in src
     assert "LiveChanged" in src
     assert "InsertAtCross" in src

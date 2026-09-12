@@ -268,7 +268,13 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             except Exception:
                 cache_pads, cache_outlines = [], None
             else:
-                if action == "extract-pad-recog":
+                if action in (
+                    "extract-pad-recog",
+                    "extract-lamp",
+                    "extract-isolated",
+                    "extract-same-size",
+                    "extract-same-material",
+                ) and cache_pads:
                     pads, outlines = cache_pads, cache_outlines
                 elif not pads and cache_pads:
                     pads, outlines = cache_pads, cache_outlines

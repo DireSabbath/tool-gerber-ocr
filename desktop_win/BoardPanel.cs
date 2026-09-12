@@ -1150,7 +1150,7 @@ sealed class BoardPanel : Panel
         {
             foreach (var gp in GraphicPads)
             {
-                bool hit = HitsPad(gp.X, gp.Y, gp.W, gp.H, mm);
+                bool hit = HitsGraphic(gp, mm);
                 gp.Selected = hit || (add && gp.Selected);
                 if (!add && !hit) gp.Selected = false;
             }
@@ -1283,6 +1283,23 @@ sealed class BoardPanel : Panel
         float bottom = (float)y - bh * 0.5f;
         float top = (float)y + bh * 0.5f;
         return left <= mm.Right && right >= mm.Left && bottom <= mm.Bottom && top >= mm.Top;
+    }
+
+    static bool HitsGraphic(GraphicPad gp, RectangleF mm)
+    {
+        if (gp.Pts != null && gp.Pts.Length >= 3)
+        {
+            double xmin = gp.Pts[0].X, xmax = gp.Pts[0].X, ymin = gp.Pts[0].Y, ymax = gp.Pts[0].Y;
+            for (int i = 1; i < gp.Pts.Length; i++)
+            {
+                xmin = Math.Min(xmin, gp.Pts[i].X);
+                xmax = Math.Max(xmax, gp.Pts[i].X);
+                ymin = Math.Min(ymin, gp.Pts[i].Y);
+                ymax = Math.Max(ymax, gp.Pts[i].Y);
+            }
+            return xmin <= mm.Right && xmax >= mm.Left && ymin <= mm.Bottom && ymax >= mm.Top;
+        }
+        return HitsPad(gp.X, gp.Y, gp.W, gp.H, mm);
     }
 
     static bool IsArrayCopy(string name)

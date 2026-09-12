@@ -373,3 +373,30 @@ def test_set_mark_from_selected_pads(tmp_path: Path):
     back = {p.refdes: p for p in load_plc_ex(job2["out"])}
     assert "MARK1" in back and "MARK2" in back
     assert abs(back["MARK2"].x - 8.0) < 1e-9
+
+
+def test_extract_lamp_prefers_cache_over_boxes(tmp_path: Path):
+    from gerber_ocr.gerber import Flash, GerberLayer
+    from gerber_ocr.view_layers import ViewLayer
+    from gerber_ocr.winforms_preview import save_preview_outputs
+
+    flashes = [
+        Flash("p", 0.0, 0.0, 0.8, 0.8, "R", 10),
+        Flash("p", 1.4, 0.0, 0.8, 0.8, "R", 10),
+        Flash("p", 0.0, 1.4, 0.8, 0.8, "R", 10),
+        Flash("p", 1.4, 1.4, 0.8, 0.8, "R", 10),
+    ]
+    g = GerberLayer("paste.gtp", "mm", 4, {}, flashes, [], [])
+    paste = ViewLayer("p", "paste.gtp", "gerber", (255, 0, 0), parsed=g, view_kind="paste", visible=True)
+    png = tmp_path / "p.png"
+    save_preview_outputs(png, [paste], (-2.0, -2.0, 6.0, 6.0), 12.0, placements=[])
+    job = run_job(
+        action="extract-lamp",
+        boxes="99,99,0.2,0.2",
+        cache=str(png.with_suffix(".job.pkl")),
+        out=str(tmp_path / "lamp.plc"),
+    )
+    assert job["count"] >= 1
+    rows = load_plc_ex(job["out"])
+    assert any((r.refdes or "").startswith("LED") or (r.refdes or "").startswith("P") for r in rows)
+

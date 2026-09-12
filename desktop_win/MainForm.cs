@@ -505,6 +505,11 @@ sealed class MainForm : Form
         add(Gv.CompMarquee, () => { _board.GraphicMode = false; Flash(Gv.CompMarquee); });
         add(Gv.CtrlMarquee, () => { _board.AdditiveMarquee = true; _board.GraphicMode = false; Flash(Gv.CtrlMarquee); });
         add(Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
+        add(Gv.ExtractPadCenter, ExtractPadCenters);
+        add(Gv.ExtractSameSize, ExtractSameSizePads);
+        add(Gv.ExtractIsolated, ExtractIsolatedPads);
+        add(Gv.ExtractLamp, ExtractLampPads);
+        add(Gv.AlignPad, AlignPads);
         add(Gv.SameKind, SelectSameKind);
         item(m, Gv.DeleteSel, DeleteSelected);
         add(Gv.DeletedUnder, DeleteUnderCross);
@@ -789,10 +794,23 @@ sealed class MainForm : Form
         {
             if (!gp.Selected) continue;
             any = true;
-            xmin = Math.Min(xmin, gp.X - gp.W / 2.0);
-            xmax = Math.Max(xmax, gp.X + gp.W / 2.0);
-            ymin = Math.Min(ymin, gp.Y - gp.H / 2.0);
-            ymax = Math.Max(ymax, gp.Y + gp.H / 2.0);
+            if (gp.Pts != null && gp.Pts.Length >= 3)
+            {
+                foreach (var pt in gp.Pts)
+                {
+                    xmin = Math.Min(xmin, pt.X);
+                    xmax = Math.Max(xmax, pt.X);
+                    ymin = Math.Min(ymin, pt.Y);
+                    ymax = Math.Max(ymax, pt.Y);
+                }
+            }
+            else
+            {
+                xmin = Math.Min(xmin, gp.X - gp.W / 2.0);
+                xmax = Math.Max(xmax, gp.X + gp.W / 2.0);
+                ymin = Math.Min(ymin, gp.Y - gp.H / 2.0);
+                ymax = Math.Max(ymax, gp.Y + gp.H / 2.0);
+            }
         }
         if (!any) { Flash(Gv.NeedGraphic); return; }
         double cx = (xmin + xmax) / 2.0;
@@ -1148,8 +1166,9 @@ sealed class MainForm : Form
 
     void ExtractIsolatedPads()
     {
-        string boxes = SelectedGraphicBoxes();
-        string extra = string.IsNullOrEmpty(boxes) ? "" : "--boxes " + Q(boxes);
+        string extra = "";
+        string all = AllGraphicBoxes();
+        if (all.Length > 0) extra += " --boxes " + Q(all);
         if (!_includeSamples) extra += " --visible 0";
         string layer = SelectedLayerName();
         if (layer.Length > 0) extra += " --layer " + Q(layer);
@@ -1158,8 +1177,9 @@ sealed class MainForm : Form
 
     void ExtractLampPads()
     {
-        string boxes = SelectedGraphicBoxes();
-        string extra = string.IsNullOrEmpty(boxes) ? "" : "--boxes " + Q(boxes);
+        string extra = "";
+        string all = AllGraphicBoxes();
+        if (all.Length > 0) extra += " --boxes " + Q(all);
         if (!_includeSamples) extra += " --visible 0";
         string layer = SelectedLayerName();
         if (layer.Length > 0) extra += " --layer " + Q(layer);
