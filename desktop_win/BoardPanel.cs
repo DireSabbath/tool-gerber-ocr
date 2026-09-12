@@ -92,6 +92,12 @@ sealed class BoardPanel : Panel
     public bool AdditiveMarquee;
     public bool CoordLayerOn = true;
     public string ClickTool = "select";
+    public double CadScale = 1;
+    public double CadMx = 1;
+    public double CadMy = 1;
+    public double CadRot;
+    public double CadOffX;
+    public double CadOffY;
     public double BoardEntryDeg { get; set; }
     public string ProductionLine = "";
     public Point MouseClient => _mouse;
@@ -101,6 +107,49 @@ sealed class BoardPanel : Panel
     public event Action<RectangleF>? MarqueeDone;
     public event Action? ViewIdle;
     const int DstInvert = 0x00550009;
+
+    public void CadWorld(BoardPart p, out double x, out double y)
+    {
+        x = p.X * CadScale;
+        y = p.Y * CadScale;
+        x *= CadMx;
+        y *= CadMy;
+        if (Math.Abs(CadRot) > 1e-12)
+        {
+            double rad = CadRot * Math.PI / 180.0;
+            double c = Math.Cos(rad), s = Math.Sin(rad);
+            double nx = x * c - y * s;
+            double ny = x * s + y * c;
+            x = nx;
+            y = ny;
+        }
+        x += CadOffX;
+        y += CadOffY;
+    }
+
+    public void CadDrawSize(BoardPart p, out double w, out double h)
+    {
+        w = Math.Abs(p.W * CadScale);
+        h = Math.Abs(p.H * CadScale);
+        double a = Math.Abs(CadRot);
+        a = a - Math.Floor(a / 180.0) * 180.0;
+        if (Math.Abs(a - 90.0) < 0.5)
+        {
+            double t = w;
+            w = h;
+            h = t;
+        }
+    }
+
+    public void ResetCadOverlay()
+    {
+        CadScale = 1;
+        CadMx = 1;
+        CadMy = 1;
+        CadRot = 0;
+        CadOffX = 0;
+        CadOffY = 0;
+    }
 
     [DllImport("gdi32.dll")]
     static extern bool PatBlt(IntPtr hdc, int x, int y, int w, int h, int rop);
@@ -778,10 +827,12 @@ sealed class BoardPanel : Panel
         {
             if (HideArray && IsArrayCopy(p.Refdes))
                 continue;
-            float bw = (float)(p.W * Ppm);
-            float bh = (float)(p.H * Ppm);
-            float bx = (float)((p.X - Origin[0]) * Ppm) - bw / 2f;
-            float by = (float)((Origin[3] - p.Y) * Ppm) - bh / 2f;
+            CadWorld(p, out double px, out double py);
+            CadDrawSize(p, out double pw, out double ph);
+            float bw = (float)(pw * Ppm);
+            float bh = (float)(ph * Ppm);
+            float bx = (float)((px - Origin[0]) * Ppm) - bw / 2f;
+            float by = (float)((Origin[3] - py) * Ppm) - bh / 2f;
             var r = new RectangleF(bx, by, Math.Max(bw, 1f), Math.Max(bh, 1f));
             if (_findPulse && p.Selected)
             {
@@ -792,8 +843,8 @@ sealed class BoardPanel : Panel
             if (p.Selected)
             {
                 float half = (float)(SelectCrossMm * Ppm);
-                float cx = (float)((p.X - Origin[0]) * Ppm);
-                float cy = (float)((Origin[3] - p.Y) * Ppm);
+                float cx = (float)((px - Origin[0]) * Ppm);
+                float cy = (float)((Origin[3] - py) * Ppm);
                 g.DrawLine(sel, cx - half, cy, cx + half, cy);
                 g.DrawLine(sel, cx, cy - half, cx, cy + half);
             }
@@ -1068,7 +1119,9 @@ sealed class BoardPanel : Panel
         BoardPart? hit = null;
         foreach (var p in Parts)
         {
-            if (Math.Abs(p.X - x) <= Math.Max(p.W, 0.4) / 2.0 && Math.Abs(p.Y - y) <= Math.Max(p.H, 0.4) / 2.0)
+            CadWorld(p, out double px, out double py);
+            CadDrawSize(p, out double pw, out double ph);
+            if (Math.Abs(px - x) <= Math.Max(pw, 0.4) / 2.0 && Math.Abs(py - y) <= Math.Max(ph, 0.4) / 2.0)
                 hit = p;
         }
         foreach (var p in Parts)
@@ -1090,7 +1143,10 @@ sealed class BoardPanel : Panel
         }
         foreach (var p in Parts)
         {
-            bool hit = HitsMarquee(p, mm);
+            CadWorld(p, out double px, out double py);
+            CadDrawSize(p, out double pw, out double ph);
+            var box = new BoardPart { X = px, Y = py, W = pw, H = ph };
+            bool hit = HitsMarquee(box, mm);
             if (hit) p.Selected = true;
             else if (!add) p.Selected = false;
         }
@@ -1252,7 +1308,8 @@ sealed class BoardPanel : Panel
         foreach (var p in Parts)
         {
             if (!p.Selected) continue;
-            p.Rot = Math.Atan2(y - p.Y, x - p.X) * 180.0 / Math.PI;
+            CadWorld(p, out double px, out double py);
+            p.Rot = Math.Atan2(y - py, x - px) * 180.0 / Math.PI;
             if (p.Rot < 0) p.Rot += 360;
         }
     }

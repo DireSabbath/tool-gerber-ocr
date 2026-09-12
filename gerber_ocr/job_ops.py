@@ -552,6 +552,26 @@ def align_cad_to_pads(placements: list[Placement], pads, indices=None) -> int:
     return len(placements)
 
 
+def cad_world_pos(x, y, *, scale=1, mx=1, my=1, rot=0, offx=0, offy=0):
+    """SMT-MES overlay: scale, then mx/my, then rotate about 0, then offx/offy."""
+    wx = float(x) * float(scale if scale not in (None, "") else 1)
+    wy = float(y) * float(scale if scale not in (None, "") else 1)
+    wx *= float(mx if mx not in (None, "") else 1)
+    wy *= float(my if my not in (None, "") else 1)
+    ang = math.radians(float(rot or 0))
+    if abs(ang) > 1e-15:
+        c, s = math.cos(ang), math.sin(ang)
+        wx, wy = wx * c - wy * s, wx * s + wy * c
+    return wx + float(offx or 0), wy + float(offy or 0)
+
+
+def cad_display_pos(x, y, *, origin=(0.0, 0.0), **kw):
+    """Table X/Y = world - CAD origin (canvas stays put)."""
+    wx, wy = cad_world_pos(x, y, **kw)
+    ox, oy = (origin or (0.0, 0.0))[0], (origin or (0.0, 0.0))[1]
+    return wx - float(ox), wy - float(oy)
+
+
 def apply_cad_xform(placements: list[Placement], *, deg=0, mx=1, my=1, origin=(0.0, 0.0), scale=1) -> int:
     """Bake SMT-MES CAD overlay: unit scale, then mx/my, then rotate about origin."""
     try:

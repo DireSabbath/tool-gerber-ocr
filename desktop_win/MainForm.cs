@@ -339,7 +339,12 @@ sealed class MainForm : Form
         item(view, Gv.Measure, BeginMeasure);
         item(view, Gv.PickColor, PickLayerColor);
         item(view, Gv.CoordLayer, () => { _board.ShowMarkers = !_board.ShowMarkers; Flash(Gv.CoordLayer); });
-        item(view, Gv.MirrorFront, () => { _board.MirrorFront(); RefreshCoordList(); Flash(Gv.MirrorFront); });
+        item(view, Gv.MirrorFront, () => {
+            if (!HasCadOverlay()) _board.MirrorFront();
+            RefreshCoordList();
+            _board.Invalidate();
+            Flash(Gv.MirrorFront);
+        });
         item(view, Gv.Local, LocalZoom);
         item(view, Gv.DrawRot, BeginDrawRot);
         menu.Items.Add(view);
@@ -427,11 +432,11 @@ sealed class MainForm : Form
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
         item(job, Gv.TwoPoint, BeginTwoPoint);
-        item(job, Gv.CadRot90, () => RunJob("cad-xform", "--deg 90", Gv.CadRot90));
-        item(job, Gv.CadMirrorX, () => RunJob("cad-xform", "--mx=-1", Gv.CadMirrorX));
-        item(job, Gv.CadMirrorY, () => RunJob("cad-xform", "--my=-1", Gv.CadMirrorY));
-        item(job, Gv.CadUnitMil, () => RunJob("cad-xform", "--factor 0.0254", Gv.CadUnitMil));
-        item(job, Gv.CadUnitInch, () => RunJob("cad-xform", "--factor 25.4", Gv.CadUnitInch));
+        item(job, Gv.CadRot90, CadRotate90);
+        item(job, Gv.CadMirrorX, () => CadMirror(-1, 1, Gv.CadMirrorX));
+        item(job, Gv.CadMirrorY, () => CadMirror(1, -1, Gv.CadMirrorY));
+        item(job, Gv.CadUnitMil, () => CadSetScale(0.0254, Gv.CadUnitMil));
+        item(job, Gv.CadUnitInch, () => CadSetScale(25.4, Gv.CadUnitInch));
         item(job, Gv.CadOrigin, BeginCadOrigin);
         item(job, Gv.SetOrigin, SetAutoOrigin);
         item(job, Gv.FiducialOrigin, FiducialOrigin);
@@ -707,12 +712,91 @@ sealed class MainForm : Form
     {
         if (HasCadOverlay())
         {
-            string boxes = SelectedGraphicBoxes();
-            if (string.IsNullOrEmpty(boxes)) { Flash(Gv.NeedGraphic); return; }
-            RunJob("align-cad-pads", SelectedArg() + " --boxes " + Q(boxes) + PreviewCacheArg(), Gv.AlignPad);
+            AlignCadOverlay();
             return;
         }
         RunJob("align-pad", SelectedArg(), Gv.AlignPad);
+    }
+
+    void CadRotate90()
+    {
+        _board.CadRot += 90;
+        if (_board.CadRot >= 360) _board.CadRot -= 360;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(Gv.CadRot90);
+    }
+
+    void CadMirror(double mx, double my, string done)
+    {
+        if (mx < 0) _board.CadMx *= -1;
+        if (my < 0) _board.CadMy *= -1;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(done);
+    }
+
+    void CadSetScale(double scale, string done)
+    {
+        _board.CadScale = scale;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(done);
+    }
+
+    void SyncCadOverlay()
+    {
+        _sub.CadScale = _board.CadScale;
+        _sub.CadMx = _board.CadMx;
+        _sub.CadMy = _board.CadMy;
+        _sub.CadRot = _board.CadRot;
+        _sub.CadOffX = _board.CadOffX;
+        _sub.CadOffY = _board.CadOffY;
+    }
+
+    void ResetCadOverlay()
+    {
+        _cadOx = 0;
+        _cadOy = 0;
+        _board.ResetCadOverlay();
+        SyncCadOverlay();
+    }
+
+    void AlignCadOverlay()
+    {
+        double xmin = 1e9, ymin = 1e9, xmax = -1e9, ymax = -1e9;
+        bool any = false;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            any = true;
+            xmin = Math.Min(xmin, gp.X - gp.W / 2.0);
+            xmax = Math.Max(xmax, gp.X + gp.W / 2.0);
+            ymin = Math.Min(ymin, gp.Y - gp.H / 2.0);
+            ymax = Math.Max(ymax, gp.Y + gp.H / 2.0);
+        }
+        if (!any) { Flash(Gv.NeedGraphic); return; }
+        double cx = (xmin + xmax) / 2.0;
+        double cy = (ymin + ymax) / 2.0;
+        BoardPart? target = null;
+        foreach (var p in _board.Parts)
+            if (p.Selected) { target = p; break; }
+        if (target == null && _board.Parts.Count > 0) target = _board.Parts[0];
+        if (target == null) { Flash(Gv.NoParts); return; }
+        _board.CadWorld(target, out double wx, out double wy);
+        _board.CadOffX += cx - wx;
+        _board.CadOffY += cy - wy;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(Gv.AlignPad);
     }
 
     void GuessArray(out double dx, out double dy, out int nx, out int ny)
@@ -1998,9 +2082,11 @@ sealed class MainForm : Form
         if (hit == null) { Flash(Gv.NoParts); return; }
         _board.ShowMarkers = true;
         _board.ShowLabels = true;
-        double hw = Math.Max(Math.Abs(hit.W), 1.6);
-        double hh = Math.Max(Math.Abs(hit.H), 1.6);
-        _board.ZoomToMm(hit.X - hw, hit.Y - hh, hit.X + hw, hit.Y + hh);
+        _board.CadWorld(hit, out double hx, out double hy);
+        _board.CadDrawSize(hit, out double hw0, out double hh0);
+        double hw = Math.Max(Math.Abs(hw0), 1.6);
+        double hh = Math.Max(Math.Abs(hh0), 1.6);
+        _board.ZoomToMm(hx - hw, hy - hh, hx + hw, hy + hh);
         Flash(Gv.Locate);
     }
 
@@ -2409,7 +2495,10 @@ sealed class MainForm : Form
     {
         var sb = new StringBuilder();
         foreach (var p in _board.Parts)
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, p.X - _cadOx, p.Y - _cadOy));
+        {
+            _board.CadWorld(p, out double cx, out double cy);
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, cx - _cadOx, cy - _cadOy));
+        }
         Clipboard.SetText(sb.ToString());
         Flash(Gv.CopiedClip);
     }
@@ -3098,10 +3187,12 @@ sealed class MainForm : Form
         {
             if (!p.Selected) continue;
             any = true;
-            minX = Math.Min(minX, p.X - p.W / 2.0);
-            maxX = Math.Max(maxX, p.X + p.W / 2.0);
-            minY = Math.Min(minY, p.Y - p.H / 2.0);
-            maxY = Math.Max(maxY, p.Y + p.H / 2.0);
+            _board.CadWorld(p, out double px, out double py);
+            _board.CadDrawSize(p, out double pw, out double ph);
+            minX = Math.Min(minX, px - pw / 2.0);
+            maxX = Math.Max(maxX, px + pw / 2.0);
+            minY = Math.Min(minY, py - ph / 2.0);
+            maxY = Math.Max(maxY, py + ph / 2.0);
         }
         foreach (var gp in _board.GraphicPads)
         {
@@ -3117,10 +3208,12 @@ sealed class MainForm : Form
             foreach (var p in _board.Parts)
             {
                 any = true;
-                minX = Math.Min(minX, p.X - p.W / 2.0);
-                maxX = Math.Max(maxX, p.X + p.W / 2.0);
-                minY = Math.Min(minY, p.Y - p.H / 2.0);
-                maxY = Math.Max(maxY, p.Y + p.H / 2.0);
+                _board.CadWorld(p, out double px, out double py);
+                _board.CadDrawSize(p, out double pw, out double ph);
+                minX = Math.Min(minX, px - pw / 2.0);
+                maxX = Math.Max(maxX, px + pw / 2.0);
+                minY = Math.Min(minY, py - ph / 2.0);
+                maxY = Math.Max(maxY, py + ph / 2.0);
             }
         }
         if (!any) { Flash(Gv.NoParts); return; }
@@ -3148,7 +3241,8 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc) + " -o " + Q(outp) + " " + extra;
         StartPython(args, done, () =>
         {
-            if (File.Exists(outp)) LoadParts(outp);
+            if (File.Exists(outp) && !HasCadOverlay())
+                LoadParts(outp);
             ReloadPreview();
             _board.ShowMarkers = true;
             RefreshCoordList();
@@ -3461,8 +3555,7 @@ sealed class MainForm : Form
         _coords.Items.Clear();
         _source = null;
         _layerName.Text = "";
-        _cadOx = 0;
-        _cadOy = 0;
+        ResetCadOverlay();
     }
 
     void Autoload()
@@ -3724,12 +3817,14 @@ sealed class MainForm : Form
         sb.Append("refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat\tpads_xy\textra\n");
         foreach (var p in _board.Parts)
         {
+            _board.CadWorld(p, out double wx, out double wy);
+            _board.CadDrawSize(p, out double ww, out double hh);
             sb.Append(SafePlc(p.Refdes)).Append('\t');
-            sb.Append(p.X.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
-            sb.Append(p.Y.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(wx.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(wy.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(p.Rot.ToString("0.00", CultureInfo.InvariantCulture)).Append('\t');
-            sb.Append(p.W.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
-            sb.Append(p.H.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(ww.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(hh.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(p.Pads.ToString(CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(p.Score.ToString("0.000", CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(SafePlc(p.Match)).Append('\t');
@@ -4141,8 +4236,7 @@ sealed class MainForm : Form
 
     void LoadParts(string path)
     {
-        _cadOx = 0;
-        _cadOy = 0;
+        ResetCadOverlay();
         _board.Parts.Clear();
         if (!File.Exists(path))
         {
@@ -4382,11 +4476,12 @@ sealed class MainForm : Form
                         && !string.Equals(side.Substring(0, 1), _side, StringComparison.OrdinalIgnoreCase))
                         continue;
                 }
+                _board.CadWorld(p, out double wx, out double wy);
                 var item = new ListViewItem(new[]
                 {
                     p.Refdes,
-                    (p.X - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
-                    (p.Y - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
+                    (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
+                    (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
                 });
                 item.Tag = i;
                 if (p.Selected)
@@ -4521,6 +4616,7 @@ sealed class MainForm : Form
         _sub.HideArray = _board.HideArray;
         _sub.AbsStatus = _board.AbsStatus;
         _sub.Negative = _board.Negative;
+        SyncCadOverlay();
         if (!dual) return;
         string mainPath = _side == "B" ? b : t;
         string subPath = _side == "B" ? t : b;

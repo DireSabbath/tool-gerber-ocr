@@ -229,3 +229,17 @@ def test_extract_pad_recog_cache_skips_plc_pads(tmp_path: Path):
     )
     assert job["count"] == 0
     assert load_plc_ex(job["out"]) == []
+
+
+def test_cad_world_pos_is_display():
+    from gerber_ocr.job_ops import cad_display_pos, cad_world_pos
+
+    x, y = cad_world_pos(10.0, 4.0, scale=1, mx=1, my=1, rot=90, offx=1.0, offy=2.0)
+    assert abs(x - (-4.0 + 1.0)) < 1e-9
+    assert abs(y - (10.0 + 2.0)) < 1e-9
+    dx, dy = cad_display_pos(10.0, 4.0, scale=1, mx=1, my=1, rot=0, offx=0, offy=0, origin=(3.0, 1.0))
+    assert abs(dx - 7.0) < 1e-9
+    assert abs(dy - 3.0) < 1e-9
+    milx, mily = cad_world_pos(1000.0, 2000.0, scale=0.0254)
+    assert abs(milx - 25.4) < 1e-9
+    assert abs(mily - 50.8) < 1e-9

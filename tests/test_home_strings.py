@@ -670,7 +670,7 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "extract-pad-recog" in src
     assert "HasCadOverlay" in src
     assert "extract-pad-recog" in job_src
-    assert "align-cad-pads" in src
+    assert "AlignCadOverlay" in src
     assert "PreviewCacheArg" in src
     assert "ZoomToMm" in src
     assert "FindNextComp" in src
@@ -678,16 +678,20 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "IndexOf(needle" in src
     assert "PartPassesFind" in src
     assert "PulseFind" in src
-    assert "cad-xform" in src
-    assert "--mx=-1" in src
+    assert "CadRot += 90" in src
+    assert "CadMx *=" in src
+    assert "CadSetScale(0.0254" in src
     assert "BeginCadOrigin" in src
     assert "ClickTool = \"cadorg\"" in src
+    assert "void CadWorld" in CS
     assert "extra[\"cad\"] = extra.get(\"cad\") or \"PNP\"" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
     assert "match == \"PNP\"" in src
     assert "def pads_from_view_layers" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
     assert "def align_cad_to_pads" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
     assert "def apply_cad_xform" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "def cad_world_pos" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
     assert "cad-xform" in job_src
+    assert "align-cad-pads" in job_src
     assert "if (n > 0) LoadParts(outp)" not in src
     assert "FirstPadLayerName" in src
     assert "layer-rot90" in src

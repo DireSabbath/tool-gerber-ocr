@@ -29,6 +29,8 @@ def test_winforms_project_is_gerview_stack():
     assert "DashStyle.Dash" in src
     assert "DrawMarqueeGdi" in src
     assert "HitsMarquee" in src
+    assert "void CadWorld" in src
+    assert "CadScale" in src
     assert "pcbImagePanel" in src
     assert "PcbImagePanel_Paint" in src
     assert "PaintBoard" in src
