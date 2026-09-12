@@ -592,6 +592,57 @@ def apply_export_profile(placements: list[Placement]) -> dict:
     return {"count": len(placements), "material": n_mat, "height": n_h, "board_fix": YAMAHA_BOARD_FIX, "polarity": POLARITY_DEFAULT}
 
 
+def apply_layer_roles(layers, specs) -> int:
+    """IPC-2581 / ODB matrix layer function -> ViewLayer.view_kind."""
+    n = 0
+    by = {}
+    for spec in specs or []:
+        name = str(spec.get("name") or "").strip().lower()
+        if name:
+            by[name] = spec
+    kind_map = {
+        "paste": "paste",
+        "silk": "silk",
+        "pads": "copper",
+        "copper": "copper",
+        "outline": "outline",
+        "mask": "mask",
+        "soldermask": "mask",
+        "legend": "silk",
+        "signal": "copper",
+        "profile": "outline",
+    }
+    for la in layers or []:
+        key = Path(str(getattr(la, "name", "") or "")).name.lower()
+        parent = Path(str(getattr(la, "path", "") or getattr(la, "name", "") or "")).parent.name.lower()
+        spec = by.get(key) or by.get(parent)
+        if spec is None:
+            for name, cand in by.items():
+                if name and (name in key or name in parent):
+                    spec = cand
+                    break
+        if spec is None:
+            continue
+        role = str(spec.get("role") or spec.get("view_kind") or "").strip().lower()
+        fn = str(spec.get("function") or spec.get("type") or "").lower()
+        if not role:
+            blob = fn + " " + str(spec.get("name") or "").lower()
+            for token, kind in kind_map.items():
+                if token in blob:
+                    role = kind
+                    break
+        kind = kind_map.get(role, role if role in {"paste", "silk", "copper", "outline", "mask"} else "")
+        if kind:
+            la.view_kind = kind
+            n += 1
+        side = str(spec.get("side") or "")
+        if side:
+            extra = dict(getattr(la, "extra", None) or {})
+            extra["side"] = side
+            la.extra = extra
+    return n
+
+
 def check_coords(placements: list[Placement], table_path: str | Path, *, tol: float = 0.05) -> dict:
     rows = parse_table(table_path)
     report = reconcile_placements(placements, rows, tol=tol)

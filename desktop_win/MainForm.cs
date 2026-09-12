@@ -300,6 +300,9 @@ sealed class MainForm : Form
         item(file, Gv.ImportGencad, ImportGencad);
         item(file, Gv.ImportIdf, ImportIdf);
         item(file, Gv.ImportDsn, ImportDsn);
+        item(file, Gv.OdbPads, ExtractOdbPads);
+        item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
+        item(file, Gv.ImportStock, ImportStock);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
@@ -431,6 +434,7 @@ sealed class MainForm : Form
         item(job, Gv.FeederCheck, CheckFeederSetup);
         item(job, Gv.Kitting, ExportKitting);
         item(job, Gv.KittingCheck, CheckKitting);
+        item(job, Gv.Shortage, ExportShortage);
         item(job, Gv.MesReport, ExportMesReport);
         item(job, Gv.BlockCopy, () => Method2());
         item(job, Gv.GeomMatch, () => RunJob("geom-match", SelectedArg(), Gv.GeomMatch));
@@ -1839,7 +1843,62 @@ sealed class MainForm : Form
     void CheckKitting()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
-        RunJob("kitting-check", "", Gv.KittingCheck);
+        using var dlg = new OpenFileDialog { Title = Gv.ImportStock, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        string extra = "";
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            extra = "--input " + Q(dlg.FileName);
+        RunJob("kitting-check", extra, Gv.KittingCheck);
+    }
+
+    void ImportStock()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportStock, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-stock.plc");
+        string args = "-m gerber_ocr job --action stock-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportStock, () => { LoadParts(outp); Flash(Gv.ImportStock); });
+    }
+
+    void ExportShortage()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var inv = new OpenFileDialog { Title = Gv.ImportStock, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        string extra = "";
+        if (inv.ShowDialog(this) == DialogResult.OK)
+            extra = " --input " + Q(inv.FileName);
+        using var dlg = new SaveFileDialog { Title = Gv.Shortage, Filter = "Excel|*.xlsx", FileName = "shortage.xlsx" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action shortage --plc " + Q(plc) + extra + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.Shortage, () => Flash(Gv.Shortage));
+    }
+
+    void ExtractOdbPads()
+    {
+        using var dlg = new FolderBrowserDialog { Description = Gv.OdbPads };
+        string src = "";
+        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
+            src = dlg.SelectedPath;
+        else
+        {
+            using var file = new OpenFileDialog { Title = Gv.OdbPads, Filter = "ODB++|features;features2;matrix|*.*|*.*" };
+            if (file.ShowDialog(this) != DialogResult.OK) return;
+            src = file.FileName;
+        }
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-odb-pads.plc");
+        string args = "-m gerber_ocr job --action odb-pads --input " + Q(src) + " -o " + Q(outp);
+        StartPython(args, Gv.OdbPads, () => { LoadParts(outp); Flash(Gv.OdbPads); });
+    }
+
+    void ApplyIpc2581Layers()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.Ipc2581Layers, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunCam("ipc2581-layers", "--input " + Q(dlg.FileName), Gv.Ipc2581Layers);
     }
 
     void ImportBom()

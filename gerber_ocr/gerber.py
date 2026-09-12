@@ -798,7 +798,13 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     if looks_like_excellon(text, str(path)):
         layer = parse_excellon_text(text, path=str(path))
     else:
-        layer = parse_gerber_text(text, path=str(path))
+        from .odb import gerber_from_odb_features_text, looks_like_odb_features
+
+        name = path.name.lower()
+        if looks_like_odb_features(text) or name in {"features", "features2"}:
+            layer = gerber_from_odb_features_text(text, path=str(path))
+        else:
+            layer = parse_gerber_text(text, path=str(path))
     _PARSE_CACHE[key] = layer
     if len(_PARSE_CACHE) > 512:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))
@@ -866,7 +872,10 @@ def _suffix(name: str) -> str:
 
 def path_side(path: str) -> str:
     """front / back / both from filename (gtl vs gbl, 表面 vs 里面)."""
-    name = Path(str(path)).name.lower()
+    pth = Path(str(path))
+    name = pth.name.lower()
+    parent = pth.parent.name.lower()
+    blob = name + " " + parent
     ext = _suffix(name)
     if ext in {"gko", "gm1"}:
         return "both"
@@ -875,11 +884,15 @@ def path_side(path: str) -> str:
     if ext in {"gtl", "gto", "gts", "gtp"}:
         return "front"
     stem = Path(name).stem
-    if any(k in name for k in ("bottom", "backside", "反面", "里面", "背面")):
+    if any(k in blob for k in ("bottom", "backside", "反面", "里面", "背面")):
+        return "back"
+    if parent in {"bot", "back"} or parent.endswith(("-bot", "_bot", "-back", "_bottom", "-bottom")):
         return "back"
     if stem in {"bot", "back"} or stem.endswith("-bot") or stem.endswith("_bot") or stem.endswith("-back"):
         return "back"
-    if "top" in name or "正面" in name or "表面" in name:
+    if parent.endswith("bot") or "_bot" in parent or "-bot" in parent:
+        return "back"
+    if "top" in blob or "正面" in blob or "表面" in blob:
         return "front"
     return "front"
 
@@ -928,6 +941,8 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
             continue
         if "profile" in ff or "outline" in ff:
             roles["outline"].append(p)
+            continue
+        if "component" in ff:
             continue
         if "copper" in ff:
             roles["pads"].append(p)

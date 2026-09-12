@@ -95,6 +95,9 @@ _NOEXT_GERBER_NAMES = {
     "gm1",
     "pho",
     "art",
+    "features",
+    "features2",
+    "matrix",
 }
 _NOEXT_NAME_TOKENS = (
     "silk",
@@ -219,10 +222,28 @@ def collect_gerbers(folder: str | Path) -> list[str]:
         path = Path(ent.path)
         if is_gerber_suffix(suf):
             files.append(str(path))
+        elif name.lower() in {"features", "features2"}:
+            files.append(str(path))
         elif suf == "" and _sniff_gerber_header(path):
             files.append(str(path))
-    files.sort(key=lambda s: Path(s).name.lower())
-    return files
+    try:
+        from .odb import looks_like_odb_job, odb_feature_files
+
+        if looks_like_odb_job(folder):
+            for feat in odb_feature_files(folder):
+                files.append(str(feat))
+    except Exception:
+        pass
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for item in files:
+        key = str(Path(item))
+        if key in seen:
+            continue
+        seen.add(key)
+        uniq.append(item)
+    uniq.sort(key=lambda s: Path(s).as_posix().lower())
+    return uniq
 
 
 def job_key(name: str) -> str:

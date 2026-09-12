@@ -45,6 +45,9 @@ from .job_ops import (
     check_kitting,
     write_kitting_list,
     import_pnp_table,
+    load_inventory,
+    apply_inventory,
+    write_shortage_list,
 )
 from .cad_cam import (
     apply_cad_nets,
@@ -59,10 +62,12 @@ from .cad_cam import (
     parse_ipc2581_outline,
     stamp_board_box,
     parse_specctra,
+    parse_ipc2581_layers,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
     apply_export_profile,
+    apply_layer_roles,
     apply_side_visibility,
     check_coords,
     delete_flashes_in_boxes,
@@ -1155,19 +1160,76 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "kitting-check":
         assign_barcodes(placements, program=kw.get("stem") or "")
-        report = check_kitting(placements)
+        inv = None
+        srcp = Path(kw.get("input") or "")
+        if srcp.is_file():
+            inv = load_inventory(srcp)
+            apply_inventory(placements, inv)
+        report = check_kitting(placements, inventory=inv)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text(
-            "ok={0} groups={1} issues={2}\n".format(
+            "ok={0} groups={1} issues={2} shortages={3}\n".format(
                 report.get("ok"),
                 report.get("groups"),
                 len(report.get("issues") or []),
+                len(report.get("shortages") or []),
             ),
             encoding="utf-8",
         )
         report["action"] = action
         report["out"] = str(dest)
         return report
+
+    if action == "stock-import":
+        srcp = Path(kw.get("input") or plc)
+        inv = load_inventory(srcp)
+        n = apply_inventory(placements, inv)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("matched={0} stock={1}\n".format(n, len(inv)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "matched": n, "stock": len(inv)}
+
+    if action == "shortage":
+        inv = None
+        srcp = Path(kw.get("input") or "")
+        if srcp.is_file():
+            inv = load_inventory(srcp)
+            apply_inventory(placements, inv)
+        path = write_shortage_list(
+            placements,
+            dest.with_suffix(".xlsx"),
+            inventory=inv,
+            program=kw.get("stem") or "",
+        )
+        dump_plc(placements, dest.with_suffix(".plc"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "xlsx": str(path)}
+
+    if action == "odb-pads":
+        from .odb import gerber_from_odb_features, gerbers_from_odb_job
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        gs = gerbers_from_odb_job(srcp) if srcp.is_dir() else {str(srcp): gerber_from_odb_features(srcp)}
+        comps = components_from_layers(list(gs.values()), source="odb")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} layers={1}\n".format(len(rows), len(gs)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "layers": len(gs)}
+
+    if action == "ipc2581-layers":
+        srcp = Path(kw.get("input") or plc)
+        specs = parse_ipc2581_layers(srcp)
+        n = 0
+        if kw.get("cache"):
+            layers, origin, ppm = _load_cache(kw)
+            n = apply_layer_roles(layers, specs)
+            from .winforms_preview import write_job_cache
+
+            write_job_cache(kw.get("cache"), layers, origin, ppm)
+        dest.write_text(json.dumps(specs, ensure_ascii=False, indent=2), encoding="utf-8")
+        dest.with_suffix(".notes").write_text("layers={0} applied={1}\n".format(len(specs), n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "layers": len(specs), "applied": n}
 
     if action == "pnp-import":
         srcp = Path(kw.get("input") or kw.get("cad") or plc)

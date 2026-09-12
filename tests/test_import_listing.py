@@ -27,6 +27,8 @@ def test_looks_like_extensionless_gerber_name():
     assert looks_like_extensionless_gerber_name("ts")
     assert looks_like_extensionless_gerber_name("b_cu")
     assert looks_like_extensionless_gerber_name("f_silkscreen")
+    assert looks_like_extensionless_gerber_name("features")
+    assert looks_like_extensionless_gerber_name("features2")
     assert not looks_like_extensionless_gerber_name("payload")
     assert not looks_like_extensionless_gerber_name("keep.gtl")
 

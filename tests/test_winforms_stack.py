@@ -263,6 +263,13 @@ def test_winforms_project_is_gerview_stack():
     assert "SameSide" in src
     assert "dsn-import" in src
     assert "ImportDsn" in src
+    assert "stock-import" in src
+    assert "odb-pads" in src
+    assert "ipc2581-layers" in src
+    assert "ImportStock" in src
+    assert "ExtractOdbPads" in src
+    assert "ExportShortage" in src
+    assert "ApplyIpc2581Layers" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

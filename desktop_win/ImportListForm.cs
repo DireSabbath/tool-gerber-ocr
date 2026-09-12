@@ -23,6 +23,7 @@ sealed class ImportListForm : Form
     static readonly HashSet<string> NoExt = new(StringComparer.OrdinalIgnoreCase)
     {
         "to", "ts", "gto", "gbo", "gtl", "gbl", "gtp", "gbp", "gts", "gbs", "gko", "gm1", "pho", "art",
+        "features", "features2", "matrix",
     };
 
     readonly TextBox _path = new();

@@ -260,6 +260,10 @@ def test_home_and_gerview_commands_live_in_winforms():
         "ImportIdf",
         "SameSide",
         "ImportDsn",
+        "ImportStock",
+        "Shortage",
+        "OdbPads",
+        "Ipc2581Layers",
     ):
         assert s in CS, s
 
@@ -394,6 +398,13 @@ def test_remaining_python_feature_hooks():
     assert "dsn-import" in job_src
     assert "def parse_specctra" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "midx" in Path(yamaha.__file__).read_text(encoding="utf-8")
+    assert "stock-import" in job_src
+    assert "odb-pads" in job_src
+    assert "ipc2581-layers" in job_src
+    assert "shortage" in job_src
+    assert "def gerber_from_odb_features" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
+    assert "def load_inventory" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def apply_layer_roles" in Path(cam_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

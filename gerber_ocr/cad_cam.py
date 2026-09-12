@@ -177,6 +177,65 @@ def parse_ipc2581_outline(path: str | Path):
     return parse_ipc2581_outline_text(Path(path).read_text(encoding="utf-8", errors="replace"))
 
 
+_LAYER_ROLE = {
+    "paste": "paste",
+    "solderpaste": "paste",
+    "silk": "silk",
+    "legend": "silk",
+    "silkscreen": "silk",
+    "soldermask": "mask",
+    "mask": "mask",
+    "copper": "copper",
+    "signal": "copper",
+    "conductor": "copper",
+    "drill": "copper",
+    "outline": "outline",
+    "profile": "outline",
+    "document": "outline",
+    "component": "outline",
+}
+
+
+def parse_ipc2581_layers_text(text: str) -> list[dict]:
+    root = ET.fromstring(text)
+    rows: list[dict] = []
+    for el in root.iter():
+        if _local(el.tag) != "Layer":
+            continue
+        name = _attr(el, "name", "nameRef")
+        if not name:
+            continue
+        fn = (
+            _attr(el, "layerFunction", "function", "type")
+            or _attr(el, "span")
+        )
+        side = _attr(el, "side")
+        role = ""
+        low = (fn + " " + name).lower()
+        for key, role_n in _LAYER_ROLE.items():
+            if key in low:
+                role = role_n
+                break
+        extra = {
+            "name": name,
+            "function": fn,
+            "side": (
+                "B"
+                if side.upper()[:1] in {"B", "D"} or "BOT" in side.upper()
+                else "T"
+            )
+            if side
+            else "",
+            "role": role,
+        }
+        rows.append(extra)
+    return rows
+
+
+def parse_ipc2581_layers(path: str | Path) -> list[dict]:
+    return parse_ipc2581_layers_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
 def stamp_board_box(placements, box) -> None:
     if not box:
         return

@@ -161,6 +161,19 @@ _HEADER_MAP = {
     "partno": "part",
     "pn": "part",
     "value": "part",
+    "barcode": "barcode",
+    "lot": "lot",
+    "reel": "lot",
+    "stock": "stock",
+    "warehouse": "warehouse",
+    "wh": "warehouse",
+    "feeder": "feeder",
+    "slot": "feeder",
+    "供料器": "feeder",
+    "条码": "barcode",
+    "批次": "lot",
+    "库存": "stock",
+    "仓库": "warehouse",
 }
 
 
@@ -213,6 +226,8 @@ def _looks_like_header(cells: list[str]) -> bool:
         if REF_TOKEN.fullmatch(raw) or _glued_refdes(raw):
             return False
         return True
+    if "material" in mapped and any(k in mapped for k in ("qty", "stock", "barcode", "warehouse", "lot", "feeder")):
+        return True
     return "x" in mapped and "y" in mapped
 
 
@@ -234,6 +249,10 @@ def _sheet_score(rows: list[list[str]]) -> int:
         if "qty" in mapped:
             s += 1
         if "material" in mapped:
+            s += 1
+        if "barcode" in mapped:
+            s += 1
+        if "stock" in mapped:
             s += 1
         best = max(best, s)
     return best
@@ -309,7 +328,14 @@ def _row_from_header(cells: list[str], header: list[str]) -> TableRow | None:
     data = {}
     for k, v in zip(header, cells):
         data[k] = v
-    ref = data.get("refdes") or data.get("p") or ""
+    ref = (
+        data.get("refdes")
+        or data.get("p")
+        or data.get("material")
+        or data.get("barcode")
+        or data.get("part")
+        or ""
+    )
     if not ref or ref.startswith("#") or ref.startswith("$$"):
         return None
     return TableRow(

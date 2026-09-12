@@ -1244,34 +1244,6 @@ def assign_barcodes(placements, *, program: str = "") -> int:
     return n
 
 
-def check_kitting(placements) -> dict:
-    """SMT \u9f50\u5957: each live material group needs barcode + feeder + qty."""
-    issues = []
-    groups = {}
-    for i, p in enumerate(placements or []):
-        if is_skipped(p):
-            continue
-        mat = p.material or p.part or p.refdes or "-"
-        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668")
-        code = extra_get(p, "barcode", "\u6761\u7801")
-        groups.setdefault(mat, []).append(p)
-        if not code:
-            issues.append({"i": i, "refdes": p.refdes, "err": "barcode"})
-        if not feeder:
-            issues.append({"i": i, "refdes": p.refdes, "err": "feeder"})
-    kit = 0
-    for mat, rows in groups.items():
-        if extra_get(rows[0], "barcode", "\u6761\u7801") and extra_get(rows[0], "feeder", "\u4f9b\u6599\u5668"):
-            kit += 1
-    return {
-        "ok": not issues,
-        "groups": len(groups),
-        "kitted": kit,
-        "count": sum(len(v) for v in groups.values()),
-        "issues": issues,
-    }
-
-
 def write_kitting_list(
     placements,
     path: str | Path,
@@ -1324,6 +1296,10 @@ def write_kitting_list(
         "\u7ad9\u4f4d",
         "\u9f50\u5957",
         "\u4f4d\u53f7",
+        "\u6279\u6b21",
+        "\u4ed3\u5e93",
+        "\u5e93\u5b58",
+        "\u7f3a\u6599",
     ]
     fill = PatternFill("solid", fgColor="1F4E79")
     for i, h in enumerate(headers, 1):
@@ -1336,6 +1312,12 @@ def write_kitting_list(
         code = extra_get(rows[0], "barcode", "\u6761\u7801")
         kit = "1" if code and feeder else "0"
         refs = ",".join(p.refdes or "" for p in rows)
+        stock = extra_get(rows[0], "stock", "\u5e93\u5b58")
+        try:
+            have = float(stock) if stock else 0.0
+        except ValueError:
+            have = 0.0
+        short = max(len(rows) - have, 0) if stock else ""
         ws.cell(7 + n, 1, mat)
         ws.cell(7 + n, 2, rows[0].part or mat)
         ws.cell(7 + n, 3, len(rows))
@@ -1344,6 +1326,10 @@ def write_kitting_list(
         ws.cell(7 + n, 6, extra_get(rows[0], "station") or "")
         ws.cell(7 + n, 7, kit)
         ws.cell(7 + n, 8, refs)
+        ws.cell(7 + n, 9, extra_get(rows[0], "lot", "\u6279\u6b21"))
+        ws.cell(7 + n, 10, extra_get(rows[0], "warehouse", "\u4ed3\u5e93"))
+        ws.cell(7 + n, 11, stock)
+        ws.cell(7 + n, 12, short)
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = 16
     wb.save(path)
@@ -1386,3 +1372,158 @@ def _pnp_file_units(path: Path) -> str:
     if "INCH" in head or "(IN)" in head:
         return "inch"
     return "mm"
+
+
+def load_inventory(path: str | Path) -> dict[str, dict]:
+    """SMT warehouse stock: material / qty / barcode / lot / warehouse / feeder."""
+    from .yamaha import parse_table
+
+    out: dict[str, dict] = {}
+    for r in parse_table(path):
+        extra = dict(getattr(r, "extra", None) or {})
+        mat = (
+            extra.get("material")
+            or extra.get("barcode")
+            or getattr(r, "part", "")
+            or getattr(r, "refdes", "")
+            or ""
+        )
+        if not str(mat).strip():
+            continue
+        qty = extra.get("stock") or extra.get("qty") or extra.get("quantity") or 0
+        try:
+            qty_n = float(qty or 0)
+        except (TypeError, ValueError):
+            qty_n = 0.0
+        rec = {
+            "material": str(mat),
+            "qty": qty_n,
+            "barcode": str(extra.get("barcode") or ""),
+            "lot": str(extra.get("lot") or ""),
+            "warehouse": str(extra.get("warehouse") or extra.get("wh") or ""),
+            "feeder": str(extra.get("feeder") or extra.get("\u4f9b\u6599\u5668") or ""),
+        }
+        out[str(mat).strip().upper()] = rec
+        code = rec["barcode"].upper()
+        if code:
+            out.setdefault(code, rec)
+    return out
+
+
+def apply_inventory(placements, inventory: dict | None) -> int:
+    if not inventory:
+        return 0
+    n = 0
+    for p in placements or []:
+        if is_skipped(p):
+            continue
+        keys = [
+            str(p.material or "").upper(),
+            str(p.part or "").upper(),
+            str(p.refdes or "").upper(),
+            str(extra_get(p, "barcode", "\u6761\u7801") or "").upper(),
+        ]
+        hit = None
+        for k in keys:
+            if k and k in inventory:
+                hit = inventory[k]
+                break
+        if hit is None:
+            continue
+        extra = dict(getattr(p, "extra", None) or {})
+        if hit.get("barcode") and not extra.get("barcode"):
+            extra["barcode"] = hit["barcode"]
+        if hit.get("lot"):
+            extra["lot"] = hit["lot"]
+        if hit.get("warehouse"):
+            extra["warehouse"] = hit["warehouse"]
+        if hit.get("feeder") and not extra_get(p, "feeder", "\u4f9b\u6599\u5668"):
+            extra["feeder"] = hit["feeder"]
+        extra["stock"] = str(hit.get("qty") or 0)
+        p.extra = extra
+        n += 1
+    return n
+
+
+def check_kitting(placements, inventory=None) -> dict:
+    """SMT \u9f50\u5957: barcode + feeder, then warehouse qty vs demand."""
+    issues = []
+    groups = {}
+    for i, p in enumerate(placements or []):
+        if is_skipped(p):
+            continue
+        mat = p.material or p.part or p.refdes or "-"
+        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668")
+        code = extra_get(p, "barcode", "\u6761\u7801")
+        groups.setdefault(mat, []).append(p)
+        if not code:
+            issues.append({"i": i, "refdes": p.refdes, "err": "barcode"})
+        if not feeder:
+            issues.append({"i": i, "refdes": p.refdes, "err": "feeder"})
+    kit = 0
+    shortages = []
+    for mat, rows in groups.items():
+        if extra_get(rows[0], "barcode", "\u6761\u7801") and extra_get(rows[0], "feeder", "\u4f9b\u6599\u5668"):
+            kit += 1
+        demand = len(rows)
+        have = None
+        if inventory:
+            rec = inventory.get(str(mat).upper())
+            if rec is None:
+                issues.append({"refdes": mat, "err": "stock-missing", "need": demand, "have": 0})
+                shortages.append({"material": mat, "need": demand, "have": 0})
+                continue
+            have = float(rec.get("qty") or 0)
+        else:
+            raw = extra_get(rows[0], "stock", "\u5e93\u5b58")
+            if raw:
+                try:
+                    have = float(raw)
+                except ValueError:
+                    have = None
+        if have is not None and have + 1e-9 < demand:
+            issues.append({"refdes": mat, "err": "shortage", "need": demand, "have": have})
+            shortages.append({"material": mat, "need": demand, "have": have})
+    return {
+        "ok": not issues,
+        "groups": len(groups),
+        "kitted": kit,
+        "count": sum(len(v) for v in groups.values()),
+        "issues": issues,
+        "shortages": shortages,
+    }
+
+
+def write_shortage_list(placements, path: str | Path, *, inventory=None, program: str = "") -> Path:
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    report = check_kitting(placements, inventory)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "\u7f3a\u6599\u8868"[:31]
+    ws["A1"] = "\u7f3a\u6599\u8868"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or ""
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    headers = ["\u7269\u6599\u7f16\u7801", "\u9700\u6c42", "\u5e93\u5b58", "\u7f3a\u6599"]
+    fill = PatternFill("solid", fgColor="7F1D1D")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(6, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    for n, row in enumerate(report.get("shortages") or [], start=1):
+        need = float(row.get("need") or 0)
+        have = float(row.get("have") or 0)
+        ws.cell(6 + n, 1, row.get("material") or "")
+        ws.cell(6 + n, 2, need)
+        ws.cell(6 + n, 3, have)
+        ws.cell(6 + n, 4, max(need - have, 0))
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 16
+    wb.save(path)
+    return path

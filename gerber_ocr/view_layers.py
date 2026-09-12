@@ -52,16 +52,18 @@ def view_kind_for(path: str) -> str:
     """预览角色：铜/锡膝/阻焊坪画焊盘开坣，丝坰和外形画笔画。"""
     name = Path(path).name
     low = name.lower()
+    parent = Path(path).parent.name.lower()
+    blob = low + " " + parent
     ext = _suffix(name)
-    if ext in ("gko", "gm1"):
+    if ext in ("gko", "gm1") or "profile" in blob or "outline" in blob:
         return "outline"
-    if ext in ("gtl", "gbl"):
+    if ext in ("gtl", "gbl") or "copper" in blob or "signal" in blob or parent in {"top", "bot", "bottom"}:
         return "copper"
-    if ext in ("gts", "gbs"):
+    if ext in ("gts", "gbs") or "mask" in blob or "resist" in blob:
         return "mask"
-    if ext in ("gto", "gbo") or "sy" in low or "silk" in low:
+    if ext in ("gto", "gbo") or "sy" in low or "silk" in blob or "legend" in blob:
         return "silk"
-    if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in low:
+    if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in blob:
         return "paste"
     return "unknown"
 
@@ -72,6 +74,12 @@ def layer_side(layer: ViewLayer) -> str:
         return "none"
     if getattr(layer, "view_kind", "") == "outline":
         return "both"
+    extra = getattr(layer, "extra", None) or {}
+    side = str(extra.get("side") or "")
+    if side.upper()[:1] in {"B", "D"}:
+        return "back"
+    if side.upper()[:1] == "T":
+        return "front"
     return path_side(getattr(layer, "path", None) or getattr(layer, "name", "") or "")
 
 

@@ -243,6 +243,10 @@ static class Gv
     public const string ImportIdf = "\u5bfc\u5165IDF";
     public const string ImportDsn = "\u5bfc\u5165DSN";
     public const string SameSide = "\u9009\u4e2d\u540c\u9762";
+    public const string ImportStock = "\u5bfc\u5165\u5e93\u5b58";
+    public const string Shortage = "\u7f3a\u6599\u8868";
+    public const string OdbPads = "\u4eceODB\u63d0\u53d6\u710a\u76d8";
+    public const string Ipc2581Layers = "\u5e94\u7528IPC2581\u53e0\u5c42";
 }
 
 
