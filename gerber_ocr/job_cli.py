@@ -174,12 +174,14 @@ from .cam_ops import (
     remask_layer,
     rewrite_preview,
     rot180_named_layer,
+    rot90_visible_layers,
     rotate_layers_about,
     scale_named_layer,
     set_layer_color,
     set_layer_visible,
     shift_named_layer,
     flip_named_layer,
+    flip_visible_layers,
     xor_as_layer,
     append_parsed_layer,
 )
@@ -266,11 +268,11 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             except Exception:
                 cache_pads, cache_outlines = [], None
             else:
-                if action == "extract-pad-recog" and cache_pads:
+                if action == "extract-pad-recog":
                     pads, outlines = cache_pads, cache_outlines
                 elif not pads and cache_pads:
                     pads, outlines = cache_pads, cache_outlines
-        if not pads:
+        if not pads and action != "extract-pad-recog":
             idxs = selected if selected is not None else list(range(len(placements)))
             for i in idxs:
                 if 0 <= i < len(placements):
@@ -820,6 +822,27 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     if action == "layer-rot180":
         layers, origin, ppm = _load_cache(kw)
         info = rot180_named_layer(layers, kw.get("layer") or "", origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "layer-rot90":
+        layers, origin, ppm = _load_cache(kw)
+        info = rot90_visible_layers(layers, origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "layer-flip-vis":
+        layers, origin, ppm = _load_cache(kw)
+        info = flip_visible_layers(
+            layers,
+            origin,
+            ppm,
+            axis=kw.get("axis") or kw.get("line") or "x",
+        )
         png = _preview_png(kw, dest)
         rewrite_preview(layers, origin, ppm, png, placements=placements)
         info.update({"action": action, "out": str(png)})

@@ -41,9 +41,13 @@ def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
         return _PALETTE[1]
     if ext in ("gts", "gbs"):
         return _PALETTE[2]
-    if ext in ("gto", "gbo") or "sy" in low or "silk" in low:
+    if ext in ("gtp", "gbp", "gpt", "gpb") or "paste" in low or "stencil" in low or "钢网" in name:
+        return _PALETTE[4]
+    if ext in ("gto", "gbo") or "silk" in low:
         return (64, 192, 232)
-    if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in low:
+    if "sy" in low and "钢网" not in name:
+        return (64, 192, 232)
+    if "tp" in low and "sy" not in low:
         return _PALETTE[4]
     return _PALETTE[index % len(_PALETTE)]
 
@@ -57,14 +61,23 @@ def view_kind_for(path: str) -> str:
     ext = _suffix(name)
     if ext in ("gko", "gm1") or "profile" in blob or "outline" in blob:
         return "outline"
+    if (
+        ext in ("gtp", "gbp", "gpt", "gpb")
+        or "paste" in blob
+        or "stencil" in blob
+        or "steel" in blob
+        or "钢网" in name
+        or ("tp" in low and "sy" not in low)
+    ):
+        return "paste"
     if ext in ("gtl", "gbl") or "copper" in blob or "signal" in blob or parent in {"top", "bot", "bottom"}:
         return "copper"
     if ext in ("gts", "gbs") or "mask" in blob or "resist" in blob:
         return "mask"
-    if ext in ("gto", "gbo") or "sy" in low or "silk" in blob or "legend" in blob:
+    if ext in ("gto", "gbo") or "silk" in blob or "legend" in blob:
         return "silk"
-    if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in blob:
-        return "paste"
+    if "sy" in low:
+        return "silk"
     return "unknown"
 
 

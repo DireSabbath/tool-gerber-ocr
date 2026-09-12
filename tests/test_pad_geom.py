@@ -254,3 +254,19 @@ def test_lamp_ring_quads_keep_12_on_circle():
     tight_quads = cluster_lamp_quads(tight)
     assert len(tight_quads) >= 10
     assert all(len(q) == 4 for q in tight_quads)
+
+
+def test_pads_from_view_layers_uses_view_kind():
+    flashes_p = [Flash("p", 1.0, 2.0, 0.6, 0.6, "C", 10)]
+    flashes_c = [Flash("c", 9.0, 9.0, 0.6, 0.6, "C", 11)]
+    paste_g = GerberLayer("x.gtp", "mm", 4, {}, flashes_p, [], [])
+    cop_g = GerberLayer("x.gtl", "mm", 4, {}, flashes_c, [], [])
+    paste = SimpleNamespace(name="paste", kind="gerber", view_kind="paste", visible=True, parsed=paste_g)
+    copper = SimpleNamespace(name="copper", kind="gerber", view_kind="copper", visible=True, parsed=cop_g)
+    silk = SimpleNamespace(name="silk", kind="gerber", view_kind="silk", visible=True, parsed=paste_g)
+    pads, _out = pads_from_view_layers([copper, silk, paste])
+    assert len(pads) == 1
+    assert abs(pads[0][0] - 1.0) < 1e-9
+    named, _ = pads_from_view_layers([copper, paste], layer_name="copper")
+    assert len(named) == 1
+    assert abs(named[0][0] - 9.0) < 1e-9

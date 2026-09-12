@@ -180,3 +180,17 @@ def test_compose_side_keeps_gbl_off_front():
     assert not np.array_equal(back[16, 16], (255, 0, 0))
     bot = ViewLayer("n", "bot.dxf", "gerber", (0, 0, 255), mask=back_m, path="bot.dxf")
     assert layer_side(bot) == "back"
+
+
+def test_stencil_sy_is_paste_not_silk():
+    from gerber_ocr.view_layers import view_kind_for
+
+    ds2 = SAMPLES / "DS2L02196A"
+    sy = next(ds2.glob("*SY*"))
+    tp = next(ds2.glob("*TP*"))
+    assert view_kind_for(str(sy)) == "paste"
+    assert view_kind_for(str(tp)) == "paste"
+    assert view_kind_for("board.gto") == "silk"
+    assert view_kind_for("top.sy") == "silk"
+    assert view_kind_for("board.gtp") == "paste"
+    assert view_kind_for("board.gtl") == "copper"

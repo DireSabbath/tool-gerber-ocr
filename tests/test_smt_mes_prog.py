@@ -197,3 +197,35 @@ def test_pnp_import_marks_cad_overlay(tmp_path: Path):
     assert abs(rows[0].y - 20) < 1e-9
 
 
+def test_extract_pad_recog_cache_skips_plc_pads(tmp_path: Path):
+    from gerber_ocr.gerber import Flash, GerberLayer
+    from gerber_ocr.match import Placement
+    from gerber_ocr.view_layers import ViewLayer
+    from gerber_ocr.winforms_preview import save_preview_outputs
+
+    flashes = [Flash("s", 1.0, 1.0, 0.5, 0.5, "C", 10)]
+    g = GerberLayer("silk.gto", "mm", 4, {}, flashes, [], [])
+    silk = ViewLayer("s", "silk.gto", "gerber", (0, 255, 0), parsed=g, view_kind="silk", visible=True)
+    png = tmp_path / "p.png"
+    grab = Placement(
+        "R1",
+        1.0,
+        1.0,
+        0,
+        4,
+        1.0,
+        1.0,
+        1.0,
+        "auto",
+        pads=[(0, 0, 0.8, 0.8), (1.4, 0, 0.8, 0.8), (0, 1.4, 0.8, 0.8), (1.4, 1.4, 0.8, 0.8)],
+    )
+    save_preview_outputs(png, [silk], (0.0, 0.0, 8.0, 8.0), 12.0, placements=[grab])
+    plc = dump_plc([grab], tmp_path / "grab.plc")
+    job = run_job(
+        action="extract-pad-recog",
+        plc=str(plc),
+        out=str(tmp_path / "r.plc"),
+        cache=str(png.with_suffix(".job.pkl")),
+    )
+    assert job["count"] == 0
+    assert load_plc_ex(job["out"]) == []

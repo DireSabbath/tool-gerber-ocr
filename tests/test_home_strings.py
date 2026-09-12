@@ -688,6 +688,13 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "def align_cad_to_pads" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
     assert "def apply_cad_xform" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
     assert "cad-xform" in job_src
+    assert "if (n > 0) LoadParts(outp)" not in src
+    assert "FirstPadLayerName" in src
+    assert "layer-rot90" in src
+    assert "layer-flip-vis" in src
+    assert "def rot90_visible_layers" in Path(ROOT / "gerber_ocr" / "cam_ops.py").read_text(encoding="utf-8")
+    assert "def _layer_role" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
+    assert "layer-rot90" in job_src
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

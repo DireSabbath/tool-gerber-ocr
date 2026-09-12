@@ -776,6 +776,15 @@ def group_same_size(
         pool = [j for j in pool if j not in used]
     return groups
 
+def _layer_role(ly) -> str:
+    vk = str(getattr(ly, "view_kind", "") or "").lower()
+    k = str(getattr(ly, "kind", "") or "").lower()
+    for role in ("paste", "mask", "copper", "silk", "outline", "coord"):
+        if vk == role or k == role:
+            return role
+    return vk or k or "unknown"
+
+
 def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = True):
     """Collect flash/poly pads from preview job-cache layers (SMT-MES _layer_prims)."""
     pads: list[Pad] = []
@@ -786,15 +795,9 @@ def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = Tru
         vis = [L for L in vis if str(getattr(L, "name", "") or "") == name]
     else:
         vis = [L for L in vis if getattr(L, "visible", True)]
-        kinds = [str(getattr(L, "kind", "") or "") for L in vis]
-        if any(k == "paste" for L, k in zip(vis, kinds)):
-            vis = [L for L, k in zip(vis, kinds) if k == "paste"]
-        else:
-            vis = [
-                L
-                for L, k in zip(vis, [str(getattr(x, "kind", "") or "") for x in vis])
-                if k not in ("outline", "silk")
-            ]
+        vis = [L for L in vis if _layer_role(L) not in ("outline", "silk", "coord")]
+        if any(_layer_role(L) == "paste" for L in vis):
+            vis = [L for L in vis if _layer_role(L) == "paste"]
     for layer in vis:
         parsed = getattr(layer, "parsed", None)
         if parsed is None:

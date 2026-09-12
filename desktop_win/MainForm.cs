@@ -370,6 +370,8 @@ sealed class MainForm : Form
         item(graphic, Gv.LayerOffset, LayerOffset);
         item(graphic, Gv.LayerFlip, LayerFlip);
         item(graphic, Gv.LayerRot180, () => RunCam("layer-rot180", LayerArg(), Gv.LayerRot180));
+        item(graphic, Gv.LayerVisRot90, () => RunCam("layer-rot90", "", Gv.LayerVisRot90));
+        item(graphic, Gv.LayerVisFlipX, () => RunCam("layer-flip-vis", "--axis x", Gv.LayerVisFlipX));
         item(graphic, Gv.LayerScale, LayerScale);
         menu.Items.Add(graphic);
 
@@ -942,11 +944,45 @@ sealed class MainForm : Form
         ScheduleAaTile();
     }
 
+    bool IsCoordLayerName(string t)
+    {
+        if (string.IsNullOrEmpty(t)) return false;
+        return t == Gv.CoordLayer || string.Equals(t, "coord", StringComparison.OrdinalIgnoreCase);
+    }
+
+    string FirstPadLayerName()
+    {
+        string copper = "";
+        string other = "";
+        foreach (ListViewItem it in _layers.Items)
+        {
+            string t = it.Text ?? "";
+            if (IsCoordLayerName(t)) continue;
+            string low = t.ToLowerInvariant();
+            if (low.IndexOf("gko") >= 0 || low.IndexOf("gm1") >= 0) continue;
+            if (low.IndexOf("gto") >= 0 || low.IndexOf("gbo") >= 0) continue;
+            if (low.IndexOf(".gtp") >= 0 || low.IndexOf(".gbp") >= 0
+                || low.IndexOf("paste") >= 0 || t.IndexOf("\u94a2\u7f51") >= 0)
+                return t;
+            if (low.IndexOf(".gtl") >= 0 || low.IndexOf(".gbl") >= 0)
+            {
+                if (copper.Length == 0) copper = t;
+                continue;
+            }
+            if (other.Length == 0) other = t;
+        }
+        if (copper.Length > 0) return copper;
+        return other;
+    }
+
     string SelectedLayerName()
     {
         if (_layers.SelectedItems.Count > 0)
-            return _layers.SelectedItems[0].Text;
-        return "";
+        {
+            string t = _layers.SelectedItems[0].Text;
+            if (!IsCoordLayerName(t)) return t;
+        }
+        return FirstPadLayerName();
     }
 
     string SelectedGraphicBoxes()
@@ -1750,17 +1786,10 @@ sealed class MainForm : Form
         {
             if (File.Exists(outp))
             {
-                int n = 0;
-                foreach (var line in File.ReadAllLines(outp, Encoding.UTF8))
-                {
-                    if (line.Length == 0 || line.StartsWith("refdes", StringComparison.Ordinal)) continue;
-                    n++;
-                }
                 if (replace)
-                {
-                    if (n > 0) LoadParts(outp);
-                }
-                else AppendParts(outp);
+                    LoadParts(outp);
+                else
+                    AppendParts(outp);
             }
             _board.ShowMarkers = true;
             RefreshCoordList();
@@ -4017,6 +4046,16 @@ sealed class MainForm : Form
             item.Tag = "1";
             _layers.Items.Add(item);
         }
+        if (_layers.SelectedItems.Count == 0)
+        {
+            string want = FirstPadLayerName();
+            foreach (ListViewItem it in _layers.Items)
+            {
+                if (it.Text != want) continue;
+                it.Selected = true;
+                break;
+            }
+        }
     }
 
     void PaintLayerSubItem(object? sender, DrawListViewSubItemEventArgs e)
@@ -4085,6 +4124,8 @@ sealed class MainForm : Form
         m.Items.Add(Gv.LayerOffset, null, (_, _) => LayerOffset());
         m.Items.Add(Gv.LayerFlip, null, (_, _) => LayerFlip());
         m.Items.Add(Gv.LayerRot180, null, (_, _) => RunCam("layer-rot180", LayerArg(), Gv.LayerRot180));
+        m.Items.Add(Gv.LayerVisRot90, null, (_, _) => RunCam("layer-rot90", "", Gv.LayerVisRot90));
+        m.Items.Add(Gv.LayerVisFlipX, null, (_, _) => RunCam("layer-flip-vis", "--axis x", Gv.LayerVisFlipX));
         m.Items.Add(Gv.PickColor, null, (_, _) => PickLayerColor());
         m.Show(_layers, e.Location);
     }
