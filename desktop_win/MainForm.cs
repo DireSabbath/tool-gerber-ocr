@@ -318,6 +318,8 @@ sealed class MainForm : Form
         item(file, Gv.ImportBoardstation, ImportBoardstation);
         item(file, Gv.ImportDesignspark, ImportDesignspark);
         item(file, Gv.ImportGeda, ImportGeda);
+        item(file, Gv.ImportLibrepcb, ImportLibrepcb);
+        item(file, Gv.ImportMentor, ImportMentorNeu);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -355,6 +357,8 @@ sealed class MainForm : Form
         item(file, Gv.MiraeExport, ExportMirae);
         item(file, Gv.LpkfExport, ExportLpkf);
         item(file, Gv.OpenpnpExport, ExportOpenpnp);
+        item(file, Gv.NovastarExport, ExportNovastar);
+        item(file, Gv.LiteplacerExport, ExportLiteplacer);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -1374,6 +1378,30 @@ sealed class MainForm : Form
         StartPython(args, Gv.ImportGeda, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
+    void ImportLibrepcb()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportLibrepcb, Filter = "LibrePCB|*.csv;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-librepcb.plc");
+        string args = "-m gerber_ocr job --action librepcb-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportLibrepcb, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportMentorNeu()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportMentor, Filter = "Mentor Neutral|*.neu;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-mentor.plc");
+        string args = "-m gerber_ocr job --action mentor-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportMentor, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
     void ExportCharmhigh()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
@@ -1424,6 +1452,32 @@ sealed class MainForm : Form
             + " --side " + (_side ?? "T")
             + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.OpenpnpExport, () => Flash(Gv.OpenpnpExport));
+    }
+
+    void ExportNovastar()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.NovastarExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "novastar.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action novastar-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.NovastarExport, () => Flash(Gv.NovastarExport));
+    }
+
+    void ExportLiteplacer()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.LiteplacerExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "liteplacer.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action liteplacer-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.LiteplacerExport, () => Flash(Gv.LiteplacerExport));
     }
 
     void ExportJuki()

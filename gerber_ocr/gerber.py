@@ -709,10 +709,24 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
                     region_pts = []
                 elif num == 4:
                     up = cmd.upper()
-                    if "TO.C" in up or "TO.C," in up:
+                    if "TO.C" in up:
                         m = re.search(r"TO\.C(?:,([^,*]*))?", cmd, re.I)
                         if m:
                             current_c = (m.group(1) or "").strip()
+                    if "TO.N" in up:
+                        m = re.search(r"TO\.N(?:,([^,*]*))?", cmd, re.I)
+                        if m:
+                            current_n = (m.group(1) or "").strip()
+                    if "TO.P" in up:
+                        m = re.search(r"TO\.P(?:,([^*]*))?", cmd, re.I)
+                        if m:
+                            bits = [x.strip() for x in (m.group(1) or "").split(",")]
+                            if len(bits) >= 2:
+                                if bits[0]:
+                                    current_c = bits[0]
+                                current_p = bits[1]
+                            elif bits:
+                                current_p = bits[0]
                     break
                 continue
             if uc == "X":

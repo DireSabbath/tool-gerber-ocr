@@ -306,6 +306,10 @@ def test_home_and_gerview_commands_live_in_winforms():
         "ImportDesignspark",
         "ImportGeda",
         "OpenpnpExport",
+        "ImportLibrepcb",
+        "ImportMentor",
+        "NovastarExport",
+        "LiteplacerExport",
     ):
         assert s in CS, s
 
@@ -557,6 +561,14 @@ def test_remaining_python_feature_hooks():
     assert "def parse_designspark_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def parse_geda_pcb" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def write_openpnp_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "librepcb-import" in job_src
+    assert "mentor-import" in job_src
+    assert "novastar-export" in job_src
+    assert "liteplacer-export" in job_src
+    assert "def parse_librepcb_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_mentor_neu" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_novastar_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_liteplacer_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

@@ -380,6 +380,14 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportDesignspark" in src
     assert "ImportGeda" in src
     assert "ExportOpenpnp" in src
+    assert "librepcb-import" in src
+    assert "mentor-import" in src
+    assert "novastar-export" in src
+    assert "liteplacer-export" in src
+    assert "ImportLibrepcb" in src
+    assert "ImportMentorNeu" in src
+    assert "ExportNovastar" in src
+    assert "ExportLiteplacer" in src
     assert "*.kicad_pcb" in src
     assert "*.brd" in src
     assert "SameSlot" in src

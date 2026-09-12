@@ -5,6 +5,7 @@ Industrial CAM (GerView / ODB++ viewers) treat PTH/NPTH as a pad layer.
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -107,6 +108,10 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
                 mill = "rapid"
             elif gn == 1:
                 mill = "mill"
+            elif gn == 2:
+                mill = "arc_cw"
+            elif gn == 3:
+                mill = "arc_ccw"
             elif gn in {5, 81}:
                 mill = "drill"
         if "G85" in up:
@@ -150,6 +155,29 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
             continue
         if mill == "mill":
             draws.append(Draw(layer_name, px, py, x, y, dia, "D"))
+            continue
+        if mill in {"arc_cw", "arc_ccw"}:
+            im = re.search(r"I([+-]?\d*\.?\d+)", compact, re.I)
+            jm = re.search(r"J([+-]?\d*\.?\d+)", compact, re.I)
+            ioff = _coord(im.group(1) if im else None, scale=scale, decimals=decimals) or 0.0
+            joff = _coord(jm.group(1) if jm else None, scale=scale, decimals=decimals) or 0.0
+            cx, cy = px + ioff, py + joff
+            a0 = math.atan2(py - cy, px - cx)
+            a1 = math.atan2(y - cy, x - cx)
+            cw = mill == "arc_cw"
+            if cw:
+                if a1 >= a0:
+                    a1 -= 2 * math.pi
+            else:
+                if a1 <= a0:
+                    a1 += 2 * math.pi
+            rad = math.hypot(px - cx, py - cy) or (dia / 2.0) or 0.15
+            prev = (cx + rad * math.cos(a0), cy + rad * math.sin(a0))
+            for step in range(1, 17):
+                t = a0 + (a1 - a0) * step / 16
+                cur = (cx + rad * math.cos(t), cy + rad * math.sin(t))
+                draws.append(Draw(layer_name, prev[0], prev[1], cur[0], cur[1], dia, "D"))
+                prev = cur
             continue
         flashes.append(
             Flash(layer_name, x, y, dia, dia, "C", current or 1)

@@ -304,6 +304,10 @@ static class Gv
     public const string ImportDesignspark = "\u5bfc\u5165DesignSpark";
     public const string ImportGeda = "\u5bfc\u5165gEDA";
     public const string OpenpnpExport = "\u5bfc\u51faOpenPnP";
+    public const string ImportLibrepcb = "\u5bfc\u5165LibrePCB";
+    public const string ImportMentor = "\u5bfc\u5165Mentor";
+    public const string NovastarExport = "\u5bfc\u51faNovastar";
+    public const string LiteplacerExport = "\u5bfc\u51faLitePlacer";
 }
 
 

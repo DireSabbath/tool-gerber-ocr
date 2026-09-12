@@ -3025,3 +3025,134 @@ def parse_geda_pcb(path: str | Path) -> list[Placement]:
 def looks_like_geda_pcb(text: str) -> bool:
     head = (text or "")[:8192]
     return "Element[" in head
+
+
+def parse_librepcb_pnp_text(text: str, *, path: str = "") -> list[Placement]:
+    """LibrePCB pick-and-place CSV (Designator, Position X/Y)."""
+    import csv
+    from io import StringIO
+
+    scale = _cad_unit_scale(text, 1.0)
+    rows: list[Placement] = []
+    buf = []
+    for raw in (text or "").splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        if s.startswith("#") and "designator" not in s.lower() and "position" not in s.lower():
+            continue
+        buf.append(raw)
+    if not buf:
+        return rows
+    header = None
+    for rec in csv.reader(StringIO("\n".join(buf))):
+        rec = [str(c or "").strip().strip('"') for c in rec]
+        if not rec or not rec[0]:
+            continue
+        low = [re.sub(r"\s+", "", c.lower()) for c in rec]
+        if header is None and any(h in {"designator", "refdes", "ref"} for h in low):
+            header = low
+            continue
+        if header is None or not re.match(r"^[A-Za-z]+", rec[0]):
+            continue
+        by = {header[i]: (rec[i] if i < len(rec) else "") for i in range(len(header))}
+        ref = by.get("designator") or by.get("refdes") or by.get("ref") or rec[0]
+        def gf(*keys):
+            for k in keys:
+                v = by.get(k)
+                if v in (None, ""):
+                    continue
+                try:
+                    return float(re.sub(r"[^0-9.+-]", "", str(v)) or 0)
+                except ValueError:
+                    continue
+            return 0.0
+        x = gf("positionx", "midx", "x")
+        y = gf("positiony", "midy", "y")
+        rot = gf("rotation", "rot", "angle")
+        side = _pads_side(by.get("side") or by.get("layer") or "T")
+        pkg = by.get("package") or by.get("footprint") or ""
+        val = by.get("value") or by.get("comment") or pkg
+        extra = {"cad": "LIBREPCB", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(ref, x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "LIBREPCB", part=str(val or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_librepcb_pnp(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_librepcb_pnp_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_mentor_neu_text(text: str, *, path: str = "") -> list[Placement]:
+    """Mentor Graphics Neutral / $COMP placement list (mm)."""
+    scale = _cad_unit_scale(text, 1.0)
+    rows: list[Placement] = []
+    section = False
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line[0] in {";", "#"}:
+            continue
+        up = line.upper()
+        if up.startswith("$COMP") or up.startswith(".COMP") or up.startswith(".PART"):
+            section = True
+            continue
+        if up.startswith("$END") or up.startswith(".END"):
+            section = False
+            continue
+        bits = [tok for tok in line.replace(",", " ").replace("\t", " ").split() if tok]
+        if up.startswith("COMP") and len(bits) >= 5:
+            bits = bits[1:]
+            section = True
+        if not section and "NEUTRAL" not in (text or "")[:400].upper():
+            continue
+        if len(bits) < 4 or not re.match(r"^[A-Za-z]+", bits[0]):
+            continue
+        pkg = ""
+        rest: list[str] = []
+        try:
+            x, y = float(bits[1]), float(bits[2])
+            rot = 0.0
+            rest = bits[3:]
+            if rest:
+                try:
+                    rot = float(rest[0])
+                    rest = rest[1:]
+                except ValueError:
+                    pass
+        except ValueError:
+            pkg = bits[1]
+            try:
+                x, y = float(bits[2]), float(bits[3])
+            except (ValueError, IndexError):
+                continue
+            rot = 0.0
+            rest = bits[4:]
+            if rest:
+                try:
+                    rot = float(rest[0])
+                    rest = rest[1:]
+                except ValueError:
+                    pass
+        side = "T"
+        for tok in rest:
+            tu = tok.upper()
+            if tu in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK", "N", "S"}:
+                side = "B" if tu[:1] in {"B", "S"} or "BOT" in tu or tu == "S" else "T"
+            elif not pkg:
+                pkg = tok
+        extra = {"cad": "MENTOR", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(bits[0], x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "MENTOR", part=str(pkg or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_mentor_neu(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_mentor_neu_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
