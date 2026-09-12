@@ -60,10 +60,14 @@ from .job_ops import (
     write_neoden_csv,
     write_autotronik_csv,
     write_quad_csv,
+    write_charmhigh_csv,
+    write_mirae_csv,
     assign_feeders,
     assign_stations,
+    assign_slots,
     origin_from_fiducials,
     stamp_polar_from_pads,
+    apply_polarity,
     load_skip_list,
     apply_skip_list,
     assign_barcodes,
@@ -111,6 +115,7 @@ from .cad_cam import (
     parse_target3001,
     parse_pulsonix,
     parse_hyperlynx,
+    parse_boardstation,
     parse_ipc2581_stackup,
     stamp_board_thickness,
     parse_ipc2581_panel,
@@ -1841,6 +1846,49 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "quad-export":
         path = write_quad_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "assign-slot":
+        n = assign_slots(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("assigned={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "apply-polarity":
+        n = apply_polarity(placements, where=kw.get("line") or "")
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("n={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "boardstation-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_boardstation(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "charmhigh-export":
+        path = write_charmhigh_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "mirae-export":
+        path = write_mirae_csv(
             placements,
             dest if dest.suffix else dest.with_suffix(".csv"),
             side=kw.get("side") or "T",

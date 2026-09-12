@@ -362,6 +362,18 @@ def test_winforms_project_is_gerview_stack():
     assert "AssignStations" in src
     assert "FiducialOrigin" in src
     assert "PolarFromPads" in src
+    assert "assign-slot" in src
+    assert "apply-polarity" in src
+    assert "boardstation-import" in src
+    assert "charmhigh-export" in src
+    assert "mirae-export" in src
+    assert "AssignSlots" in src
+    assert "ApplyPolarity" in src
+    assert "ImportBoardstation" in src
+    assert "ExportCharmhigh" in src
+    assert "ExportMirae" in src
+    assert "SameSlot" in src
+    assert "SamePolar" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

@@ -293,6 +293,13 @@ static class Gv
     public const string AssignStation = "\u5206\u914d\u7ad9\u4f4d";
     public const string FiducialOrigin = "\u90e8\u57fa\u51c6\u8bbe\u96f6";
     public const string PolarFromPads = "\u710a\u76d8\u6781\u6027";
+    public const string AssignSlot = "\u5206\u914d\u69fd\u4f4d";
+    public const string ApplyPolarity = "\u5e94\u7528\u6781\u6027";
+    public const string ImportBoardstation = "\u5bfc\u5165BoardStation";
+    public const string CharmhighExport = "\u5bfc\u51faCharmhigh";
+    public const string MiraeExport = "\u5bfc\u51faMirae";
+    public const string SameSlot = "\u9009\u4e2d\u540c\u69fd\u4f4d";
+    public const string SamePolar = "\u9009\u4e2d\u540c\u6781\u6027";
 }
 
 

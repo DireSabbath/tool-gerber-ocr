@@ -125,6 +125,27 @@ def parse_ipc2581_text(text: str) -> list[Placement]:
                 if str(layer).upper()[:1] in {"B", "D"} or "BOTTOM" in layer.upper()
                 else "T"
             )
+        pins = []
+        for ch in el.iter():
+            if _local(ch.tag) != "Pin":
+                continue
+            pn = _attr(ch, "number", "name", "pinNumber") or str(len(pins) + 1)
+            px = _attr(ch, "x", "X")
+            py = _attr(ch, "y", "Y")
+            if px == "" or py == "":
+                for loc in ch:
+                    if _local(loc.tag) in {"Xform", "Location", "Transform"}:
+                        px = _attr(loc, "x", "X")
+                        py = _attr(loc, "y", "Y")
+                        break
+            if px == "" or py == "":
+                continue
+            pins.append({"pin": pn, "x": _float(px) * scale, "y": _float(py) * scale})
+        if pins:
+            extra["pins"] = pins
+            extra["pin"] = str(pins[0].get("pin") or "1")
+            extra["polar_x"] = str(round(pins[0]["x"] - x, 4))
+            extra["polar_y"] = str(round(pins[0]["y"] - y, 4))
         rows.append(
             Placement(
                 ref,
@@ -1324,6 +1345,14 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
                 continue
             kind, w, h = "C", 0.2, 0.2
             fn = "Text"
+        elif tag in {"Butterfly", "UserSpecial"}:
+            x, y = xy_of(el)
+            if x == "" or y == "":
+                continue
+            ww0 = _float(_attr(el, "width", "Width")) or 0.5
+            hh0 = _float(_attr(el, "height", "Height")) or ww0
+            kind, w, h = "O", ww0 or 0.5, hh0 or 0.5
+            fn = tag
         else:
             continue
         ww, hh = w * scale, h * scale
@@ -2597,3 +2626,115 @@ def parse_hyperlynx_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_hyperlynx(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_hyperlynx_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_boardstation_text(text: str, *, path: str = "") -> list[Placement]:
+    """Mentor Board Station / Expedition ASCII component list (default mils)."""
+    scale = _cad_unit_scale(text, 0.0254)
+    rows: list[Placement] = []
+    cur: dict | None = None
+
+    def flush(item):
+        if not item or not item.get("ref"):
+            return
+        extra = {"cad": "BOARDSTATION", "side": item.get("side") or "T"}
+        pkg = item.get("pkg") or ""
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(
+                item["ref"],
+                float(item.get("x") or 0),
+                float(item.get("y") or 0),
+                float(item.get("rot") or 0),
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "BOARDSTATION",
+                part=str(pkg or ""),
+                extra=extra,
+            )
+        )
+
+    section = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip().strip("()")
+        if not line or line.startswith(";") or line.startswith("#"):
+            continue
+        up = line.upper()
+        if line.startswith(".") or (line.startswith("*") and line.endswith("*")):
+            section = line.strip(".*").upper().split()[0]
+            continue
+        if up.startswith("COMPONENT") or (up.startswith("COMP ") and "=" not in line):
+            flush(cur)
+            bits = [t for t in line.replace(",", " ").split() if t]
+            name = bits[1] if len(bits) > 1 else ""
+            cur = {"ref": name, "x": 0.0, "y": 0.0, "rot": 0.0, "side": "T", "pkg": ""}
+            if len(bits) >= 5:
+                try:
+                    cur["x"] = _len_tok(bits[2], scale)
+                    cur["y"] = _len_tok(bits[3], scale)
+                    cur["rot"] = _len_tok(bits[4], 1.0)
+                    for tok in bits[5:]:
+                        tu = tok.upper()
+                        if tu in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                            cur["side"] = _pads_side(tok)
+                        elif not re.match(r"^[+-]?\d", tok):
+                            cur["pkg"] = tok
+                    flush(cur)
+                    cur = None
+                except ValueError:
+                    pass
+            continue
+        if cur is not None:
+            m = re.match(
+                r"(?i)^(X|Y|ROT|ROTATION|ANGLE|SIDE|LAYER|PACKAGE|FOOTPRINT|PKG)\s*[:=]?\s+(\S+)",
+                line,
+            )
+            if m:
+                key, val = m.group(1).upper(), m.group(2).strip().strip('"')
+                if key == "X":
+                    cur["x"] = _len_tok(val, scale)
+                elif key == "Y":
+                    cur["y"] = _len_tok(val, scale)
+                elif key in {"ROT", "ROTATION", "ANGLE"}:
+                    cur["rot"] = _len_tok(val, 1.0)
+                elif key in {"SIDE", "LAYER"}:
+                    cur["side"] = _pads_side(val)
+                else:
+                    cur["pkg"] = val
+                continue
+            if up in {"END", "ENDCOMPONENT", ".END"}:
+                flush(cur)
+                cur = None
+                continue
+        if section in {"COMPONENTS", "COMP", "COMPONENT", "PART"}:
+            bits = [t for t in line.replace(",", " ").split() if t]
+            if len(bits) >= 3 and re.match(r"^[A-Za-z]+", bits[0]) and bits[0].upper() not in {"TOP", "BOTTOM"}:
+                try:
+                    x, y = _len_tok(bits[1], scale), _len_tok(bits[2], scale)
+                except (ValueError, IndexError):
+                    continue
+                rot = _len_tok(bits[3], 1.0) if len(bits) > 3 else 0.0
+                side = "T"
+                pkg = ""
+                for tok in bits[3:]:
+                    tu = tok.upper()
+                    if tu in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                        side = _pads_side(tok)
+                    elif not re.match(r"^[+-]?\d", tok):
+                        pkg = tok
+                extra = {"cad": "BOARDSTATION", "side": side}
+                if pkg:
+                    extra["footprint"] = pkg
+                rows.append(
+                    Placement(bits[0], x, y, rot, 0, 0.0, 0.0, 0.9, "BOARDSTATION", part=str(pkg or ""), extra=extra)
+                )
+    flush(cur)
+    return rows
+
+
+def parse_boardstation(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_boardstation_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

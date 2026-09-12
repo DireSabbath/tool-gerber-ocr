@@ -315,6 +315,7 @@ sealed class MainForm : Form
         item(file, Gv.ImportTarget, ImportTarget);
         item(file, Gv.ImportPulsonix, ImportPulsonix);
         item(file, Gv.ImportHyperlynx, ImportHyperlynx);
+        item(file, Gv.ImportBoardstation, ImportBoardstation);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -348,6 +349,8 @@ sealed class MainForm : Form
         item(file, Gv.NeodenExport, ExportNeoden);
         item(file, Gv.AutotronikExport, ExportAutotronik);
         item(file, Gv.QuadExport, ExportQuad);
+        item(file, Gv.CharmhighExport, ExportCharmhigh);
+        item(file, Gv.MiraeExport, ExportMirae);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -422,6 +425,8 @@ sealed class MainForm : Form
         item(comp, Gv.SameNet, () => SelectExtra("net"));
         item(comp, Gv.SameBarcode, () => SelectExtra("barcode"));
         item(comp, Gv.SameSide, () => SelectExtra("side"));
+        item(comp, Gv.SameSlot, () => SelectExtra("slot"));
+        item(comp, Gv.SamePolar, () => SelectExtra("polarity"));
         item(comp, Gv.SameWidth, SelectSameSize);
         item(comp, Gv.DeleteEmpty, DeleteEmpty);
         item(comp, Gv.DupRef, MarkDup);
@@ -475,6 +480,8 @@ sealed class MainForm : Form
         item(job, Gv.AssignHead, AssignHeads);
         item(job, Gv.AssignFeeder, AssignFeeders);
         item(job, Gv.AssignStation, AssignStations);
+        item(job, Gv.AssignSlot, AssignSlots);
+        item(job, Gv.ApplyPolarity, ApplyPolarity);
         item(job, Gv.AssignHeight, AssignHeights);
         item(job, Gv.OptimizePath, OptimizePath);
         item(job, Gv.Changeover, ExportChangeover);
@@ -682,6 +689,8 @@ sealed class MainForm : Form
         else if (key == "net") msg = Gv.SameNet;
         else if (key == "barcode") msg = Gv.SameBarcode;
         else if (key == "side") msg = Gv.SameSide;
+        else if (key == "slot") msg = Gv.SameSlot;
+        else if (key == "polarity") msg = Gv.SamePolar;
         Flash(msg);
     }
 
@@ -1311,6 +1320,56 @@ sealed class MainForm : Form
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
         RunJob("polar-from-pads", "", Gv.PolarFromPads);
+    }
+
+    void AssignSlots()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("assign-slot", "", Gv.AssignSlot);
+    }
+
+    void ApplyPolarity()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("apply-polarity", "", Gv.ApplyPolarity);
+    }
+
+    void ImportBoardstation()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportBoardstation, Filter = "Board Station|*.asc;*.txt;*.rpt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-boardstation.plc");
+        string args = "-m gerber_ocr job --action boardstation-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportBoardstation, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ExportCharmhigh()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.CharmhighExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "charmhigh.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action charmhigh-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.CharmhighExport, () => Flash(Gv.CharmhighExport));
+    }
+
+    void ExportMirae()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.MiraeExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "mirae.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action mirae-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.MiraeExport, () => Flash(Gv.MiraeExport));
     }
 
 

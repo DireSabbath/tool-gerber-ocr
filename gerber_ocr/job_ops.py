@@ -949,8 +949,18 @@ def write_feeder_setup(
         rows = groups[key]
         nozzle = extra_get(rows[0], "nozzle", "\u5438\u5634")
         refs = ",".join(p.refdes or "" for p in rows)
-        ws.cell(7 + n, 1, n)
-        ws.cell(7 + n, 2, n)
+        def agreed(*keys, fallback):
+            vals = [extra_get(p, *keys) for p in rows]
+            vals = [v for v in vals if v]
+            if len(set(vals)) == 1:
+                v = vals[0]
+                try:
+                    return int(v)
+                except ValueError:
+                    return v
+            return fallback
+        ws.cell(7 + n, 1, agreed("station", fallback=n))
+        ws.cell(7 + n, 2, agreed("slot", "\u69fd\u4f4d", fallback=n))
         ws.cell(7 + n, 3, feeder)
         ws.cell(7 + n, 4, mat)
         ws.cell(7 + n, 5, rows[0].part or mat)
@@ -1175,6 +1185,41 @@ def assign_stations(placements, *, overwrite: bool = False) -> int:
             used.add(nxt)
             nxt += 1
         extra["station"] = seen[key]
+        p.extra = extra
+        n += 1
+    return n
+
+def assign_slots(placements, *, overwrite: bool = False) -> int:
+    """Unique (feeder, material) -> extra slot 1..n (SMT feeder deck)."""
+    seen: dict[tuple[str, str], str] = {}
+    used: set[int] = set()
+    nxt = 1
+    if not overwrite:
+        for p in placements or []:
+            s = extra_get(p, "slot", "\u69fd\u4f4d")
+            if not s:
+                continue
+            try:
+                used.add(int(s))
+            except ValueError:
+                pass
+    n = 0
+    for p in placements or []:
+        if is_skipped(p) or is_fiducial(p) or is_badmark(p):
+            continue
+        extra = dict(getattr(p, "extra", None) or {})
+        if extra.get("slot") and not overwrite:
+            continue
+        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668") or "8mm\u5e26\u5f0f"
+        mat = p.material or p.part or p.refdes or ""
+        key = (feeder, mat)
+        if key not in seen:
+            while nxt in used:
+                nxt += 1
+            seen[key] = str(nxt)
+            used.add(nxt)
+            nxt += 1
+        extra["slot"] = seen[key]
         p.extra = extra
         n += 1
     return n
@@ -1959,6 +2004,54 @@ def write_quad_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
+def write_charmhigh_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Charmhigh CHM-T pick-and-place CSV (industrial desktop SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#CHARMHIGH", "Designator,Comment,Footprint,Mid X,Mid Y,Rotation,Layer"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1},{2},{3:.4f},{4:.4f},{5:.3f},{6}".format(
+                getattr(p, "refdes", "") or "",
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+                extra.get("footprint") or getattr(p, "part", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                "Top" if sd != "B" else "Bottom",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_mirae_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Mirae / Mirae Mx pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#MIRAE", "Ref,X,Y,R,Side,Part"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                sd,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
 
 def write_spi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     """Solder-paste inspection centroid CSV (Koh Young / TRI class)."""
@@ -2034,6 +2127,28 @@ def stamp_polar_from_pads(placements, *, overwrite: bool = False) -> int:
             continue
         extra["polar_x"] = str(round(px - float(p.x), 4))
         extra["polar_y"] = str(round(py - float(p.y), 4))
+        p.extra = extra
+        n += 1
+    return n
+
+def apply_polarity(placements, *, where: str = "", overwrite: bool = False) -> int:
+    """GerView polarity mark: extra polarity + polar_x/polar_y from body (IPC Left default)."""
+    n = 0
+    loc0 = str(where or POLARITY_DEFAULT or "Left")
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        loc = str(where or extra.get("polarity") or loc0)
+        extra["polarity"] = loc
+        if extra.get("polar_x") not in (None, "") and not overwrite:
+            p.extra = extra
+            continue
+        dx, dy = polarity_offset(
+            float(getattr(p, "width", 0) or 0),
+            float(getattr(p, "height", 0) or 0),
+            loc,
+        )
+        extra["polar_x"] = str(round(dx, 4))
+        extra["polar_y"] = str(round(dy, 4))
         p.extra = extra
         n += 1
     return n

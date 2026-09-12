@@ -533,6 +533,16 @@ def test_remaining_python_feature_hooks():
     assert "def stamp_polar_from_pads" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def write_autotronik_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def write_quad_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "assign-slot" in job_src
+    assert "apply-polarity" in job_src
+    assert "boardstation-import" in job_src
+    assert "charmhigh-export" in job_src
+    assert "mirae-export" in job_src
+    assert "def assign_slots" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def apply_polarity" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_boardstation" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_charmhigh_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_mirae_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

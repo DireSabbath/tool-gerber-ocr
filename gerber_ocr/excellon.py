@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .gerber import Aperture, Flash, GerberLayer
+from .gerber import Aperture, Draw, Flash, GerberLayer
 
 DRILL_EXTS = {".drl", ".xln", ".exc"}
 _TOOL = re.compile(r"^T(\d+)(?:[^C\n]+)?C([0-9.]+)", re.I)
@@ -52,6 +52,7 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
     current = 0
     x = y = 0.0
     flashes: list[Flash] = []
+    draws: list[Draw] = []
     layer_name = Path(path).stem or "drill"
     header = True
     for raw in (text or "").splitlines():
@@ -91,7 +92,34 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
             continue
         if header and not up.startswith("X") and not up.startswith("Y"):
             continue
-        xy = _XY.match(line.replace(" ", ""))
+        compact = line.replace(" ", "")
+        if "G85" in up:
+            gm = re.search(
+                r"(?:X([+-]?\d*\.?\d+))?(?:Y([+-]?\d*\.?\d+))?G85(?:X([+-]?\d*\.?\d+))?(?:Y([+-]?\d*\.?\d+))?",
+                compact,
+                re.I,
+            )
+            if gm:
+                x0 = _coord(gm.group(1), scale=scale, decimals=decimals)
+                y0 = _coord(gm.group(2), scale=scale, decimals=decimals)
+                x1 = _coord(gm.group(3), scale=scale, decimals=decimals)
+                y1 = _coord(gm.group(4), scale=scale, decimals=decimals)
+                if x0 is None:
+                    x0 = x
+                if y0 is None:
+                    y0 = y
+                if x1 is None:
+                    x1 = x0
+                if y1 is None:
+                    y1 = y0
+                x, y = x1, y1
+                dia = tools.get(current, 0.3)
+                dcode = current or 1
+                flashes.append(Flash(layer_name, x0, y0, dia, dia, "C", dcode))
+                flashes.append(Flash(layer_name, x1, y1, dia, dia, "C", dcode))
+                draws.append(Draw(layer_name, x0, y0, x1, y1, dia, "D"))
+            continue
+        xy = _XY.match(compact)
         if not xy or (xy.group(1) is None and xy.group(2) is None):
             continue
         nx = _coord(xy.group(1), scale=scale, decimals=decimals)
@@ -117,7 +145,7 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
         apertures=apertures,
         flashes=flashes,
         regions=[],
-        draws=[],
+        draws=draws,
         layers=[layer_name],
         source_names=[layer_name, "drill"],
     )
