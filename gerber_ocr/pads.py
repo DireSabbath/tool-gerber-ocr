@@ -7,7 +7,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .gerber import GerberLayer, pad_features
-from .pad_geom import pads_obb
+from .pad_geom import cluster_lamp_quads, pads_obb
+from .gerview import looks_like_lamp_quad, snap_angle
 
 
 @dataclass
@@ -242,11 +243,15 @@ def _split_round_discretes(
 def _component_from_pads(
     group: list[tuple[float, float, float, float]], source: str
 ) -> Component:
-    cx, cy, bw, bh, _ang = pads_obb(group)
+    cx, cy, bw, bh, ang = pads_obb(group)
+    if looks_like_lamp_quad(pad_count=len(group), width=bw, height=bh):
+        rot = snap_angle(ang)
+    else:
+        rot = _rotation_deg(group)
     return Component(
         x=round(cx, 4),
         y=round(cy, 4),
-        rotation=_rotation_deg(group),
+        rotation=round(float(rot), 4),
         pad_count=len(group),
         width=round(bw, 4),
         height=round(bh, 4),
@@ -456,6 +461,54 @@ def merge_single_pad_pairs(
         rest.append(_component_from_pads(a.pads + b.pads, src))
     for i, c in enumerate(singles):
         if i not in used:
+            rest.append(c)
+    rest.sort(key=lambda c: (-c.y, c.x))
+    return rest
+
+
+def merge_lamp_quads(comps: list[Component]) -> list[Component]:
+    """SMT-MES: join 2+2 lamp pairs into 4-pad LEDs; skip IC and 111 neighbor pairs."""
+    small: list[Component] = []
+    rest: list[Component] = []
+    for c in comps:
+        if 1 <= c.pad_count < 8 and c.pads:
+            small.append(c)
+        else:
+            rest.append(c)
+    if len(small) < 2:
+        return comps
+    pads: list[tuple[float, float, float, float]] = []
+    owner: list[int] = []
+    for i, c in enumerate(small):
+        for pad in c.pads:
+            pads.append(pad)
+            owner.append(i)
+    quads = cluster_lamp_quads(pads)
+    used_pads: set[int] = set()
+    used_comps: set[int] = set()
+    for q in quads:
+        if any(j in used_pads for j in q):
+            continue
+        involved = {owner[j] for j in q}
+        if involved & used_comps:
+            continue
+        involved_idxs = [j for j, oi in enumerate(owner) if oi in involved]
+        if set(involved_idxs) != set(q):
+            continue
+        group = [pads[j] for j in q]
+        if any(max(abs(p[2]), abs(p[3])) < 1.2 for p in group):
+            continue
+        _cx, _cy, bw, bh, _ang = pads_obb(group)
+        if not looks_like_lamp_quad(pad_count=4, width=bw, height=bh):
+            continue
+        src = small[next(iter(involved))].source
+        rest.append(_component_from_pads(group, src))
+        used_pads.update(q)
+        used_comps.update(involved)
+    if not used_comps:
+        return comps
+    for i, c in enumerate(small):
+        if i not in used_comps:
             rest.append(c)
     rest.sort(key=lambda c: (-c.y, c.x))
     return rest

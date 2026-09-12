@@ -689,6 +689,7 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     assert "void SilkOcr()" in src
     assert "StartPreview(new[] { _source! }, ocr: false, after: runPadRecog)" in src
+    assert "StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport)" in src
     assert "item(job, Gv.AutoMark, SilkOcr)" in src
     assert "void AfterGerberImport()" in src
     assert "_board.GraphicMode = true" in src[src.find("void AfterGerberImport") : src.find("void StartPreview")]

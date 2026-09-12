@@ -3739,7 +3739,7 @@ sealed class MainForm : Form
         string? sample = GuessSampleGerber();
         if (!string.IsNullOrEmpty(sample))
         {
-            StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport);
+            StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport);
         }
     }
 
