@@ -314,6 +314,10 @@ def test_winforms_project_is_gerview_stack():
     assert "badmark-export" in src
     assert "ExportFiducials" in src
     assert "ExportBadmarksCsv" in src
+    assert "skip-import" in src
+    assert "assign-head" in src
+    assert "ImportSkipList" in src
+    assert "AssignHeads" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

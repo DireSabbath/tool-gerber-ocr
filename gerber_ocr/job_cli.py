@@ -51,7 +51,10 @@ from .job_ops import (
     write_fiducial_csv,
     write_badmark_csv,
     assign_nozzles,
+    assign_heads,
     write_nozzle_setup,
+    load_skip_list,
+    apply_skip_list,
     assign_barcodes,
     check_kitting,
     write_kitting_list,
@@ -1571,6 +1574,20 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         )
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
+
+    if action == "skip-import":
+        srcp = Path(kw.get("input") or plc)
+        refs = load_skip_list(srcp)
+        n = apply_skip_list(placements, refs)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("n={0} refs={1}\n".format(n, len(refs)), encoding="utf-8")
+        return {"action": action, "n": n, "refs": len(refs), "out": str(dest)}
+
+    if action == "assign-head":
+        n = assign_heads(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("assigned={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
 
     raise SystemExit("unknown job action %s" % action)
 

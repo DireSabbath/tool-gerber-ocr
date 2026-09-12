@@ -410,6 +410,7 @@ sealed class MainForm : Form
         item(comp, Gv.DeleteEmpty, DeleteEmpty);
         item(comp, Gv.DupRef, MarkDup);
         item(comp, Gv.SkipSel, SkipSelected);
+        item(comp, Gv.ImportSkip, ImportSkipList);
         item(comp, Gv.UnskipSel, UnskipSelected);
         item(comp, Gv.DeleteSel, DeleteSelected);
         item(comp, Gv.EditComp, EditComp);
@@ -454,6 +455,7 @@ sealed class MainForm : Form
         item(job, Gv.FeederCheck, CheckFeederSetup);
         item(job, Gv.NozzleSetup, ExportNozzleSetup);
         item(job, Gv.AssignNozzle, AssignNozzles);
+        item(job, Gv.AssignHead, AssignHeads);
         item(job, Gv.Kitting, ExportKitting);
         item(job, Gv.KittingCheck, CheckKitting);
         item(job, Gv.Shortage, ExportShortage);
@@ -1036,6 +1038,20 @@ sealed class MainForm : Form
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
         RunJob("unskip", SelectedArg(), Gv.UnskipSel);
     }
+
+    void ImportSkipList()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportSkip, Filter = "CSV / TXT|*.csv;*.txt;*.xlsx;*.xls|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunJob("skip-import", "--input " + Q(dlg.FileName), Gv.ImportSkip);
+    }
+
+    void AssignHeads()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("assign-head", "", Gv.AssignHead);
+    }
+
 
     void ExportJuki()
     {

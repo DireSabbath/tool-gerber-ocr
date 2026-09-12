@@ -41,7 +41,7 @@ L 0 0 5 0 P
 IPC_LAYERS = """<?xml version="1.0"?>
 <IPC-2581>
   <CadData>
-    <Layer name="TOP" layerFunction="SIGNAL" side="TOP"/>
+    <Layer name="TOP" layerFunction="SIGNAL" side="TOP" thickness="0.035" material="CU"/>
     <Layer name="PASTE_TOP" layerFunction="SOLDERPASTE" side="TOP"/>
     <Layer name="SILK_TOP" layerFunction="SILKSCREEN" side="TOP"/>
     <Layer name="MASK_TOP" layerFunction="SOLDERMASK" side="TOP"/>
@@ -169,6 +169,8 @@ def test_ipc2581_layers_roles(tmp_path: Path):
     rows = parse_ipc2581_layers_text(IPC_LAYERS)
     by = {r["name"]: r for r in rows}
     assert by["TOP"]["role"] == "copper"
+    assert by["TOP"]["thickness"] == "0.035"
+    assert by["TOP"]["material"] == "CU"
     assert by["PASTE_TOP"]["role"] == "paste"
     assert by["SILK_TOP"]["role"] == "silk"
     assert by["MASK_TOP"]["role"] == "mask"

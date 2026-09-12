@@ -1063,6 +1063,25 @@ def assign_nozzles(placements, *, overwrite: bool = False) -> int:
     return n
 
 
+def assign_heads(placements, *, overwrite: bool = False) -> int:
+    """Yamaha dual-lane head from work table A/B/C/D -> 1..4."""
+    n = 0
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        if not overwrite and extra.get("head"):
+            continue
+        raw = str(extra.get("work_table") or extra.get("head") or "")
+        letter = ""
+        for ch in raw.upper():
+            if ch in "ABCD":
+                letter = ch
+                break
+        extra["head"] = {"A": "1", "B": "2", "C": "3", "D": "4"}.get(letter, "1")
+        p.extra = extra
+        n += 1
+    return n
+
+
 def write_nozzle_setup(
     placements,
     path: str | Path,
@@ -1304,6 +1323,59 @@ def stamp_skip(placements, indices=None, *, skip: bool = True) -> int:
         p.extra = extra
         n += 1
     return n
+
+
+def load_skip_list(path: str | Path) -> list[str]:
+    """AOI / MES skip list: RefDes column, optional Skip flag, or one name per line."""
+    from .yamaha import parse_table
+
+    path = Path(path)
+    refs: list[str] = []
+    seen: set[str] = set()
+    rows = []
+    try:
+        rows = parse_table(path)
+    except Exception:
+        rows = []
+    has_skip = any(str((getattr(r, "extra", None) or {}).get("skip") or "") for r in rows)
+    for r in rows:
+        rd = str(getattr(r, "refdes", "") or "").strip()
+        if not rd:
+            continue
+        extra = dict(getattr(r, "extra", None) or {})
+        flag = str(extra.get("skip") or "").strip().lower()
+        if has_skip and flag not in {"1", "true", "y", "yes", "skip"}:
+            continue
+        key = rd.upper()
+        if key in seen:
+            continue
+        seen.add(key)
+        refs.append(rd)
+    if refs:
+        return refs
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.strip().strip('"')
+        if not s or s.startswith("#"):
+            continue
+        tok = s.split(",")[0].strip().strip('"')
+        if tok.lower() in {"ref", "refdes", "designator", "skip"}:
+            continue
+        if not re.match(r"^[A-Za-z]", tok):
+            continue
+        key = tok.upper()
+        if key in seen:
+            continue
+        seen.add(key)
+        refs.append(tok)
+    return refs
+
+
+def apply_skip_list(placements, refs) -> int:
+    want = {str(r).upper() for r in (refs or []) if r}
+    idxs = [i for i, p in enumerate(placements or []) if str(getattr(p, "refdes", "") or "").upper() in want]
+    if not idxs:
+        return 0
+    return stamp_skip(placements, idxs, skip=True)
 
 
 def write_juki_csv(placements, path: str | Path) -> Path:

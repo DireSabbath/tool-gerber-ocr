@@ -228,7 +228,14 @@ def parse_ipc2581_layers_text(text: str) -> list[dict]:
             if side
             else "",
             "role": role,
+            "thickness": _attr(el, "thickness", "thick"),
+            "material": _attr(el, "material", "materialRef"),
         }
+        if not extra["thickness"]:
+            for ch in el:
+                if _local(ch.tag).lower() in {"thickness", "thick"}:
+                    extra["thickness"] = (ch.text or "").strip() or _attr(ch, "value")
+                    break
         rows.append(extra)
     return rows
 

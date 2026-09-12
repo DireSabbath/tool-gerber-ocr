@@ -269,6 +269,8 @@ static class Gv
     public const string SpiExport = "\u5bfc\u51faSPI";
     public const string FiducialExport = "\u5bfc\u51fa\u90e8\u57fa\u51c6";
     public const string BadmarkExport = "\u5bfc\u51fa\u574f\u677f\u6807\u8bb0";
+    public const string ImportSkip = "\u5bfc\u5165\u8df3\u8fc7\u8868";
+    public const string AssignHead = "\u5206\u914d\u8d34\u88c5\u5934";
 }
 
 
