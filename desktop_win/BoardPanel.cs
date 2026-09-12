@@ -1119,6 +1119,13 @@ sealed class BoardPanel : Panel
     bool HandleToolClick(Point client)
     {
         MmAtClient(client, out double x, out double y);
+        if (ClickTool == "cadorg")
+        {
+            ToolFlash?.Invoke(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "cadorg:{0:0.###},{1:0.###}", x, y));
+            ClickTool = "select";
+            return true;
+        }
         if (ClickTool == "measure")
         {
             if (_measureA == null)

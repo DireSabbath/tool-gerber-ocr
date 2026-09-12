@@ -569,6 +569,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             deg=kw.get("deg") or 0,
             mx=kw.get("mx", 1),
             my=kw.get("my", 1),
+            scale=kw.get("factor", 1),
         )
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text("n={0}\n".format(n), encoding="utf-8")

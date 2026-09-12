@@ -68,6 +68,9 @@ static class Gv
     public const string CadRot90 = "\u5750\u6807\u65cb\u8f6c90";
     public const string CadMirrorX = "\u5750\u6807\u955c\u50cfX";
     public const string CadMirrorY = "\u5750\u6807\u955c\u50cfY";
+    public const string CadOrigin = "\u8bbe\u5b9aCAD\u539f\u70b9";
+    public const string CadUnitMil = "\u5750\u6807mil\u8f6cmm";
+    public const string CadUnitInch = "\u5750\u6807inch\u8f6cmm";
     public const string JumpIndex = "跳到序号";
     public const string LockCross = "锁定十字";
     public const string FillFromTile = "从拼块填入";

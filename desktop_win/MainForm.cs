@@ -52,6 +52,8 @@ sealed class MainForm : Form
     double _primTol = 0.02;
     readonly List<int> _findHits = new();
     int _findAt;
+    double _cadOx;
+    double _cadOy;
 
     public MainForm(Args args)
     {
@@ -309,8 +311,6 @@ sealed class MainForm : Form
         item(file, Gv.YamahaBom, () => ExportYamaha("yamaha-bom"));
         item(file, Gv.YamahaExport, () => ExportYamaha("yamaha-export"));
         item(file, Gv.YsupExport, ExportYsup);
-        item(file, Gv.SiemensGroup, ExportSiemens);
-        item(file, Gv.CentroidExport, ExportCentroid);
         item(file, Gv.PanasonicExport, ExportPanasonic);
         item(file, Gv.SamsungExport, ExportSamsung);
         item(file, Gv.JobDb, SaveJobDb);
@@ -428,6 +428,9 @@ sealed class MainForm : Form
         item(job, Gv.CadRot90, () => RunJob("cad-xform", "--deg 90", Gv.CadRot90));
         item(job, Gv.CadMirrorX, () => RunJob("cad-xform", "--mx=-1", Gv.CadMirrorX));
         item(job, Gv.CadMirrorY, () => RunJob("cad-xform", "--my=-1", Gv.CadMirrorY));
+        item(job, Gv.CadUnitMil, () => RunJob("cad-xform", "--factor 0.0254", Gv.CadUnitMil));
+        item(job, Gv.CadUnitInch, () => RunJob("cad-xform", "--factor 25.4", Gv.CadUnitInch));
+        item(job, Gv.CadOrigin, BeginCadOrigin);
         item(job, Gv.SetOrigin, SetAutoOrigin);
         item(job, Gv.FiducialOrigin, FiducialOrigin);
         item(job, Gv.Locate, LocateSelected);
@@ -507,6 +510,17 @@ sealed class MainForm : Form
             F9AlignJob(msg.Substring("f9-done:".Length));
         else if (msg == "f9-done") { RefreshCoordList(); Flash(Gv.DrawingAligned); }
         else if (msg == "picked") { RefreshCoordList(); Flash(Gv.Selected); }
+        else if (msg.StartsWith("cadorg:", StringComparison.Ordinal))
+        {
+            string[] bits = msg.Substring("cadorg:".Length).Split(',');
+            if (bits.Length >= 2)
+            {
+                double.TryParse(bits[0], NumberStyles.Float, CultureInfo.InvariantCulture, out _cadOx);
+                double.TryParse(bits[1], NumberStyles.Float, CultureInfo.InvariantCulture, out _cadOy);
+            }
+            RefreshCoordList();
+            Flash(Gv.CadOrigin);
+        }
         else if (msg == "rot-1") Flash(Gv.RotPt1);
         else if (msg == "map-1") Flash(Gv.MapPt1);
         else if (msg == "map-2") Flash(Gv.MapPt2);
@@ -569,6 +583,12 @@ sealed class MainForm : Form
     {
         _board.ClickTool = "f9";
         Flash(Gv.F9Align);
+    }
+
+    void BeginCadOrigin()
+    {
+        _board.ClickTool = "cadorg";
+        Flash(Gv.CadOrigin);
     }
 
     void PreviewSide(string side, bool independent = false)
@@ -958,9 +978,8 @@ sealed class MainForm : Form
     void ExtractSameSizePads()
     {
         string all = AllGraphicBoxes();
-        if (string.IsNullOrEmpty(all)) { Extract("same-size"); return; }
-        string extra = "--boxes " + Q(all)
-            + " --pitch " + _primTol.ToString(CultureInfo.InvariantCulture);
+        string extra = string.IsNullOrEmpty(all) ? "" : "--boxes " + Q(all);
+        extra += " --pitch " + _primTol.ToString(CultureInfo.InvariantCulture);
         int nSel = 0;
         foreach (var gp in _board.GraphicPads)
         {
@@ -972,6 +991,8 @@ sealed class MainForm : Form
         }
         if (nSel > 1) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
         if (!_includeSamples) extra += " --visible 0";
+        string layer = SelectedLayerName();
+        if (layer.Length > 0) extra += " --layer " + Q(layer);
         ExtractPadsJob("extract-same-size", extra, Gv.ExtractSameSize);
     }
 
@@ -986,18 +1007,20 @@ sealed class MainForm : Form
     void ExtractIsolatedPads()
     {
         string boxes = SelectedGraphicBoxes();
-        if (string.IsNullOrEmpty(boxes)) { Extract("isolated"); return; }
-        string extra = "--boxes " + Q(boxes);
+        string extra = string.IsNullOrEmpty(boxes) ? "" : "--boxes " + Q(boxes);
         if (!_includeSamples) extra += " --visible 0";
+        string layer = SelectedLayerName();
+        if (layer.Length > 0) extra += " --layer " + Q(layer);
         ExtractPadsJob("extract-isolated", extra, Gv.ExtractIsolated);
     }
 
     void ExtractLampPads()
     {
         string boxes = SelectedGraphicBoxes();
-        if (string.IsNullOrEmpty(boxes)) { Extract("lamp"); return; }
-        string extra = "--boxes " + Q(boxes);
+        string extra = string.IsNullOrEmpty(boxes) ? "" : "--boxes " + Q(boxes);
         if (!_includeSamples) extra += " --visible 0";
+        string layer = SelectedLayerName();
+        if (layer.Length > 0) extra += " --layer " + Q(layer);
         ExtractPadsJob("extract-lamp", extra, Gv.ExtractLamp);
     }
 
@@ -2357,7 +2380,7 @@ sealed class MainForm : Form
     {
         var sb = new StringBuilder();
         foreach (var p in _board.Parts)
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, p.X, p.Y));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, p.X - _cadOx, p.Y - _cadOy));
         Clipboard.SetText(sb.ToString());
         Flash(Gv.CopiedClip);
     }
@@ -2421,7 +2444,7 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pnp.plc");
         string args = "-m gerber_ocr job --action pnp-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
-        StartPython(args, Gv.ImportPnp, () => { LoadParts(outp); Flash(Gv.CadImported); });
+        StartPython(args, Gv.ImportPnp, () => { LoadParts(outp); _board.ShowMarkers = true; _board.ShowLabels = true; Flash(Gv.CadImported); });
     }
 
     void ImportPanasonicCrb()
@@ -3409,6 +3432,8 @@ sealed class MainForm : Form
         _coords.Items.Clear();
         _source = null;
         _layerName.Text = "";
+        _cadOx = 0;
+        _cadOy = 0;
     }
 
     void Autoload()
@@ -3499,7 +3524,7 @@ sealed class MainForm : Form
             string cad = ExtraOf(p, "cad");
             if (cad.Length > 0) return true;
             string match = p.Match ?? "";
-            if (match == "CRB" || match == "YGX" || match == "OPT") return true;
+            if (match == "CRB" || match == "YGX" || match == "OPT" || match == "PNP") return true;
         }
         return false;
     }
@@ -4075,6 +4100,8 @@ sealed class MainForm : Form
 
     void LoadParts(string path)
     {
+        _cadOx = 0;
+        _cadOy = 0;
         _board.Parts.Clear();
         if (!File.Exists(path))
         {
@@ -4201,6 +4228,11 @@ sealed class MainForm : Form
             LocateSelected();
             return true;
         }
+        if (keyData == (Keys.Z | Keys.Control | Keys.Shift))
+        {
+            BeginCadOrigin();
+            return true;
+        }
         if (keyData == Keys.F9)
         {
             BeginF9();
@@ -4312,8 +4344,8 @@ sealed class MainForm : Form
                 var item = new ListViewItem(new[]
                 {
                     p.Refdes,
-                    p.X.ToString("0.000", CultureInfo.InvariantCulture),
-                    p.Y.ToString("0.000", CultureInfo.InvariantCulture),
+                    (p.X - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
+                    (p.Y - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
                 });
                 item.Tag = i;
                 if (p.Selected)

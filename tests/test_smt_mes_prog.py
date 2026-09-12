@@ -175,4 +175,25 @@ def test_cad_xform_rotate_mirror_and_job(tmp_path: Path):
     assert abs(back_y[0].x - 3.0) < 1e-9
     assert abs(back_y[0].y - (-1.0)) < 1e-9
 
+    mil = [Placement("R1", 1000.0, 2000.0, 0, 0, 1.0, 0.5, 0.9, "PNP", extra={"cad": "PNP"})]
+    apply_cad_xform(mil, scale=0.0254)
+    assert abs(mil[0].x - 25.4) < 1e-9
+    assert abs(mil[0].y - 50.8) < 1e-9
+    scaled = run_job(action="cad-xform", plc=str(src), out=str(tmp_path / "mil.plc"), factor=0.0254)
+    back_m = load_plc_ex(scaled["out"])
+    assert abs(back_m[0].x - 0.0762) < 1e-9
+    assert abs(back_m[0].y - 0.0254) < 1e-9
+
+
+def test_pnp_import_marks_cad_overlay(tmp_path: Path):
+    src = tmp_path / "cad.csv"
+    src.write_text("Refdes,X,Y,Rotation,Side,Part\nR1,10,20,90,T,R0603\n", encoding="utf-8")
+    job = run_job(action="pnp-import", input=str(src), out=str(tmp_path / "pnp.plc"))
+    assert job["added"] >= 1
+    rows = load_plc_ex(job["out"])
+    assert rows[0].match == "PNP"
+    assert (rows[0].extra or {}).get("cad") == "PNP"
+    assert abs(rows[0].x - 10) < 1e-9
+    assert abs(rows[0].y - 20) < 1e-9
+
 

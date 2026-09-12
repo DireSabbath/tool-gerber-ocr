@@ -653,6 +653,8 @@ def test_menu_keeps_ocr_and_smt_mes_only():
         "JukiExport",
         "FujiExport",
         "MycronicExport",
+        "SiemensGroup",
+        "CentroidExport",
     ):
         assert "item(file, Gv.{0}".format(extra) not in src, extra
     assert "crb-import" in job_src
@@ -678,6 +680,10 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "PulseFind" in src
     assert "cad-xform" in src
     assert "--mx=-1" in src
+    assert "BeginCadOrigin" in src
+    assert "ClickTool = \"cadorg\"" in src
+    assert "extra[\"cad\"] = extra.get(\"cad\") or \"PNP\"" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "match == \"PNP\"" in src
     assert "def pads_from_view_layers" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
     assert "def align_cad_to_pads" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
     assert "def apply_cad_xform" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")

@@ -552,8 +552,8 @@ def align_cad_to_pads(placements: list[Placement], pads, indices=None) -> int:
     return len(placements)
 
 
-def apply_cad_xform(placements: list[Placement], *, deg=0, mx=1, my=1, origin=(0.0, 0.0)) -> int:
-    """Bake SMT-MES CAD overlay: mx/my first, then rotate about origin."""
+def apply_cad_xform(placements: list[Placement], *, deg=0, mx=1, my=1, origin=(0.0, 0.0), scale=1) -> int:
+    """Bake SMT-MES CAD overlay: unit scale, then mx/my, then rotate about origin."""
     try:
         angle = float(deg or 0)
     except (TypeError, ValueError):
@@ -566,20 +566,41 @@ def apply_cad_xform(placements: list[Placement], *, deg=0, mx=1, my=1, origin=(0
         my_v = float(my if my not in (None, "") else 1)
     except (TypeError, ValueError):
         my_v = 1.0
+    try:
+        sc = float(1 if scale in (None, "") else scale)
+    except (TypeError, ValueError):
+        sc = 1.0
+    if abs(sc) < 1e-15:
+        sc = 1.0
     mx_on = mx_v < 0
     my_on = my_v < 0
     if not placements:
         return 0
-    if not mx_on and not my_on and abs(angle) < 1e-12:
+    if not mx_on and not my_on and abs(angle) < 1e-12 and abs(sc - 1.0) < 1e-12:
         return 0
     swap_wh = abs((abs(angle) % 180.0) - 90.0) < 0.5
     ox, oy = origin if origin is not None else (0.0, 0.0)
     for i, p in enumerate(placements):
-        q = transform_placement(
-            p, mirror_x=mx_on, mirror_y=my_on, angle=angle, origin=(float(ox), float(oy))
-        )
-        if swap_wh:
-            q = replace(q, width=q.height, height=q.width)
+        q = p
+        if abs(sc - 1.0) > 1e-12:
+            pads = [
+                (float(px) * sc, float(py) * sc, float(w) * abs(sc), float(h) * abs(sc))
+                for px, py, w, h in (p.pads or ())
+            ]
+            q = replace(
+                p,
+                x=float(p.x) * sc,
+                y=float(p.y) * sc,
+                width=float(p.width) * abs(sc),
+                height=float(p.height) * abs(sc),
+                pads=pads,
+            )
+        if mx_on or my_on or abs(angle) >= 1e-12:
+            q = transform_placement(
+                q, mirror_x=mx_on, mirror_y=my_on, angle=angle, origin=(float(ox), float(oy))
+            )
+            if swap_wh:
+                q = replace(q, width=q.height, height=q.width)
         placements[i] = q
     return len(placements)
 
@@ -2627,6 +2648,7 @@ def import_pnp_table(existing, path: str | Path) -> tuple[list, dict]:
         if side:
             extra["side"] = "B" if side.upper()[:1] in {"B", "D"} or "BOT" in side.upper() else "T"
         extra["units"] = units
+        extra["cad"] = extra.get("cad") or "PNP"
         p.extra = extra
         p.match = "PNP"
     return apply_cad_placements(existing, imported)

@@ -657,7 +657,11 @@ def led_collect_quads(
                         rm = set(hit)
                         pool = [i for i in pool if i not in rm]
             leftover = [i for i in cluster if i not in used_ring]
-            led_quads.extend(_extract_quads_from(pads, leftover, 0.65 * eps))
+            more = _extract_quads_from(pads, leftover, 0.65 * eps)
+            led_quads.extend(more)
+            used_ring.update(i for q in more for i in q)
+            rest = [i for i in cluster if i not in used_ring]
+            led_quads.extend(_extract_quads_from(pads, rest, 2.0 * eps))
     taken = {i for q in led_quads for i in q}
     n = len(pads)
     in_cluster: set[int] = set()
