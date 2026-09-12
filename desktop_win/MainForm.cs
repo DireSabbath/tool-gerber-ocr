@@ -32,6 +32,7 @@ sealed class MainForm : Form
     readonly Label _moveHint = new();
     readonly Timer _aaTimer = new() { Interval = 50 };
     bool _busy;
+    bool _previewLive;
     bool _tileBusy;
     bool _aaPending;
     string? _source;
@@ -4123,6 +4124,7 @@ sealed class MainForm : Form
             return;
         _source = files[0];
         _files = files;
+        _previewLive = false;
         string png = Path.Combine(Path.GetTempPath(), "gerber-ocr-preview.png");
         var sb = new StringBuilder("-m gerber_ocr preview -o ");
         sb.Append(Q(png));
@@ -4139,15 +4141,51 @@ sealed class MainForm : Form
             if (File.Exists(png))
             {
                 _previewPng = png;
-                LoadBitmap(png);
+                LoadBitmap(png, keepMarks: _previewLive);
             }
             ApplySidecar(Path.ChangeExtension(png, ".meta"), files[0]);
             ScheduleAaTile();
             after?.Invoke();
-        });
+        }, live: msg => ApplyPreviewStage(png, files[0], msg));
     }
 
-    void StartPython(string arguments, string busyText, Action? after)
+    void ApplyPreviewStage(string png, string fallback, string msg)
+    {
+        if (string.IsNullOrEmpty(msg) || !msg.StartsWith("stage=", StringComparison.Ordinal))
+            return;
+        string rest = msg.Substring("stage=".Length);
+        string kind = rest;
+        int colon = rest.IndexOf(':');
+        if (colon > 0)
+            kind = rest.Substring(0, colon);
+        try
+        {
+            if (File.Exists(png) && (kind == "layer" || kind == "layers" || kind == "done"))
+            {
+                _previewPng = png;
+                LoadBitmap(png, keepMarks: _previewLive);
+                _previewLive = true;
+            }
+            bool parts = kind == "parts" || kind == "ocr" || kind == "done";
+            ApplySidecar(Path.ChangeExtension(png, ".meta"), fallback, reloadParts: parts);
+            _board.GraphicMode = true;
+            SyncGraphicLayer();
+            if (_board.GraphicPads.Count > 0 || _board.Parts.Count > 0 || _board.PcbW > 0.01)
+                _board.ShowMarkers = true;
+            if (_board.Parts.Count > 0)
+                _board.ShowLabels = true;
+            if (parts)
+                RefreshCoordList();
+            if (kind == "layer" || kind == "layers")
+                _meta.Text = Gv.FileLoading + " " + (colon > 0 ? rest.Substring(colon + 1) : kind);
+        }
+        catch (Exception ex)
+        {
+            _meta.Text = Gv.FileLoading + " " + ex.Message;
+        }
+    }
+
+    void StartPython(string arguments, string busyText, Action? after, Action<string>? live = null)
     {
         if (_busy)
             return;
@@ -4160,7 +4198,16 @@ sealed class MainForm : Form
         };
         worker.ProgressChanged += (_, e) =>
         {
-            if (e.UserState is string s && s.Length > 0)
+            if (e.UserState is not string s || s.Length == 0)
+                return;
+            if (s.StartsWith("stage=", StringComparison.Ordinal))
+            {
+                live?.Invoke(s);
+                return;
+            }
+            if (s.StartsWith("progress=", StringComparison.Ordinal))
+                _meta.Text = busyText + " " + s.Substring("progress=".Length);
+            else
                 _meta.Text = busyText + " " + s;
         };
         worker.RunWorkerCompleted += (_, e) =>
@@ -4224,8 +4271,9 @@ sealed class MainForm : Form
         {
             if (string.IsNullOrEmpty(ev.Data))
                 return;
-            if (ev.Data.StartsWith("progress=", StringComparison.Ordinal))
-                progress(ev.Data.Substring("progress=".Length));
+            if (ev.Data.StartsWith("progress=", StringComparison.Ordinal)
+                || ev.Data.StartsWith("stage=", StringComparison.Ordinal))
+                progress(ev.Data);
         };
         proc.ErrorDataReceived += (_, ev) =>
         {
@@ -4313,6 +4361,7 @@ sealed class MainForm : Form
 
     void LoadLayers(string path, string fallback)
     {
+        string keepLayer = _layers.SelectedItems.Count > 0 ? LayerKey(_layers.SelectedItems[0]) : "";
         _layers.Items.Clear();
         if (File.Exists(path))
         {
@@ -4336,6 +4385,15 @@ sealed class MainForm : Form
             var item = new ListViewItem(new[] { fallback, "" });
             item.Tag = "1";
             _layers.Items.Add(item);
+        }
+        if (keepLayer.Length > 0)
+        {
+            foreach (ListViewItem it in _layers.Items)
+            {
+                if (LayerKey(it) != keepLayer) continue;
+                it.Selected = true;
+                break;
+            }
         }
         if (_layers.SelectedItems.Count == 0)
         {
@@ -4660,6 +4718,12 @@ sealed class MainForm : Form
 
     void LoadGraphics(string path)
     {
+        var keepSel = new HashSet<string>();
+        foreach (var old in _board.GraphicPads)
+        {
+            if (!old.Selected) continue;
+            keepSel.Add(GraphicPadKey(old));
+        }
         _board.GraphicPads.Clear();
         if (!File.Exists(path)) return;
         foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
@@ -4688,8 +4752,16 @@ sealed class MainForm : Form
                 }
                 if (pts.Count >= 3) gp.Pts = pts.ToArray();
             }
+            if (keepSel.Contains(GraphicPadKey(gp))) gp.Selected = true;
             _board.GraphicPads.Add(gp);
         }
+    }
+
+    static string GraphicPadKey(GraphicPad gp)
+    {
+        return gp.X.ToString("0.000", CultureInfo.InvariantCulture) + "," +
+            gp.Y.ToString("0.000", CultureInfo.InvariantCulture) + "," +
+            (gp.Layer ?? "");
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -5001,11 +5073,11 @@ sealed class MainForm : Form
             _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
     }
 
-    void LoadBitmap(string path) => LoadBoardBitmap(_board, path);
+    void LoadBitmap(string path, bool keepMarks = false) => LoadBoardBitmap(_board, path, keepMarks);
 
     static void LoadBoardBitmap(BoardPanel panel, string path, bool keepMarks = false)
     {
-        using var fs = File.OpenRead(path);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var tmp = new Bitmap(fs);
         // GerView board bitmap is 24bpp RGB. Cloning PNG as 32bppArgb
         // (GDI+ default) can DrawImage as a black board on Win11 DWM.
