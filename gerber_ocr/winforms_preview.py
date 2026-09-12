@@ -38,33 +38,220 @@ def _progress(i: int, n: int, name: str) -> None:
     sys.stdout.flush()
 
 
-def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None = None, dpi: int | None = None) -> dict:
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+def _emit_stage(kind: str, name: str = "", hook=None) -> None:
+    line = "stage={0}".format(kind) if not name else "stage={0}:{1}".format(kind, name)
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+    if callable(hook):
+        hook(kind, name)
 
-    from .load_job import assemble_loaded_job, parse_import_path
+
+def _atomic_text(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def _atomic_png(img, path: Path) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    img.save(tmp, format="PNG")
+    tmp.replace(path)
+
+
+def _clear_preview_sidecars(out_png: Path) -> None:
+    out_png = Path(out_png)
+    for suf in (".png", ".json", ".meta", ".layers", ".plc", ".pads", ".job.pkl"):
+        path = out_png.with_suffix(suf) if suf != ".png" else out_png
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    for extra in (".T.png", ".B.png"):
+        path = out_png.with_name(out_png.stem + extra)
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _apply_side(layers, side) -> None:
+    if not side:
+        return
+    from .view_layers import layer_side
+
+    want = "back" if str(side).upper().startswith("B") else "front"
+    for layer in layers:
+        s = layer_side(layer)
+        if s not in ("both", "none", want) and getattr(layer, "kind", "") != "coord":
+            layer.visible = False
+
+
+def _preview_canvas(gerbers, dxf_parsed, nfiles: int, dpi):
+    from .gerber import content_bounds, union_bounds
+    from .load_job import preview_dpi
+
+    use_dpi = float(int(dpi) if dpi and int(dpi) > 0 else preview_dpi(max(nfiles, 1)))
+    layers_g = [g for _path, g in gerbers]
+    if layers_g:
+        try:
+            bounds = content_bounds(layers_g)
+        except Exception:
+            bounds = union_bounds(layers_g)
+    else:
+        boxes = []
+        for drawing in dxf_parsed.values():
+            b = getattr(drawing, "bounds", None)
+            if b:
+                boxes.append(b)
+        if boxes:
+            bounds = (
+                min(b[0] for b in boxes),
+                min(b[1] for b in boxes),
+                max(b[2] for b in boxes),
+                max(b[3] for b in boxes),
+            )
+        else:
+            bounds = (0.0, 0.0, 1.0, 1.0)
+    span = max(bounds[2] - bounds[0], bounds[3] - bounds[1], 1e-6)
+    ppm = use_dpi / 25.4
+    max_edge = 2048.0
+    if span * ppm > max_edge:
+        use_dpi = max(24.0, max_edge / span * 25.4)
+        ppm = use_dpi / 25.4
+    return bounds, use_dpi, ppm
+
+
+def _raster_gerber_layer(path, g, bounds, dpi, index):
+    import numpy as np
+
+    from .render import rasterize_layers
+    from .view_layers import (
+        ViewLayer,
+        color_for_filename,
+        raster_kwargs_for,
+        view_kind_for,
+        view_kind_from_function,
+    )
+
+    kind = view_kind_from_function(getattr(g, "file_function", ""), view_kind_for(path))
+    img, origin, ppm = rasterize_layers(
+        [g],
+        dpi=dpi,
+        bounds=bounds,
+        bg=0,
+        fg=255,
+        **raster_kwargs_for(kind),
+    )
+    layer = ViewLayer(
+        key=path,
+        name=Path(path).name,
+        kind="gerber",
+        color=color_for_filename(path, index),
+        visible=kind != "mask",
+        path=path,
+        mask=np.array(img) > 20,
+        parsed=g,
+        view_kind=kind,
+        count=len(g.flashes) + len(getattr(g, "draws", ()) or ()) + len(g.regions),
+    )
+    return layer, origin, ppm
+
+
+def _raster_dxf_layer(path, drawing, bounds, dpi, index):
+    from .dxf_io import rasterize_dxf
+    from .view_layers import ViewLayer, color_for_filename
+
+    img, origin, ppm, mask = rasterize_dxf(drawing, dpi=dpi, bounds=bounds)
+    vis = mask > 20 if getattr(mask, "ndim", 0) == 2 else mask.max(axis=2) > 20
+    layer = ViewLayer(
+        key=path,
+        name=Path(path).name,
+        kind="gerber",
+        color=color_for_filename(path, index),
+        visible=True,
+        path=path,
+        mask=vis,
+        view_kind="silk",
+        count=len(drawing.entities) + len(drawing.texts),
+    )
+    return layer, origin, ppm
+
+
+def _coord_layer():
+    from .view_layers import COORD_COLOR, COORD_KEY, COORD_NAME, ViewLayer
+
+    return ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False)
+
+
+def _rebuild_view_layers(gerbers, dxf_parsed, bounds, dpi):
+    from .view_layers import COORD_COLOR, COORD_KEY, COORD_NAME, ViewLayer
+
+    out = [ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False)]
+    origin = bounds
+    ppm = float(dpi) / 25.4
+    for i, (path, g) in enumerate(gerbers):
+        layer, origin, ppm = _raster_gerber_layer(path, g, bounds, dpi, i)
+        out.append(layer)
+    for i, (path, drawing) in enumerate(dxf_parsed.items()):
+        layer, origin, ppm = _raster_dxf_layer(path, drawing, origin, dpi, i + len(gerbers))
+        out.append(layer)
+    return out, origin, ppm
+
+
+def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None = None, dpi: int | None = None, stage=None) -> dict:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .load_job import parse_import_path
+    from .pipeline import PipelineResult, run_pipeline
 
     files, name = _files_for(src)
+    out_png = Path(out_png)
+    _clear_preview_sidecars(out_png)
     parsed: dict = {}
     dxf_parsed: dict = {}
+    gerbers: list = []
     n = max(len(files), 1)
+    layers = [_coord_layer()]
+    origin = (0.0, 0.0, 1.0, 1.0)
+    ppm = 180.0 / 25.4
+    canvas_key = None
     workers = min(8, max(1, len(files)))
-    if len(files) <= 1:
-        jobs = [(1, files[0], parse_import_path(files[0]))] if files else []
-    else:
-        jobs = []
+    if files:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futs = {pool.submit(parse_import_path, path): (i, path) for i, path in enumerate(files, start=1)}
-            for fut in as_completed(futs):
-                i, path = futs[fut]
-                jobs.append((i, path, fut.result()))
-        jobs.sort(key=lambda row: row[0])
-    for i, path, (kind, value) in jobs:
-        _progress(i, n, Path(path).name)
-        if kind == "gerber":
-            parsed[path] = value
-        elif kind == "dxf":
-            drawing, _note = value
-            dxf_parsed[path] = drawing
+            futs = [pool.submit(parse_import_path, path) for path in files]
+            for i, (path, fut) in enumerate(zip(files, futs), start=1):
+                kind, value = fut.result()
+                _progress(i, n, Path(path).name)
+                if kind == "gerber":
+                    parsed[path] = value
+                    gerbers.append((path, value))
+                elif kind == "dxf":
+                    drawing, _note = value
+                    dxf_parsed[path] = drawing
+                else:
+                    continue
+                bounds, use_dpi, ppm = _preview_canvas(gerbers, dxf_parsed, len(files), dpi)
+                key = (tuple(round(float(x), 4) for x in bounds), round(float(use_dpi), 3))
+                if canvas_key != key:
+                    layers, origin, ppm = _rebuild_view_layers(gerbers, dxf_parsed, bounds, use_dpi)
+                    canvas_key = key
+                elif kind == "gerber":
+                    layer, origin, ppm = _raster_gerber_layer(path, value, bounds, use_dpi, len(gerbers) - 1)
+                    layers.append(layer)
+                else:
+                    layer, origin, ppm = _raster_dxf_layer(path, dxf_parsed[path], origin, use_dpi, len(gerbers) + len(dxf_parsed) - 1)
+                    layers.append(layer)
+                _apply_side(layers, side)
+                save_preview_outputs(
+                    out_png,
+                    layers,
+                    origin,
+                    ppm,
+                    placements=[],
+                    layer_name=name,
+                    products=("png", "meta", "layers", "pads"),
+                )
+                _emit_stage("layer", Path(path).name, stage)
     try:
         from .cad_cam import apply_gbrjob_file_functions, find_gbrjob, parse_gbrjob
 
@@ -75,26 +262,80 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
                 break
         if job is None and files:
             job = find_gbrjob(Path(files[0]).parent)
-        if job is not None:
+        if job is not None and parsed:
             apply_gbrjob_file_functions(parsed, parse_gbrjob(job))
+            bounds, use_dpi, ppm = _preview_canvas(gerbers, dxf_parsed, len(files), dpi)
+            layers, origin, ppm = _rebuild_view_layers(gerbers, dxf_parsed, bounds, use_dpi)
+            _apply_side(layers, side)
+            save_preview_outputs(
+                out_png,
+                layers,
+                origin,
+                ppm,
+                placements=[],
+                layer_name=name,
+                products=("png", "meta", "layers", "pads"),
+            )
+            _emit_stage("layers", "", stage)
     except Exception:
         pass
-    if do_ocr:
-        _progress(n, n, "ocr")
-    result, layers, origin, ppm, _note = assemble_loaded_job(
-        files, parsed, dxf_parsed, do_ocr=do_ocr, side=side, dpi=dpi
-    )
-    if side:
-        from .view_layers import layer_side
+    gerber_files = [path for path, _g in gerbers]
+    if gerber_files:
+        result = run_pipeline(
+            gerber_files, do_ocr=False, roi_ocr=False, parsed=parsed, side=side
+        )
+    else:
+        result = PipelineResult(
+            roles={},
+            components=[],
+            placements=[],
+            bounds=(0, 0, 1, 1),
+            silk=[],
+            paste=[],
+            pads=[],
+            notes=["DXF"] if dxf_parsed else [],
+        )
+    from .dxf_io import placements_from_dxf
 
-        want = "back" if str(side).upper().startswith("B") else "front"
-        for layer in layers:
-            s = layer_side(layer)
-            if s not in ("both", "none", want) and getattr(layer, "kind", "") != "coord":
-                layer.visible = False
+    for path, drawing in dxf_parsed.items():
+        extra = placements_from_dxf(drawing)
+        result.placements.extend(extra)
+        result.notes.append("DXF {0} {1} {2}".format(Path(path).name, "\u6587\u5b57", len(extra)))
     placements = list(getattr(result, "placements", []) or [])
     notes = list(getattr(result, "notes", []) or [])
-    return save_preview_outputs(
+    save_preview_outputs(
+        out_png,
+        layers,
+        origin,
+        ppm,
+        placements=placements,
+        layer_name=name,
+        notes=notes,
+        products=("png", "meta", "layers", "plc", "pads"),
+    )
+    _emit_stage("parts", "", stage)
+    if do_ocr and gerber_files:
+        _progress(n, n, "ocr")
+        result = run_pipeline(
+            gerber_files, do_ocr=True, roi_ocr=True, existing=result, parsed=parsed, side=side
+        )
+        for path, drawing in dxf_parsed.items():
+            extra = placements_from_dxf(drawing)
+            result.placements.extend(extra)
+        placements = list(getattr(result, "placements", []) or [])
+        notes = list(getattr(result, "notes", []) or [])
+        save_preview_outputs(
+            out_png,
+            layers,
+            origin,
+            ppm,
+            placements=placements,
+            layer_name=name,
+            notes=notes,
+            products=("png", "meta", "layers", "plc", "pads"),
+        )
+        _emit_stage("ocr", "", stage)
+    meta = save_preview_outputs(
         out_png,
         layers,
         origin,
@@ -103,6 +344,8 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
         layer_name=name,
         notes=notes,
     )
+    _emit_stage("done", "", stage)
+    return meta
 
 
 def save_preview_outputs(
@@ -114,15 +357,15 @@ def save_preview_outputs(
     placements=None,
     layer_name: str = "",
     notes=None,
+    products=None,
 ) -> dict:
     from .job_ops import dump_plc
     from .pad_geom import pad_overlay_prims
     from .view_layers import compose_view, layer_display_name
 
+    wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    img = compose_view(layers)
-    img.save(out_png)
     placements = list(placements or [])
     origin_l = [float(x) for x in origin]
     layer_rows = []
@@ -148,55 +391,64 @@ def save_preview_outputs(
         "layers": layer_rows,
         "notes": list(notes or []),
     }
-    out_png.with_suffix(".json").write_text(
-        json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    lines = [
-        "ppm={0}".format(meta["ppm"]),
-        "origin={0},{1},{2},{3}".format(*origin_l),
-        "layer_name={0}".format(meta["layer_name"]),
-        "placements={0}".format(meta["placements"]),
-        "named={0}".format(meta["named"]),
-    ]
-    if notes:
-        lines.append("notes={0}".format(" | ".join(str(n) for n in notes)))
-    out_png.with_suffix(".meta").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    layer_txt = []
-    for row in layer_rows:
-        layer_txt.append(
-            "{0}\t{1}\t{2}\t{3}\t{4}".format(
-                row["name"], row["count"], row["kind"], 1 if row["visible"] else 0, row.get("label") or ""
-            )
+    if "png" in wanted:
+        _atomic_png(compose_view(layers), out_png)
+    if "meta" in wanted:
+        out_png.with_suffix(".json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-    out_png.with_suffix(".layers").write_text("\n".join(layer_txt) + "\n", encoding="utf-8")
-    dump_plc(placements, out_png.with_suffix(".plc"))
-    pad_lines = ["x\ty\tw\th\tlayer\tpts"]
-    n_pads = 0
-    for layer in layers:
-        parsed_layer = getattr(layer, "parsed", None)
-        if parsed_layer is None or not getattr(layer, "visible", True):
-            continue
-        role = str(getattr(layer, "view_kind", "") or getattr(layer, "kind", "") or "").lower()
-        if role in ("outline", "coord") or getattr(layer, "kind", "") == "coord":
-            continue
-        for prim in pad_overlay_prims(parsed_layer):
-            pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in prim.poly[:32])
-            pad_lines.append(
-                "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}".format(
-                    prim.x, prim.y, prim.w, prim.h, layer.name, pts
+        lines = [
+            "ppm={0}".format(meta["ppm"]),
+            "origin={0},{1},{2},{3}".format(*origin_l),
+            "layer_name={0}".format(meta["layer_name"]),
+            "placements={0}".format(meta["placements"]),
+            "named={0}".format(meta["named"]),
+        ]
+        if notes:
+            lines.append("notes={0}".format(" | ".join(str(n) for n in notes)))
+        _atomic_text(out_png.with_suffix(".meta"), "\n".join(lines) + "\n")
+    if "layers" in wanted:
+        layer_txt = []
+        for row in layer_rows:
+            layer_txt.append(
+                "{0}\t{1}\t{2}\t{3}\t{4}".format(
+                    row["name"], row["count"], row["kind"], 1 if row["visible"] else 0, row.get("label") or ""
                 )
             )
-            n_pads += 1
+        _atomic_text(out_png.with_suffix(".layers"), "\n".join(layer_txt) + "\n")
+    if "plc" in wanted:
+        dump_plc(placements, out_png.with_suffix(".plc"))
+    if "pads" in wanted:
+        pad_lines = ["x\ty\tw\th\tlayer\tpts"]
+        n_pads = 0
+        for layer in layers:
+            parsed_layer = getattr(layer, "parsed", None)
+            if parsed_layer is None or not getattr(layer, "visible", True):
+                continue
+            role = str(getattr(layer, "view_kind", "") or getattr(layer, "kind", "") or "").lower()
+            if role in ("outline", "coord") or getattr(layer, "kind", "") == "coord":
+                continue
+            for prim in pad_overlay_prims(parsed_layer):
+                pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in prim.poly[:32])
+                pad_lines.append(
+                    "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}".format(
+                        prim.x, prim.y, prim.w, prim.h, layer.name, pts
+                    )
+                )
+                n_pads += 1
+                if n_pads >= 20000:
+                    break
             if n_pads >= 20000:
                 break
-        if n_pads >= 20000:
-            break
-    out_png.with_suffix(".pads").write_text("\n".join(pad_lines) + "\n", encoding="utf-8")
-    try:
-        write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin_l, ppm)
-    except Exception as exc:
-        sys.stderr.write("job-cache: {0}\n".format(exc))
-    meta["dual"] = write_face_pngs(layers, out_png)
+        _atomic_text(out_png.with_suffix(".pads"), "\n".join(pad_lines) + "\n")
+    if "cache" in wanted:
+        try:
+            write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin_l, ppm)
+        except Exception as exc:
+            sys.stderr.write("job-cache: {0}\n".format(exc))
+    meta["dual"] = False
+    if "faces" in wanted:
+        meta["dual"] = write_face_pngs(layers, out_png)
     return meta
 
 

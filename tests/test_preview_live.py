@@ -1,0 +1,66 @@
+from pathlib import Path
+
+from gerber_ocr.winforms_preview import write_preview
+
+GERBER = "%FSLAX25Y25*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\nX0Y0D03*\nX10000Y10000D03*\nM02*\n"
+
+
+def _gerber_lines(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    rows = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        rows.append(raw.split("\t")[0])
+    return rows
+
+
+def test_write_preview_flushes_each_layer_before_parts(tmp_path: Path) -> None:
+    a = tmp_path / "top.gtl"
+    b = tmp_path / "bot.gbl"
+    a.write_text(GERBER, encoding="ascii")
+    b.write_text(GERBER, encoding="ascii")
+    out = tmp_path / "preview.png"
+    seen: list[str] = []
+    layer_names: list[list[str]] = []
+    png_sizes: list[int] = []
+
+    def on_stage(kind: str, name: str) -> None:
+        seen.append(kind)
+        if kind == "layer":
+            assert out.is_file()
+            png_sizes.append(out.stat().st_size)
+            layer_names.append(_gerber_lines(out.with_suffix(".layers")))
+            assert name in {"top.gtl", "bot.gbl"}
+
+    meta = write_preview([str(a), str(b)], out, do_ocr=False, dpi=60, stage=on_stage)
+    assert seen[0] == "layer"
+    assert seen.count("layer") >= 2
+    assert seen.index("layer") < seen.index("parts")
+    assert seen.index("parts") < seen.index("done")
+    assert len(layer_names[0]) < len(layer_names[-1])
+    assert "top.gtl" in layer_names[0] or "bot.gbl" in layer_names[0]
+    assert "top.gtl" in layer_names[-1] and "bot.gbl" in layer_names[-1]
+    assert png_sizes[0] > 0
+    assert out.is_file()
+    assert meta["png"] == str(out)
+    assert out.with_suffix(".pads").is_file()
+    assert out.with_suffix(".plc").is_file()
+
+
+def test_winforms_reloads_each_preview_stage() -> None:
+    root = Path(__file__).resolve().parents[1]
+    main = (root / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
+    assert "def _emit_stage" in preview
+    assert 'sys.stdout.write(line + "\\n")' in preview or "stage={0}" in preview
+    assert "stage=layer" in preview or '_emit_stage("layer"' in preview
+    assert '_emit_stage("parts"' in preview
+    assert '_emit_stage("ocr"' in preview
+    assert "void ApplyPreviewStage" in main
+    assert "live: msg => ApplyPreviewStage" in main
+    assert "StartsWith(\"stage=\"" in main
+    assert "LoadBitmap(png, keepMarks: _previewLive)" in main
+    assert "reloadParts: parts" in main
+    assert "Gv.FileLoading" in main[main.find("void ApplyPreviewStage") : main.find("void StartPython")]
