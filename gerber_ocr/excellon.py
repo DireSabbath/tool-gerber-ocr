@@ -205,3 +205,43 @@ def parse_excellon(path: str | Path) -> GerberLayer:
     path = Path(path)
     text = path.read_text(encoding="latin-1", errors="replace")
     return parse_excellon_text(text, path=str(path))
+
+
+def write_excellon(layer, path: str | Path) -> Path:
+    """IPC-NC-349 / Excellon drill from circular flashes (millimetres)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flashes = list(getattr(layer, "flashes", None) or [])
+    circ = [
+        f
+        for f in flashes
+        if str(getattr(f, "kind", "C") or "C").upper()[:1] == "C"
+        or abs(float(getattr(f, "width", 0) or 0) - float(getattr(f, "height", 0) or 0)) < 1e-6
+    ]
+    if not circ:
+        circ = flashes
+    tools: dict[float, int] = {}
+    order: list[float] = []
+    for f in circ:
+        dia = abs(float(getattr(f, "width", 0) or 0) or float(getattr(f, "height", 0) or 0) or 0.3)
+        key = round(dia, 4)
+        if key not in tools:
+            tools[key] = len(order) + 1
+            order.append(key)
+    lines = ["M48", "METRIC,TZ"]
+    for dia in order:
+        lines.append("T{0:02d}C{1:.4f}".format(tools[dia], dia))
+    lines.append("%")
+    lines.append("G90")
+    lines.append("G05")
+    cur = None
+    for f in circ:
+        dia = abs(float(getattr(f, "width", 0) or 0) or float(getattr(f, "height", 0) or 0) or 0.3)
+        t = tools[round(dia, 4)]
+        if cur != t:
+            lines.append("T{0:02d}".format(t))
+            cur = t
+        lines.append("X{0:.3f}Y{1:.3f}".format(float(f.x), float(f.y)))
+    lines.append("M30")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path

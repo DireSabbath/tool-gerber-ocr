@@ -332,6 +332,8 @@ sealed class MainForm : Form
         item(file, Gv.PadsPads, ExtractPadsPads);
         item(file, Gv.DsnPads, ExtractDsnPads);
         item(file, Gv.GedaPads, ExtractGedaPads);
+        item(file, Gv.IdfPads, ExtractIdfPads);
+        item(file, Gv.PcadPads, ExtractPcadPads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
         item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
@@ -375,6 +377,8 @@ sealed class MainForm : Form
         item(file, Gv.HondeExport, ExportHonde);
         item(file, Gv.Tm220Export, ExportTm220);
         item(file, Gv.ApertureList, ExportApertures);
+        item(file, Gv.GerberExport, ExportGerberFile);
+        item(file, Gv.ExcellonExport, ExportExcellonFile);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -1583,6 +1587,46 @@ sealed class MainForm : Form
         StartPython(args, Gv.ApertureList, () => Flash(Gv.ApertureList));
     }
 
+    void ExportGerberFile()
+    {
+        using var dlg = new SaveFileDialog { Title = Gv.GerberExport, Filter = "Gerber|*.gbr;*.gtl;*.gbx|*.*|*.*", FileName = "pads.gbr" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string args;
+        if (_board.Parts.Count > 0)
+        {
+            string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+            WritePartsPlc(plc);
+            args = "-m gerber_ocr job --action gerber-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        }
+        else
+        {
+            using var open = new OpenFileDialog { Title = Gv.GerberExport, Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.*|*.*|*.*" };
+            if (open.ShowDialog(this) != DialogResult.OK) return;
+            args = "-m gerber_ocr job --action gerber-export --input " + Q(open.FileName) + " -o " + Q(dlg.FileName);
+        }
+        StartPython(args, Gv.GerberExport, () => Flash(Gv.GerberExport));
+    }
+
+    void ExportExcellonFile()
+    {
+        using var dlg = new SaveFileDialog { Title = Gv.ExcellonExport, Filter = "Excellon|*.drl;*.xln;*.exc|*.*|*.*", FileName = "pads.drl" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string args;
+        if (_board.Parts.Count > 0)
+        {
+            string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+            WritePartsPlc(plc);
+            args = "-m gerber_ocr job --action excellon-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        }
+        else
+        {
+            using var open = new OpenFileDialog { Title = Gv.ExcellonExport, Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.drl;*.xln;*.*|*.*|*.*" };
+            if (open.ShowDialog(this) != DialogResult.OK) return;
+            args = "-m gerber_ocr job --action excellon-export --input " + Q(open.FileName) + " -o " + Q(dlg.FileName);
+        }
+        StartPython(args, Gv.ExcellonExport, () => Flash(Gv.ExcellonExport));
+    }
+
     void ExportJuki()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
@@ -2704,6 +2748,24 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-geda-pads.plc");
         string args = "-m gerber_ocr job --action geda-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.GedaPads, () => { LoadParts(outp); Flash(Gv.GedaPads); });
+    }
+
+    void ExtractIdfPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.IdfPads, Filter = "IDF|*.emn;*.emp;*.idf;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-idf-pads.plc");
+        string args = "-m gerber_ocr job --action idf-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.IdfPads, () => { LoadParts(outp); Flash(Gv.IdfPads); });
+    }
+
+    void ExtractPcadPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.PcadPads, Filter = "P-CAD|*.pcb;*.asc;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pcad-pads.plc");
+        string args = "-m gerber_ocr job --action pcad-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.PcadPads, () => { LoadParts(outp); Flash(Gv.PcadPads); });
     }
 
     void ApplyGbrjob()

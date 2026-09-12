@@ -102,6 +102,7 @@ from .cad_cam import (
     parse_gencad_pads,
     parse_idf,
     parse_idf_outline,
+    parse_idf_pads,
     parse_ipc2581_outline,
     stamp_board_box,
     parse_specctra,
@@ -136,6 +137,7 @@ from .cad_cam import (
     parse_proteus_pnp,
     parse_diptrace_pnp,
     parse_pcad_ascii,
+    parse_pcad_pads,
     parse_target3001,
     parse_pulsonix,
     parse_hyperlynx,
@@ -2221,6 +2223,57 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
         return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "idf-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_idf_pads(srcp)
+        comps = components_from_layers([g], source="idf")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "pcad-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_pcad_pads(srcp)
+        comps = components_from_layers([g], source="pcad")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "gerber-export":
+        from .gerber import layer_from_placements, parse_gerber, write_rs274x
+
+        srcp = Path(kw.get("input") or "")
+        if srcp.is_file():
+            g = parse_gerber(srcp)
+        else:
+            g = layer_from_placements(placements, path=str(dest))
+        outp = dest if dest.suffix else dest.with_suffix(".gbr")
+        path = write_rs274x(g, outp)
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "flashes": len(g.flashes), "draws": len(g.draws)}
+
+    if action == "excellon-export":
+        from .excellon import write_excellon
+        from .gerber import layer_from_placements, parse_gerber
+
+        srcp = Path(kw.get("input") or "")
+        if srcp.is_file():
+            g = parse_gerber(srcp)
+        else:
+            g = layer_from_placements(placements, path=str(dest))
+        outp = dest if dest.suffix else dest.with_suffix(".drl")
+        path = write_excellon(g, outp)
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "holes": len(g.flashes)}
 
     raise SystemExit("unknown job action %s" % action)
 

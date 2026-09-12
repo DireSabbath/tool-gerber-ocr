@@ -1126,3 +1126,141 @@ def silk_draw_items(layer: GerberLayer) -> list[tuple[str, object]]:
     for f in layer.flashes:
         items.append(("flash", f))
     return items
+
+
+def layer_from_placements(placements, *, path: str = "plc") -> GerberLayer:
+    """Build millimetre flashes from placement pads (or body size)."""
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "plc"
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        kind = (kind or "C").upper()[:1] or "C"
+        w = abs(float(w or 0)) or 0.3
+        h = abs(float(h or 0)) or w
+        if kind == "C":
+            h = w
+        key = (kind, round(w, 6), round(h, 6))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    for p in placements or []:
+        pads = list(getattr(p, "pads", None) or [])
+        ref = str(getattr(p, "refdes", "") or "")
+        if pads:
+            for pad in pads:
+                if len(pad) < 2:
+                    continue
+                x, y = float(pad[0]), float(pad[1])
+                w = abs(float(pad[2])) if len(pad) > 2 else abs(float(getattr(p, "width", 0) or 0.5))
+                h = abs(float(pad[3])) if len(pad) > 3 else w
+                if w <= 0:
+                    w = h or 0.5
+                if h <= 0:
+                    h = w
+                kind = "C" if abs(w - h) < 1e-6 else "R"
+                d = dcode(kind, w, h)
+                flashes.append(Flash(layer_name, x, y, w, h, kind, d, (), "", ref, "", ""))
+            continue
+        w = abs(float(getattr(p, "width", 0) or 0)) or 0.5
+        h = abs(float(getattr(p, "height", 0) or 0)) or w
+        kind = "C" if abs(w - h) < 1e-6 else "R"
+        d = dcode(kind, w, h)
+        flashes.append(
+            Flash(
+                layer_name,
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                w,
+                h,
+                kind,
+                d,
+                (),
+                "",
+                ref,
+                "",
+                "",
+            )
+        )
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=6,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "plc"],
+    )
+
+
+def write_rs274x(layer, path: str | Path, *, decimals: int = 6) -> Path:
+    """Ucamco RS-274X from flashes/draws (millimetres, absolute 3.6)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    decimals = max(4, int(decimals or 6))
+    mul = 10 ** decimals
+    flashes = list(getattr(layer, "flashes", None) or [])
+    draws = list(getattr(layer, "draws", None) or [])
+    d_of: dict[tuple, int] = {}
+    next_d = 10
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        kind = (kind or "C").upper()[:1] or "C"
+        w = abs(float(w or 0)) or 0.1
+        h = abs(float(h or 0)) or w
+        if kind == "C":
+            h = w
+        key = (kind, round(w, 6), round(h, 6))
+        if key not in d_of:
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    for f in flashes:
+        dcode(getattr(f, "kind", "C"), getattr(f, "width", 0), getattr(f, "height", 0))
+    for dr in draws:
+        dcode("C", getattr(dr, "width", 0.1), getattr(dr, "width", 0.1))
+    lines = [
+        "G04 Gerber OCR*",
+        "%FSLAX3{0}Y3{0}*%".format(decimals),
+        "%MOMM*%",
+    ]
+    for (kind, w, h), d in sorted(d_of.items(), key=lambda kv: kv[1]):
+        if kind == "C":
+            lines.append("%ADD{0}C,{1:.6f}*%".format(d, w))
+        elif kind == "O":
+            lines.append("%ADD{0}O,{1:.6f}X{2:.6f}*%".format(d, w, h))
+        else:
+            lines.append("%ADD{0}R,{1:.6f}X{2:.6f}*%".format(d, w, h))
+    lines.append("%LPD*%")
+    current = None
+
+    def xy(x, y) -> str:
+        return "X{0}Y{1}".format(int(round(float(x) * mul)), int(round(float(y) * mul)))
+
+    for f in flashes:
+        d = dcode(getattr(f, "kind", "C"), getattr(f, "width", 0), getattr(f, "height", 0))
+        if current != d:
+            lines.append("D{0}*".format(d))
+            current = d
+        lines.append(xy(f.x, f.y) + "D03*")
+    for dr in draws:
+        d = dcode("C", getattr(dr, "width", 0.1), getattr(dr, "width", 0.1))
+        if current != d:
+            lines.append("D{0}*".format(d))
+            current = d
+        lines.append(xy(dr.x0, dr.y0) + "D02*")
+        lines.append("G01*")
+        lines.append(xy(dr.x1, dr.y1) + "D01*")
+    lines.append("M02*")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path

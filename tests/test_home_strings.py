@@ -615,6 +615,14 @@ def test_remaining_python_feature_hooks():
     assert "def parse_pads_ascii_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def parse_specctra_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def parse_geda_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "idf-pads" in job_src
+    assert "pcad-pads" in job_src
+    assert "gerber-export" in job_src
+    assert "excellon-export" in job_src
+    assert "def parse_idf_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_pcad_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_rs274x" in Path(ROOT / "gerber_ocr" / "gerber.py").read_text(encoding="utf-8")
+    assert "def write_excellon" in Path(ROOT / "gerber_ocr" / "excellon.py").read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

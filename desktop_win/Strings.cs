@@ -324,6 +324,10 @@ static class Gv
     public const string PadsPads = "\u6293\u53d6PADS\u710a\u76d8";
     public const string DsnPads = "\u6293\u53d6DSN\u710a\u76d8";
     public const string GedaPads = "\u6293\u53d6gEDA\u710a\u76d8";
+    public const string IdfPads = "\u6293\u53d6IDF\u710a\u76d8";
+    public const string PcadPads = "\u6293\u53d6P-CAD\u710a\u76d8";
+    public const string GerberExport = "\u5bfc\u51faGerber";
+    public const string ExcellonExport = "\u5bfc\u51fa\u94bb\u5b54";
 }
 
 

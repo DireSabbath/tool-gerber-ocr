@@ -1133,6 +1133,132 @@ def parse_idf(path: str | Path) -> list[Placement]:
     return parse_idf_text(Path(path).read_text(encoding="utf-8", errors="replace"))
 
 
+def parse_idf_pads_text(text: str, *, path: str = "idf") -> "GerberLayer":
+    """IDF .ELECTRICAL pins instantiated at .PLACEMENT (mm)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "idf"
+    scale = 1.0
+    section = ""
+    packages: dict[str, list] = {}
+    cur = ""
+    places: list[tuple] = []
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up.startswith(".HEADER"):
+            section = "header"
+            continue
+        if up.startswith(".ELECTRICAL"):
+            section = "elec"
+            cur = ""
+            continue
+        if up.startswith(".PLACEMENT"):
+            section = "place"
+            continue
+        if up.startswith(".END"):
+            section = ""
+            cur = ""
+            continue
+        try:
+            toks = shlex.split(line)
+        except ValueError:
+            toks = line.split()
+        if not toks:
+            continue
+        if section == "header":
+            token = toks[0].upper()
+            if token in {"MM", "MILLIMETER", "MILLIMETRE"}:
+                scale = 1.0
+            elif token in {"THOU", "MIL"}:
+                scale = 0.0254
+            elif token in {"INCH", "IN"}:
+                scale = 25.4
+            continue
+        if section == "elec":
+            if re.match(r"^[+-]?\d", toks[0].strip('"')):
+                nums = []
+                shape = "R"
+                for tok in toks:
+                    try:
+                        nums.append(float(tok))
+                    except ValueError:
+                        if tok.upper() in {"ROUND", "CIRCLE", "ROUNDNESS"}:
+                            shape = "C"
+                if len(nums) < 2 or not cur:
+                    continue
+                lx, ly = nums[0], nums[1]
+                if len(nums) >= 5:
+                    w, h = abs(nums[3]), abs(nums[4])
+                elif len(nums) >= 3:
+                    w = h = abs(nums[-1])
+                    shape = "C"
+                else:
+                    w = h = 0.5
+                if w <= 0:
+                    w = h or 0.5
+                if h <= 0:
+                    h = w
+                kind = "C" if shape == "C" or abs(w - h) < 1e-9 else "R"
+                if kind == "C":
+                    h = w
+                packages.setdefault(cur, []).append((lx * scale, ly * scale, w * scale, h * scale, kind))
+                continue
+            cur = toks[0].strip('"')
+            packages.setdefault(cur, [])
+            continue
+        if section == "place":
+            if len(toks) < 5 or not re.match(r"^[A-Za-z]+", toks[0]):
+                continue
+            try:
+                x, y, rot = float(toks[2]) * scale, float(toks[3]) * scale, float(toks[4])
+            except ValueError:
+                continue
+            side = toks[5] if len(toks) > 5 else "TOP"
+            places.append((toks[0], toks[1].strip('"'), x, y, rot, side))
+    for ref, pkg, ex, ey, ang, side in places:
+        pads = packages.get(pkg) or []
+        if not pads:
+            continue
+        mirror = str(side or "T").upper()[:1] in {"B", "D"} or "BOT" in str(side or "").upper()
+        for lx, ly, w, h, kind in pads:
+            bx, by = _place_local(lx, ly, ex, ey, ang, mirror=mirror)
+            d = dcode(kind, w, h)
+            flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", ref, "", ""))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "idf"],
+    )
+
+
+def parse_idf_pads(path: str | Path):
+    path = Path(path)
+    return parse_idf_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
 SPEC_RES_RE = re.compile(r"\(resolution\s+(\w+)\s+([0-9.]+)", re.I)
 SPEC_PLACE_A = re.compile(
     r"\(place\s+(\S+)\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+"
@@ -3314,6 +3440,108 @@ def parse_pcad_ascii_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_pcad_ascii(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_pcad_ascii_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_pcad_pads_text(text: str, *, path: str = "pcad") -> "GerberLayer":
+    """P-CAD / ACCEL ASCII *PATTERN* PAD instantiated at *PART* (mm)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "pcad"
+    scale = _cad_unit_scale(text, 0.0254)
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    patterns: dict[str, list] = {}
+    section = ""
+    cur = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip().strip("()")
+        if not line or line.startswith("."):
+            continue
+        if line.startswith("*") and (line.endswith("*") or line.upper().startswith("*PATTERN") or line.upper().startswith("*PART")):
+            section = line.strip("*").upper().split()[0]
+            cur = ""
+            continue
+        if section not in {"PATTERN", "PARTTYPE", "DECAL", "PADSTACK", "TYPE"}:
+            continue
+        bits = [tok for tok in line.replace(",", " ").replace("\t", " ").split() if tok]
+        if not bits:
+            continue
+        if bits[0].upper() == "PAD":
+            nums = []
+            pin = ""
+            for tok in bits[1:]:
+                try:
+                    nums.append(float(tok))
+                except ValueError:
+                    if not pin:
+                        pin = tok
+            if len(nums) >= 5 and abs(nums[0] - int(nums[0])) < 1e-9 and 0 <= abs(nums[0]) < 10000:
+                pin = pin or str(int(nums[0]))
+                lx, ly = nums[1], nums[2]
+                w, h = abs(nums[3]), abs(nums[4])
+            elif len(nums) >= 4:
+                lx, ly = nums[0], nums[1]
+                w, h = abs(nums[2]), abs(nums[3])
+            elif len(nums) >= 3:
+                lx, ly = nums[0], nums[1]
+                w = h = abs(nums[2])
+            else:
+                continue
+            if w <= 0:
+                w = h or 0.5
+            if h <= 0:
+                h = w
+            kind = "C" if abs(w - h) < 1e-9 else "R"
+            if kind == "C":
+                h = w
+            if cur:
+                patterns.setdefault(cur, []).append((lx * scale, ly * scale, w * scale, h * scale, kind, pin))
+            continue
+        if re.match(r"^[A-Za-z][A-Za-z0-9_.-]*$", bits[0]) and bits[0].upper() not in {"TOP", "BOTTOM", "PAD"}:
+            cur = bits[0]
+            patterns.setdefault(cur, [])
+    for p in parse_pcad_ascii_text(text, path=path):
+        pkg = str(getattr(p, "part", "") or "")
+        extra = dict(getattr(p, "extra", None) or {})
+        pads = patterns.get(pkg) or patterns.get(extra.get("footprint") or "") or []
+        if not pads:
+            continue
+        ex = float(getattr(p, "x", 0) or 0)
+        ey = float(getattr(p, "y", 0) or 0)
+        ang = float(getattr(p, "rotation", 0) or 0)
+        mirror = str(extra.get("side") or "T")[:1].upper() == "B"
+        for lx, ly, w, h, kind, pin in pads:
+            bx, by = _place_local(lx, ly, ex, ey, ang, mirror=mirror)
+            d = dcode(kind, w, h)
+            flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", getattr(p, "refdes", "") or "", "", pin))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "pcad"],
+    )
+
+
+def parse_pcad_pads(path: str | Path):
+    path = Path(path)
+    return parse_pcad_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
 
 
 def _norm_cad_head(s: str) -> str:
