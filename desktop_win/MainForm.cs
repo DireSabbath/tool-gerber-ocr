@@ -376,7 +376,9 @@ sealed class MainForm : Form
         item(graphic, Gv.ExtractLamp, ExtractLampPads);
         item(graphic, Gv.ExtractSameMaterial, ExtractSameMaterialPads);
         item(graphic, Gv.ExtractFiducials, ExtractFiducialPads);
+        item(graphic, Gv.FiducialExport, ExportFiducials);
         item(graphic, Gv.ExtractBadmarks, ExtractBadmarkPads);
+        item(graphic, Gv.BadmarkExport, ExportBadmarksCsv);
         item(graphic, Gv.RandomBga, ExtractRandomBga);
         item(graphic, Gv.SamplesOn, ToggleSamples);
         item(graphic, Gv.PrimTol, AskPrimTol);
@@ -1312,6 +1314,29 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action spi-export --plc " + Q(plc) + " --side=" + Q(_side) + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.SpiExport, () => Flash(Gv.SpiExport));
     }
+
+    void ExportFiducials()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.FiducialExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "fiducial.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action fiducial-export --plc " + Q(plc) + " --side=" + Q(_side) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.FiducialExport, () => Flash(Gv.FiducialExport));
+    }
+
+    void ExportBadmarksCsv()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.BadmarkExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "badmark.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action badmark-export --plc " + Q(plc) + " --side=" + Q(_side) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.BadmarkExport, () => Flash(Gv.BadmarkExport));
+    }
+
 
 
     void DeleteGraphic()

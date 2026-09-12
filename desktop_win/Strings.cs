@@ -267,6 +267,8 @@ static class Gv
     public const string ImportKicad = "\u5bfc\u5165KiCad";
     public const string ImportZuken = "\u5bfc\u5165Zuken";
     public const string SpiExport = "\u5bfc\u51faSPI";
+    public const string FiducialExport = "\u5bfc\u51fa\u90e8\u57fa\u51c6";
+    public const string BadmarkExport = "\u5bfc\u51fa\u574f\u677f\u6807\u8bb0";
 }
 
 

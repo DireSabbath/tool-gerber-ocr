@@ -1662,3 +1662,27 @@ def parse_zuken_fte_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_zuken_fte(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_zuken_fte_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_kicad_nets_text(text: str) -> list[dict]:
+    """KiCad sexp netlist (export/net/node) used with .pos files."""
+    rows: list[dict] = []
+    net = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        nm = re.search(r'\(net\b[^()\n]*\(name\s+"?([^)\s"]+)"?', line, re.I)
+        if not nm:
+            nm = re.search(r'\(name\s+"?([^)\s"]+)"?', line, re.I) if "(net" in line.lower() else None
+        if nm:
+            net = nm.group(1)
+        for nd in re.finditer(r'\(node\s+\(ref\s+"?([^)\s"]+)"?\)\s+\(pin\s+"?([^)\s"]+)"?\)', line, re.I):
+            if not net:
+                continue
+            rows.append({"refdes": nd.group(1), "pin": nd.group(2), "net": net})
+    return rows
+
+
+def parse_kicad_nets(path: str | Path) -> list[dict]:
+    return parse_kicad_nets_text(Path(path).read_text(encoding="utf-8", errors="replace"))

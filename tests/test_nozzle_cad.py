@@ -139,3 +139,65 @@ def test_kicad_pos_and_zuken_fte(tmp_path: Path):
     fte.write_text(ZUKEN, encoding="utf-8")
     zimp = run_job(action="zuken-import", input=str(fte), out=str(tmp_path / "z.plc"))
     assert zimp["added"] == 2
+
+
+KICAD_NET = """(export (version D)
+  (net (code 1) (name GND)
+    (node (ref R1) (pin 1))
+    (node (ref C1) (pin 2))
+  )
+)
+"""
+
+
+def test_kicad_pos_applies_sibling_net(tmp_path: Path):
+    from gerber_ocr.cad_cam import parse_kicad_nets_text
+
+    nets = parse_kicad_nets_text(KICAD_NET)
+    assert {r["refdes"] for r in nets} == {"R1", "C1"}
+    assert nets[0]["net"] == "GND"
+    pos = tmp_path / "board.pos"
+    pos.write_text(KICAD, encoding="utf-8")
+    (tmp_path / "board.net").write_text(KICAD_NET, encoding="utf-8")
+    imp = run_job(action="kicad-import", input=str(pos), out=str(tmp_path / "kn.plc"))
+    assert imp.get("nets") == 2
+    rows = load_plc_ex(imp["out"])
+    by = {p.refdes: p for p in rows}
+    assert by["R1"].extra.get("net") == "GND"
+    assert by["C1"].extra.get("pin") == "2"
+
+
+def test_fiducial_badmark_csv(tmp_path: Path):
+    from gerber_ocr.job_ops import write_badmark_csv, write_fiducial_csv
+
+    fid = _p("FID1", 0.5, 0.5, extra={"fid": "1", "side": "T"})
+    bad = _p("BAD1", 9.0, 0.5, extra={"bad": "1", "side": "B"})
+    chip = _p("R1", 1, 2, part="0603")
+    fp = write_fiducial_csv([fid, bad, chip], tmp_path / "f.csv")
+    text = fp.read_text(encoding="utf-8")
+    assert text.splitlines()[0] == "#FIDUCIAL"
+    assert "FID1" in text and "BAD1" not in text
+    bp = write_badmark_csv([fid, bad, chip], tmp_path / "b.csv")
+    btxt = bp.read_text(encoding="utf-8")
+    assert btxt.splitlines()[0] == "#BADMARK"
+    assert "BAD1" in btxt
+    plc = dump_plc([fid, bad], tmp_path / "m.plc")
+    fe = run_job(action="fiducial-export", plc=str(plc), out=str(tmp_path / "f2.csv"))
+    assert Path(fe["out"]).read_text(encoding="utf-8").startswith("#FIDUCIAL")
+    be = run_job(action="badmark-export", plc=str(plc), out=str(tmp_path / "b2.csv"))
+    assert "BAD1" in Path(be["out"]).read_text(encoding="utf-8")
+
+
+def test_odb_tools_sizes_flashes(tmp_path: Path):
+    from gerber_ocr.odb import gerber_from_odb_features, parse_odb_tools_text
+
+    spec = parse_odb_tools_text("UNITS=MM\nNUM=1\nFINISH_SIZE=0.3\n")
+    assert spec["1"][1] == 0.3
+    layer = tmp_path / "drill"
+    layer.mkdir()
+    (layer / "tools").write_text("UNITS=MM\nNUM=1\nFINISH_SIZE=0.3\n", encoding="ascii")
+    (layer / "features").write_text("UNITS=MM\nP 1.0 2.0 0 1 P 0\n", encoding="ascii")
+    g = gerber_from_odb_features(layer / "features")
+    assert len(g.flashes) == 1
+    assert abs(g.flashes[0].width - 0.3) < 1e-9
+    assert abs(g.flashes[0].height - 0.3) < 1e-9

@@ -136,8 +136,53 @@ def _parse_l(parts: list[str]) -> tuple[float, float, float, float, str] | None:
     return x0, y0, x1, y1, pol
 
 
-def gerber_from_odb_features_text(text: str, *, path: str = "features") -> GerberLayer:
+
+def parse_odb_tools_text(text: str) -> dict[str, tuple[str, float, float]]:
+    """Valor ODB++ layer `tools` (NUM/FINISH_SIZE or Tnn diameter). File units."""
+    out: dict[str, tuple[str, float, float]] = {}
+    cur_num = ""
+    cur_dia = 0.0
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = SYM_RE.match(line)
+        if m:
+            out[m.group(1)] = parse_odb_symbol_spec(m.group(2))
+            continue
+        tm = re.match(r"^T(\d+)\s*[C=]?\s*([0-9.]+)\s*$", line, re.I)
+        if tm:
+            d = float(tm.group(2))
+            out[str(int(tm.group(1)))] = ("C", d, d)
+            continue
+        m = re.match(r"^(\w+)\s*=\s*(.*)$", line)
+        if not m:
+            if line.startswith("}"):
+                if cur_num and cur_dia > 0:
+                    out[cur_num] = ("C", cur_dia, cur_dia)
+                cur_num, cur_dia = "", 0.0
+            continue
+        key, val = m.group(1).upper(), m.group(2).strip()
+        if key == "NUM":
+            if cur_num and cur_dia > 0:
+                out[cur_num] = ("C", cur_dia, cur_dia)
+            cur_num = str(int(float(val))) if val else ""
+            cur_dia = 0.0
+        elif key in {"FINISH_SIZE", "FINISH", "DRILL_SIZE", "SIZE", "DIA", "DIAMETER"}:
+            try:
+                cur_dia = float(val)
+            except ValueError:
+                cur_dia = 0.0
+            if cur_num and cur_dia > 0:
+                out[cur_num] = ("C", cur_dia, cur_dia)
+    if cur_num and cur_dia > 0:
+        out[cur_num] = ("C", cur_dia, cur_dia)
+    return out
+
+def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_symbols=None) -> GerberLayer:
     symbols = parse_odb_symbols(text)
+    for k, v in (extra_symbols or {}).items():
+        symbols.setdefault(str(k), v)
     flashes: list[Flash] = []
     draws: list[Draw] = []
     apertures: dict[int, Aperture] = {}
@@ -199,9 +244,14 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features") -> Gerbe
 
 def gerber_from_odb_features(path: str | Path) -> GerberLayer:
     path = Path(path)
+    extra = {}
+    tools = path.parent / "tools"
+    if tools.is_file():
+        extra = parse_odb_tools_text(tools.read_text(encoding="latin-1", errors="replace"))
     return gerber_from_odb_features_text(
         path.read_text(encoding="latin-1", errors="replace"),
         path=str(path),
+        extra_symbols=extra,
     )
 
 

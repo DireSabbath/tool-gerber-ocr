@@ -284,6 +284,8 @@ def test_home_and_gerview_commands_live_in_winforms():
         "ImportKicad",
         "ImportZuken",
         "SpiExport",
+        "FiducialExport",
+        "BadmarkExport",
     ):
         assert s in CS, s
 
@@ -464,6 +466,11 @@ def test_remaining_python_feature_hooks():
     assert "def parse_zuken_fte" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def parse_odb_profile_box" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
     assert "def write_spi_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "fiducial-export" in job_src
+    assert "badmark-export" in job_src
+    assert "def write_fiducial_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_kicad_nets" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_odb_tools_text" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

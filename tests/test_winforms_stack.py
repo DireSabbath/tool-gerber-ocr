@@ -310,6 +310,10 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportKicadPos" in src
     assert "ImportZukenFte" in src
     assert "ExportSpi" in src
+    assert "fiducial-export" in src
+    assert "badmark-export" in src
+    assert "ExportFiducials" in src
+    assert "ExportBadmarksCsv" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

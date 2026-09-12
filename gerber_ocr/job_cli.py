@@ -48,6 +48,8 @@ from .job_ops import (
     write_universal_csv,
     write_aoi_csv,
     write_spi_csv,
+    write_fiducial_csv,
+    write_badmark_csv,
     assign_nozzles,
     write_nozzle_setup,
     assign_barcodes,
@@ -84,6 +86,7 @@ from .cad_cam import (
     parse_orcad_max,
     parse_cadence,
     parse_kicad_pos,
+    parse_kicad_nets,
     parse_zuken_fte,
     parse_ipc2581_panel,
     parse_odb_stephdr,
@@ -1519,11 +1522,19 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "kicad-import":
         srcp = Path(kw.get("input") or plc)
-        imported = parse_kicad_pos(srcp)
-        placements, info = apply_cad_placements(placements, imported)
+        info = {"matched": 0, "added": 0}
+        if srcp.suffix.lower() == ".net":
+            nets = parse_kicad_nets(srcp)
+            info.update(apply_cad_nets(placements, nets))
+        else:
+            imported = parse_kicad_pos(srcp)
+            placements, info = apply_cad_placements(placements, imported)
+            netp = srcp.with_suffix(".net")
+            if netp.is_file():
+                info["nets"] = apply_cad_nets(placements, parse_kicad_nets(netp)).get("matched", 0)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text(
-            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added", 0)),
             encoding="utf-8",
         )
         info["action"] = action
@@ -1542,6 +1553,24 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         info["action"] = action
         info["out"] = str(dest)
         return info
+
+    if action == "fiducial-export":
+        path = write_fiducial_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "badmark-export":
+        path = write_badmark_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
 
     raise SystemExit("unknown job action %s" % action)
 

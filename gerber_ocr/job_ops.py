@@ -1555,6 +1555,69 @@ def write_spi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     return path
 
 
+def _mark_side(p, side: str) -> str:
+    extra = dict(getattr(p, "extra", None) or {})
+    sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+    return sd
+
+
+def is_fiducial(p) -> bool:
+    extra = dict(getattr(p, "extra", None) or {})
+    if extra.get("fid") or extra.get("fiducial"):
+        return True
+    ref = str(getattr(p, "refdes", "") or "").upper()
+    match = str(getattr(p, "match", "") or "")
+    return ref.startswith(("FID", "MARK")) or "fid" in match.lower()
+
+
+def is_badmark(p) -> bool:
+    extra = dict(getattr(p, "extra", None) or {})
+    if extra.get("bad") or extra.get("badmark"):
+        return True
+    ref = str(getattr(p, "refdes", "") or "").upper()
+    return ref.startswith("BAD")
+
+
+def write_fiducial_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Optical fiducial CSV for SMT / AOI (GerView \u90e8\u57fa\u51c6)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#FIDUCIAL", "Name,X,Y,Side"]
+    for p in placements or []:
+        if not is_fiducial(p):
+            continue
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                _mark_side(p, side),
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_badmark_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Bad-board mark CSV for SMT skip-board sensors."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#BADMARK", "Name,X,Y,Side"]
+    for p in placements or []:
+        if not is_badmark(p):
+            continue
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                _mark_side(p, side),
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def assign_barcodes(placements, *, program: str = "") -> int:
     """SMT kitting barcode: material (or program-material) when missing."""
     n = 0
