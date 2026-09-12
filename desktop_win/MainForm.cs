@@ -299,6 +299,7 @@ sealed class MainForm : Form
         item(file, Gv.ImportPnp, ImportPnp);
         item(file, Gv.ImportGencad, ImportGencad);
         item(file, Gv.ImportIdf, ImportIdf);
+        item(file, Gv.ImportDsn, ImportDsn);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
@@ -1800,6 +1801,19 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action idf-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.ImportIdf, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+
+    void ImportDsn()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportDsn, Filter = "Specctra DSN|*.dsn;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-dsn.plc");
+        string args = "-m gerber_ocr job --action dsn-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportDsn, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
     void ExportKitting()

@@ -152,6 +152,43 @@ def parse_ipc2581_nets(path: str | Path) -> list[dict]:
     return parse_ipc2581_nets_text(Path(path).read_text(encoding="utf-8", errors="replace"))
 
 
+def parse_ipc2581_outline_text(text: str) -> tuple[float, float, float, float] | None:
+    root = ET.fromstring(text)
+    scale = _ipc2581_scale(root)
+    xs: list[float] = []
+    ys: list[float] = []
+    for el in root.iter():
+        if _local(el.tag) not in {"Profile", "Outline", "BoardOutline", "Contour"}:
+            continue
+        for ch in el.iter():
+            if _local(ch.tag) not in {"PolyStep", "Vertex", "Point"}:
+                continue
+            x, y = _attr(ch, "x", "X"), _attr(ch, "y", "Y")
+            if x == "" or y == "":
+                continue
+            xs.append(_float(x) * scale)
+            ys.append(_float(y) * scale)
+    if len(xs) < 2:
+        return None
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def parse_ipc2581_outline(path: str | Path):
+    return parse_ipc2581_outline_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def stamp_board_box(placements, box) -> None:
+    if not box:
+        return
+    bw = round(float(box[2]) - float(box[0]), 4)
+    bh = round(float(box[3]) - float(box[1]), 4)
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        extra["board_w"] = str(bw)
+        extra["board_h"] = str(bh)
+        p.extra = extra
+
+
 def parse_odb_components_text(text: str) -> list[Placement]:
     rows: list[Placement] = []
     pkg = ""
@@ -565,3 +602,87 @@ def parse_idf_text(text: str) -> list[Placement]:
 
 def parse_idf(path: str | Path) -> list[Placement]:
     return parse_idf_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+SPEC_RES_RE = re.compile(r"\(resolution\s+(\w+)\s+([0-9.]+)", re.I)
+SPEC_PLACE_A = re.compile(
+    r"\(place\s+(\S+)\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+"
+    r"([+-]?\d+(?:\.\d+)?)\s+(front|back|top|bottom)",
+    re.I,
+)
+SPEC_PLACE_B = re.compile(
+    r"\(place\s+(\S+)\s+([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)\s+"
+    r"(front|back|top|bottom)(?:\s+([+-]?\d+(?:\.\d+)?))?",
+    re.I,
+)
+SPEC_COMP_RE = re.compile(r"\(component\s+(\S+)", re.I)
+
+
+def parse_specctra_text(text: str) -> list[Placement]:
+    """Specctra / DSN placement (Allegro, KiCad export, industrial autorouter)."""
+    unit, div = "um", 1.0
+    m = SPEC_RES_RE.search(text or "")
+    if m:
+        unit = m.group(1).lower()
+        try:
+            div = float(m.group(2) or 1) or 1.0
+        except ValueError:
+            div = 1.0
+    umap = {"um": 0.001, "micron": 0.001, "mm": 1.0, "mil": 0.0254, "inch": 25.4, "in": 25.4}
+    scale = umap.get(unit, 0.001) / div
+    pkg = ""
+    seen = set()
+    rows: list[Placement] = []
+
+    def add(ref, x, y, rot, side, part):
+        key = ref.upper()
+        if not ref or key in seen:
+            return
+        seen.add(key)
+        extra = {"cad": "DSN"}
+        if side:
+            extra["side"] = "B" if str(side).upper()[:1] in {"B", "D"} or "BACK" in str(side).upper() else "T"
+        rows.append(
+            Placement(
+                ref,
+                float(x) * scale,
+                float(y) * scale,
+                float(rot or 0),
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "DSN",
+                part=part or pkg,
+                extra=extra,
+            )
+        )
+
+    pos = 0
+    body = text or ""
+    while pos < len(body):
+        cm = SPEC_COMP_RE.search(body, pos)
+        am = SPEC_PLACE_A.search(body, pos)
+        bm = SPEC_PLACE_B.search(body, pos)
+        nxt = [(m.start(), "c", m) for m in (cm,) if m] + [(m.start(), "a", m) for m in (am,) if m] + [
+            (m.start(), "b", m) for m in (bm,) if m
+        ]
+        if not nxt:
+            break
+        nxt.sort()
+        _, kind, hit = nxt[0]
+        if kind == "c":
+            pkg = hit.group(1).strip().strip('"')
+            pos = hit.end()
+            continue
+        if kind == "a":
+            add(hit.group(1), hit.group(2), hit.group(3), hit.group(4), hit.group(5), pkg)
+            pos = hit.end()
+            continue
+        add(hit.group(1), hit.group(2), hit.group(3), hit.group(5) or 0, hit.group(4), pkg)
+        pos = hit.end()
+    return rows
+
+
+def parse_specctra(path: str | Path) -> list[Placement]:
+    return parse_specctra_text(Path(path).read_text(encoding="utf-8", errors="replace"))

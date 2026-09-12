@@ -49,6 +49,14 @@ IPC2581 = """<?xml version="1.0"?>
         <PinRef componentRef="R1" pin="1"/>
         <PinRef componentRef="C1" pin="2"/>
       </LogicalNet>
+      <Profile>
+        <Polygon>
+          <PolyStep x="0" y="0"/>
+          <PolyStep x="10" y="0"/>
+          <PolyStep x="10" y="5"/>
+          <PolyStep x="0" y="5"/>
+        </Polygon>
+      </Profile>
     </Step>
   </CadData>
 </IPC-2581>
@@ -98,12 +106,15 @@ def test_ipc2581_and_odb_job_import(tmp_path: Path):
     assert imp["matched"] == 1
     assert imp["added"] == 1
     assert imp["nets"] == 2
+    assert abs(imp["board_w"] - 10) < 1e-6
+    assert abs(imp["board_h"] - 5) < 1e-6
     rows = load_plc_ex(imp["out"])
     by = {p.refdes: p for p in rows}
     assert abs(by["R1"].x - 1.25) < 1e-9
     assert by["R1"].part == "10k"
     assert by["R1"].extra.get("net") == "GND"
     assert by["C1"].extra.get("net") == "GND"
+    assert by["R1"].extra.get("board_w") == "10.0" or float(by["R1"].extra.get("board_w") or 0) == 10.0
 
     job = tmp_path / "odb"
     (job / "steps" / "pcb" / "layers" / "comp_+_top").mkdir(parents=True)
@@ -234,3 +245,31 @@ def test_idf_and_pnp_inch(tmp_path: Path):
     got = load_plc_ex(pnp["out"])[0]
     assert abs(got.x - 2.54) < 1e-6
     assert abs(got.y - 5.08) < 1e-6
+
+
+def test_specctra_dsn_import(tmp_path: Path):
+    from gerber_ocr.cad_cam import parse_specctra_text
+
+    dsn = (
+        "(pcb board\n"
+        "  (resolution um 1)\n"
+        "  (placement\n"
+        "    (component RES0603\n"
+        "      (place R1 1250 2500 front 90)\n"
+        "    )\n"
+        "    (component CAP0402\n"
+        "      (place C1 8000 4000 0 back)\n"
+        "    )\n"
+        "  )\n"
+        ")\n"
+    )
+    rows = {p.refdes: p for p in parse_specctra_text(dsn)}
+    assert abs(rows["R1"].x - 1.25) < 1e-6
+    assert abs(rows["R1"].y - 2.5) < 1e-6
+    assert abs(rows["R1"].rotation - 90) < 1e-6
+    assert rows["R1"].part == "RES0603"
+    assert rows["C1"].extra.get("side") == "B"
+    path = tmp_path / "board.dsn"
+    path.write_text(dsn, encoding="ascii")
+    imp = run_job(action="dsn-import", input=str(path), out=str(tmp_path / "dsn.plc"))
+    assert imp["added"] == 2

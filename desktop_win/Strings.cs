@@ -241,6 +241,7 @@ static class Gv
     public const string ImportPnp = "\u5bfc\u5165\u8d34\u7247\u5750\u6807";
     public const string ImportGencad = "\u5bfc\u5165GenCAD";
     public const string ImportIdf = "\u5bfc\u5165IDF";
+    public const string ImportDsn = "\u5bfc\u5165DSN";
     public const string SameSide = "\u9009\u4e2d\u540c\u9762";
 }
 
