@@ -41,9 +41,13 @@ def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
         return _PALETTE[1]
     if ext in ("gts", "gbs"):
         return _PALETTE[2]
-    if ext in ("gto", "gbo") or "sy" in low or "silk" in low:
+    if ext in ("gtp", "gbp", "gpt", "gpb") or "paste" in low or "stencil" in low or "钢网" in name:
+        return _PALETTE[4]
+    if ext in ("gto", "gbo") or "silk" in low:
         return (64, 192, 232)
-    if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in low:
+    if "sy" in low and "钢网" not in name:
+        return (64, 192, 232)
+    if "tp" in low and "sy" not in low:
         return _PALETTE[4]
     return _PALETTE[index % len(_PALETTE)]
 
@@ -57,14 +61,23 @@ def view_kind_for(path: str) -> str:
     ext = _suffix(name)
     if ext in ("gko", "gm1") or "profile" in blob or "outline" in blob:
         return "outline"
+    if (
+        ext in ("gtp", "gbp", "gpt", "gpb")
+        or "paste" in blob
+        or "stencil" in blob
+        or "steel" in blob
+        or "钢网" in name
+        or ("tp" in low and "sy" not in low)
+    ):
+        return "paste"
     if ext in ("gtl", "gbl") or "copper" in blob or "signal" in blob or parent in {"top", "bot", "bottom"}:
         return "copper"
     if ext in ("gts", "gbs") or "mask" in blob or "resist" in blob:
         return "mask"
-    if ext in ("gto", "gbo") or "sy" in low or "silk" in blob or "legend" in blob:
+    if ext in ("gto", "gbo") or "silk" in blob or "legend" in blob:
         return "silk"
-    if ext in ("gtp", "gbp") or ("tp" in low and "sy" not in low) or "paste" in blob:
-        return "paste"
+    if "sy" in low:
+        return "silk"
     return "unknown"
 
 
@@ -81,6 +94,55 @@ def view_kind_from_function(ff: str, fallback: str = "unknown") -> str:
     if "copper" in low or "signal" in low:
         return "copper"
     return fallback
+
+
+def layer_display_name(name: str, view_kind: str = "", *, kind: str = "") -> str:
+    """SMT-MES _layer_display_name: gtl/gto/gtp role labels."""
+    if str(kind or "") == "coord" or str(name or "") == COORD_NAME:
+        return COORD_NAME
+    ext = _suffix(name)
+    by_ext = {
+        'gtl': "\u9876\u5c42\u7ebf\u8def",
+        'gbl': "\u5e95\u5c42\u7ebf\u8def",
+        'gts': "\u9876\u5c42\u963b\u710a",
+        'gbs': "\u5e95\u5c42\u963b\u710a",
+        'gto': "\u9876\u5c42\u4e1d\u5370",
+        'gbo': "\u5e95\u5c42\u4e1d\u5370",
+        'gtp': "\u9876\u5c42\u9521\u818f",
+        'gbp': "\u5e95\u5c42\u9521\u818f",
+        'gpt': "\u9876\u5c42\u9521\u818f(\u8f85)",
+        'gpb': "\u5e95\u5c42\u9521\u818f(\u8f85)",
+        'gko': "\u677f\u8fb9/\u7981\u5e03",
+        'gm1': "\u673a\u68b0\u5c421",
+        'gm2': "\u673a\u68b0\u5c422",
+        'gm3': "\u673a\u68b0\u5c423",
+        'gm4': "\u673a\u68b0\u5c424",
+        'gm5': "\u673a\u68b0\u5c425",
+        'gm6': "\u673a\u68b0\u5c426",
+        'gm7': "\u673a\u68b0\u5c427",
+        'gm8': "\u673a\u68b0\u5c428",
+        'gm9': "\u673a\u68b0\u5c429",
+        'gm10': "\u673a\u68b0\u5c4210",
+        'gm11': "\u673a\u68b0\u5c4211",
+        'gm12': "\u673a\u68b0\u5c4212",
+        'gm13': "\u673a\u68b0\u5c4213",
+        'gm14': "\u673a\u68b0\u5c4214",
+        'drl': "\u94bb\u5b54",
+        'xln': "\u94bb\u5b54",
+        'exc': "\u94bb\u5b54",
+    }
+    if ext in by_ext:
+        return by_ext[ext]
+    vk = str(view_kind or "").lower()
+    by_kind = {
+        'paste': "\u9521\u818f",
+        'silk': "\u4e1d\u5370",
+        'copper': "\u7ebf\u8def",
+        'mask': "\u963b\u710a",
+        'outline': "\u677f\u8fb9/\u7981\u5e03",
+        "coord": COORD_NAME,
+    }
+    return by_kind.get(vk, "")
 
 
 def layer_side(layer: ViewLayer) -> str:

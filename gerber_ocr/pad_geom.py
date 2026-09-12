@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass
 from typing import Callable, Sequence
@@ -10,6 +11,8 @@ Pad = tuple[float, float, float, float]
 Poly = tuple[tuple[float, float], ...]
 
 _SKIP_LAYER = ("cut", "outline", "profile", "board", "cutting", "gko", "border", "fiducial")
+
+MIN_PAD_EDGE = 0.15
 
 
 @dataclass(frozen=True)
@@ -94,38 +97,142 @@ def pad_size_key(w: float, h: float, step: float = 0.05) -> tuple[float, float]:
     return (round(round(a / step) * step, 3), round(round(b / step) * step, 3))
 
 
-def pads_obb(pads: Sequence[Pad]) -> tuple[float, float, float, float, float]:
-    """Center/size/angle of the pad-inclusive oriented box (not centroid)."""
-    corners: list[tuple[float, float]] = []
-    for x, y, w, h in pads:
-        hw, hh = max(float(w), 0.05) / 2.0, max(float(h), 0.05) / 2.0
-        corners.extend(
-            (
-                (x - hw, y - hh),
-                (x + hw, y - hh),
-                (x + hw, y + hh),
-                (x - hw, y + hh),
-            )
-        )
-    if not corners:
-        return 0.0, 0.0, 0.0, 0.0, 0.0
-    cx = sum(p[0] for p in corners) / len(corners)
-    cy = sum(p[1] for p in corners) / len(corners)
-    varx = sum((p[0] - cx) ** 2 for p in corners)
-    vary = sum((p[1] - cy) ** 2 for p in corners)
-    cov = sum((p[0] - cx) * (p[1] - cy) for p in corners)
-    ang = 0.5 * math.atan2(2.0 * cov, varx - vary) if abs(varx - vary) + abs(cov) > 1e-12 else 0.0
-    c, s = math.cos(ang), math.sin(ang)
-    xs = [(p[0] - cx) * c + (p[1] - cy) * s for p in corners]
-    ys = [-(p[0] - cx) * s + (p[1] - cy) * c for p in corners]
-    minx, maxx = min(xs), max(xs)
-    miny, maxy = min(ys), max(ys)
-    ox = (minx + maxx) / 2.0
-    oy = (miny + maxy) / 2.0
-    wx = cx + ox * c - oy * s
-    wy = cy + ox * s + oy * c
-    return wx, wy, max(maxx - minx, 0.05), max(maxy - miny, 0.05), math.degrees(ang)
+def pads_center_mean(pads: Sequence[Pad]) -> tuple[float, float] | None:
+    """Centroid of pad centers (SMT-MES LED label), ignoring pad W/H."""
+    n = len(pads)
+    if n == 0:
+        return None
+    return (sum(float(p[0]) for p in pads) / n, sum(float(p[1]) for p in pads) / n)
 
+
+def pads_main_angle(pads: Sequence[Pad]) -> float:
+    """PCA of pad centers plus SMT-MES polarity 0/180/270 (no snap)."""
+    n = len(pads)
+    if n < 2:
+        if n == 1:
+            w, h = abs(float(pads[0][2])), abs(float(pads[0][3]))
+            if abs(w - h) < 1e-6:
+                return 0.0
+            return 0.0 if w >= h else 90.0
+        return 0.0
+    cx = sum(float(p[0]) for p in pads) / n
+    cy = sum(float(p[1]) for p in pads) / n
+    sxx = syy = sxy = 0.0
+    xmin = xmax = float(pads[0][0])
+    ymin = ymax = float(pads[0][1])
+    for x, y, _w, _h in pads:
+        x, y = float(x), float(y)
+        dx, dy = x - cx, y - cy
+        sxx += dx * dx
+        syy += dy * dy
+        sxy += dx * dy
+        xmin = min(xmin, x)
+        xmax = max(xmax, x)
+        ymin = min(ymin, y)
+        ymax = max(ymax, y)
+    denom = max(sxx, syy, 1e-12)
+    if abs(sxx - syy) / denom < 0.2 and abs(sxy) < 0.2 * denom:
+        ang = 0.0 if (xmax - xmin) >= (ymax - ymin) else 90.0
+    else:
+        ang = math.degrees(0.5 * math.atan2(2.0 * sxy, sxx - syy)) % 180.0
+    obb_cx = (xmin + xmax) / 2.0
+    obb_cy = (ymin + ymax) / 2.0
+    a_main_pos = a_main_neg = a_perp_pos = a_perp_neg = 0.0
+    a_tl_br = a_tr_bl = 0.0
+    rad = math.radians(ang)
+    ca, sa = math.cos(rad), math.sin(rad)
+    scale = max(abs(xmax), abs(xmin), abs(ymax), abs(ymin), 1.0)
+    proj_tol = scale * 1e-12
+    for p in pads:
+        x, y, w, h = float(p[0]), float(p[1]), float(p[2]), float(p[3])
+        area = abs(w) * abs(h)
+        dx, dy = x - cx, y - cy
+        proj_main = dx * ca + dy * sa
+        if proj_main > proj_tol:
+            a_main_pos += area
+        elif proj_main < -proj_tol:
+            a_main_neg += area
+        proj_perp = -dx * sa + dy * ca
+        if proj_perp > proj_tol:
+            a_perp_pos += area
+        elif proj_perp < -proj_tol:
+            a_perp_neg += area
+        if n == 4:
+            is_left = x < obb_cx
+            is_top = y > obb_cy
+            if (is_left and is_top) or ((not is_left) and (not is_top)):
+                a_tl_br += area
+            else:
+                a_tr_bl += area
+    offset = 0.0
+    has_asymmetry = False
+    if a_main_pos < a_main_neg:
+        offset = 180.0
+        has_asymmetry = True
+    elif a_main_pos > a_main_neg:
+        has_asymmetry = True
+    elif a_perp_pos < a_perp_neg:
+        offset = 180.0
+        has_asymmetry = True
+    elif a_perp_neg < a_perp_pos:
+        has_asymmetry = True
+    elif a_main_pos == a_main_neg and n == 4 and a_tl_br != a_tr_bl:
+        offset = 180.0
+        has_asymmetry = True
+    if offset == 0.0 and not has_asymmetry:
+        if abs(ang) > 10.0 and abs(ang - 90.0) > 10.0 and abs(ang - 180.0) > 10.0:
+            offset = 180.0
+    if offset:
+        ang = (ang + 180.0) % 360.0
+    return ang
+
+def _extent_corners(pad: Pad, outline: Poly | None = None) -> list[tuple[float, float]]:
+    if outline and len(outline) >= 3:
+        return [(float(x), float(y)) for x, y in outline]
+    x, y, w, h = float(pad[0]), float(pad[1]), float(pad[2]), float(pad[3])
+    hw, hh = max(abs(w), 0.05) / 2.0, max(abs(h), 0.05) / 2.0
+    return [
+        (x - hw, y - hh),
+        (x + hw, y - hh),
+        (x + hw, y + hh),
+        (x - hw, y + hh),
+    ]
+
+
+def pads_obb(
+    pads: Sequence[Pad], outlines: Sequence[Poly | None] | None = None
+) -> tuple[float, float, float, float, float]:
+    """AABB center of pad extents; W/H = center span on PCA + 2*axial radius."""
+    if not pads:
+        return 0.0, 0.0, 0.0, 0.0, 0.0
+    if len(pads) == 1 and not (outlines and outlines[0] and len(outlines[0]) >= 3):
+        x, y = float(pads[0][0]), float(pads[0][1])
+        w, h = abs(float(pads[0][2])), abs(float(pads[0][3]))
+        return x, y, max(w, 0.05), max(h, 0.05), pads_main_angle(pads)
+    corners: list[tuple[float, float]] = []
+    for i, pad in enumerate(pads):
+        poly = None
+        if outlines is not None and i < len(outlines):
+            poly = outlines[i]
+        corners.extend(_extent_corners(pad, poly))
+    xmin = min(p[0] for p in corners)
+    xmax = max(p[0] for p in corners)
+    ymin = min(p[1] for p in corners)
+    ymax = max(p[1] for p in corners)
+    ang = pads_main_angle(pads)
+    rad = math.radians(ang)
+    c, s = math.cos(rad), math.sin(rad)
+    ox = (xmin + xmax) / 2.0
+    oy = (ymin + ymax) / 2.0
+    xs = [(p[0] - ox) * c + (p[1] - oy) * s for p in corners]
+    ys = [-(p[0] - ox) * s + (p[1] - oy) * c for p in corners]
+    return (
+        ox,
+        oy,
+        max(max(xs) - min(xs), 0.05),
+        max(max(ys) - min(ys), 0.05),
+        ang,
+    )
 
 def obb_corners(cx: float, cy: float, w: float, h: float, deg: float) -> Poly:
     hw, hh = w / 2.0, h / 2.0
@@ -394,54 +501,400 @@ def adaptive_eps(pads: Sequence[Pad], *, min_eps: float = 0.6, cap: float = 2.2)
     return max(min_eps, min(cap, med * 1.3))
 
 
-def cluster_lamp_quads(pads: Sequence[Pad]) -> list[list[int]]:
-    """4-pad lamp groups: adaptive eps, keep clusters of exactly 4, skip dense blobs."""
-    if len(pads) < 4:
-        return []
-    eps = adaptive_eps(pads)
-    groups = cluster_by_eps(pads, eps)
+def _xy(pad: Pad) -> tuple[float, float]:
+    return float(pad[0]), float(pad[1])
+
+
+def _max_pairwise(pads: Sequence[Pad], idxs: Sequence[int]) -> float:
+    md = 0.0
+    pts = [_xy(pads[i]) for i in idxs]
+    for a, (xa, ya) in enumerate(pts):
+        for xb, yb in pts[a + 1 :]:
+            d = math.hypot(xa - xb, ya - yb)
+            if d > md:
+                md = d
+    return md
+
+
+def _quad_side_spread(pads: Sequence[Pad], idxs: Sequence[int]) -> float:
+    """Spread of the four shortest pairwise distances (square sides vs skinny mix)."""
+    pts = [_xy(pads[i]) for i in idxs]
+    ds: list[float] = []
+    for a, (xa, ya) in enumerate(pts):
+        for xb, yb in pts[a + 1 :]:
+            ds.append(math.hypot(xa - xb, ya - yb))
+    if len(ds) < 4:
+        return 0.0
+    ds.sort()
+    return ds[3] - ds[0]
+
+
+def _tightest_quad(pads: Sequence[Pad], pool: Sequence[int], threshold: float) -> list[int] | None:
+    best: list[int] | None = None
+    best_d: float | None = None
+    best_spread: float | None = None
+    for quad in itertools.combinations(pool, 4):
+        md = _max_pairwise(pads, quad)
+        if best_d is not None and md > best_d + 1e-9:
+            continue
+        spread = _quad_side_spread(pads, quad)
+        if (
+            best_d is None
+            or md < best_d - 1e-9
+            or (abs(md - best_d) <= 1e-9 and spread < (best_spread or 0.0))
+        ):
+            best, best_d, best_spread = list(quad), md, spread
+    if best is None or best_d is None or best_d > threshold:
+        return None
+    return best
+
+
+def _extract_quads_from(pads: Sequence[Pad], idxs: Sequence[int], threshold: float) -> list[list[int]]:
+    pool = list(idxs)
     quads: list[list[int]] = []
-    for idxs in groups:
-        if len(idxs) != 4:
-            continue
-        xs = [pads[i][0] for i in idxs]
-        ys = [pads[i][1] for i in idxs]
-        if max(xs) - min(xs) > 4.5 or max(ys) - min(ys) > 4.5:
-            continue
-        quads.append(idxs)
+    while len(pool) >= 4:
+        hit = _tightest_quad(pads, pool, threshold)
+        if hit is None:
+            break
+        quads.append(hit)
+        rm = set(hit)
+        pool = [i for i in pool if i not in rm]
     return quads
 
 
+def led_dbscan(pads: Sequence[Pad]) -> tuple[float | None, list[list[int]]]:
+    """Adaptive eps + DBSCAN min_samples=4 (SMT-MES _led_dbscan)."""
+    n = len(pads)
+    if n == 0:
+        return None, []
+    knn2: list[float] = []
+    for i, (xi, yi, *_rest) in enumerate(pads):
+        ds = []
+        for j, (xj, yj, *_r2) in enumerate(pads):
+            if i == j:
+                continue
+            ds.append(math.hypot(float(xi) - float(xj), float(yi) - float(yj)))
+        ds.sort()
+        if len(ds) >= 2:
+            knn2.append(ds[1])
+    if not knn2:
+        return None, []
+    knn2.sort()
+    eps = max(knn2[len(knn2) // 2] * 1.3, 0.6)
+    nbrs: list[set[int]] = [set() for _ in range(n)]
+    for i in range(n):
+        xi, yi = _xy(pads[i])
+        for j in range(i + 1, n):
+            xj, yj = _xy(pads[j])
+            if math.hypot(xi - xj, yi - yj) <= eps:
+                nbrs[i].add(j)
+                nbrs[j].add(i)
+    labels = [-1] * n
+    clusters: list[list[int]] = []
+    cid = 0
+    for i in range(n):
+        if labels[i] != -1:
+            continue
+        seeds = list(nbrs[i])
+        if len(seeds) < 3:
+            labels[i] = -2
+            continue
+        labels[i] = cid
+        cluster = [i]
+        queue = list(seeds)
+        while queue:
+            q = queue.pop()
+            if labels[q] != -1 and labels[q] != -2:
+                continue
+            labels[q] = cid
+            cluster.append(q)
+            if len(nbrs[q]) >= 3:
+                queue.extend(nbrs[q])
+        clusters.append(cluster)
+        cid += 1
+    return eps, clusters
+
+
+def _angular_segments(pads: Sequence[Pad], cluster: Sequence[int]) -> list[list[int]]:
+    if len(cluster) < 2:
+        return [list(cluster)]
+    ccx = sum(float(pads[i][0]) for i in cluster) / len(cluster)
+    ccy = sum(float(pads[i][1]) for i in cluster) / len(cluster)
+    angs = sorted(
+        ((math.degrees(math.atan2(float(pads[i][1]) - ccy, float(pads[i][0]) - ccx)) % 360.0, i) for i in cluster)
+    )
+    segs: list[list[int]] = []
+    cur = [angs[0][1]]
+    for k in range(1, len(angs)):
+        gap = (angs[k][0] - angs[k - 1][0]) % 360.0
+        if gap > 13.0:
+            segs.append(cur)
+            cur = [angs[k][1]]
+        else:
+            cur.append(angs[k][1])
+    wrap = (angs[0][0] - angs[-1][0]) % 360.0
+    if len(segs) > 0:
+        if wrap > 13.0:
+            segs.append(cur)
+        else:
+            segs[0] = cur + segs[0]
+    else:
+        segs = [cur]
+    return segs
+
+
+def led_collect_quads(
+    pads: Sequence[Pad], eps: float, dbscan_clusters: Sequence[Sequence[int]]
+) -> list[list[int]]:
+    """Collect 4-pad lamp groups from DBSCAN clusters (SMT-MES _led_collect_quads)."""
+    led_quads: list[list[int]] = []
+    for cluster in dbscan_clusters:
+        sz = len(cluster)
+        if sz == 4:
+            led_quads.append(list(cluster))
+            continue
+        if 5 <= sz <= 9:
+            pool = list(cluster)
+            while len(pool) >= 4:
+                hit = _tightest_quad(pads, pool, 2.0 * eps)
+                if hit is None:
+                    break
+                led_quads.append(hit)
+                rm = set(hit)
+                pool = [i for i in pool if i not in rm]
+            continue
+        if 10 <= sz <= 60:
+            used_ring: set[int] = set()
+            for seg in _angular_segments(pads, cluster):
+                if len(seg) == 4:
+                    led_quads.append(list(seg))
+                    used_ring.update(seg)
+                elif 5 <= len(seg) <= 12:
+                    pool = list(seg)
+                    while len(pool) >= 4:
+                        hit = _tightest_quad(pads, pool, 2.0 * eps)
+                        if hit is None:
+                            break
+                        led_quads.append(hit)
+                        used_ring.update(hit)
+                        rm = set(hit)
+                        pool = [i for i in pool if i not in rm]
+            leftover = [i for i in cluster if i not in used_ring]
+            more = _extract_quads_from(pads, leftover, 0.65 * eps)
+            led_quads.extend(more)
+            used_ring.update(i for q in more for i in q)
+            rest = [i for i in cluster if i not in used_ring]
+            led_quads.extend(_extract_quads_from(pads, rest, 2.0 * eps))
+    taken = {i for q in led_quads for i in q}
+    n = len(pads)
+    in_cluster: set[int] = set()
+    noise: list[int] = []
+    for c in dbscan_clusters:
+        in_cluster.update(c)
+        if len(c) < 4:
+            noise.extend(c)
+        elif len(c) >= 10:
+            noise.extend(i for i in c if i not in taken)
+    noise.extend(i for i in range(n) if i not in in_cluster)
+    noise = [i for i in dict.fromkeys(noise) if i not in taken]
+    if len(noise) >= 4:
+        pairs: list[tuple[int, int, float]] = []
+        for a in range(len(noise)):
+            ia = noise[a]
+            xa, ya = _xy(pads[ia])
+            for b in range(a + 1, len(noise)):
+                jb = noise[b]
+                xb, yb = _xy(pads[jb])
+                d = math.hypot(xa - xb, ya - yb)
+                if d <= eps:
+                    pairs.append((ia, jb, d))
+        pairs.sort(key=lambda t: t[2])
+        used: set[int] = set()
+        max_inter = 2.0 * eps
+        for ia, (i1, j1, _d1) in enumerate(pairs):
+            if i1 in used or j1 in used:
+                continue
+            for i2, j2, _d2 in pairs[ia + 1 :]:
+                if i2 in used or j2 in used:
+                    continue
+                if i2 in (i1, j1) or j2 in (i1, j1):
+                    continue
+                pids = [i1, j1, i2, j2]
+                if _max_pairwise(pads, pids) <= max_inter:
+                    led_quads.append(pids)
+                    used.update(pids)
+                    break
+    # drop duplicate / overlapping later quads (ring greedy may re-add)
+    out: list[list[int]] = []
+    seen: set[int] = set()
+    for q in led_quads:
+        if any(i in seen for i in q):
+            continue
+        out.append(list(q))
+        seen.update(q)
+    return out
+
+
+def cluster_lamp_quads(pads: Sequence[Pad]) -> list[list[int]]:
+    """4-pad lamp groups: SMT-MES DBSCAN + C(m,4) / greedy / 2+2 merge."""
+    if len(pads) < 4:
+        return []
+    eps, clusters = led_dbscan(pads)
+    if eps is None:
+        return []
+    return led_collect_quads(pads, eps, clusters)
+
+
 def isolated_pad_indices(pads: Sequence[Pad]) -> list[int]:
+    """Pads not in a 4-pad lamp group and not in a dense cluster (>=10)."""
     if not pads:
         return []
-    eps = max(adaptive_eps(pads, min_eps=0.8, cap=3.0), 0.8)
-    groups = cluster_by_eps(pads, eps)
-    hits: list[int] = []
-    for idxs in groups:
-        if len(idxs) == 1:
-            hits.append(idxs[0])
-        elif len(idxs) >= 10:
+    eps, clusters = led_dbscan(pads)
+    if eps is None:
+        return list(range(len(pads)))
+    quads = led_collect_quads(pads, eps, clusters)
+    taken: set[int] = set()
+    for q in quads:
+        taken.update(q)
+    for c in clusters:
+        if len(c) >= 10:
+            taken.update(c)
+    return [i for i in range(len(pads)) if i not in taken]
+
+
+def same_pad_wh(a: Pad, b: Pad, tol: float = 0.001) -> bool:
+    """Unordered W/H match (SMT-MES _same_pad_size for R/O)."""
+    w1, h1 = abs(float(a[2])), abs(float(a[3]))
+    w2, h2 = abs(float(b[2])), abs(float(b[3]))
+    return (abs(w1 - w2) <= tol and abs(h1 - h2) <= tol) or (
+        abs(w1 - h2) <= tol and abs(h1 - w2) <= tol
+    )
+
+
+def pad_shape_fingerprint(pads: Sequence[Pad]) -> list[tuple[float, float]]:
+    """Centroid-normalized pad centers (SMT-MES _pad_shape_fingerprint)."""
+    n = len(pads)
+    if n == 0:
+        return []
+    cx = sum(float(p[0]) for p in pads) / n
+    cy = sum(float(p[1]) for p in pads) / n
+    return [(float(p[0]) - cx, float(p[1]) - cy) for p in pads]
+
+
+def sort_pts(pts: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    return sorted(((round(float(x), 3), round(float(y), 3)) for x, y in pts))
+
+
+def match_pad_rotation(
+    pads1: Sequence[Pad], pads2: Sequence[Pad], *, tol: float = 0.05
+) -> float | None:
+    """Rotation-invariant shape match; mirror returns None (SMT-MES _match_pad_rotation)."""
+    if len(pads1) != len(pads2):
+        return None
+    n = len(pads1)
+    if n <= 1:
+        return 0.0
+    a = sort_pts(pad_shape_fingerprint(pads1))
+    b = sort_pts(pad_shape_fingerprint(pads2))
+    if all(math.hypot(a[i][0] - b[i][0], a[i][1] - b[i][1]) < tol for i in range(n)):
+        return 0.0
+    ax0, ay0 = a[0]
+    r0 = math.hypot(ax0, ay0)
+    for j in range(n):
+        bx, by = b[j]
+        if abs(math.hypot(bx, by) - r0) > tol:
             continue
-    return hits
+        th = math.atan2(by, bx) - math.atan2(ay0, ax0)
+        ca, sa = math.cos(th), math.sin(th)
+        rb = [(p[0] * ca + p[1] * sa, -p[0] * sa + p[1] * ca) for p in b]
+        rbs = sort_pts(rb)
+        if all(math.hypot(a[i][0] - rbs[i][0], a[i][1] - rbs[i][1]) < tol for i in range(n)):
+            return 0.0
+    return None
 
 
-def group_same_size(pads: Sequence[Pad], n: int) -> list[list[int]]:
+def group_same_size(
+    pads: Sequence[Pad],
+    n: int,
+    seed: Pad | None = None,
+    *,
+    tol: float = 0.001,
+    template: Sequence[Pad] | None = None,
+) -> list[list[int]]:
+    """Same-size filter then every-N spatial groups (SMT-MES extract_same_size_pads)."""
     if n <= 0 or not pads:
         return []
+    idxs = list(range(len(pads)))
+    if seed is not None:
+        idxs = [i for i in idxs if same_pad_wh(pads[i], seed, tol)]
     if n == 1:
-        return [[i] for i in range(len(pads))]
-    remaining = set(range(len(pads)))
+        return [[i] for i in idxs]
+    pool = list(idxs)
     groups: list[list[int]] = []
-    while len(remaining) >= n:
-        i = min(remaining, key=lambda k: (pads[k][1], pads[k][0]))
-        remaining.remove(i)
-        others = sorted(
-            remaining,
-            key=lambda j: math.hypot(pads[i][0] - pads[j][0], pads[i][1] - pads[j][1]),
+    while len(pool) >= n:
+        seed_i = pool[0]
+        rest = pool[1:]
+        rest.sort(
+            key=lambda j: math.hypot(
+                float(pads[seed_i][0]) - float(pads[j][0]),
+                float(pads[seed_i][1]) - float(pads[j][1]),
+            )
         )
-        pick = others[: n - 1]
-        for j in pick:
-            remaining.remove(j)
-        groups.append([i] + pick)
+        take = rest[: n - 1]
+        groups.append([seed_i] + take)
+        used = {seed_i, *take}
+        pool = [j for j in pool if j not in used]
+    if template is not None and len(template) == n:
+        groups = [
+            g
+            for g in groups
+            if match_pad_rotation(template, [pads[i] for i in g], tol=max(tol, 0.05)) is not None
+        ]
     return groups
+
+def _layer_role(ly) -> str:
+    vk = str(getattr(ly, "view_kind", "") or "").lower()
+    k = str(getattr(ly, "kind", "") or "").lower()
+    for role in ("paste", "mask", "copper", "silk", "outline", "coord"):
+        if vk == role or k == role:
+            return role
+    return vk or k or "unknown"
+
+
+def pad_overlay_prims(layer, *, skip_path: bool = False) -> list[LayerPrim]:
+    """Graphic overlay pads: flash/poly, skip thin fragments (SMT-MES _led_collect_pads)."""
+    out: list[LayerPrim] = []
+    for prim in collect_layer_prims(layer):
+        if skip_path and prim.kind == "path":
+            continue
+        if min(abs(float(prim.w)), abs(float(prim.h))) < MIN_PAD_EDGE:
+            continue
+        out.append(prim)
+    return out
+
+
+def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = False):
+    """Collect flash/poly pads from preview job-cache layers (SMT-MES _layer_prims)."""
+    pads: list[Pad] = []
+    outlines: list[Poly] = []
+    name = str(layer_name or "").strip()
+    vis = [L for L in (layers or []) if getattr(L, "parsed", None) is not None]
+    if name:
+        vis = [L for L in vis if str(getattr(L, "name", "") or "") == name]
+    else:
+        vis = [L for L in vis if getattr(L, "visible", True)]
+        vis = [L for L in vis if _layer_role(L) not in ("outline", "silk", "coord")]
+        if any(_layer_role(L) == "paste" for L in vis):
+            vis = [L for L in vis if _layer_role(L) == "paste"]
+    for layer in vis:
+        parsed = getattr(layer, "parsed", None)
+        if parsed is None:
+            continue
+        for prim in collect_layer_prims(parsed):
+            if skip_path and prim.kind == "path":
+                continue
+            if min(abs(float(prim.w)), abs(float(prim.h))) < MIN_PAD_EDGE:
+                continue
+            pads.append(prim.pad)
+            outlines.append(prim.poly)
+    return pads, outlines

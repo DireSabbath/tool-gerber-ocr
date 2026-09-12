@@ -1,6 +1,7 @@
 """Tk-free GerView board operations (select / extract / lamp) for WinForms."""
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 
 from .gerview import same_material_pad_key
@@ -56,44 +57,94 @@ def mark_duplicate_refdes(items) -> int:
     return n
 
 
-def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P") -> list[Placement]:
+def _stamp_polar_offset(row: Placement, w: float, h: float, rot: float) -> None:
+    """SMT-MES polar mark sits on the light-side lower-left corner of the OBB."""
+    rad = math.radians(float(rot))
+    c, s = math.cos(rad), math.sin(rad)
+    lx, ly = -abs(float(w)) / 2.0, -abs(float(h)) / 2.0
+    extra = dict(row.extra or {})
+    extra["polar_x"] = str(round(lx * c - ly * s, 4))
+    extra["polar_y"] = str(round(lx * s + ly * c, 4))
+    row.extra = extra
+
+
+def placements_from_pad_groups(pad_groups, pads, *, prefix: str = "P", outlines=None) -> list[Placement]:
     out: list[Placement] = []
     for i, idxs in enumerate(pad_groups, start=1):
         group = [pads[j] for j in idxs]
         if not group:
             continue
-        cx, cy, w, h, rot = pads_obb(group)
-        out.append(
-            Placement(
-                refdes=f"{prefix}{i}",
-                x=cx,
-                y=cy,
-                rotation=rot,
-                pad_count=len(group),
-                width=w,
-                height=h,
-                score=0.4,
-                match=EXTRACT_MARK,
-                pads=list(group),
-            )
+        group_out = None
+        if outlines is not None:
+            group_out = [outlines[j] for j in idxs]
+        cx, cy, w, h, rot = pads_obb(group, outlines=group_out)
+        row = Placement(
+            refdes=f"{prefix}{i}",
+            x=cx,
+            y=cy,
+            rotation=rot,
+            pad_count=len(group),
+            width=w,
+            height=h,
+            score=0.4,
+            match=EXTRACT_MARK,
+            pads=list(group),
         )
+        _stamp_polar_offset(row, w, h, rot)
+        out.append(row)
     return out
 
 
-def extract_lamp(pads) -> list[Placement]:
+def extract_lamp(pads, outlines=None) -> list[Placement]:
     groups = cluster_lamp_quads(pads)
-    return placements_from_pad_groups(groups, pads, prefix="LED")
+    out: list[Placement] = []
+    for i, idxs in enumerate(groups, start=1):
+        group = [pads[j] for j in idxs]
+        if not group:
+            continue
+        group_out = [outlines[j] for j in idxs] if outlines is not None else None
+        cx, cy, w, h, rot = pads_obb(group, outlines=group_out)
+        row = Placement(
+            refdes="LED{0}".format(i),
+            x=cx,
+            y=cy,
+            rotation=rot,
+            pad_count=len(group),
+            width=w,
+            height=h,
+            score=0.4,
+            match=EXTRACT_MARK,
+            pads=list(group),
+        )
+        _stamp_polar_offset(row, w, h, rot)
+        out.append(row)
+    return out
 
 
-def extract_isolated(pads) -> list[Placement]:
+def extract_isolated(pads, outlines=None) -> list[Placement]:
     idxs = isolated_pad_indices(pads)
     groups = [[i] for i in idxs]
-    return placements_from_pad_groups(groups, pads, prefix="TP")
+    return placements_from_pad_groups(groups, pads, prefix="TP", outlines=outlines)
 
 
-def extract_same_size(pads, n: int) -> list[Placement]:
-    groups = group_same_size(pads, n)
-    return placements_from_pad_groups(groups, pads, prefix="P")
+def extract_pad_recog(pads, seed=None, n: int = 0, *, tol: float = 0.001, outlines=None, template=None) -> list[Placement]:
+    """SMT-MES Gerber recognize: same-size groups if seeded, else lamp quads + isolated."""
+    n = int(n or 0)
+    if seed is not None and n <= 0:
+        n = 1
+    if seed is not None:
+        if n > 1:
+            return extract_same_size(pads, n, seed=seed, tol=tol, outlines=outlines, template=template)
+        return extract_matching_size(pads, seed, tol=tol, outlines=outlines)
+    lamps = extract_lamp(pads, outlines=outlines)
+    if lamps:
+        return lamps + extract_isolated(pads, outlines=outlines)
+    return []
+
+
+def extract_same_size(pads, n: int, seed=None, *, tol: float = 0.001, outlines=None, template=None) -> list[Placement]:
+    groups = group_same_size(pads, n, seed=seed, tol=tol, template=template)
+    return placements_from_pad_groups(groups, pads, prefix="P", outlines=outlines)
 
 
 def pads_from_box_text(raw: str) -> list[tuple[float, float, float, float]]:
@@ -130,7 +181,7 @@ def extract_pad_centers(pads, *, prefix: str = "PAD") -> list[Placement]:
     return placements_from_pad_groups(groups, pads, prefix=prefix)
 
 
-def extract_same_material(pads, seed=None, *, prefix: str = "P") -> list[Placement]:
+def extract_same_material(pads, seed=None, *, prefix: str = "P", outlines=None) -> list[Placement]:
     """GerView SAME_MATERIAL_PAD_ALGO: pads whose quantized W/H match the seed."""
     if not pads:
         return []
@@ -138,7 +189,7 @@ def extract_same_material(pads, seed=None, *, prefix: str = "P") -> list[Placeme
         seed = pads[0]
     key = same_material_pad_key(seed[2], seed[3])
     hits = [i for i, pad in enumerate(pads) if same_material_pad_key(pad[2], pad[3]) == key]
-    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix, outlines=outlines)
 
 
 def extract_fiducials(pads, *, prefix: str = "FID") -> list[Placement]:
@@ -172,7 +223,7 @@ def extract_badmarks(pads, *, prefix: str = "BAD") -> list[Placement]:
     return rows
 
 
-def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: str = "P") -> list[Placement]:
+def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: str = "P", outlines=None) -> list[Placement]:
     """GerView \u63d0\u53d6\u76f8\u540c\u5c3a\u5bf8\u710a\u76d8: pads whose W/H match the seed within prim tol."""
     from .gerview import PRIM_TOL_MM
 
@@ -187,7 +238,7 @@ def extract_matching_size(pads, seed=None, *, tol: float | None = None, prefix: 
         w, h = abs(float(pad[2])), abs(float(pad[3]))
         if (abs(w - sw) <= tol and abs(h - sh) <= tol) or (abs(w - sh) <= tol and abs(h - sw) <= tol):
             hits.append(i)
-    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix)
+    return placements_from_pad_groups([[i] for i in hits], pads, prefix=prefix, outlines=outlines)
 
 
 def extract_bga_from_pads(pads, *, min_balls: int = 8, prefix: str = "U") -> list[Placement]:
@@ -295,3 +346,33 @@ def select_same_wh(items, seed: int) -> set[int]:
         if {round(float(getattr(it, "width", 0) or 0), 2), round(float(getattr(it, "height", 0) or 0), 2)}
         == {w, h}
     }
+
+
+def set_mark_from_pads(placements, pads, n: int = 1) -> list:
+    """SMT-MES MARK{n} from selected pad centroids."""
+    n = int(n or 1)
+    if n < 1:
+        n = 1
+    if n > 4:
+        n = 4
+    pads = list(pads or [])
+    if not pads:
+        return list(placements or [])
+    cx = sum(float(p[0]) for p in pads) / len(pads)
+    cy = sum(float(p[1]) for p in pads) / len(pads)
+    ref = "MARK{0}".format(n)
+    mark = Placement(
+        ref,
+        cx,
+        cy,
+        0.0,
+        len(pads),
+        1.0,
+        1.0,
+        1.0,
+        "MARK",
+        extra={"fid": "1", "cad": "MARK", "side": "T"},
+    )
+    out = [p for p in (placements or []) if str(getattr(p, "refdes", "") or "").upper() != ref]
+    out.append(mark)
+    return out

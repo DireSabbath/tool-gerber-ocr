@@ -888,7 +888,7 @@ def _suffix(name: str) -> str:
     n = name.lower()
     # LV46260.gtl.gbx → gtl；foo.gto → gto
     parts = Path(n).name.split(".")
-    for ext in ("gto", "gbo", "gtp", "gbp", "gtl", "gbl", "gts", "gbs", "gko", "gm1", "gbr", "gbx", "ger", "drl", "xln", "exc"):
+    for ext in ("gto", "gbo", "gtp", "gbp", "gpt", "gpb", "gtl", "gbl", "gts", "gbs", "gko", "gm1", "gm2", "gm3", "gm4", "gm5", "gm6", "gm7", "gm8", "gm9", "gm10", "gm11", "gm12", "gm13", "gm14", "gbr", "gbx", "ger", "drl", "xln", "exc"):
         if ext in parts:
             return ext
     return parts[-1] if parts else ""

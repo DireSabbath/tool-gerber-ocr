@@ -713,6 +713,10 @@ def apply_cad_placements(existing, imported) -> tuple[list[Placement], dict]:
         p.rotation = float(hit.rotation)
         if hit.part:
             p.part = hit.part
+        if float(getattr(hit, "width", 0) or 0) > 0:
+            p.width = float(hit.width)
+        if float(getattr(hit, "height", 0) or 0) > 0:
+            p.height = float(hit.height)
         extra = dict(getattr(p, "extra", None) or {})
         extra.update(dict(getattr(hit, "extra", None) or {}))
         extra["cad"] = hit.match or extra.get("cad") or "CAD"

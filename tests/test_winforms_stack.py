@@ -29,6 +29,8 @@ def test_winforms_project_is_gerview_stack():
     assert "DashStyle.Dash" in src
     assert "DrawMarqueeGdi" in src
     assert "HitsMarquee" in src
+    assert "void CadWorld" in src
+    assert "CadScale" in src
     assert "pcbImagePanel" in src
     assert "PcbImagePanel_Paint" in src
     assert "PaintBoard" in src
@@ -201,6 +203,12 @@ def test_winforms_project_is_gerview_stack():
     assert ".notes" in src
     assert "CenterOnMm" in src
     assert "SetArrayGhosts" in src
+    assert "SetPanelGhosts" in src
+    assert "PcbW" in src
+    assert "DrawPcbFrame" in src
+    assert "FinishProgramImport" in src
+    assert "FilterCoordSide" in src
+    assert "HitsGraphic" in src
     assert "UndoDeletedPads" in src
     assert "LiveChanged" in src
     assert "InsertAtCross" in src
@@ -209,6 +217,7 @@ def test_winforms_project_is_gerview_stack():
     assert "--visible" in main_py
     assert "--axis" in main_py
     assert "ZoomToMm" in src
+    assert "PulseFind" in src
     assert "layer-offset" in src
     assert "rotate-align" in src
     assert "teach-check" in src
@@ -412,6 +421,17 @@ def test_winforms_project_is_gerview_stack():
     assert "ExtractEaglePads" in src
     assert "ExtractDiptracePads" in src
     assert "ExportTm220" in src
+    assert "ImportPanasonicCrb" in src
+    assert "ImportYamahaYgx" in src
+    assert "ImportSamsungOpt" in src
+    assert "crb-import" in src
+    assert "ygx-import" in src
+    assert "opt-import" in src
+    assert "item(file, Gv.ImportOrcad" not in src
+    assert "item(job, Gv.Grab" in src
+    assert "item(job, Gv.Recognize" in src
+    assert "void SilkOcr()" in src
+    assert "ocr: false, after: runPadRecog" in src
     assert "gencad-pads" in src
     assert "ExtractGencadPads" in src
     assert "pads-pads" in src
@@ -555,6 +575,11 @@ def test_winforms_preview_writes_bitmap(tmp_path):
     assert COORD_NAME in names
     layers_txt = png.with_suffix(".layers").read_text(encoding="utf-8")
     assert COORD_NAME in layers_txt
+    pads_txt = png.with_suffix(".pads").read_text(encoding="utf-8")
+    assert pads_txt.splitlines()[0].startswith("x\ty\tw\th\tlayer")
+    assert "\tpts" in pads_txt.splitlines()[0]
+    assert "DrawPolygon" in _cs()
+    assert "DrawPolarDot" in _cs()
     plc = png.with_suffix(".plc").read_text(encoding="utf-8")
     assert plc.splitlines()[0].startswith("refdes")
     assert meta["placements"] >= 1

@@ -180,3 +180,29 @@ def test_compose_side_keeps_gbl_off_front():
     assert not np.array_equal(back[16, 16], (255, 0, 0))
     bot = ViewLayer("n", "bot.dxf", "gerber", (0, 0, 255), mask=back_m, path="bot.dxf")
     assert layer_side(bot) == "back"
+
+
+def test_stencil_sy_is_paste_not_silk():
+    from gerber_ocr.view_layers import view_kind_for
+
+    ds2 = SAMPLES / "DS2L02196A"
+    sy = next(ds2.glob("*SY*"))
+    tp = next(ds2.glob("*TP*"))
+    assert view_kind_for(str(sy)) == "paste"
+    assert view_kind_for(str(tp)) == "paste"
+    assert view_kind_for("board.gto") == "silk"
+    assert view_kind_for("top.sy") == "silk"
+    assert view_kind_for("board.gtp") == "paste"
+    assert view_kind_for("board.gtl") == "copper"
+
+
+def test_layer_display_name_roles():
+    from gerber_ocr.view_layers import COORD_NAME, layer_display_name
+
+    assert layer_display_name("top.gtl", "copper") == "\u9876\u5c42\u7ebf\u8def"
+    assert layer_display_name("top.gtp", "paste") == "\u9876\u5c42\u9521\u818f"
+    assert layer_display_name("silk.gto", "silk") == "\u9876\u5c42\u4e1d\u5370"
+    assert layer_display_name("steel.gbr", "paste") == "\u9521\u818f"
+    assert layer_display_name(COORD_NAME, kind="coord") == COORD_NAME
+    assert layer_display_name("mech.gm2") == "\u673a\u68b0\u5c422"
+    assert layer_display_name("holes.drl") == "\u94bb\u5b54"

@@ -115,9 +115,9 @@ def save_preview_outputs(
     layer_name: str = "",
     notes=None,
 ) -> dict:
-    from .gerber import pad_features
     from .job_ops import dump_plc
-    from .view_layers import compose_view
+    from .pad_geom import pad_overlay_prims
+    from .view_layers import compose_view, layer_display_name
 
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
@@ -133,6 +133,9 @@ def save_preview_outputs(
                 "count": int(getattr(layer, "count", 0) or 0),
                 "kind": getattr(layer, "kind", ""),
                 "visible": bool(getattr(layer, "visible", True)),
+                "label": layer_display_name(
+                    layer.name, getattr(layer, "view_kind", "") or "", kind=getattr(layer, "kind", "")
+                ),
             }
         )
     meta = {
@@ -161,24 +164,32 @@ def save_preview_outputs(
     layer_txt = []
     for row in layer_rows:
         layer_txt.append(
-            "{0}\t{1}\t{2}\t{3}".format(
-                row["name"], row["count"], row["kind"], 1 if row["visible"] else 0
+            "{0}\t{1}\t{2}\t{3}\t{4}".format(
+                row["name"], row["count"], row["kind"], 1 if row["visible"] else 0, row.get("label") or ""
             )
         )
     out_png.with_suffix(".layers").write_text("\n".join(layer_txt) + "\n", encoding="utf-8")
     dump_plc(placements, out_png.with_suffix(".plc"))
-    pad_lines = ["x\ty\tw\th\tlayer"]
+    pad_lines = ["x\ty\tw\th\tlayer\tpts"]
     n_pads = 0
     for layer in layers:
         parsed_layer = getattr(layer, "parsed", None)
         if parsed_layer is None or not getattr(layer, "visible", True):
             continue
-        for x, y, w, h in pad_features(parsed_layer)[:2000]:
-            pad_lines.append("{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}".format(x, y, w, h, layer.name))
+        role = str(getattr(layer, "view_kind", "") or getattr(layer, "kind", "") or "").lower()
+        if role in ("outline", "coord") or getattr(layer, "kind", "") == "coord":
+            continue
+        for prim in pad_overlay_prims(parsed_layer):
+            pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in prim.poly[:32])
+            pad_lines.append(
+                "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}".format(
+                    prim.x, prim.y, prim.w, prim.h, layer.name, pts
+                )
+            )
             n_pads += 1
-            if n_pads >= 4000:
+            if n_pads >= 20000:
                 break
-        if n_pads >= 4000:
+        if n_pads >= 20000:
             break
     out_png.with_suffix(".pads").write_text("\n".join(pad_lines) + "\n", encoding="utf-8")
     try:

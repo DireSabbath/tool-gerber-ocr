@@ -63,6 +63,14 @@ static class Gv
     public const string Insert = "插入";
     public const string FollowRot = "跟随鼠标旋转";
     public const string FindComp = "查找元件";
+    public const string FindNext = "\u67e5\u627e\u4e0b\u4e00\u4e2a";
+    public const string FindPrev = "\u67e5\u627e\u4e0a\u4e00\u4e2a";
+    public const string CadRot90 = "\u5750\u6807\u65cb\u8f6c90";
+    public const string CadMirrorX = "\u5750\u6807\u955c\u50cfX";
+    public const string CadMirrorY = "\u5750\u6807\u955c\u50cfY";
+    public const string CadOrigin = "\u8bbe\u5b9aCAD\u539f\u70b9";
+    public const string CadUnitMil = "\u5750\u6807mil\u8f6cmm";
+    public const string CadUnitInch = "\u5750\u6807inch\u8f6cmm";
     public const string JumpIndex = "跳到序号";
     public const string LockCross = "锁定十字";
     public const string FillFromTile = "从拼块填入";
@@ -121,6 +129,7 @@ static class Gv
     public const string AltGraphic = "Alt框选光绘";
     public const string Parse = "解析";
     public const string Rot90 = "90度R";
+    public const string RotSameCode90 = "\u76f8\u540c\u7269\u6599\u7f16\u7801\u65cb\u8f6c90";
     public const string HideArray = "隐藏阵列";
     public const string F9Align = "F9两点对齐";
     public const string Method1 = "方法1 确认扩展";
@@ -195,6 +204,8 @@ static class Gv
     public const string LayerOffset = "图层偏移";
     public const string LayerFlip = "图层镜像";
     public const string LayerRot180 = "图层旋转180";
+    public const string LayerVisRot90 = "\u65cb\u8f6c\u663e\u793a\u56fe\u5c42+90";
+    public const string LayerVisFlipX = "\u955c\u50cfX\u663e\u793a\u56fe\u5c42";
     public const string DrawRot = "图纸旋转对齐";
     public const string TwoPoint = "两点映射";
     public const string MapPt1 = "已记下映射点1";
@@ -324,6 +335,16 @@ static class Gv
     public const string PadsPads = "\u6293\u53d6PADS\u710a\u76d8";
     public const string DsnPads = "\u6293\u53d6DSN\u710a\u76d8";
     public const string GedaPads = "\u6293\u53d6gEDA\u710a\u76d8";
+    public const string ImportCrb = "\u5bfc\u5165\u677e\u4e0bCRB";
+    public const string ImportYgx = "\u5bfc\u5165\u96c5\u9a6c\u54c1YGX";
+    public const string ImportOpt = "\u5bfc\u5165\u4e09\u661fOPT";
+    public const string AllSides = "\u5168\u90e8\u9762";
+    public const string TopSideOnly = "\u4ec5T\u9762";
+    public const string BotSideOnly = "\u4ec5B\u9762";
+    public const string SetMark1 = "\u8bbe\u4e3a MARK1 \u5750\u6807\uff08\u9009\u4e2d\u710a\u76d8\u8d28\u5fc3\uff09";
+    public const string SetMark2 = "\u8bbe\u4e3a MARK2 \u5750\u6807\uff08\u9009\u4e2d\u710a\u76d8\u8d28\u5fc3\uff09";
+    public const string SetMark3 = "\u8bbe\u4e3a MARK3 \u5750\u6807\uff08\u9009\u4e2d\u710a\u76d8\u8d28\u5fc3\uff09";
+    public const string SetMark4 = "\u8bbe\u4e3a MARK4 \u5750\u6807\uff08\u9009\u4e2d\u710a\u76d8\u8d28\u5fc3\uff09";
 }
 
 

@@ -304,12 +304,23 @@ def _layer_named(layers, name: str):
     return None
 
 
-def _map_parsed_xy(parsed, fn) -> int:
+def _map_parsed_xy(parsed, fn, *, swap_wh=False) -> int:
     n = 0
     if parsed is None:
         return 0
     for flash in getattr(parsed, "flashes", []) or []:
-        flash.x, flash.y = fn(float(flash.x), float(flash.y))
+        ox, oy = float(flash.x), float(flash.y)
+        nx, ny = fn(ox, oy)
+        outline = getattr(flash, "outline", ()) or ()
+        if outline:
+            pts = []
+            for dx, dy in outline:
+                wx, wy = fn(ox + float(dx), oy + float(dy))
+                pts.append((wx - nx, wy - ny))
+            flash.outline = tuple(pts)
+        flash.x, flash.y = nx, ny
+        if swap_wh:
+            flash.width, flash.height = float(flash.height), float(flash.width)
         n += 1
     for draw in getattr(parsed, "draws", []) or []:
         draw.x0, draw.y0 = fn(float(draw.x0), float(draw.y0))
@@ -319,6 +330,19 @@ def _map_parsed_xy(parsed, fn) -> int:
         region.points = [fn(float(x), float(y)) for x, y in (region.points or [])]
         n += 1
     return n
+
+
+def _visible_gerber_layers(layers):
+    for layer in layers or []:
+        if getattr(layer, "kind", "") == "coord":
+            continue
+        if str(getattr(layer, "view_kind", "") or "") == "coord":
+            continue
+        if not getattr(layer, "visible", True):
+            continue
+        if getattr(layer, "parsed", None) is None:
+            continue
+        yield layer
 
 
 def shift_named_layer(layers, name: str, dx: float, dy: float, origin, ppm: float) -> dict:
@@ -361,6 +385,46 @@ def rot180_named_layer(layers, name: str, origin, ppm: float) -> dict:
     n = _map_parsed_xy(getattr(layer, "parsed", None), lambda x, y: (2 * mx - x, 2 * my - y))
     remask_layer(layer, origin, ppm)
     return {"n": n, "layer": layer.name}
+
+
+def rot90_visible_layers(layers, origin, ppm: float) -> dict:
+    """SMT-MES: rotate all visible Gerber layers +90; coord layer stays put."""
+    xmin, ymin, xmax, ymax = origin_tuple(origin)
+    mx = (xmin + xmax) * 0.5
+    my = (ymin + ymax) * 0.5
+
+    def fn(x, y):
+        return (mx - (y - my), my + (x - mx))
+
+    n = 0
+    names = []
+    for layer in _visible_gerber_layers(layers):
+        k = _map_parsed_xy(getattr(layer, "parsed", None), fn, swap_wh=True)
+        remask_layer(layer, origin, ppm)
+        n += k
+        names.append(layer.name)
+    return {"n": n, "layers": names, "deg": 90}
+
+
+def flip_visible_layers(layers, origin, ppm: float, *, axis: str = "x") -> dict:
+    """SMT-MES: mirror all visible Gerber layers; coord layer stays put."""
+    xmin, ymin, xmax, ymax = origin_tuple(origin)
+    mx = (xmin + xmax) * 0.5
+    my = (ymin + ymax) * 0.5
+    if str(axis).lower().startswith("y"):
+        fn = lambda x, y: (x, 2 * my - y)
+        flag = "y"
+    else:
+        fn = lambda x, y: (2 * mx - x, y)
+        flag = "x"
+    n = 0
+    names = []
+    for layer in _visible_gerber_layers(layers):
+        k = _map_parsed_xy(getattr(layer, "parsed", None), fn)
+        remask_layer(layer, origin, ppm)
+        n += k
+        names.append(layer.name)
+    return {"n": n, "layers": names, "axis": flag}
 
 
 def scale_named_layer(layers, name: str, origin, ppm: float, *, scale: float = 1.0) -> dict:

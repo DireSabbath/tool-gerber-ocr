@@ -6,8 +6,10 @@ import json
 import math
 
 from .job_ops import (
+    align_cad_to_pads,
     align_to_pads,
     apply_board_entry,
+    apply_cad_xform,
     apply_bom,
     apply_front_back,
     array_method1,
@@ -172,12 +174,14 @@ from .cam_ops import (
     remask_layer,
     rewrite_preview,
     rot180_named_layer,
+    rot90_visible_layers,
     rotate_layers_about,
     scale_named_layer,
     set_layer_color,
     set_layer_visible,
     shift_named_layer,
     flip_named_layer,
+    flip_visible_layers,
     xor_as_layer,
     append_parsed_layer,
 )
@@ -233,6 +237,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         "extract-same-material",
         "extract-fiducials",
         "extract-badmarks",
+        "extract-pad-recog",
     ):
         from .board_ops import (
             extract_bga_from_pads,
@@ -242,14 +247,38 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             extract_lamp,
             extract_matching_size,
             extract_pad_centers,
+            extract_pad_recog,
             extract_same_material,
+            extract_same_size,
             filter_sample_pads,
+            looks_like_sample_pad,
             pads_from_box_text,
         )
+        from .pad_geom import pads_from_view_layers
         from .gerview import INCLUDE_SAMPLES, PRIM_TOL_MM
 
         pads = pads_from_box_text(kw.get("boxes") or "")
-        if not pads:
+        outlines = None
+        if kw.get("cache"):
+            try:
+                layers, _, _ = _load_cache(kw)
+                cache_pads, cache_outlines = pads_from_view_layers(
+                    layers, layer_name=str(kw.get("layer") or "")
+                )
+            except Exception:
+                cache_pads, cache_outlines = [], None
+            else:
+                if action in (
+                    "extract-pad-recog",
+                    "extract-lamp",
+                    "extract-isolated",
+                    "extract-same-size",
+                    "extract-same-material",
+                ) and cache_pads:
+                    pads, outlines = cache_pads, cache_outlines
+                elif not pads and cache_pads:
+                    pads, outlines = cache_pads, cache_outlines
+        if not pads and action != "extract-pad-recog":
             idxs = selected if selected is not None else list(range(len(placements)))
             for i in idxs:
                 if 0 <= i < len(placements):
@@ -262,16 +291,25 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             include = True
         if action == "extract-fiducials":
             include = True
-        pads = filter_sample_pads(pads, include_samples=include)
+        if outlines is not None and len(outlines) == len(pads):
+            kept, kept_o = [], []
+            for pad, poly in zip(pads, outlines):
+                if include or not looks_like_sample_pad(pad):
+                    kept.append(pad)
+                    kept_o.append(poly)
+            pads, outlines = kept, kept_o
+        else:
+            pads = filter_sample_pads(pads, include_samples=include)
+            outlines = None
         tol = float(kw.get("pitch") or 0) or PRIM_TOL_MM
         if action == "extract-centers":
             rows = extract_pad_centers(pads)
         elif action == "extract-bga":
             rows = extract_bga_from_pads(pads)
         elif action == "extract-isolated":
-            rows = extract_isolated(pads)
+            rows = extract_isolated(pads, outlines=outlines)
         elif action == "extract-lamp":
-            rows = extract_lamp(pads)
+            rows = extract_lamp(pads, outlines=outlines)
         elif action == "extract-same-material":
             seed = None
             raw = str(kw.get("lib_value") or "")
@@ -281,11 +319,25 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                     seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
                 except ValueError:
                     seed = None
-            rows = extract_same_material(pads, seed)
+            rows = extract_same_material(pads, seed, outlines=outlines)
         elif action == "extract-fiducials":
             rows = extract_fiducials(pads)
         elif action == "extract-badmarks":
             rows = extract_badmarks(pads)
+        elif action == "extract-pad-recog":
+            seed = None
+            raw = str(kw.get("lib_value") or "")
+            bits = [b.strip() for b in raw.replace(";", ",").split(",") if b.strip()]
+            if len(bits) >= 2:
+                try:
+                    seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
+                except ValueError:
+                    seed = None
+            n = int(kw.get("count") or 0)
+            template = pads_from_box_text(kw.get("seed_boxes") or "") or None
+            rows = extract_pad_recog(
+                pads, seed=seed, n=n, tol=tol or 0.001, outlines=outlines, template=template
+            )
         else:
             seed = None
             raw = str(kw.get("lib_value") or "")
@@ -295,7 +347,14 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                     seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
                 except ValueError:
                     seed = None
-            rows = extract_matching_size(pads, seed, tol=tol)
+            n = int(kw.get("count") or 0)
+            template = pads_from_box_text(kw.get("seed_boxes") or "") or None
+            if n > 1:
+                rows = extract_same_size(
+                    pads, n, seed=seed, tol=tol or 0.001, outlines=outlines, template=template
+                )
+            else:
+                rows = extract_matching_size(pads, seed, tol=tol, outlines=outlines)
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text(
             "{0} n={1}\n".format(action, len(rows)), encoding="utf-8"
@@ -504,6 +563,30 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     if action == "align-pad":
         n = align_to_pads(placements, selected)
         dump_plc(placements, dest)
+        return {"action": action, "n": n, "out": str(dest)}
+
+    if action == "align-cad-pads":
+        from .board_ops import pads_from_box_text
+        from .pad_geom import pads_from_view_layers
+
+        pads = pads_from_box_text(kw.get("boxes") or "")
+        if not pads and kw.get("cache"):
+            layers, _, _ = _load_cache(kw)
+            pads, _out = pads_from_view_layers(layers, layer_name=str(kw.get("layer") or ""))
+        n = align_cad_to_pads(placements, pads, selected)
+        dump_plc(placements, dest)
+        return {"action": action, "n": n, "out": str(dest)}
+
+    if action == "cad-xform":
+        n = apply_cad_xform(
+            placements,
+            deg=kw.get("deg") or 0,
+            mx=kw.get("mx", 1),
+            my=kw.get("my", 1),
+            scale=kw.get("factor", 1),
+        )
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("n={0}\n".format(n), encoding="utf-8")
         return {"action": action, "n": n, "out": str(dest)}
 
     if action == "teach-any":
@@ -751,6 +834,27 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     if action == "layer-rot180":
         layers, origin, ppm = _load_cache(kw)
         info = rot180_named_layer(layers, kw.get("layer") or "", origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "layer-rot90":
+        layers, origin, ppm = _load_cache(kw)
+        info = rot90_visible_layers(layers, origin, ppm)
+        png = _preview_png(kw, dest)
+        rewrite_preview(layers, origin, ppm, png, placements=placements)
+        info.update({"action": action, "out": str(png)})
+        return info
+
+    if action == "layer-flip-vis":
+        layers, origin, ppm = _load_cache(kw)
+        info = flip_visible_layers(
+            layers,
+            origin,
+            ppm,
+            axis=kw.get("axis") or kw.get("line") or "x",
+        )
         png = _preview_png(kw, dest)
         rewrite_preview(layers, origin, ppm, png, placements=placements)
         info.update({"action": action, "out": str(png)})
@@ -2221,6 +2325,42 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
         return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "set-mark":
+        from .board_ops import pads_from_box_text, set_mark_from_pads
+
+        pads = pads_from_box_text(kw.get("boxes") or "")
+        n = int(kw.get("count") or 1) or 1
+        placements = set_mark_from_pads(placements, pads, n)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("mark=MARK{0}\n".format(max(1, min(n, 4))), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(placements)}
+
+    if action in ("crb-import", "ygx-import", "opt-import", "smt-import"):
+        from .smt_prog import parse_crb, parse_samsung_opt, parse_smt_program, parse_ygx, write_program_sidecars
+
+        srcp = Path(kw.get("input") or plc)
+        if action == "crb-import":
+            imported = parse_crb(srcp)
+        elif action == "ygx-import":
+            imported = parse_ygx(srcp)
+        elif action == "opt-import":
+            imported = parse_samsung_opt(srcp)
+        else:
+            imported = parse_smt_program(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        side = write_program_sidecars(placements, dest)
+        note_bits = ["matched={0} added={1}".format(info.get("matched"), info.get("added"))]
+        if side.get("size_x") or side.get("size_y"):
+            note_bits.append("board={0}x{1}".format(side.get("size_x") or "0", side.get("size_y") or "0"))
+        if side.get("panels"):
+            note_bits.append("panels={0}".format(side["panels"]))
+        dest.with_suffix(".notes").write_text("\n".join(note_bits) + "\n", encoding="utf-8")
+        info.update(side)
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
 
     raise SystemExit("unknown job action %s" % action)
 

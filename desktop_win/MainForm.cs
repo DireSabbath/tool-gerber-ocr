@@ -39,6 +39,7 @@ sealed class MainForm : Form
     string[] _files = Array.Empty<string>();
     string _side = "T";
     bool _sideFilter;
+    string _coordSide = "";
     readonly List<GraphicPad> _overlayUndo = new();
     string _padUndoDir = Path.Combine(Path.GetTempPath(), "gerber-ocr-pad-undo");
     Label? _entryHint;
@@ -50,6 +51,10 @@ sealed class MainForm : Form
     string _tileTable = "";
     bool _includeSamples = true;
     double _primTol = 0.02;
+    readonly List<int> _findHits = new();
+    int _findAt;
+    double _cadOx;
+    double _cadOy;
 
     public MainForm(Args args)
     {
@@ -292,90 +297,23 @@ sealed class MainForm : Form
         item(file, Gv.LoadArchive, LoadArchive);
         item(file, Gv.ImportOverlay, OpenGerber);
         item(file, Gv.ImportBom, ImportBom);
-        item(file, Gv.ImportNet, ImportNetlist);
-        item(file, Gv.Ipc356Export, ExportIpc356);
-        item(file, Gv.ImportIpc2581, ImportIpc2581);
-        item(file, Gv.ImportOdb, ImportOdb);
         item(file, Gv.ImportPnp, ImportPnp);
-        item(file, Gv.ImportGencad, ImportGencad);
-        item(file, Gv.ImportIdf, ImportIdf);
-        item(file, Gv.IdfOutline, ImportIdfOutline);
-        item(file, Gv.ImportDsn, ImportDsn);
-        item(file, Gv.ImportPads, ImportPadsAscii);
-        item(file, Gv.ImportEagle, ImportEagleMnt);
-        item(file, Gv.ImportOrcad, ImportOrcadMax);
-        item(file, Gv.ImportCadence, ImportCadenceReport);
-        item(file, Gv.ImportKicad, ImportKicadPos);
-        item(file, Gv.ImportZuken, ImportZukenFte);
-        item(file, Gv.ImportAltium, ImportAltiumPnp);
-        item(file, Gv.ImportEasyeda, ImportEasyeda);
-        item(file, Gv.ImportExpedition, ImportExpedition);
-        item(file, Gv.ImportProteus, ImportProteus);
-        item(file, Gv.ImportDiptrace, ImportDiptrace);
-        item(file, Gv.ImportPcad, ImportPcad);
-        item(file, Gv.ImportTarget, ImportTarget);
-        item(file, Gv.ImportPulsonix, ImportPulsonix);
-        item(file, Gv.ImportHyperlynx, ImportHyperlynx);
-        item(file, Gv.ImportBoardstation, ImportBoardstation);
-        item(file, Gv.ImportDesignspark, ImportDesignspark);
-        item(file, Gv.ImportGeda, ImportGeda);
-        item(file, Gv.ImportLibrepcb, ImportLibrepcb);
-        item(file, Gv.ImportMentor, ImportMentorNeu);
-        item(file, Gv.ImportIdx, ImportIdx);
-        item(file, Gv.OdbPads, ExtractOdbPads);
-        item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
-        item(file, Gv.EasyedaPads, ExtractEasyedaPads);
-        item(file, Gv.KicadPads, ExtractKicadPads);
-        item(file, Gv.EaglePads, ExtractEaglePads);
-        item(file, Gv.DiptracePads, ExtractDiptracePads);
-        item(file, Gv.GencadPads, ExtractGencadPads);
-        item(file, Gv.PadsPads, ExtractPadsPads);
-        item(file, Gv.DsnPads, ExtractDsnPads);
-        item(file, Gv.GedaPads, ExtractGedaPads);
-        item(file, Gv.ApplyGbrjob, ApplyGbrjob);
-        item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
-        item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
-        item(file, Gv.OdbPanel, ApplyOdbPanel);
+        item(file, Gv.ImportCrb, ImportPanasonicCrb);
+        item(file, Gv.ImportYgx, ImportYamahaYgx);
+        item(file, Gv.ImportOpt, ImportSamsungOpt);
         item(file, Gv.ImportStock, ImportStock);
         item(file, Gv.MergeCadBom, MergeCadBom);
         item(file, Gv.ImportPdf, ImportPdfOverlay);
         item(file, Gv.PdfInfo, ViewPdfInfo);
         item(file, Gv.CoordCheck, CheckCoords);
         item(file, Gv.ImportCoordCheck, ImportCoordCheck);
+        item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.YamahaCad, () => ExportYamaha("yamaha-cad"));
         item(file, Gv.YamahaBom, () => ExportYamaha("yamaha-bom"));
         item(file, Gv.YamahaExport, () => ExportYamaha("yamaha-export"));
         item(file, Gv.YsupExport, ExportYsup);
-        item(file, Gv.SiemensGroup, ExportSiemens);
-        item(file, Gv.JukiExport, ExportJuki);
-        item(file, Gv.CentroidExport, ExportCentroid);
         item(file, Gv.PanasonicExport, ExportPanasonic);
-        item(file, Gv.FujiExport, ExportFuji);
-        item(file, Gv.MycronicExport, ExportMycronic);
         item(file, Gv.SamsungExport, ExportSamsung);
-        item(file, Gv.SiplaceExport, ExportSiplace);
-        item(file, Gv.AssembleonExport, ExportAssembleon);
-        item(file, Gv.UniversalExport, ExportUniversal);
-        item(file, Gv.AoiExport, ExportAoi);
-        item(file, Gv.EuroplacerExport, ExportEuroplacer);
-        item(file, Gv.IpulseExport, ExportIpulse);
-        item(file, Gv.EssemtecExport, ExportEssemtec);
-        item(file, Gv.NeodenExport, ExportNeoden);
-        item(file, Gv.AutotronikExport, ExportAutotronik);
-        item(file, Gv.QuadExport, ExportQuad);
-        item(file, Gv.CharmhighExport, ExportCharmhigh);
-        item(file, Gv.MiraeExport, ExportMirae);
-        item(file, Gv.LpkfExport, ExportLpkf);
-        item(file, Gv.OpenpnpExport, ExportOpenpnp);
-        item(file, Gv.NovastarExport, ExportNovastar);
-        item(file, Gv.LiteplacerExport, ExportLiteplacer);
-        item(file, Gv.ManncorpExport, ExportManncorp);
-        item(file, Gv.EtonExport, ExportEton);
-        item(file, Gv.QiheExport, ExportQihe);
-        item(file, Gv.HondeExport, ExportHonde);
-        item(file, Gv.Tm220Export, ExportTm220);
-        item(file, Gv.ApertureList, ExportApertures);
-        item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -395,6 +333,9 @@ sealed class MainForm : Form
         item(view, Gv.PositiveDark, () => SetPolarity(false));
         item(view, Gv.FrontView, () => PreviewSide("T"));
         item(view, Gv.BackView, () => PreviewSide("B"));
+        item(view, Gv.AllSides, ShowAllSides);
+        item(view, Gv.TopSideOnly, () => FilterCoordSide("T"));
+        item(view, Gv.BotSideOnly, () => FilterCoordSide("B"));
         item(view, Gv.LockCross, ToggleLockCross);
         item(view, Gv.CrossFollow, () => { _board.LockCross = false; Flash(Gv.CrossFollow); });
         item(view, Gv.AbsStatus, () => { _board.AbsStatus = !_board.AbsStatus; _sub.AbsStatus = _board.AbsStatus; Flash(Gv.AbsStatus); });
@@ -402,7 +343,12 @@ sealed class MainForm : Form
         item(view, Gv.Measure, BeginMeasure);
         item(view, Gv.PickColor, PickLayerColor);
         item(view, Gv.CoordLayer, () => { _board.ShowMarkers = !_board.ShowMarkers; Flash(Gv.CoordLayer); });
-        item(view, Gv.MirrorFront, () => { _board.MirrorFront(); RefreshCoordList(); Flash(Gv.MirrorFront); });
+        item(view, Gv.MirrorFront, () => {
+            if (!HasCadOverlay()) _board.MirrorFront();
+            RefreshCoordList();
+            _board.Invalidate();
+            Flash(Gv.MirrorFront);
+        });
         item(view, Gv.Local, LocalZoom);
         item(view, Gv.DrawRot, BeginDrawRot);
         menu.Items.Add(view);
@@ -418,6 +364,10 @@ sealed class MainForm : Form
         item(graphic, Gv.ExtractLamp, ExtractLampPads);
         item(graphic, Gv.ExtractSameMaterial, ExtractSameMaterialPads);
         item(graphic, Gv.ExtractFiducials, ExtractFiducialPads);
+        item(graphic, Gv.SetMark1, () => SetMarkFromPads(1));
+        item(graphic, Gv.SetMark2, () => SetMarkFromPads(2));
+        item(graphic, Gv.SetMark3, () => SetMarkFromPads(3));
+        item(graphic, Gv.SetMark4, () => SetMarkFromPads(4));
         item(graphic, Gv.FiducialExport, ExportFiducials);
         item(graphic, Gv.PolarFromPads, PolarFromPads);
         item(graphic, Gv.ExtractBadmarks, ExtractBadmarkPads);
@@ -433,6 +383,8 @@ sealed class MainForm : Form
         item(graphic, Gv.LayerOffset, LayerOffset);
         item(graphic, Gv.LayerFlip, LayerFlip);
         item(graphic, Gv.LayerRot180, () => RunCam("layer-rot180", LayerArg(), Gv.LayerRot180));
+        item(graphic, Gv.LayerVisRot90, () => RunCam("layer-rot90", "", Gv.LayerVisRot90));
+        item(graphic, Gv.LayerVisFlipX, () => RunCam("layer-flip-vis", "--axis x", Gv.LayerVisFlipX));
         item(graphic, Gv.LayerScale, LayerScale);
         menu.Items.Add(graphic);
 
@@ -460,6 +412,8 @@ sealed class MainForm : Form
         item(comp, Gv.DeleteSel, DeleteSelected);
         item(comp, Gv.EditComp, EditComp);
         item(comp, Gv.FindComp, FindComp);
+        item(comp, Gv.FindNext, FindNextComp);
+        item(comp, Gv.FindPrev, FindPrevComp);
         item(comp, Gv.JumpIndex, JumpIndex);
         item(comp, Gv.Locate, LocateSelected);
         item(comp, Gv.Insert, InsertAtCross);
@@ -469,6 +423,7 @@ sealed class MainForm : Form
         item(comp, Gv.CancelFollow, () => { _board.FollowRot = false; Flash(Gv.CancelFollow); });
         item(comp, Gv.CustomRot, () => RotateSelected(15));
         item(comp, Gv.Rot90, () => RotateSelected(90));
+        item(comp, Gv.RotSameCode90, () => RotateSameCode(90));
         item(comp, Gv.InvertSet, () => RunJob("invert-set", SelectedArg(), Gv.AlreadySet));
         item(comp, Gv.MachineCtrl, OpenMachineControl);
         item(comp, Gv.UserDb, () => OpenLibrary("user"));
@@ -481,11 +436,17 @@ sealed class MainForm : Form
         var job = top("作业");
         item(job, Gv.Grab, GrabCoords);
         item(job, Gv.Recognize, Recognize);
-        item(job, Gv.AutoMark, Recognize);
+        item(job, Gv.AutoMark, SilkOcr);
         item(job, Gv.FrontBack, ApplyFrontBack);
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
         item(job, Gv.TwoPoint, BeginTwoPoint);
+        item(job, Gv.CadRot90, CadRotate90);
+        item(job, Gv.CadMirrorX, () => CadMirror(-1, 1, Gv.CadMirrorX));
+        item(job, Gv.CadMirrorY, () => CadMirror(1, -1, Gv.CadMirrorY));
+        item(job, Gv.CadUnitMil, () => CadSetScale(0.0254, Gv.CadUnitMil));
+        item(job, Gv.CadUnitInch, () => CadSetScale(25.4, Gv.CadUnitInch));
+        item(job, Gv.CadOrigin, BeginCadOrigin);
         item(job, Gv.SetOrigin, SetAutoOrigin);
         item(job, Gv.FiducialOrigin, FiducialOrigin);
         item(job, Gv.Locate, LocateSelected);
@@ -545,11 +506,20 @@ sealed class MainForm : Form
         add(Gv.CompMarquee, () => { _board.GraphicMode = false; Flash(Gv.CompMarquee); });
         add(Gv.CtrlMarquee, () => { _board.AdditiveMarquee = true; _board.GraphicMode = false; Flash(Gv.CtrlMarquee); });
         add(Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
+        add(Gv.ExtractPadCenter, ExtractPadCenters);
+        add(Gv.ExtractSameSize, ExtractSameSizePads);
+        add(Gv.ExtractIsolated, ExtractIsolatedPads);
+        add(Gv.ExtractLamp, ExtractLampPads);
+        add(Gv.AlignPad, AlignPads);
         add(Gv.SameKind, SelectSameKind);
         item(m, Gv.DeleteSel, DeleteSelected);
         add(Gv.DeletedUnder, DeleteUnderCross);
         add(Gv.MachineCtrl, OpenMachineControl);
         add(Gv.ToClip, CopyCoords);
+        add(Gv.SetMark1, () => SetMarkFromPads(1));
+        add(Gv.SetMark2, () => SetMarkFromPads(2));
+        add(Gv.SetMark3, () => SetMarkFromPads(3));
+        add(Gv.SetMark4, () => SetMarkFromPads(4));
         return m;
 
         void item(ContextMenuStrip p, string t, Action c) => add(t, c);
@@ -565,6 +535,17 @@ sealed class MainForm : Form
             F9AlignJob(msg.Substring("f9-done:".Length));
         else if (msg == "f9-done") { RefreshCoordList(); Flash(Gv.DrawingAligned); }
         else if (msg == "picked") { RefreshCoordList(); Flash(Gv.Selected); }
+        else if (msg.StartsWith("cadorg:", StringComparison.Ordinal))
+        {
+            string[] bits = msg.Substring("cadorg:".Length).Split(',');
+            if (bits.Length >= 2)
+            {
+                double.TryParse(bits[0], NumberStyles.Float, CultureInfo.InvariantCulture, out _cadOx);
+                double.TryParse(bits[1], NumberStyles.Float, CultureInfo.InvariantCulture, out _cadOy);
+            }
+            RefreshCoordList();
+            Flash(Gv.CadOrigin);
+        }
         else if (msg == "rot-1") Flash(Gv.RotPt1);
         else if (msg == "map-1") Flash(Gv.MapPt1);
         else if (msg == "map-2") Flash(Gv.MapPt2);
@@ -584,8 +565,8 @@ sealed class MainForm : Form
             string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-job.plc");
             StartPython("-m gerber_ocr job --action two-point --plc " + Q(plc) + " -o " + Q(outp) + " " + mapExtra, Gv.Mapped, () =>
             {
-                if (File.Exists(outp)) LoadParts(outp);
-                if (!string.IsNullOrEmpty(_previewPng)) ReloadPreview();
+                if (File.Exists(outp) && !HasCadOverlay()) LoadParts(outp);
+                if (!string.IsNullOrEmpty(_previewPng)) ReloadBoardGraphics();
                 _board.ShowMarkers = true;
                 RefreshCoordList();
                 _board.Invalidate();
@@ -629,15 +610,22 @@ sealed class MainForm : Form
         Flash(Gv.F9Align);
     }
 
+    void BeginCadOrigin()
+    {
+        _board.ClickTool = "cadorg";
+        Flash(Gv.CadOrigin);
+    }
+
     void PreviewSide(string side, bool independent = false)
     {
         _side = string.Equals(side, "B", StringComparison.OrdinalIgnoreCase) ? "B" : "T";
         _sideFilter = true;
+        _coordSide = _side;
         string[] files = _files.Length > 0 ? _files : (!string.IsNullOrEmpty(_source) ? new[] { _source! } : Array.Empty<string>());
         if (files.Length == 0) { Flash(Gv.NoGerber); return; }
         if (independent)
         {
-            StartPreview(files, ocr: true, after: () =>
+            StartPreview(files, ocr: false, after: () =>
             {
                 string cache = string.IsNullOrEmpty(_previewPng) ? "" : Path.ChangeExtension(_previewPng!, ".job.pkl");
                 if (!string.IsNullOrEmpty(cache) && File.Exists(cache))
@@ -739,7 +727,109 @@ sealed class MainForm : Form
         Flash(Gv.SameSizeDone);
     }
 
-    void AlignPads() => RunJob("align-pad", SelectedArg(), Gv.AlignPad);
+    void AlignPads()
+    {
+        if (HasCadOverlay())
+        {
+            AlignCadOverlay();
+            return;
+        }
+        RunJob("align-pad", SelectedArg(), Gv.AlignPad);
+    }
+
+    void CadRotate90()
+    {
+        _board.CadRot += 90;
+        if (_board.CadRot >= 360) _board.CadRot -= 360;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(Gv.CadRot90);
+    }
+
+    void CadMirror(double mx, double my, string done)
+    {
+        if (mx < 0) _board.CadMx *= -1;
+        if (my < 0) _board.CadMy *= -1;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(done);
+    }
+
+    void CadSetScale(double scale, string done)
+    {
+        _board.CadScale = scale;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(done);
+    }
+
+    void SyncCadOverlay()
+    {
+        _sub.CadScale = _board.CadScale;
+        _sub.CadMx = _board.CadMx;
+        _sub.CadMy = _board.CadMy;
+        _sub.CadRot = _board.CadRot;
+        _sub.CadOffX = _board.CadOffX;
+        _sub.CadOffY = _board.CadOffY;
+    }
+
+    void ResetCadOverlay()
+    {
+        _cadOx = 0;
+        _cadOy = 0;
+        _board.ResetCadOverlay();
+        SyncCadOverlay();
+    }
+
+    void AlignCadOverlay()
+    {
+        double xmin = 1e9, ymin = 1e9, xmax = -1e9, ymax = -1e9;
+        bool any = false;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            any = true;
+            if (gp.Pts != null && gp.Pts.Length >= 3)
+            {
+                foreach (var pt in gp.Pts)
+                {
+                    xmin = Math.Min(xmin, pt.X);
+                    xmax = Math.Max(xmax, pt.X);
+                    ymin = Math.Min(ymin, pt.Y);
+                    ymax = Math.Max(ymax, pt.Y);
+                }
+            }
+            else
+            {
+                xmin = Math.Min(xmin, gp.X - gp.W / 2.0);
+                xmax = Math.Max(xmax, gp.X + gp.W / 2.0);
+                ymin = Math.Min(ymin, gp.Y - gp.H / 2.0);
+                ymax = Math.Max(ymax, gp.Y + gp.H / 2.0);
+            }
+        }
+        if (!any) { Flash(Gv.NeedGraphic); return; }
+        double cx = (xmin + xmax) / 2.0;
+        double cy = (ymin + ymax) / 2.0;
+        BoardPart? target = null;
+        foreach (var p in _board.Parts)
+            if (p.Selected) { target = p; break; }
+        if (target == null && _board.Parts.Count > 0) target = _board.Parts[0];
+        if (target == null) { Flash(Gv.NoParts); return; }
+        _board.CadWorld(target, out double wx, out double wy);
+        _board.CadOffX += cx - wx;
+        _board.CadOffY += cy - wy;
+        SyncCadOverlay();
+        RefreshCoordList();
+        _board.Invalidate();
+        _sub.Invalidate();
+        Flash(Gv.AlignPad);
+    }
 
     void GuessArray(out double dx, out double dy, out int nx, out int ny)
     {
@@ -957,24 +1047,74 @@ sealed class MainForm : Form
         if (!string.IsNullOrEmpty(extra)) args += " " + extra;
         StartPython(args, done, () =>
         {
-            ReloadPreview();
+            ReloadBoardGraphics();
             Flash(done);
         });
     }
 
     void ReloadPreview()
     {
+        ReloadPreviewCore(true);
+    }
+
+    void ReloadBoardGraphics()
+    {
+        ReloadPreviewCore(false);
+    }
+
+    void ReloadPreviewCore(bool reloadParts)
+    {
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng)) return;
         LoadBitmap(_previewPng!);
-        ApplySidecar(Path.ChangeExtension(_previewPng!, ".meta"), _source ?? "");
+        ApplySidecar(Path.ChangeExtension(_previewPng!, ".meta"), _source ?? "", reloadParts);
         ScheduleAaTile();
+    }
+
+    bool IsCoordLayerName(string t)
+    {
+        if (string.IsNullOrEmpty(t)) return false;
+        return t == Gv.CoordLayer || string.Equals(t, "coord", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static string LayerKey(ListViewItem it)
+    {
+        if (!string.IsNullOrEmpty(it.Name)) return it.Name;
+        return it.Text ?? "";
+    }
+
+    string FirstPadLayerName()
+    {
+        string copper = "";
+        string other = "";
+        foreach (ListViewItem it in _layers.Items)
+        {
+            string t = LayerKey(it);
+            if (IsCoordLayerName(t)) continue;
+            string low = t.ToLowerInvariant();
+            if (low.IndexOf("gko") >= 0 || low.IndexOf("gm1") >= 0) continue;
+            if (low.IndexOf("gto") >= 0 || low.IndexOf("gbo") >= 0) continue;
+            if (low.IndexOf(".gtp") >= 0 || low.IndexOf(".gbp") >= 0
+                || low.IndexOf("paste") >= 0 || t.IndexOf("\u94a2\u7f51") >= 0)
+                return t;
+            if (low.IndexOf(".gtl") >= 0 || low.IndexOf(".gbl") >= 0)
+            {
+                if (copper.Length == 0) copper = t;
+                continue;
+            }
+            if (other.Length == 0) other = t;
+        }
+        if (copper.Length > 0) return copper;
+        return other;
     }
 
     string SelectedLayerName()
     {
         if (_layers.SelectedItems.Count > 0)
-            return _layers.SelectedItems[0].Text;
-        return "";
+        {
+            string t = LayerKey(_layers.SelectedItems[0]);
+            if (!IsCoordLayerName(t)) return t;
+        }
+        return FirstPadLayerName();
     }
 
     string SelectedGraphicBoxes()
@@ -1006,17 +1146,24 @@ sealed class MainForm : Form
     void ExtractSameSizePads()
     {
         string all = AllGraphicBoxes();
-        if (string.IsNullOrEmpty(all)) { Extract("same-size"); return; }
-        string extra = "--boxes " + Q(all)
-            + " --pitch " + _primTol.ToString(CultureInfo.InvariantCulture);
+        string extra = string.IsNullOrEmpty(all) ? "" : "--boxes " + Q(all);
+        extra += " --pitch " + _primTol.ToString(CultureInfo.InvariantCulture);
+        int nSel = 0;
         foreach (var gp in _board.GraphicPads)
         {
             if (!gp.Selected) continue;
-            extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
-                + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
-            break;
+            nSel++;
+            if (nSel == 1)
+                extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
+                    + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
         }
+        if (nSel > 1) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
+        string seedBoxes = SelectedGraphicBoxes();
+        if (nSel > 0 && seedBoxes.Length > 0)
+            extra += " --seed-boxes " + Q(seedBoxes);
         if (!_includeSamples) extra += " --visible 0";
+        string layer = SelectedLayerName();
+        if (layer.Length > 0) extra += " --layer " + Q(layer);
         ExtractPadsJob("extract-same-size", extra, Gv.ExtractSameSize);
     }
 
@@ -1030,19 +1177,23 @@ sealed class MainForm : Form
 
     void ExtractIsolatedPads()
     {
-        string boxes = SelectedGraphicBoxes();
-        if (string.IsNullOrEmpty(boxes)) { Extract("isolated"); return; }
-        string extra = "--boxes " + Q(boxes);
+        string extra = "";
+        string all = AllGraphicBoxes();
+        if (all.Length > 0) extra += " --boxes " + Q(all);
         if (!_includeSamples) extra += " --visible 0";
+        string layer = SelectedLayerName();
+        if (layer.Length > 0) extra += " --layer " + Q(layer);
         ExtractPadsJob("extract-isolated", extra, Gv.ExtractIsolated);
     }
 
     void ExtractLampPads()
     {
-        string boxes = SelectedGraphicBoxes();
-        if (string.IsNullOrEmpty(boxes)) { Extract("lamp"); return; }
-        string extra = "--boxes " + Q(boxes);
+        string extra = "";
+        string all = AllGraphicBoxes();
+        if (all.Length > 0) extra += " --boxes " + Q(all);
         if (!_includeSamples) extra += " --visible 0";
+        string layer = SelectedLayerName();
+        if (layer.Length > 0) extra += " --layer " + Q(layer);
         ExtractPadsJob("extract-lamp", extra, Gv.ExtractLamp);
     }
 
@@ -1752,16 +1903,31 @@ sealed class MainForm : Form
         Flash(Gv.PrimTol + " " + _primTol.ToString("0.###", CultureInfo.InvariantCulture));
     }
 
-    void ExtractPadsJob(string action, string extra, string done)
+    string PreviewCacheArg()
+    {
+        if (string.IsNullOrEmpty(_previewPng)) return "";
+        string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
+        if (!File.Exists(cache)) return "";
+        return " --cache " + Q(cache);
+    }
+
+    void ExtractPadsJob(string action, string extra, string done, bool replace = false)
     {
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-extract.plc");
         string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc) + " -o " + Q(outp);
+        extra = (extra ?? "") + PreviewCacheArg();
         if (!string.IsNullOrEmpty(extra)) args += " " + extra;
         StartPython(args, done, () =>
         {
-            if (File.Exists(outp)) AppendParts(outp);
+            if (File.Exists(outp))
+            {
+                if (replace)
+                    LoadParts(outp);
+                else
+                    AppendParts(outp);
+            }
             _board.ShowMarkers = true;
             RefreshCoordList();
             _board.Invalidate();
@@ -1904,7 +2070,13 @@ sealed class MainForm : Form
         foreach (var gp in _board.GraphicPads)
         {
             if (!gp.Selected) continue;
-            _overlayUndo.Add(new GraphicPad { X = gp.X, Y = gp.Y, W = gp.W, H = gp.H, Layer = gp.Layer });
+            var copy = new GraphicPad { X = gp.X, Y = gp.Y, W = gp.W, H = gp.H, Layer = gp.Layer };
+            if (gp.Pts != null && gp.Pts.Length > 0)
+            {
+                copy.Pts = new PointD[gp.Pts.Length];
+                Array.Copy(gp.Pts, copy.Pts, gp.Pts.Length);
+            }
+            _overlayUndo.Add(copy);
         }
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng!)) return;
         try
@@ -1968,7 +2140,12 @@ sealed class MainForm : Form
         if (hit == null && _board.Parts.Count > 0) hit = _board.Parts[0];
         if (hit == null) { Flash(Gv.NoParts); return; }
         _board.ShowMarkers = true;
-        _board.CenterOnMm(hit.X, hit.Y);
+        _board.ShowLabels = true;
+        _board.CadWorld(hit, out double hx, out double hy);
+        _board.CadDrawSize(hit, out double hw0, out double hh0);
+        double hw = Math.Max(Math.Abs(hw0), 1.6);
+        double hh = Math.Max(Math.Abs(hh0), 1.6);
+        _board.ZoomToMm(hx - hw, hy - hh, hx + hw, hy + hh);
         Flash(Gv.Locate);
     }
 
@@ -2377,7 +2554,10 @@ sealed class MainForm : Form
     {
         var sb = new StringBuilder();
         foreach (var p in _board.Parts)
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, p.X, p.Y));
+        {
+            _board.CadWorld(p, out double cx, out double cy);
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, cx - _cadOx, cy - _cadOy));
+        }
         Clipboard.SetText(sb.ToString());
         Flash(Gv.CopiedClip);
     }
@@ -2441,7 +2621,43 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pnp.plc");
         string args = "-m gerber_ocr job --action pnp-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
-        StartPython(args, Gv.ImportPnp, () => { LoadParts(outp); Flash(Gv.CadImported); });
+        StartPython(args, Gv.ImportPnp, () => { LoadParts(outp); _board.ShowMarkers = true; _board.ShowLabels = true; Flash(Gv.CadImported); });
+    }
+
+    void ImportPanasonicCrb()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportCrb, Filter = "Panasonic CRB / ZIP|*.crb;*.zip;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-crb.plc");
+        string args = "-m gerber_ocr job --action crb-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportCrb, () => FinishProgramImport(outp));
+    }
+
+    void ImportYamahaYgx()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportYgx, Filter = "Yamaha YGX / ZIP|*.ygx;*.xml;*.zip|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-ygx.plc");
+        string args = "-m gerber_ocr job --action ygx-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportYgx, () => FinishProgramImport(outp));
+    }
+
+    void ImportSamsungOpt()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportOpt, Filter = "Samsung OPT / ZIP|*.opt;*.zip|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-opt.plc");
+        string args = "-m gerber_ocr job --action opt-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportOpt, () => FinishProgramImport(outp));
     }
 
     void ImportGencad()
@@ -2873,9 +3089,155 @@ sealed class MainForm : Form
     {
         string? name = AskText(Gv.FindComp, "");
         if (string.IsNullOrEmpty(name)) return;
-        foreach (var p in _board.Parts)
-            p.Selected = string.Equals(p.Refdes, name, StringComparison.OrdinalIgnoreCase);
+        string needle = name!.Trim();
+        _findHits.Clear();
+        for (int i = 0; i < _board.Parts.Count; i++)
+        {
+            if (!PartPassesFind(_board.Parts[i], needle))
+                continue;
+            _findHits.Add(i);
+        }
+        if (_findHits.Count == 0)
+        {
+            Flash(Gv.NoParts);
+            return;
+        }
+        _findAt = 0;
         RefreshCoordList();
+        FocusFound(_findHits[0]);
+    }
+
+    bool PartPassesFind(BoardPart p, string needle)
+    {
+        if (IsMarkLike(p))
+        {
+            if (needle.IndexOf("MARK", StringComparison.OrdinalIgnoreCase) < 0
+                && needle.IndexOf("FID", StringComparison.OrdinalIgnoreCase) < 0)
+                return false;
+        }
+        if (!PassesCoordSide(p))
+            return false;
+        string rd = p.Refdes ?? "";
+        if (rd.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+            return true;
+        string mat = p.Mat ?? "";
+        if (mat.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0)
+            return true;
+        string part = p.Part ?? "";
+        return part.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    static bool IsMarkLike(BoardPart p)
+    {
+        string rd = (p.Refdes ?? "").ToUpperInvariant();
+        if (rd.StartsWith("MARK") || rd.StartsWith("FID")) return true;
+        if (!string.IsNullOrEmpty(p.Fid)) return true;
+        string fid;
+        return p.Extra.TryGetValue("fid", out fid) && fid.Length > 0 && fid != "0";
+    }
+
+    bool PassesCoordSide(BoardPart p)
+    {
+        string want = _coordSide;
+        if (string.IsNullOrEmpty(want) && _sideFilter)
+            want = _side;
+        if (string.IsNullOrEmpty(want))
+            return true;
+        string side = ExtraOf(p, "side");
+        if (side.Length == 0)
+            return true;
+        return string.Equals(side.Substring(0, 1), want, StringComparison.OrdinalIgnoreCase);
+    }
+
+    void FilterCoordSide(string side)
+    {
+        if (string.IsNullOrEmpty(side) || string.Equals(side, "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            _coordSide = "";
+            _sideFilter = false;
+            RefreshCoordList();
+            Flash(Gv.AllSides);
+            return;
+        }
+        _coordSide = string.Equals(side, "B", StringComparison.OrdinalIgnoreCase) ? "B" : "T";
+        RefreshCoordList();
+        Flash(_coordSide == "B" ? Gv.BotSideOnly : Gv.TopSideOnly);
+    }
+
+    void ShowAllSides()
+    {
+        _coordSide = "";
+        _sideFilter = false;
+        RefreshCoordList();
+        Flash(Gv.AllSides);
+    }
+
+    void SetMarkFromPads(int n)
+    {
+        if (n < 1) n = 1;
+        if (n > 4) n = 4;
+        double sx = 0, sy = 0;
+        int c = 0;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected) continue;
+            sx += gp.X;
+            sy += gp.Y;
+            c++;
+        }
+        if (c == 0) { Flash(Gv.NeedGraphic); return; }
+        string name = "MARK" + n.ToString(CultureInfo.InvariantCulture);
+        _board.Parts.RemoveAll(p => string.Equals(p.Refdes, name, StringComparison.OrdinalIgnoreCase));
+        var mark = new BoardPart
+        {
+            Refdes = name,
+            X = sx / c,
+            Y = sy / c,
+            W = 1.0,
+            H = 1.0,
+            Fid = "1",
+            Match = "MARK",
+        };
+        mark.Extra["fid"] = "1";
+        mark.Extra["cad"] = "MARK";
+        mark.Extra["side"] = string.IsNullOrEmpty(_side) ? "T" : _side;
+        _board.Parts.Add(mark);
+        _board.ShowMarkers = true;
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(name);
+    }
+
+    void FindNextComp()
+    {
+        if (_findHits.Count == 0)
+        {
+            FindComp();
+            return;
+        }
+        _findAt = (_findAt + 1) % _findHits.Count;
+        FocusFound(_findHits[_findAt]);
+    }
+
+    void FindPrevComp()
+    {
+        if (_findHits.Count == 0)
+        {
+            FindComp();
+            return;
+        }
+        _findAt = (_findAt - 1 + _findHits.Count) % _findHits.Count;
+        FocusFound(_findHits[_findAt]);
+    }
+
+    void FocusFound(int i)
+    {
+        if (i < 0 || i >= _board.Parts.Count) return;
+        foreach (var p in _board.Parts) p.Selected = false;
+        _board.Parts[i].Selected = true;
+        RefreshCoordList();
+        LocateSelected();
+        _board.PulseFind();
         _board.Invalidate();
     }
 
@@ -2886,6 +3248,7 @@ sealed class MainForm : Form
         foreach (var p in _board.Parts) p.Selected = false;
         _board.Parts[i - 1].Selected = true;
         RefreshCoordList();
+        LocateSelected();
         _board.Invalidate();
     }
 
@@ -2965,10 +3328,12 @@ sealed class MainForm : Form
         {
             if (!p.Selected) continue;
             any = true;
-            minX = Math.Min(minX, p.X - p.W / 2.0);
-            maxX = Math.Max(maxX, p.X + p.W / 2.0);
-            minY = Math.Min(minY, p.Y - p.H / 2.0);
-            maxY = Math.Max(maxY, p.Y + p.H / 2.0);
+            _board.CadWorld(p, out double px, out double py);
+            _board.CadDrawSize(p, out double pw, out double ph);
+            minX = Math.Min(minX, px - pw / 2.0);
+            maxX = Math.Max(maxX, px + pw / 2.0);
+            minY = Math.Min(minY, py - ph / 2.0);
+            maxY = Math.Max(maxY, py + ph / 2.0);
         }
         foreach (var gp in _board.GraphicPads)
         {
@@ -2984,10 +3349,12 @@ sealed class MainForm : Form
             foreach (var p in _board.Parts)
             {
                 any = true;
-                minX = Math.Min(minX, p.X - p.W / 2.0);
-                maxX = Math.Max(maxX, p.X + p.W / 2.0);
-                minY = Math.Min(minY, p.Y - p.H / 2.0);
-                maxY = Math.Max(maxY, p.Y + p.H / 2.0);
+                _board.CadWorld(p, out double px, out double py);
+                _board.CadDrawSize(p, out double pw, out double ph);
+                minX = Math.Min(minX, px - pw / 2.0);
+                maxX = Math.Max(maxX, px + pw / 2.0);
+                minY = Math.Min(minY, py - ph / 2.0);
+                maxY = Math.Max(maxY, py + ph / 2.0);
             }
         }
         if (!any) { Flash(Gv.NoParts); return; }
@@ -3015,8 +3382,9 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action " + action + " --plc " + Q(plc) + " -o " + Q(outp) + " " + extra;
         StartPython(args, done, () =>
         {
-            if (File.Exists(outp)) LoadParts(outp);
-            ReloadPreview();
+            if (File.Exists(outp) && !HasCadOverlay())
+                LoadParts(outp);
+            ReloadBoardGraphics();
             _board.ShowMarkers = true;
             RefreshCoordList();
             _board.Invalidate();
@@ -3160,12 +3528,34 @@ sealed class MainForm : Form
         foreach (var p in _board.Parts)
         {
             if (!p.Selected) continue;
-            p.Rot = (p.Rot + deg) % 360;
-            double w = p.W;
-            p.W = p.H;
-            p.H = w;
+            p.Rot = (p.Rot + deg) % 360.0;
         }
         _board.Invalidate();
+    }
+
+    void RotateSameCode(double deg)
+    {
+        BoardPart? seed = null;
+        foreach (var p in _board.Parts)
+        {
+            if (p.Selected) { seed = p; break; }
+        }
+        if (seed == null) return;
+        string code = seed.Mat ?? "";
+        if (code.Length == 0)
+        {
+            RotateSelected(deg);
+            return;
+        }
+        foreach (var p in _board.Parts)
+        {
+            if (!string.Equals(p.Mat, code, StringComparison.OrdinalIgnoreCase)) continue;
+            p.Rot = (p.Rot + deg) % 360.0;
+            p.Selected = true;
+        }
+        RefreshCoordList();
+        _board.Invalidate();
+        Flash(Gv.RotSameCode90);
     }
 
     void OnCross(BoardPanel panel, Point p)
@@ -3328,6 +3718,7 @@ sealed class MainForm : Form
         _coords.Items.Clear();
         _source = null;
         _layerName.Text = "";
+        ResetCadOverlay();
     }
 
     void Autoload()
@@ -3411,7 +3802,71 @@ sealed class MainForm : Form
         _board.Invalidate();
     }
 
+    bool HasCadOverlay()
+    {
+        foreach (var p in _board.Parts)
+        {
+            string cad = ExtraOf(p, "cad");
+            if (cad.Length > 0) return true;
+            string match = p.Match ?? "";
+            if (match == "CRB" || match == "YGX" || match == "OPT" || match == "PNP") return true;
+        }
+        return false;
+    }
+
     void Recognize()
+    {
+        if (string.IsNullOrEmpty(_source))
+        {
+            OpenGerber();
+            return;
+        }
+        void finish()
+        {
+            _board.ShowMarkers = true;
+            _board.ShowLabels = true;
+            RefreshCoordList();
+            _meta.Text = "识别完成 " + _board.Parts.Count;
+        }
+        void runPadRecog()
+        {
+            if (HasCadOverlay())
+            {
+                finish();
+                return;
+            }
+            string all = AllGraphicBoxes();
+            if (string.IsNullOrEmpty(all) && string.IsNullOrEmpty(PreviewCacheArg()))
+            {
+                finish();
+                return;
+            }
+            string extra = string.IsNullOrEmpty(all) ? "" : "--boxes " + Q(all);
+            int nSel = 0;
+            foreach (var gp in _board.GraphicPads)
+            {
+                if (!gp.Selected) continue;
+                nSel++;
+                if (nSel == 1)
+                    extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
+                        + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
+            }
+            if (nSel > 0) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
+            string seedBoxes = SelectedGraphicBoxes();
+            if (nSel > 0 && seedBoxes.Length > 0)
+                extra += " --seed-boxes " + Q(seedBoxes);
+            if (!_includeSamples) extra += " --visible 0";
+            string layer = SelectedLayerName();
+            if (layer.Length > 0) extra += " --layer " + Q(layer);
+            ExtractPadsJob("extract-pad-recog", extra, Gv.Recognize, replace: true);
+        }
+        if (_board.GraphicPads.Count == 0)
+            StartPreview(new[] { _source! }, ocr: false, after: runPadRecog);
+        else
+            runPadRecog();
+    }
+
+    void SilkOcr()
     {
         if (string.IsNullOrEmpty(_source))
         {
@@ -3528,12 +3983,14 @@ sealed class MainForm : Form
         sb.Append("refdes\tx\ty\trot\tw\th\tpads\tscore\tmatch\tocr\tpart\tlib\tmat\tpads_xy\textra\n");
         foreach (var p in _board.Parts)
         {
+            _board.CadWorld(p, out double wx, out double wy);
+            _board.CadDrawSize(p, out double ww, out double hh);
             sb.Append(SafePlc(p.Refdes)).Append('\t');
-            sb.Append(p.X.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
-            sb.Append(p.Y.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(wx.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(wy.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(p.Rot.ToString("0.00", CultureInfo.InvariantCulture)).Append('\t');
-            sb.Append(p.W.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
-            sb.Append(p.H.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(ww.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
+            sb.Append(hh.ToString("0.0000", CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(p.Pads.ToString(CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(p.Score.ToString("0.000", CultureInfo.InvariantCulture)).Append('\t');
             sb.Append(SafePlc(p.Match)).Append('\t');
@@ -3786,7 +4243,7 @@ sealed class MainForm : Form
         return Directory.GetCurrentDirectory();
     }
 
-    void ApplySidecar(string metaPath, string fallbackName)
+    void ApplySidecar(string metaPath, string fallbackName, bool reloadParts = true)
     {
         string layerName = Path.GetFileName(fallbackName);
         if (File.Exists(metaPath))
@@ -3822,7 +4279,8 @@ sealed class MainForm : Form
         }
         _layerName.Text = layerName;
         LoadLayers(Path.ChangeExtension(metaPath, ".layers"), layerName);
-        LoadParts(Path.ChangeExtension(metaPath, ".plc"));
+        if (reloadParts)
+            LoadParts(Path.ChangeExtension(metaPath, ".plc"));
         LoadGraphics(Path.ChangeExtension(metaPath, ".pads"));
         LoadFaceBitmaps();
         _board.Invalidate();
@@ -3838,7 +4296,11 @@ sealed class MainForm : Form
                 if (raw.Length == 0) continue;
                 var cols = raw.Split('\t');
                 if (cols.Length < 2) continue;
-                var item = new ListViewItem(new[] { cols[0], cols[1] });
+                string key = cols[0];
+                string label = cols.Length > 4 ? cols[4] : "";
+                string shown = (label.Length > 0 && label != key) ? label + "  " + key : key;
+                var item = new ListViewItem(new[] { shown, cols[1] });
+                item.Name = key;
                 bool vis = cols.Length < 4 || cols[3] != "0";
                 item.Tag = vis ? "1" : "0";
                 _layers.Items.Add(item);
@@ -3849,6 +4311,16 @@ sealed class MainForm : Form
             var item = new ListViewItem(new[] { fallback, "" });
             item.Tag = "1";
             _layers.Items.Add(item);
+        }
+        if (_layers.SelectedItems.Count == 0)
+        {
+            string want = FirstPadLayerName();
+            foreach (ListViewItem it in _layers.Items)
+            {
+                if (LayerKey(it) != want) continue;
+                it.Selected = true;
+                break;
+            }
         }
     }
 
@@ -3918,6 +4390,8 @@ sealed class MainForm : Form
         m.Items.Add(Gv.LayerOffset, null, (_, _) => LayerOffset());
         m.Items.Add(Gv.LayerFlip, null, (_, _) => LayerFlip());
         m.Items.Add(Gv.LayerRot180, null, (_, _) => RunCam("layer-rot180", LayerArg(), Gv.LayerRot180));
+        m.Items.Add(Gv.LayerVisRot90, null, (_, _) => RunCam("layer-rot90", "", Gv.LayerVisRot90));
+        m.Items.Add(Gv.LayerVisFlipX, null, (_, _) => RunCam("layer-flip-vis", "--axis x", Gv.LayerVisFlipX));
         m.Items.Add(Gv.PickColor, null, (_, _) => PickLayerColor());
         m.Show(_layers, e.Location);
     }
@@ -3927,12 +4401,159 @@ sealed class MainForm : Form
         bool on = (row.Tag as string) != "1";
         row.Tag = on ? "1" : "0";
         _layers.Invalidate(row.Bounds);
-        string extra = "--layer " + Q(row.Text) + " --visible " + (on ? "1" : "0");
+        string extra = "--layer " + Q(LayerKey(row)) + " --visible " + (on ? "1" : "0");
         RunCam("set-visible", extra, on ? Gv.LayerShown : Gv.LayerHidden);
+    }
+
+    void FinishProgramImport(string outp)
+    {
+        LoadParts(outp);
+        _board.ShowMarkers = true;
+        _board.ShowLabels = true;
+        ApplyProgramSidecar(outp);
+        Flash(Gv.CadImported);
+    }
+
+    void ApplyProgramSidecar(string plc)
+    {
+        if (string.IsNullOrEmpty(plc))
+            return;
+        string boardPath = Path.ChangeExtension(plc, ".board");
+        if (File.Exists(boardPath))
+            ApplyBoardFile(boardPath);
+        else
+            ApplyBoardFromParts();
+        string tiles = Path.ChangeExtension(plc, ".tiles");
+        if (File.Exists(tiles))
+        {
+            _tileTable = tiles;
+            ApplyTilesFile(tiles);
+        }
+        else
+            ApplyPanelsFromParts();
+        _sub.PcbW = _board.PcbW;
+        _sub.PcbH = _board.PcbH;
+        _sub.PcbOx = _board.PcbOx;
+        _sub.PcbOy = _board.PcbOy;
+        _board.Invalidate();
+        _sub.Invalidate();
+    }
+
+    void ApplyBoardFile(string path)
+    {
+        foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+        {
+            if (raw.Length == 0 || raw.StartsWith("size_x", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var c = raw.Split('\t');
+            if (c.Length < 2) continue;
+            double w = 0, h = 0, ox = 0, oy = 0;
+            double.TryParse(c[0], NumberStyles.Float, CultureInfo.InvariantCulture, out w);
+            double.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out h);
+            if (c.Length > 3)
+                double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out ox);
+            if (c.Length > 4)
+                double.TryParse(c[4], NumberStyles.Float, CultureInfo.InvariantCulture, out oy);
+            if (w > 0.01 || h > 0.01)
+            {
+                _board.PcbW = w;
+                _board.PcbH = h;
+                _board.PcbOx = ox;
+                _board.PcbOy = oy;
+            }
+            break;
+        }
+    }
+
+    void ApplyBoardFromParts()
+    {
+        foreach (var p in _board.Parts)
+        {
+            string sx = ExtraOf(p, "board_x");
+            string sy = ExtraOf(p, "board_y");
+            double w = 0, h = 0, ox = 0, oy = 0;
+            double.TryParse(sx, NumberStyles.Float, CultureInfo.InvariantCulture, out w);
+            double.TryParse(sy, NumberStyles.Float, CultureInfo.InvariantCulture, out h);
+            double.TryParse(ExtraOf(p, "origin_x"), NumberStyles.Float, CultureInfo.InvariantCulture, out ox);
+            double.TryParse(ExtraOf(p, "origin_y"), NumberStyles.Float, CultureInfo.InvariantCulture, out oy);
+            if (w > 0.01 || h > 0.01)
+            {
+                _board.PcbW = w;
+                _board.PcbH = h;
+                _board.PcbOx = ox;
+                _board.PcbOy = oy;
+                return;
+            }
+        }
+    }
+
+    void ApplyTilesFile(string path)
+    {
+        var ox = new System.Collections.Generic.List<double>();
+        var oy = new System.Collections.Generic.List<double>();
+        var rot = new System.Collections.Generic.List<double>();
+        foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+        {
+            if (raw.Length == 0 || raw.StartsWith("index", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var c = raw.Split('\t');
+            if (c.Length < 3) continue;
+            double x = 0, y = 0, r = 0;
+            double.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out x);
+            double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out y);
+            if (c.Length > 7)
+                double.TryParse(c[7], NumberStyles.Float, CultureInfo.InvariantCulture, out r);
+            ox.Add(x);
+            oy.Add(y);
+            rot.Add(r);
+        }
+        _board.SetPanelGhosts(ox.ToArray(), oy.ToArray(), rot.ToArray());
+    }
+
+    void ApplyPanelsFromParts()
+    {
+        foreach (var p in _board.Parts)
+        {
+            string blob = ExtraOf(p, "panels");
+            if (blob.Length == 0) continue;
+            var ox = new System.Collections.Generic.List<double>();
+            var oy = new System.Collections.Generic.List<double>();
+            var rot = new System.Collections.Generic.List<double>();
+            foreach (var chunk in blob.Split(';'))
+            {
+                string s = chunk.Trim();
+                if (s.Length == 0) continue;
+                int colon = s.IndexOf(':');
+                string rest = colon >= 0 ? s.Substring(colon + 1) : s;
+                var bits = rest.Split(',');
+                if (bits.Length < 2) continue;
+                double x = 0, y = 0, r = 0;
+                double.TryParse(bits[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x);
+                double.TryParse(bits[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y);
+                if (bits.Length > 2)
+                    double.TryParse(bits[2], NumberStyles.Float, CultureInfo.InvariantCulture, out r);
+                ox.Add(x);
+                oy.Add(y);
+                rot.Add(r);
+            }
+            if (ox.Count > 0)
+                _board.SetPanelGhosts(ox.ToArray(), oy.ToArray(), rot.ToArray());
+            return;
+        }
     }
 
     void LoadParts(string path)
     {
+        ResetCadOverlay();
+        _board.PcbW = 0;
+        _board.PcbH = 0;
+        _board.PcbOx = 0;
+        _board.PcbOy = 0;
+        _sub.PcbW = 0;
+        _sub.PcbH = 0;
+        _sub.PcbOx = 0;
+        _sub.PcbOy = 0;
+        _board.ClearArrayGhosts();
         _board.Parts.Clear();
         if (!File.Exists(path))
         {
@@ -4005,6 +4626,21 @@ sealed class MainForm : Form
             double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.W);
             double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out gp.H);
             if (c.Length > 4) gp.Layer = c[4];
+            if (c.Length > 5 && c[5].Length > 0)
+            {
+                var bits = c[5].Split(';');
+                var pts = new System.Collections.Generic.List<PointD>();
+                for (int i = 0; i < bits.Length; i++)
+                {
+                    var xy = bits[i].Split(',');
+                    if (xy.Length < 2) continue;
+                    double px, py;
+                    if (!double.TryParse(xy[0], NumberStyles.Float, CultureInfo.InvariantCulture, out px)) continue;
+                    if (!double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) continue;
+                    pts.Add(new PointD(px, py));
+                }
+                if (pts.Count >= 3) gp.Pts = pts.ToArray();
+            }
             _board.GraphicPads.Add(gp);
         }
     }
@@ -4039,9 +4675,29 @@ sealed class MainForm : Form
             QuickSave();
             return true;
         }
+        if (keyData == (Keys.F | Keys.Control))
+        {
+            FindComp();
+            return true;
+        }
+        if (keyData == (Keys.F3 | Keys.Shift))
+        {
+            FindPrevComp();
+            return true;
+        }
+        if (keyData == Keys.F3)
+        {
+            FindNextComp();
+            return true;
+        }
         if (keyData == Keys.F4)
         {
             LocateSelected();
+            return true;
+        }
+        if (keyData == (Keys.Z | Keys.Control | Keys.Shift))
+        {
+            BeginCadOrigin();
             return true;
         }
         if (keyData == Keys.F9)
@@ -4063,16 +4719,26 @@ sealed class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
+    int CoordPartIndex(ListViewItem it)
+    {
+        if (it.Tag is int idx)
+            return idx;
+        return it.Index;
+    }
+
     void OnCoordLabelEdit(object? sender, LabelEditEventArgs e)
     {
         if (e.Label == null) return;
         string name = e.Label.Trim();
-        if (name.Length == 0 || e.Item < 0 || e.Item >= _board.Parts.Count)
+        int i = -1;
+        if (e.Item >= 0 && e.Item < _coords.Items.Count)
+            i = CoordPartIndex(_coords.Items[e.Item]);
+        if (name.Length == 0 || i < 0 || i >= _board.Parts.Count)
         {
             e.CancelEdit = true;
             return;
         }
-        _board.Parts[e.Item].Refdes = name;
+        _board.Parts[i].Refdes = name;
         Flash(Gv.EditedComp);
     }
 
@@ -4080,23 +4746,34 @@ sealed class MainForm : Form
     {
         var hit = _coords.HitTest(e.Location);
         if (hit.Item == null) return;
-        int i = hit.Item.Index;
+        int i = CoordPartIndex(hit.Item);
         if (i < 0 || i >= _board.Parts.Count) return;
         foreach (var p in _board.Parts) p.Selected = false;
         _board.Parts[i].Selected = true;
         LocateSelected();
+        _board.PulseFind();
     }
 
     void OnCoordSel()
     {
         if (_coordSync) return;
         foreach (var p in _board.Parts) p.Selected = false;
+        int first = -1;
+        int nSel = 0;
         foreach (ListViewItem it in _coords.SelectedItems)
         {
-            if (it.Index >= 0 && it.Index < _board.Parts.Count)
-                _board.Parts[it.Index].Selected = true;
+            int i = CoordPartIndex(it);
+            if (i < 0 || i >= _board.Parts.Count) continue;
+            _board.Parts[i].Selected = true;
+            if (first < 0) first = i;
+            nSel++;
         }
         _board.InvalidateOverlay();
+        if (nSel == 1 && first >= 0)
+        {
+            LocateSelected();
+            _board.PulseFind();
+        }
     }
 
     void ApplyPlcSelection(string path)
@@ -4121,14 +4798,19 @@ sealed class MainForm : Form
         try
         {
             _coords.Items.Clear();
-            foreach (var p in _board.Parts)
+            for (int i = 0; i < _board.Parts.Count; i++)
             {
+                var p = _board.Parts[i];
+                if (!PassesCoordSide(p))
+                    continue;
+                _board.CadWorld(p, out double wx, out double wy);
                 var item = new ListViewItem(new[]
                 {
                     p.Refdes,
-                    p.X.ToString("0.000", CultureInfo.InvariantCulture),
-                    p.Y.ToString("0.000", CultureInfo.InvariantCulture),
+                    (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
+                    (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
                 });
+                item.Tag = i;
                 if (p.Selected)
                     item.Selected = true;
                 _coords.Items.Add(item);
@@ -4261,6 +4943,7 @@ sealed class MainForm : Form
         _sub.HideArray = _board.HideArray;
         _sub.AbsStatus = _board.AbsStatus;
         _sub.Negative = _board.Negative;
+        SyncCadOverlay();
         if (!dual) return;
         string mainPath = _side == "B" ? b : t;
         string subPath = _side == "B" ? t : b;

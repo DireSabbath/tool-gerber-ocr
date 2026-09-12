@@ -288,6 +288,9 @@ def cmd_job(args: argparse.Namespace) -> int:
         nx=getattr(args, "nx", 0) or 0,
         ny=getattr(args, "ny", 0) or 0,
         deg=getattr(args, "deg", 0) or 0,
+        mx=getattr(args, "mx", 1),
+        my=getattr(args, "my", 1),
+        factor=getattr(args, "factor", 1),
         line=getattr(args, "line", "") or "",
         bom=getattr(args, "bom", "") or "",
         cad=getattr(args, "cad", "") or "",
@@ -309,6 +312,8 @@ def cmd_job(args: argparse.Namespace) -> int:
         lib_root=getattr(args, "lib_root", "") or "",
         visible=getattr(args, "visible", "") or "",
         axis=getattr(args, "axis", "") or "",
+        count=getattr(args, "count", 0) or 0,
+        seed_boxes=getattr(args, "seed_boxes", "") or "",
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
@@ -551,6 +556,11 @@ def main(argv: list[str] | None = None) -> int:
     job.add_argument("--lib-root", default="")
     job.add_argument("--visible", default="")
     job.add_argument("--axis", default="")
+    job.add_argument("--mx", type=float, default=1)
+    job.add_argument("--my", type=float, default=1)
+    job.add_argument("--factor", type=float, default=1)
+    job.add_argument("--count", type=int, default=0)
+    job.add_argument("--seed-boxes", default="")
     job.set_defaults(func=cmd_job)
 
 

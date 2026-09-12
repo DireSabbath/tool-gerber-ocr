@@ -1031,3 +1031,58 @@ def test_ipc356_import_export(tmp_path: Path):
     text = Path(exp["out"]).read_text(encoding="ascii")
     assert "UNITS MM" in text
     assert "R1" in text and "GND" in text
+
+
+def test_rot90_visible_skips_coord():
+    from gerber_ocr.cam_ops import flip_visible_layers, rot90_visible_layers
+    from gerber_ocr.gerber import Aperture, Flash, GerberLayer
+    from gerber_ocr.view_layers import ViewLayer
+
+    ap = {10: Aperture(10, "R", 2.0, 1.0)}
+    outline = ((1.0, 0.0), (0.0, 0.5), (-1.0, 0.0), (0.0, -0.5))
+    g = GerberLayer(
+        "a.gtl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 6.0, 4.0, 2.0, 1.0, "R", 10, outline)],
+        [],
+        [],
+    )
+    vis = ViewLayer("a", "a.gtl", "gerber", (255, 0, 0), parsed=g, view_kind="copper", visible=True)
+    hid_g = GerberLayer(
+        "b.gtl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 1.0, 1.0, 2.0, 1.0, "R", 10)],
+        [],
+        [],
+    )
+    hid = ViewLayer("b", "b.gtl", "gerber", (0, 255, 0), parsed=hid_g, view_kind="copper", visible=False)
+    coord = ViewLayer("c", "coord", "coord", (255, 0, 0), visible=True)
+    origin = (0.0, 0.0, 8.0, 8.0)
+    ppm = 12.0
+    info = rot90_visible_layers([vis, hid, coord], origin, ppm)
+    assert info["layers"] == ["a.gtl"]
+    assert abs(g.flashes[0].x - 4.0) < 1e-6
+    assert abs(g.flashes[0].y - 6.0) < 1e-6
+    assert abs(g.flashes[0].width - 1.0) < 1e-6
+    assert abs(g.flashes[0].height - 2.0) < 1e-6
+    assert abs(g.flashes[0].outline[0][0] - 0.0) < 1e-6
+    assert abs(g.flashes[0].outline[0][1] - 1.0) < 1e-6
+    assert abs(hid_g.flashes[0].x - 1.0) < 1e-6
+    gx = GerberLayer(
+        "c.gtl",
+        "mm",
+        4,
+        ap,
+        [Flash("t", 6.0, 4.0, 2.0, 1.0, "R", 10)],
+        [],
+        [],
+    )
+    vis2 = ViewLayer("c2", "c.gtl", "gerber", (255, 0, 0), parsed=gx, view_kind="copper", visible=True)
+    flip = flip_visible_layers([vis2, coord], origin, ppm, axis="x")
+    assert flip["layers"] == ["c.gtl"]
+    assert abs(gx.flashes[0].x - 2.0) < 1e-6
+    assert abs(gx.flashes[0].y - 4.0) < 1e-6

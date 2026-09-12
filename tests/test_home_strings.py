@@ -256,6 +256,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "KittingCheck",
         "SameBarcode",
         "ImportPnp",
+        "ImportCrb",
+        "ImportYgx",
+        "ImportOpt",
         "ImportGencad",
         "ImportIdf",
         "SameSide",
@@ -627,6 +630,132 @@ def test_excel_table_hooks_in_yamaha():
     assert "*.xlsx" in CS
     assert "*.xls" in CS
 
+
+def test_menu_keeps_ocr_and_smt_mes_only():
+    src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    job_src = Path(ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
+    assert "item(job, Gv.Grab" in src
+    assert "item(job, Gv.Recognize" in src
+    assert "item(graphic, Gv.ExtractPadCenter" in src
+    assert "item(file, Gv.ImportCrb" in src
+    assert "item(file, Gv.ImportYgx" in src
+    assert "item(file, Gv.ImportOpt" in src
+    assert "item(view, Gv.AllSides" in src
+    assert "item(view, Gv.TopSideOnly" in src
+    assert "item(view, Gv.BotSideOnly" in src
+    assert "void FilterCoordSide" in src
+    assert "void FinishProgramImport" in src
+    assert "void ApplyProgramSidecar" in src
+    assert "void ApplyTilesFile" in src
+    filt = src[src.find("void FilterCoordSide") : src.find("void ShowAllSides")]
+    assert "PreviewSide" not in filt
+    assert "StartPreview" not in filt
+    assert "StartPython" not in filt
+    show = src[src.find("void ShowAllSides") : src.find("void SetMarkFromPads")]
+    assert "PreviewSide" not in show
+    assert "StartPreview" not in show
+    assert "item(graphic, Gv.SetMark1" in src
+    assert "item(graphic, Gv.SetMark4" in src
+    assert "void SetMarkFromPads" in src
+    assert "void ShowAllSides" in src
+    assert "static bool IsMarkLike" in src
+    assert "CadBodySize" in CS
+    assert "def set_mark_from_pads" in Path(board_ops.__file__).read_text(encoding="utf-8")
+    assert "_PATTR_RE" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    assert "BodyX" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    assert 'action == "set-mark"' in job_src
+    assert "item(file, Gv.YamahaExport" in src
+    assert "item(file, Gv.PanasonicExport" in src
+    assert "item(file, Gv.SamsungExport" in src
+    for extra in (
+        "ImportOrcad",
+        "ImportKicad",
+        "ImportEasyeda",
+        "EuroplacerExport",
+        "NeodenExport",
+        "OpenpnpExport",
+        "JukiExport",
+        "FujiExport",
+        "MycronicExport",
+        "SiemensGroup",
+        "CentroidExport",
+    ):
+        assert "item(file, Gv.{0}".format(extra) not in src, extra
+    assert "crb-import" in job_src
+    assert "ygx-import" in job_src
+    assert "opt-import" in job_src
+    assert "smt-import" in job_src
+    assert "def parse_crb_text" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    assert "void SilkOcr()" in src
+    assert "StartPreview(new[] { _source! }, ocr: false, after: runPadRecog)" in src
+    assert "item(job, Gv.AutoMark, SilkOcr)" in src
+    assert src.count("ocr: true") == 1
+    assert "extract-pad-recog" in src
+    assert "HasCadOverlay" in src
+    assert "extract-pad-recog" in job_src
+    assert "AlignCadOverlay" in src
+    assert "PreviewCacheArg" in src
+    assert "ZoomToMm" in src
+    assert "FindNextComp" in src
+    assert "FindPrevComp" in src
+    assert "IndexOf(needle" in src
+    assert "PartPassesFind" in src
+    assert "PulseFind" in src
+    assert "CadRot += 90" in src
+    assert "CadMx *=" in src
+    assert "CadSetScale(0.0254" in src
+    assert "BeginCadOrigin" in src
+    assert "ClickTool = \"cadorg\"" in src
+    assert "void CadWorld" in CS
+    assert "extra[\"cad\"] = extra.get(\"cad\") or \"PNP\"" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "match == \"PNP\"" in src
+    assert "def pads_from_view_layers" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
+    assert "def align_cad_to_pads" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "def apply_cad_xform" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "def cad_world_pos" in Path(ROOT / "gerber_ocr" / "job_ops.py").read_text(encoding="utf-8")
+    assert "cad-xform" in job_src
+    assert "align-cad-pads" in job_src
+    assert "if (n > 0) LoadParts(outp)" not in src
+    assert "FirstPadLayerName" in src
+    assert "layer-rot90" in src
+    assert "layer-flip-vis" in src
+    assert "def rot90_visible_layers" in Path(ROOT / "gerber_ocr" / "cam_ops.py").read_text(encoding="utf-8")
+    assert "def _layer_role" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
+    pg = Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
+    assert "MIN_PAD_EDGE = 0.15" in pg
+    assert "def match_pad_rotation" in pg
+    assert "--seed-boxes" in src
+    assert "--seed-boxes" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "layer-rot90" in job_src
+    assert "DrawPolygon" in CS
+    assert "DrawPolarDot" in CS
+    assert "static string LayerKey" in src
+    assert "def pad_overlay_prims" in pg
+    assert "def layer_display_name" in Path(ROOT / "gerber_ocr" / "view_layers.py").read_text(encoding="utf-8")
+    assert "def write_program_sidecars" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    assert "write_program_sidecars" in job_src
+    assert "PcbW" in CS
+    assert "SetPanelGhosts" in CS
+    assert "DrawPcbFrame" in CS
+    assert "TopSideOnly" in CS
+    assert "BotSideOnly" in CS
+    assert "p.Rot + pr" in CS
+    assert "HitsGraphic" in CS
+    assert "gp.Pts" in src[src.find("void AlignCadOverlay") : src.find("void GuessArray")]
+    assert "add(Gv.ExtractLamp, ExtractLampPads)" in src
+    assert "ReloadBoardGraphics" in src
+    assert "reloadParts" in src
+    assert "RotateSameCode" in src
+    assert "RotSameCode90" in src
+    rot = src[src.find("void RotateSelected") : src.find("void RotateSameCode")]
+    assert "p.W = p.H" not in rot
+    assert "p.Rot + deg" in rot
+    assert "add(Gv.AlignPad, AlignPads)" in src
+    assert '"extract-lamp"' in job_src
+    assert '"extract-isolated"' in job_src
+    lamp = Path(ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
+    assert "extract-same-size" in lamp[lamp.find("if action in (") : lamp.find("elif not pads and cache_pads")]
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

@@ -522,9 +522,107 @@ def align_to_pads(placements: list[Placement], indices=None) -> int:
         cx, cy, w, h, rot = pads_obb(p.pads)
         p.x, p.y = cx, cy
         p.width, p.height = w, h
-        p.rotation = snap_angle(rot)
+        p.rotation = rot
         n += 1
     return n
+
+
+def align_cad_to_pads(placements: list[Placement], pads, indices=None) -> int:
+    """SMT-MES align_comp_to_pads: shift the overlay onto pad-extent OBB center."""
+    if not placements or not pads:
+        return 0
+    cx, cy, _w, _h, _rot = pads_obb(pads)
+    target = None
+    if indices:
+        for i in indices:
+            if 0 <= i < len(placements):
+                target = placements[i]
+                break
+    if target is None:
+        target = placements[0]
+    dx = cx - float(target.x)
+    dy = cy - float(target.y)
+    if abs(dx) < 1e-12 and abs(dy) < 1e-12:
+        return 0
+    for p in placements:
+        p.x = float(p.x) + dx
+        p.y = float(p.y) + dy
+        if p.pads:
+            p.pads = [(px + dx, py + dy, w, h) for px, py, w, h in p.pads]
+    return len(placements)
+
+
+def cad_world_pos(x, y, *, scale=1, mx=1, my=1, rot=0, offx=0, offy=0):
+    """SMT-MES overlay: scale, then mx/my, then rotate about 0, then offx/offy."""
+    wx = float(x) * float(scale if scale not in (None, "") else 1)
+    wy = float(y) * float(scale if scale not in (None, "") else 1)
+    wx *= float(mx if mx not in (None, "") else 1)
+    wy *= float(my if my not in (None, "") else 1)
+    ang = math.radians(float(rot or 0))
+    if abs(ang) > 1e-15:
+        c, s = math.cos(ang), math.sin(ang)
+        wx, wy = wx * c - wy * s, wx * s + wy * c
+    return wx + float(offx or 0), wy + float(offy or 0)
+
+
+def cad_display_pos(x, y, *, origin=(0.0, 0.0), **kw):
+    """Table X/Y = world - CAD origin (canvas stays put)."""
+    wx, wy = cad_world_pos(x, y, **kw)
+    ox, oy = (origin or (0.0, 0.0))[0], (origin or (0.0, 0.0))[1]
+    return wx - float(ox), wy - float(oy)
+
+
+def apply_cad_xform(placements: list[Placement], *, deg=0, mx=1, my=1, origin=(0.0, 0.0), scale=1) -> int:
+    """Bake SMT-MES CAD overlay: unit scale, then mx/my, then rotate about origin."""
+    try:
+        angle = float(deg or 0)
+    except (TypeError, ValueError):
+        angle = 0.0
+    try:
+        mx_v = float(1 if mx is None or mx == "" else mx)
+    except (TypeError, ValueError):
+        mx_v = 1.0
+    try:
+        my_v = float(my if my not in (None, "") else 1)
+    except (TypeError, ValueError):
+        my_v = 1.0
+    try:
+        sc = float(1 if scale in (None, "") else scale)
+    except (TypeError, ValueError):
+        sc = 1.0
+    if abs(sc) < 1e-15:
+        sc = 1.0
+    mx_on = mx_v < 0
+    my_on = my_v < 0
+    if not placements:
+        return 0
+    if not mx_on and not my_on and abs(angle) < 1e-12 and abs(sc - 1.0) < 1e-12:
+        return 0
+    swap_wh = abs((abs(angle) % 180.0) - 90.0) < 0.5
+    ox, oy = origin if origin is not None else (0.0, 0.0)
+    for i, p in enumerate(placements):
+        q = p
+        if abs(sc - 1.0) > 1e-12:
+            pads = [
+                (float(px) * sc, float(py) * sc, float(w) * abs(sc), float(h) * abs(sc))
+                for px, py, w, h in (p.pads or ())
+            ]
+            q = replace(
+                p,
+                x=float(p.x) * sc,
+                y=float(p.y) * sc,
+                width=float(p.width) * abs(sc),
+                height=float(p.height) * abs(sc),
+                pads=pads,
+            )
+        if mx_on or my_on or abs(angle) >= 1e-12:
+            q = transform_placement(
+                q, mirror_x=mx_on, mirror_y=my_on, angle=angle, origin=(float(ox), float(oy))
+            )
+            if swap_wh:
+                q = replace(q, width=q.height, height=q.width)
+        placements[i] = q
+    return len(placements)
 
 
 def teach_any_angle(placements: list[Placement], indices=None) -> int:
@@ -2570,6 +2668,7 @@ def import_pnp_table(existing, path: str | Path) -> tuple[list, dict]:
         if side:
             extra["side"] = "B" if side.upper()[:1] in {"B", "D"} or "BOT" in side.upper() else "T"
         extra["units"] = units
+        extra["cad"] = extra.get("cad") or "PNP"
         p.extra = extra
         p.match = "PNP"
     return apply_cad_placements(existing, imported)
