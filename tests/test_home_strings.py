@@ -693,6 +693,9 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "void AfterGerberImport()" in src
     assert "_board.GraphicMode = true" in src[src.find("void AfterGerberImport") : src.find("void StartPreview")]
     assert "StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport)" in src
+    assert "ExplorerOpen(" in src
+    assert "ExplorerDlg.Open" in src
+    assert "new OpenFileDialog" not in src
     assert "StartPreview(new[] { _source! }, ocr: true, after: () =>" in src
     assert src.count("ocr: true") >= 4
     assert "ocr: false, after: runPadRecog" in src

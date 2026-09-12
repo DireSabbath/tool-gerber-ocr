@@ -164,6 +164,6 @@ def test_import_dialog_refresh_lists_gbo_and_scrollbar(tmp_path):
     assert "bot.gbo" not in nested_names
     main = Path("desktop_win/MainForm.cs").read_text(encoding="utf-8")
     open_g = main[main.find("void OpenGerber") : main.find("void MergeGerber")]
-    assert "new OpenFileDialog" in open_g
-    assert "Multiselect = true" in open_g
+    assert "ExplorerOpen(" in open_g
+    assert "true);" in open_g
     assert not Path("desktop_win/ImportListForm.cs").exists()
