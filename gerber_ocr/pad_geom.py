@@ -28,6 +28,7 @@ class LayerPrim:
     w: float
     h: float
     poly: Poly
+    aper: str = ""
 
     @property
     def pad(self) -> Pad:
@@ -50,6 +51,18 @@ def ellipse_poly(cx: float, cy: float, hw: float, hh: float, n: int = 20) -> Pol
         )
         for i in range(n)
     )
+
+
+def polygon_poly(cx: float, cy: float, diameter: float, n: int = 6, rot_deg: float = 0.0) -> Poly:
+    """GerberVS CreatePolygonPath: regular n-gon on the flash diameter."""
+    n = max(3, int(n))
+    r = max(float(diameter), 0.05) / 2.0
+    pts: list[tuple[float, float]] = []
+    rad0 = math.radians(float(rot_deg) or 0.0)
+    for i in range(n):
+        ang = rad0 + 2.0 * math.pi * i / n
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return tuple(pts)
 
 
 def obround_poly(cx: float, cy: float, w: float, h: float, n: int = 16) -> Poly:
@@ -113,9 +126,22 @@ def outline_is_ellipse(
     return True
 
 
+def overlay_draw_kind(prim) -> str:
+    """GerberVS aperture class for overlay AA: C/R/O/P/M/poly/path."""
+    k = str(getattr(prim, "kind", "") or "").lower()
+    if k == "path":
+        return "path"
+    if k == "poly":
+        return "poly"
+    aper = str(getattr(prim, "aper", "") or "").upper()
+    if aper in ("C", "R", "O", "P", "M"):
+        return aper
+    return "M"
+
+
 def should_aa_fill_prim(kind: str) -> bool:
-    """Stroke capsules must not be filled as pads: that boxes round-capped D01 draws."""
-    return str(kind or "").lower() != "path"
+    """GerberVS only FillPath flashes; D01 strokes stay round-capped pens."""
+    return str(kind or "").lower() not in ("path",)
 
 
 def rect_poly(cx: float, cy: float, w: float, h: float) -> Poly:
@@ -156,6 +182,12 @@ def flash_poly(flash) -> Poly:
         return rect_poly(flash.x, flash.y, w, h)
     if kind == "O":
         return obround_poly(flash.x, flash.y, w, h)
+    if kind == "P":
+        n = 6
+        hv = abs(h)
+        if 3 <= hv <= 24 and abs(hv - round(hv)) < 1e-6:
+            n = int(round(hv))
+        return polygon_poly(flash.x, flash.y, max(abs(w), 0.05), n)
     return ellipse_poly(flash.x, flash.y, max(w, 0.05) / 2.0, max(h, 0.05) / 2.0)
 
 
@@ -476,8 +508,19 @@ def collect_layer_prims(layer, *, max_draw_mm: float = 8.0) -> list[LayerPrim]:
         pts = flash_poly(f)
         if len(pts) < 3:
             continue
+        aper = str(getattr(f, "kind", "C") or "C").upper()
+        if aper not in ("C", "R", "O", "P", "M"):
+            aper = "M"
         out.append(
-            LayerPrim("flash", float(f.x), float(f.y), float(f.width), float(f.height), pts)
+            LayerPrim(
+                "flash",
+                float(f.x),
+                float(f.y),
+                float(f.width),
+                float(f.height),
+                pts,
+                aper,
+            )
         )
     for r in getattr(layer, "regions", ()) or ():
         if str(getattr(r, "polarity", "D") or "D") != "D":

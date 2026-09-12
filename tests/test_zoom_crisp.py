@@ -84,16 +84,17 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "HighQualityBicubic" not in overlay
     pad_aa = board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
     assert "EnsurePadTints" in pad_aa
-    assert "SmoothingMode.AntiAlias" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    assert "PixelOffsetMode.HighQuality" in board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
-    assert "ResetTransform" in board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
+    assert "SmoothingMode.HighQuality" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "CreateOblongPath" in board
+    assert "CreatePolygonPath" in board
+    assert "g.FillPath" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
     assert "DrawPadEdgesAa" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
     fill = board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
     assert "Pts.Length >= 8" not in fill
-    assert "LooksLikeEllipse" in fill
-    assert "FillMode.Winding" in fill
-    assert "g.FillEllipse" in fill
-    assert "g.FillPolygon" in fill
+    assert "LooksLikeEllipse" not in fill
+    assert "path.AddEllipse" in fill
+    assert "path.AddRectangle" in fill
+    assert "FillMode.Alternate" in fill
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]

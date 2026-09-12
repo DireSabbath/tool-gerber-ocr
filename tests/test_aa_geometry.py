@@ -9,7 +9,8 @@ from gerber_ocr.pad_geom import (
     ellipse_poly,
     flash_poly,
     obround_poly,
-    outline_is_ellipse,
+    overlay_draw_kind,
+    polygon_poly,
     rect_poly,
     should_aa_fill_prim,
 )
@@ -92,9 +93,18 @@ def _iou(a, b) -> float:
     return float((a & b).sum()) / union
 
 
-def _new_mask(pts, cx, cy, w, h):
-    if outline_is_ellipse(pts, cx, cy, w, h):
-        return _raster_ellipse(cx, cy, w, h)
+def _gerbervs_mask(kind, pts, cx, cy, w, h):
+    """Mirror GerberVS Flash: C ellipse, R rect, O stadium, else FillPath polygon."""
+    k = str(kind or "").upper()
+    if k == "C":
+        d = max(abs(w), abs(h))
+        return _raster_ellipse(cx, cy, d, d)
+    if k == "R":
+        return _raster_poly(rect_poly(cx, cy, w, h), cx=cx, cy=cy)
+    if k == "O":
+        return _raster_poly(obround_poly(cx, cy, w, h), cx=cx, cy=cy)
+    if k == "P":
+        return _raster_poly(polygon_poly(cx, cy, max(abs(w), abs(h)), 6), cx=cx, cy=cy)
     return _raster_poly(pts, cx=cx, cy=cy)
 
 
@@ -112,33 +122,29 @@ def test_legacy_aa_turns_square_and_thermal_into_ellipses():
     assert _legacy_is_ellipse(square, 0.8, 0.8)
     assert _legacy_is_ellipse(plus, 1.2, 1.2)
     assert _legacy_is_ellipse(qfp, 2.3, 2.3)
-    assert not outline_is_ellipse(square, 0.0, 0.0, 0.8, 0.8)
-    assert not outline_is_ellipse(plus, 0.0, 0.0, 1.2, 1.2)
-    xs = [p[0] for p in qfp]
-    ys = [p[1] for p in qfp]
-    qw, qh = max(xs) - min(xs), max(ys) - min(ys)
-    assert not outline_is_ellipse(qfp, 0.0, 0.0, qw, qh)
-    assert outline_is_ellipse(circle, 0.0, 0.0, 0.8, 0.8)
+    assert _iou(_gerbervs_mask("R", square, 0.0, 0.0, 0.8, 0.8), _raster_poly(square)) > 0.97
+    assert _iou(_gerbervs_mask("M", plus, 0.0, 0.0, 1.2, 1.2), _raster_poly(plus)) > 0.97
+    assert _iou(_gerbervs_mask("C", circle, 0.0, 0.0, 0.8, 0.8), _raster_ellipse(0.0, 0.0, 0.8, 0.8)) > 0.97
 
 
 def test_true_outline_aa_matches_geometry_not_aabb_ellipse():
     cases = [
-        ("square", rect_poly(0.0, 0.0, 0.8, 0.8), 0.0, 0.0, 0.8, 0.8),
-        ("thermal", _plus_poly(), 0.0, 0.0, 1.2, 1.2),
-        ("qfp", _qfp_poly(), 0.0, 0.0, None, None),
-        ("circle", ellipse_poly(0.0, 0.0, 0.4, 0.4), 0.0, 0.0, 0.8, 0.8),
-        ("obround", obround_poly(0.0, 0.0, 2.0, 0.6), 0.0, 0.0, 2.0, 0.6),
+        ("square", "R", rect_poly(0.0, 0.0, 0.8, 0.8), 0.0, 0.0, 0.8, 0.8),
+        ("thermal", "M", _plus_poly(), 0.0, 0.0, 1.2, 1.2),
+        ("qfp", "M", _qfp_poly(), 0.0, 0.0, None, None),
+        ("circle", "C", ellipse_poly(0.0, 0.0, 0.4, 0.4), 0.0, 0.0, 0.8, 0.8),
+        ("obround", "O", obround_poly(0.0, 0.0, 2.0, 0.6), 0.0, 0.0, 2.0, 0.6),
     ]
-    for name, pts, cx, cy, w, h in cases:
+    for name, kind, pts, cx, cy, w, h in cases:
         if w is None:
             xs = [p[0] for p in pts]
             ys = [p[1] for p in pts]
             w, h = max(xs) - min(xs), max(ys) - min(ys)
-        truth = _raster_ellipse(cx, cy, w, h) if name == "circle" else _raster_poly(pts, cx=cx, cy=cy)
-        neu = _new_mask(pts, cx, cy, w, h)
+        truth = _raster_ellipse(cx, cy, w, h) if kind == "C" else _raster_poly(pts, cx=cx, cy=cy)
+        neu = _gerbervs_mask(kind, pts, cx, cy, w, h)
         old = _old_mask(pts, cx, cy, w, h)
         assert _iou(neu, truth) > 0.97, name
-        if name != "circle":
+        if kind != "C":
             assert _iou(old, truth) < 0.92, name
             assert _iou(neu, truth) > _iou(old, truth) + 0.05, name
 
@@ -147,11 +153,21 @@ def test_obround_flash_poly_differs_from_ellipse():
     f = Flash("s", 0.0, 0.0, 2.0, 0.6, "O", 11)
     stadium = flash_poly(f)
     oval = ellipse_poly(0.0, 0.0, 1.0, 0.3)
-    assert not outline_is_ellipse(stadium, 0.0, 0.0, 2.0, 0.6)
     st = _raster_poly(stadium, scale=80.0)
     el = _raster_poly(oval, scale=80.0)
     assert _iou(st, el) < 0.95
     assert st.sum() > el.sum()
+    vs = _gerbervs_mask("O", stadium, 0.0, 0.0, 2.0, 0.6)
+    truth = _raster_poly(obround_poly(0.0, 0.0, 2.0, 0.6))
+    assert _iou(vs, truth) > 0.97
+
+
+def test_polygon_flash_is_ngon_not_ellipse():
+    f = Flash("s", 0.0, 0.0, 1.2, 1.2, "P", 12)
+    hexagon = flash_poly(f)
+    assert len(hexagon) == 6
+    circle = ellipse_poly(0.0, 0.0, 0.6, 0.6)
+    assert _iou(_raster_poly(hexagon), _raster_poly(circle)) < 0.97
 
 
 def test_aa_path_prims_are_not_filled():
@@ -202,7 +218,7 @@ def test_preview_pads_keep_kind_and_long_outline(tmp_path):
     assert prims
     ring = prims[0].poly[:PAD_OVERLAY_OUTLINE_MAX]
     assert len(ring) >= 32
-    assert prims[0].kind in {"flash", "poly", "path"}
+    assert overlay_draw_kind(prims[0]) == "poly"
     line = "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}\t{6}".format(
         prims[0].x,
         prims[0].y,
@@ -210,19 +226,51 @@ def test_preview_pads_keep_kind_and_long_outline(tmp_path):
         prims[0].h,
         "macro.gbx",
         ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in ring),
-        prims[0].kind,
+        overlay_draw_kind(prims[0]),
     )
     cols = line.split("\t")
     assert len(cols) >= 7
+    assert cols[6] == "poly"
     assert len(cols[5].split(";")) >= 32
 
 
-def test_cs_overlay_matches_python_ellipse_rule():
+def test_preview_pads_write_aperture_kinds(tmp_path):
+    from gerber_ocr.winforms_preview import write_preview
+
+    gbx = tmp_path / "apers.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n"
+        "%ADD10C,1.0*%\n%ADD11R,1.2X0.6*%\n%ADD12O,2.0X0.6*%\n%ADD13P,1.0X6*%\n"
+        "D10*\nX0Y0D03*\nD11*\nX3000000Y0D03*\nD12*\nX6000000Y0D03*\n"
+        "D13*\nX9000000Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    write_preview(gbx, png)
+    kinds = [
+        ln.split("\t")[6]
+        for ln in png.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:]
+        if ln.strip()
+    ]
+    assert set(kinds) >= {"C", "R", "O", "P"}
+    assert "flash" not in kinds
+
+
+def test_cs_overlay_matches_gerbervs_aperture_paths():
     root = __import__("pathlib").Path(__file__).resolve().parents[1]
     board = (root / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
-    fn = board[board.find("static bool LooksLikeEllipse") : board.find("PointF BoardToScreen")]
-    assert "Pts.Length < 12" in fn
-    assert "0.75" in fn
-    assert "0.08" in fn
-    assert "gp.Kind" in board[board.find("static bool ShouldAaFill") : board.find("static bool LooksLikeEllipse")]
-    assert '"path"' in board[board.find("static bool ShouldAaFill") : board.find("static bool LooksLikeEllipse")]
+    fill = board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
+    assert "CreateOblongPath" in fill
+    assert "CreatePolygonPath" in fill
+    assert "path.AddEllipse" in fill
+    assert "path.AddRectangle" in fill
+    assert "path.AddPolygon" in fill
+    assert "g.FillPath" in fill
+    assert 'kind == "C"' in fill
+    assert 'kind == "R"' in fill
+    assert 'kind == "O"' in fill
+    assert 'kind == "P"' in fill
+    assert "LooksLikeEllipse" not in board
+    aa = board[board.find("static bool ShouldAaFill") : board.find("void DrawOnePadFill")]
+    assert "gp.Kind" in aa
+    assert '"path"' in aa

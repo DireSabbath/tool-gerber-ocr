@@ -360,7 +360,7 @@ def save_preview_outputs(
     products=None,
 ) -> dict:
     from .job_ops import dump_plc
-    from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, pad_overlay_prims
+    from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, overlay_draw_kind, pad_overlay_prims
     from .view_layers import compose_view, layer_display_name
 
     wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
@@ -433,7 +433,13 @@ def save_preview_outputs(
                 pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in ring)
                 pad_lines.append(
                     "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}\t{6}".format(
-                        prim.x, prim.y, prim.w, prim.h, layer.name, pts, prim.kind
+                        prim.x,
+                        prim.y,
+                        prim.w,
+                        prim.h,
+                        layer.name,
+                        pts,
+                        overlay_draw_kind(prim),
                     )
                 )
                 n_pads += 1

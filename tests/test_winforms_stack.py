@@ -51,13 +51,17 @@ def test_winforms_project_is_gerview_stack():
     assert "NearestNeighbor" in paint
     assert "HighQualityBicubic" not in paint
     assert "DrawPadEdgesAa" in src
-    assert "PixelOffsetMode.HighQuality" in src
+    assert "SmoothingMode.HighQuality" in src
+    assert "CreateOblongPath" in src
+    assert "g.FillPath" in src
+    assert "CreatePolygonPath" in src
     assert "g.FillEllipse" in src
-    assert "LooksLikeEllipse" in src
-    assert "FillMode.Winding" in src
+    assert "LooksLikeEllipse" not in src
     fill = src[src.find("void DrawOnePadFill") : src.find("void EnsurePadTints")]
     assert "Pts.Length >= 8" not in fill
     assert "0.12 * span" not in fill
+    assert "path.AddEllipse" in fill
+    assert "FillMode.Alternate" in fill
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint

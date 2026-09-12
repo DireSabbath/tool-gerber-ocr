@@ -410,3 +410,17 @@ def test_should_aa_fill_skips_path_capsules():
     assert should_aa_fill_prim("poly")
     assert not should_aa_fill_prim("path")
     assert should_aa_fill_prim("")
+
+
+def test_overlay_draw_kind_follows_gerber_aperture():
+    from gerber_ocr.pad_geom import LayerPrim, overlay_draw_kind, rect_poly
+
+    box = rect_poly(0.0, 0.0, 1.0, 1.0)
+    assert overlay_draw_kind(LayerPrim("flash", 0, 0, 1, 1, box, "C")) == "C"
+    assert overlay_draw_kind(LayerPrim("flash", 0, 0, 1, 1, box, "R")) == "R"
+    assert overlay_draw_kind(LayerPrim("flash", 0, 0, 2, 0.6, box, "O")) == "O"
+    assert overlay_draw_kind(LayerPrim("flash", 0, 0, 1, 1, box, "P")) == "P"
+    assert overlay_draw_kind(LayerPrim("flash", 0, 0, 1, 1, box, "M")) == "M"
+    assert overlay_draw_kind(LayerPrim("poly", 0, 0, 1, 1, box)) == "poly"
+    assert overlay_draw_kind(LayerPrim("path", 0, 0, 1, 0.2, box)) == "path"
+    assert overlay_draw_kind(LayerPrim("flash", 0, 0, 1, 1, box)) == "M"

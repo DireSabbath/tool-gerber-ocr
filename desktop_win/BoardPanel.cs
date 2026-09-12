@@ -707,11 +707,9 @@ sealed class BoardPanel : Panel
         {
             var oldClip = _frameG.Clip;
             _frameG.SetClip(clip, CombineMode.Intersect);
-            // HighQuality pixel offset is 0.5 world unit; with ScaleTransform that
-            // becomes 0.5*zoom screen pixels and ghosts geometry. Keep None here.
-            _frameG.SmoothingMode = SmoothingMode.AntiAlias;
-            _frameG.PixelOffsetMode = PixelOffsetMode.None;
-            _frameG.CompositingQuality = CompositingQuality.HighQuality;
+            _frameG.SmoothingMode = SmoothingMode.HighQuality;
+            _frameG.PixelOffsetMode = PixelOffsetMode.Default;
+            _frameG.CompositingQuality = CompositingQuality.Default;
             _frameG.TranslateTransform(dx, dy);
             _frameG.ScaleTransform(ScaleFactorX, ScaleFactorY);
             DrawParts(_frameG);
@@ -759,13 +757,16 @@ sealed class BoardPanel : Panel
         }
         if (ShouldDrawParts())
         {
-            if (!haveAa && ScaleFactorX > 1.02f)
-                DrawPadEdgesAa(g, dx, dy, sx, sy);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.None;
-            g.CompositingQuality = CompositingQuality.HighQuality;
+            // GerView/GerberVS ScaleAndTranslate: SmoothingMode from RenderQuality,
+            // then ScaleTransform in world units. HighQuality == AntiAlias; they
+            // do not set PixelOffsetMode.HighQuality.
+            g.SmoothingMode = SmoothingMode.HighQuality;
+            g.PixelOffsetMode = PixelOffsetMode.Default;
+            g.CompositingQuality = CompositingQuality.Default;
             g.TranslateTransform(dx, dy);
             g.ScaleTransform(ScaleFactorX, ScaleFactorY);
+            if (!haveAa && ScaleFactorX > 1.02f)
+                DrawPadEdgesAa(g);
             DrawParts(g);
             g.ResetTransform();
             g.SmoothingMode = SmoothingMode.None;
@@ -934,26 +935,19 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// GerView flash edges at the current zoom. Fill true outlines in device
-    /// pixels (AntiAlias + HighQuality offset of 0.5 screen px). Do not treat
-    /// 8+ vertex rings as ellipses, and do not ScaleTransform+HighQuality
-    /// (0.5 world unit becomes 0.5*zoom screen px and ghosts geometry).
+    /// GerView/GerberVS flash at the current zoom: GraphicsPath by aperture
+    /// type (AddEllipse / AddRectangle / CreateOblongPath / AddPolygon), then
+    /// FillPath. SmoothingMode is already HighQuality from ScaleAndTranslate.
     /// </summary>
-    void DrawPadEdgesAa(Graphics g, int dx, int dy, float sx, float sy)
+    void DrawPadEdgesAa(Graphics g)
     {
         if (GraphicPads.Count == 0)
             return;
         EnsurePadTints();
         Color last = Color.Empty;
         SolidBrush? fill = null;
-        var state = g.Save();
         try
         {
-            g.ResetTransform();
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.CompositingQuality = CompositingQuality.HighQuality;
-            g.CompositingMode = CompositingMode.SourceOver;
             foreach (var gp in GraphicPads)
             {
                 if (!ShouldAaFill(gp))
@@ -967,13 +961,12 @@ sealed class BoardPanel : Panel
                     fill = new SolidBrush(tint);
                     last = tint;
                 }
-                DrawOnePadFill(g, gp, fill, dx, dy, sx, sy);
+                DrawOnePadFill(g, gp, fill);
             }
         }
         finally
         {
             fill?.Dispose();
-            g.Restore(state);
         }
     }
 
@@ -984,85 +977,116 @@ sealed class BoardPanel : Panel
             || !string.Equals(gp.Kind, "path", StringComparison.OrdinalIgnoreCase);
     }
 
-    static bool LooksLikeEllipse(GraphicPad gp)
-    {
-        if (gp.Pts == null || gp.Pts.Length < 12)
-            return false;
-        double hw = Math.Abs(gp.W) / 2.0;
-        double hh = Math.Abs(gp.H) / 2.0;
-        if (hw < 1e-9 || hh < 1e-9)
-            return false;
-        double minX = gp.Pts[0].X, maxX = gp.Pts[0].X;
-        double minY = gp.Pts[0].Y, maxY = gp.Pts[0].Y;
-        for (int i = 1; i < gp.Pts.Length; i++)
-        {
-            double x = gp.Pts[i].X, y = gp.Pts[i].Y;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-        }
-        if ((maxX - minX) < 0.75 * Math.Abs(gp.W) || (maxY - minY) < 0.75 * Math.Abs(gp.H))
-            return false;
-        const double tol = 0.08;
-        for (int i = 0; i < gp.Pts.Length; i++)
-        {
-            double nx = (gp.Pts[i].X - gp.X) / hw;
-            double ny = (gp.Pts[i].Y - gp.Y) / hh;
-            if (Math.Abs(nx * nx + ny * ny - 1.0) > tol)
-                return false;
-        }
-        return true;
-    }
-
-    PointF BoardToScreen(float bx, float by, int dx, int dy, float sx, float sy)
-    {
-        return new PointF(dx + bx * sx, dy + by * sy);
-    }
-
-    PointF[] BoardPolyToScreen(PointF[] board, int dx, int dy, float sx, float sy)
-    {
-        var pts = new PointF[board.Length];
-        for (int i = 0; i < board.Length; i++)
-            pts[i] = BoardToScreen(board[i].X, board[i].Y, dx, dy, sx, sy);
-        return pts;
-    }
-
-    void DrawOnePadFill(Graphics g, GraphicPad gp, Brush fill, int dx, int dy, float sx, float sy)
+    void DrawOnePadFill(Graphics g, GraphicPad gp, Brush fill)
     {
         float gw = (float)(Math.Abs(gp.W) * Ppm);
         float gh = (float)(Math.Abs(gp.H) * Ppm);
         if (gw < 0.15f && gh < 0.15f)
             return;
-        float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
-        float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-        if (LooksLikeEllipse(gp))
+        float cx = (float)((gp.X - Origin[0]) * Ppm);
+        float cy = (float)((Origin[3] - gp.Y) * Ppm);
+        string kind = (gp.Kind ?? "").Trim().ToUpperInvariant();
+        var state = g.Save();
+        try
         {
-            var a = BoardToScreen(gx, gy, dx, dy, sx, sy);
-            g.FillEllipse(fill, a.X, a.Y, Math.Max(gw, 0.2f) * sx, Math.Max(gh, 0.2f) * sy);
-            return;
-        }
-        var outline = ScreenPoly(gp);
-        if (outline.Length >= 3)
-        {
-            g.FillPolygon(fill, BoardPolyToScreen(outline, dx, dy, sx, sy), FillMode.Winding);
-            return;
-        }
-        var a2 = BoardToScreen(gx, gy, dx, dy, sx, sy);
-        float sw = Math.Max(gw, 0.2f) * sx;
-        float sh = Math.Max(gh, 0.2f) * sy;
-        double span = Math.Max(Math.Abs(gp.W), Math.Abs(gp.H));
-        bool circle = span > 1e-6 && Math.Abs(gp.W - gp.H) <= 0.02 * span;
-        if (circle)
-            g.FillEllipse(fill, a2.X, a2.Y, sw, sh);
-        else
-            g.FillPolygon(fill, new[]
+            g.TranslateTransform(cx, cy);
+            using var path = new GraphicsPath();
+            path.FillMode = FillMode.Alternate;
+            // GerberVS GerberDraw.RenderImageToTarget Flash: C AddEllipse(p0),
+            // R AddRectangle, O CreateOblongPath, P CreatePolygonPath, else macro outline.
+            if (kind == "C")
             {
-                a2,
-                new PointF(a2.X + sw, a2.Y),
-                new PointF(a2.X + sw, a2.Y + sh),
-                new PointF(a2.X, a2.Y + sh),
-            }, FillMode.Winding);
+                float d = Math.Max(Math.Max(gw, gh), 0.2f);
+                path.AddEllipse(-d / 2f, -d / 2f, d, d);
+            }
+            else if (kind == "R")
+                path.AddRectangle(new RectangleF(-gw / 2f, -gh / 2f, Math.Max(gw, 0.2f), Math.Max(gh, 0.2f)));
+            else if (kind == "O")
+                CreateOblongPath(path, Math.Max(gw, 0.2f), Math.Max(gh, 0.2f));
+            else if (kind == "P")
+            {
+                var outline = ScreenPoly(gp);
+                if (outline.Length >= 3)
+                    path.AddPolygon(LocalOutline(outline, cx, cy));
+                else
+                    CreatePolygonPath(path, Math.Max(gw, gh), 6, 0f);
+            }
+            else
+            {
+                var outline = ScreenPoly(gp);
+                if (outline.Length >= 3)
+                    path.AddPolygon(LocalOutline(outline, cx, cy));
+                else
+                    path.AddRectangle(new RectangleF(-gw / 2f, -gh / 2f, Math.Max(gw, 0.2f), Math.Max(gh, 0.2f)));
+            }
+            if (path.PointCount > 0)
+                g.FillPath(fill, path);
+        }
+        finally
+        {
+            g.Restore(state);
+        }
+    }
+
+    static PointF[] LocalOutline(PointF[] outline, float cx, float cy)
+    {
+        var local = new PointF[outline.Length];
+        for (int i = 0; i < outline.Length; i++)
+            local[i] = new PointF(outline[i].X - cx, outline[i].Y - cy);
+        return local;
+    }
+
+    /// <summary>
+    /// GerberVS CreateOblongPath (BSD-3, Milton Neal / gerbv): stadium from two arcs.
+    /// </summary>
+    static void CreateOblongPath(GraphicsPath path, float width, float height)
+    {
+        float left = -(width / 2);
+        float top = -(height / 2);
+        var location = new PointF(left, top);
+        if (width > height)
+        {
+            float diameter = height;
+            var sizeF = new SizeF(diameter, diameter);
+            var arc = new RectangleF(location, sizeF);
+            path.AddArc(arc, 90, 180);
+            arc.X = (left + width) - diameter;
+            path.AddArc(arc, 270, 180);
+        }
+        else if (width < height)
+        {
+            float diameter = width;
+            var sizeF = new SizeF(diameter, diameter);
+            var arc = new RectangleF(location, sizeF);
+            path.AddArc(arc, 180, 180);
+            arc.Y = (top + height) - diameter;
+            path.AddArc(arc, 0, 180);
+        }
+        else
+            path.AddEllipse(left, top, width, height);
+        path.CloseFigure();
+    }
+
+    /// <summary>GerberVS CreatePolygonPath: regular n-gon on the flash diameter.</summary>
+    static void CreatePolygonPath(GraphicsPath path, float diameter, float numberOfSides, float rotation)
+    {
+        int n = Math.Max(3, (int)numberOfSides);
+        var points = new PointF[n];
+        points[0] = new PointF(diameter / 2f, 0f);
+        for (int i = 1; i < n; i++)
+        {
+            double angle = (double)i / n * Math.PI * 2.0;
+            points[i] = new PointF(
+                (float)(Math.Cos(angle) * diameter / 2.0),
+                (float)(Math.Sin(angle) * diameter / 2.0));
+        }
+        if (Math.Abs(rotation) > 1e-6)
+        {
+            using var m = new Matrix();
+            m.Rotate(rotation);
+            m.TransformPoints(points);
+        }
+        path.AddPolygon(points);
     }
 
     void EnsurePadTints()
