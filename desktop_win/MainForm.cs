@@ -316,6 +316,8 @@ sealed class MainForm : Form
         item(file, Gv.ImportPulsonix, ImportPulsonix);
         item(file, Gv.ImportHyperlynx, ImportHyperlynx);
         item(file, Gv.ImportBoardstation, ImportBoardstation);
+        item(file, Gv.ImportDesignspark, ImportDesignspark);
+        item(file, Gv.ImportGeda, ImportGeda);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -352,6 +354,7 @@ sealed class MainForm : Form
         item(file, Gv.CharmhighExport, ExportCharmhigh);
         item(file, Gv.MiraeExport, ExportMirae);
         item(file, Gv.LpkfExport, ExportLpkf);
+        item(file, Gv.OpenpnpExport, ExportOpenpnp);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -1347,6 +1350,30 @@ sealed class MainForm : Form
         StartPython(args, Gv.ImportBoardstation, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
+    void ImportDesignspark()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportDesignspark, Filter = "DesignSpark|*.csv;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-designspark.plc");
+        string args = "-m gerber_ocr job --action designspark-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportDesignspark, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportGeda()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportGeda, Filter = "gEDA PCB|*.pcb;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-geda.plc");
+        string args = "-m gerber_ocr job --action geda-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportGeda, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
     void ExportCharmhigh()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
@@ -1384,6 +1411,19 @@ sealed class MainForm : Form
             + " --side " + (_side ?? "T")
             + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.LpkfExport, () => Flash(Gv.LpkfExport));
+    }
+
+    void ExportOpenpnp()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.OpenpnpExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "openpnp.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action openpnp-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.OpenpnpExport, () => Flash(Gv.OpenpnpExport));
     }
 
     void ExportJuki()

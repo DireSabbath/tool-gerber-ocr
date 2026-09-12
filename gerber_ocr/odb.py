@@ -35,6 +35,8 @@ def looks_like_odb_features(text: str) -> bool:
         or ln[:2].upper() in {"A ", "S ", "T ", "B "}
         or ln.upper().startswith("PAD ")
         or ln.upper().startswith("BARCODE ")
+        or ln.upper().startswith("FID ")
+        or ln[:2].upper() == "C "
     )
     dollar = sum(1 for ln in lines[:80] if ln.startswith("$") and len(ln) > 1)
     return (p_n >= 1 and dollar >= 1) or (p_n >= 3)
@@ -294,6 +296,31 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
                 continue
             d, kind, w, h = dcode_for("r0.4")
             flashes.append(Flash(layer, x * scale, y * scale, w, h, kind, d, function="Barcode"))
+            continue
+        if head in {"FID", "FIDUCIAL"} and len(parts) >= 3:
+            try:
+                x, y = float(parts[1]), float(parts[2])
+            except ValueError:
+                continue
+            pol = "P"
+            for t in parts[3:]:
+                if t.upper() in {"P", "N"}:
+                    pol = t.upper()
+                    break
+            if pol == "N":
+                continue
+            d, kind, w, h = dcode_for("r1.0")
+            flashes.append(Flash(layer, x * scale, y * scale, w, h, kind, d, function="Fiducial"))
+            continue
+        if head == "C" and len(parts) >= 3:
+            parsed = _parse_p(["P"] + parts[1:])
+            if not parsed:
+                continue
+            x, y, _rot, sym, pol = parsed
+            if pol == "N":
+                continue
+            d, kind, w, h = dcode_for(sym)
+            flashes.append(Flash(layer, x * scale, y * scale, w, h, kind, d))
             continue
         if head == "T" and len(parts) >= 3:
             try:

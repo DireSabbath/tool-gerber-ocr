@@ -63,6 +63,7 @@ from .job_ops import (
     write_charmhigh_csv,
     write_mirae_csv,
     write_lpkf_csv,
+    write_openpnp_csv,
     assign_feeders,
     assign_stations,
     assign_slots,
@@ -121,6 +122,8 @@ from .cad_cam import (
     parse_pulsonix,
     parse_hyperlynx,
     parse_boardstation,
+    parse_designspark_pnp,
+    parse_geda_pcb,
     parse_ipc2581_stackup,
     stamp_board_thickness,
     parse_ipc2581_panel,
@@ -1916,6 +1919,41 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "lpkf-export":
         path = write_lpkf_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "designspark-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_designspark_pnp(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "geda-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_geda_pcb(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "openpnp-export":
+        path = write_openpnp_csv(
             placements,
             dest if dest.suffix else dest.with_suffix(".csv"),
             side=kw.get("side") or "T",

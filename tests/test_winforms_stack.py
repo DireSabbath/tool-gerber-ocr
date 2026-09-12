@@ -374,6 +374,12 @@ def test_winforms_project_is_gerview_stack():
     assert "ExportMirae" in src
     assert "lpkf-export" in src
     assert "ExportLpkf" in src
+    assert "designspark-import" in src
+    assert "geda-import" in src
+    assert "openpnp-export" in src
+    assert "ImportDesignspark" in src
+    assert "ImportGeda" in src
+    assert "ExportOpenpnp" in src
     assert "*.kicad_pcb" in src
     assert "*.brd" in src
     assert "SameSlot" in src

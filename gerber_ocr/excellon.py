@@ -26,6 +26,8 @@ def looks_like_excellon(text: str, path: str = "") -> bool:
         return False
     if "M48" in head and re.search(r"T\d+C[0-9.]+", head):
         return True
+    if "ICA" in head or "SIEB" in head:
+        return True
     if "METRIC" in head and re.search(r"T\d+C", head) and "M30" in (text or "").upper():
         return True
     return False
@@ -55,6 +57,7 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
     draws: list[Draw] = []
     layer_name = Path(path).stem or "drill"
     header = True
+    mill = "drill"
     for raw in (text or "").splitlines():
         line = raw.strip()
         if not line or line.startswith(";"):
@@ -72,10 +75,14 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
             unit = "IN"
             scale = 25.4
             decimals = 4
-        if "METRIC" in up:
+        if "METRIC" in up or up.startswith("M71"):
             unit = "MM"
             scale = 1.0
             decimals = 3
+        if up.startswith("M72"):
+            unit = "IN"
+            scale = 25.4
+            decimals = 4
         fmt = _FMT.search(line.replace(" ", ""))
         if fmt and ("METRIC" in up or "INCH" in up or "FMAT" in up):
             decimals = int(fmt.group(2))
@@ -90,9 +97,18 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
             current = int(tonly.group(1))
             header = False
             continue
-        if header and not up.startswith("X") and not up.startswith("Y"):
+        if header and not up.startswith(("X", "Y", "G")):
             continue
         compact = line.replace(" ", "")
+        gm = re.search(r"G(\d+)", up)
+        if gm:
+            gn = int(gm.group(1))
+            if gn == 0:
+                mill = "rapid"
+            elif gn == 1:
+                mill = "mill"
+            elif gn in {5, 81}:
+                mill = "drill"
         if "G85" in up:
             gm = re.search(
                 r"(?:X([+-]?\d*\.?\d+))?(?:Y([+-]?\d*\.?\d+))?G85(?:X([+-]?\d*\.?\d+))?(?:Y([+-]?\d*\.?\d+))?",
@@ -119,16 +135,22 @@ def parse_excellon_text(text: str, *, path: str = "memory") -> GerberLayer:
                 flashes.append(Flash(layer_name, x1, y1, dia, dia, "C", dcode))
                 draws.append(Draw(layer_name, x0, y0, x1, y1, dia, "D"))
             continue
-        xy = _XY.match(compact)
+        xy = _XY.match(re.sub(r"G\d+", "", compact, flags=re.I))
         if not xy or (xy.group(1) is None and xy.group(2) is None):
             continue
         nx = _coord(xy.group(1), scale=scale, decimals=decimals)
         ny = _coord(xy.group(2), scale=scale, decimals=decimals)
+        px, py = x, y
         if nx is not None:
             x = nx
         if ny is not None:
             y = ny
         dia = tools.get(current, 0.3)
+        if mill == "rapid":
+            continue
+        if mill == "mill":
+            draws.append(Draw(layer_name, px, py, x, y, dia, "D"))
+            continue
         flashes.append(
             Flash(layer_name, x, y, dia, dia, "C", current or 1)
         )

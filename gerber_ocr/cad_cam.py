@@ -2921,3 +2921,107 @@ def parse_boardstation_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_boardstation(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_boardstation_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_designspark_pnp_text(text: str, *, path: str = "") -> list[Placement]:
+    """RS DesignSpark PCB pick-and-place (Designator / Mid X)."""
+    import csv
+    from io import StringIO
+
+    scale = _cad_unit_scale(text, 1.0)
+    rows: list[Placement] = []
+    buf = []
+    for raw in (text or "").splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        if s.startswith("#") and "designator" not in s.lower() and "mid x" not in s.lower():
+            continue
+        buf.append(raw)
+    if not buf:
+        return rows
+    header = None
+    for rec in csv.reader(StringIO("\n".join(buf))):
+        rec = [str(c or "").strip().strip('"') for c in rec]
+        if not rec or not rec[0]:
+            continue
+        low = [re.sub(r"\s+", "", c.lower()) for c in rec]
+        if header is None and any(h in {"designator", "refdes", "ref"} for h in low):
+            header = low
+            continue
+        if header is None or not re.match(r"^[A-Za-z]+", rec[0]):
+            continue
+        by = {header[i]: (rec[i] if i < len(rec) else "") for i in range(len(header))}
+        ref = by.get("designator") or by.get("refdes") or by.get("ref") or rec[0]
+        def gf(*keys):
+            for k in keys:
+                v = by.get(k)
+                if v in (None, ""):
+                    continue
+                try:
+                    return float(re.sub(r"[^0-9.+-]", "", str(v)) or 0)
+                except ValueError:
+                    continue
+            return 0.0
+        x = gf("midx(mm)", "midx", "x(mm)", "x")
+        y = gf("midy(mm)", "midy", "y(mm)", "y")
+        rot = gf("rotation", "rot", "angle")
+        side = _pads_side(by.get("layer") or by.get("side") or "T")
+        pkg = by.get("footprint") or by.get("package") or ""
+        val = by.get("comment") or by.get("value") or pkg
+        extra = {"cad": "DESIGNSPARK", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(ref, x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "DESIGNSPARK", part=str(val or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_designspark_pnp(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_designspark_pnp_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def looks_like_designspark(text: str) -> bool:
+    head = (text or "")[:4096].lower()
+    return "designspark" in head or ("mid x" in head and "ref x" in head)
+
+
+GEDA_EL = re.compile(
+    r'Element\[\s*(?:"[^"]*"|[^\s\]]+)\s+"([^"]*)"\s+"([^"]*)"\s+"([^"]*)"\s+'
+    r"([+-]?\d+(?:\.\d+)?)\s+([+-]?\d+(?:\.\d+)?)",
+    re.I,
+)
+
+
+def parse_geda_pcb_text(text: str, *, path: str = "") -> list[Placement]:
+    """gEDA / PCB Element[flags desc name value MX MY ...] (centimil or mm)."""
+    rows: list[Placement] = []
+    hits = list(GEDA_EL.finditer(text or ""))
+    nums = [(float(m.group(4)), float(m.group(5))) for m in hits]
+    scale = 1.0
+    if nums and max(max(abs(a), abs(b)) for a, b in nums) > 100:
+        scale = 0.000254
+    for m in hits:
+        pkg, ref, val = m.group(1), m.group(2), m.group(3)
+        if not re.match(r"^[A-Za-z]+", ref or ""):
+            continue
+        x, y = float(m.group(4)) * scale, float(m.group(5)) * scale
+        extra = {"cad": "GEDA", "side": "T"}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(ref, x, y, 0.0, 0, 0.0, 0.0, 0.9, "GEDA", part=str(val or pkg or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_geda_pcb(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_geda_pcb_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def looks_like_geda_pcb(text: str) -> bool:
+    head = (text or "")[:8192]
+    return "Element[" in head

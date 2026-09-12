@@ -301,6 +301,9 @@ static class Gv
     public const string SameSlot = "\u9009\u4e2d\u540c\u69fd\u4f4d";
     public const string SamePolar = "\u9009\u4e2d\u540c\u6781\u6027";
     public const string LpkfExport = "\u5bfc\u51faLPKF";
+    public const string ImportDesignspark = "\u5bfc\u5165DesignSpark";
+    public const string ImportGeda = "\u5bfc\u5165gEDA";
+    public const string OpenpnpExport = "\u5bfc\u51faOpenPnP";
 }
 
 

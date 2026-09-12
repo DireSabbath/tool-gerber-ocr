@@ -303,6 +303,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "EssemtecExport",
         "NeodenExport",
         "LpkfExport",
+        "ImportDesignspark",
+        "ImportGeda",
+        "OpenpnpExport",
     ):
         assert s in CS, s
 
@@ -548,6 +551,12 @@ def test_remaining_python_feature_hooks():
     assert "def write_lpkf_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def parse_kicad_pcb" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def parse_eagle_brd" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "designspark-import" in job_src
+    assert "geda-import" in job_src
+    assert "openpnp-export" in job_src
+    assert "def parse_designspark_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_geda_pcb" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_openpnp_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():
