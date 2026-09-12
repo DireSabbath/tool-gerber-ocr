@@ -3645,17 +3645,23 @@ sealed class MainForm : Form
 
     void OpenGerber()
     {
-        using var dlg = new ImportListForm(Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory());
+        string start = Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory();
+        using var dlg = new OpenFileDialog
+        {
+            Title = Gv.FileImport,
+            Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.ger;*.gtl;*.gbl;*.gto;*.gbo;*.gtp;*.gbp;*.gts;*.gbs;*.gko;*.pho;*.art;*.gm1;*.gd1;*.gml;*.dxf;*.dwg;*.drl;*.xln;*.exc;*.gbrjob;*.plt;*.hpgl;*.hpg;*.*|*.*|*.*",
+            Multiselect = true,
+            CheckFileExists = true,
+            RestoreDirectory = true,
+            AutoUpgradeEnabled = true,
+        };
+        if (Directory.Exists(start))
+            dlg.InitialDirectory = start;
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
-        if (dlg.SelectedPaths == null || dlg.SelectedPaths.Length == 0)
+        if (dlg.FileNames == null || dlg.FileNames.Length == 0)
             return;
-        if (dlg.FontPt > 0.1f)
-        {
-            try { _board.Font = new Font(_board.Font.FontFamily, dlg.FontPt); }
-            catch (Exception) { }
-        }
-        StartPreview(dlg.SelectedPaths, ocr: true, after: AfterGerberImport, dpi: dlg.PreviewDpi);
+        StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport);
     }
 
     void MergeGerber()

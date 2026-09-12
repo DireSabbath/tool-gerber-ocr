@@ -162,9 +162,8 @@ def test_import_dialog_refresh_lists_gbo_and_scrollbar(tmp_path):
     nested_names = format_import_list(nested_dirs, nested_files)
     assert "paste.gbp" in nested_names
     assert "bot.gbo" not in nested_names
-    src = Path("desktop_win/ImportListForm.cs").read_text(encoding="utf-8")
-    assert "class ImportListForm" in src
-    assert "[DIR] " in src
-    assert "SelectionMode.MultiExtended" in src
-    assert "FolderBrowserDialog" in src
-    assert "SelectedPaths" in src
+    main = Path("desktop_win/MainForm.cs").read_text(encoding="utf-8")
+    open_g = main[main.find("void OpenGerber") : main.find("void MergeGerber")]
+    assert "new OpenFileDialog" in open_g
+    assert "Multiselect = true" in open_g
+    assert not Path("desktop_win/ImportListForm.cs").exists()
