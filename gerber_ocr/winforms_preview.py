@@ -546,7 +546,7 @@ def write_aa_tile(
     ix1 = int(math.ceil(sx + max(sw, 1.0)))
     iy1 = int(math.ceil(sy + max(sh, 1.0)))
 
-    def png_fallback() -> None:
+    def png_fallback(*, allow_lanczos_upscale: bool = True) -> None:
         x0 = max(0, ix0)
         y0 = max(0, iy0)
         x1 = min(im.width, max(ix1, x0 + 1))
@@ -554,7 +554,13 @@ def write_aa_tile(
         if x1 <= x0 or y1 <= y0:
             Image.new("RGB", (dw, dh), (0, 0, 0)).save(out_png)
             return
-        im.crop((x0, y0, x1, y1)).resize((dw, dh), Image.LANCZOS).save(out_png)
+        src_w = max(x1 - x0, 1)
+        src_h = max(y1 - y0, 1)
+        scale = max(dw / src_w, dh / src_h)
+        resample = Image.LANCZOS
+        if scale > 1.51 and not allow_lanczos_upscale:
+            resample = Image.NEAREST
+        im.crop((x0, y0, x1, y1)).resize((dw, dh), resample).save(out_png)
 
     layers = None
     if cache:
@@ -604,4 +610,4 @@ def write_aa_tile(
                     return
         except Exception as exc:
             sys.stderr.write("aa-vector: {0}\n".format(exc))
-    png_fallback()
+    png_fallback(allow_lanczos_upscale=not bool(layers and origin is not None and ppm))

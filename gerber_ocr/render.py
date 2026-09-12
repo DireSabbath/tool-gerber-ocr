@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PIL import Image, ImageDraw
 
 from .gerber import (
@@ -160,23 +162,34 @@ def _fill_region(draw: ImageDraw.ImageDraw, r: Region, to_px, fill: int) -> None
     draw.polygon(pts, fill=fill)
 
 
+def _seg_count(r_px: float) -> int:
+    return max(16, min(96, int(math.tau * max(r_px, 0.75) / 1.6)))
+
+
 def _fill_flash(
     draw: ImageDraw.ImageDraw, f: Flash, to_px, ppm: float, fill: int
 ) -> None:
+    from .pad_geom import ellipse_poly, obround_poly
+
     cx, cy = to_px((f.x, f.y))
     rw = f.width * ppm / 2.0
     rh = f.height * ppm / 2.0
     box = [cx - rw, cy - rh, cx + rw, cy + rh]
+    kind = str(getattr(f, "kind", "C") or "C").upper()
     outline = getattr(f, "outline", ()) or ()
-    if len(outline) >= 3:
+    if len(outline) >= 3 and kind not in ("C", "O"):
         pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
         draw.polygon(pts, fill=fill)
         return
-    kind = f.kind.upper()
-    if kind in ("R", "M"):
+    if kind in ("R", "M") and len(outline) < 3:
         draw.rectangle(box, fill=fill)
+        return
+    n = _seg_count(max(rw, rh))
+    if kind == "O":
+        poly = obround_poly(f.x, f.y, f.width, f.height, n=n)
     else:
-        draw.ellipse(box, fill=fill)
+        poly = ellipse_poly(f.x, f.y, max(f.width, 0.05) / 2.0, max(f.height, 0.05) / 2.0, n=n)
+    draw.polygon([to_px(p) for p in poly], fill=fill)
 
 
 def _stroke(

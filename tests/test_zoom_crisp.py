@@ -84,11 +84,18 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "HighQualityBicubic" not in overlay
     pad_aa = board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
     assert "EnsurePadTints" in pad_aa
+    assert "ResetTransform" in pad_aa
     assert "SmoothingMode.AntiAlias" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
     assert "PixelOffsetMode.HighQuality" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
     assert "DrawPadEdgesAa" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    assert "g.FillEllipse" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
-    assert "g.FillPolygon" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
+    one = board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
+    assert "g.FillEllipse" in one
+    assert "g.FillPolygon" in one
+    assert "IsCirclePad" in one
+    assert "ClientPoly" in one
+    assert "ScaleFactorX" in one
+    assert "bool ellipse = gp.Pts != null && gp.Pts.Length >= 8" not in board
+    assert "static bool IsCirclePad" in board
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]

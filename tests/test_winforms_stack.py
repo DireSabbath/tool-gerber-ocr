@@ -53,6 +53,9 @@ def test_winforms_project_is_gerview_stack():
     assert "DrawPadEdgesAa" in src
     assert "PixelOffsetMode.HighQuality" in src
     assert "g.FillEllipse" in src
+    assert "IsCirclePad" in src
+    assert "ResetTransform" in src[src.find("void DrawPadEdgesAa") : src.find("void DrawOnePadFill")]
+    assert "bool ellipse = gp.Pts != null && gp.Pts.Length >= 8" not in src
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint
@@ -608,6 +611,72 @@ def test_winforms_aa_tile_lanczos(tmp_path):
     assert min(reds) < 20
     assert max(reds) > 180
     assert any(20 < r < 180 for r in reds)
+
+
+def test_aa_tile_small_circle_not_flower(tmp_path):
+    import numpy as np
+    from PIL import Image
+
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.render import mm_to_px, rasterize_layers
+    from gerber_ocr.view_layers import ViewLayer, compose_view
+
+    g = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX0Y0D03*\nM02*\n",
+        path="tiny.gbx",
+    )
+    img, origin, ppm = rasterize_layers([g], dpi=180, pad_mm=1.0)
+    mask = np.array(img) > 20
+    layer = ViewLayer(
+        "tiny.gbx",
+        "tiny.gbx",
+        "gerber",
+        (210, 32, 120),
+        parsed=g,
+        mask=mask,
+        view_kind="paste",
+    )
+    png = tmp_path / "board.png"
+    compose_view([layer]).save(png)
+    winforms_preview.write_job_cache(png.with_suffix(".job.pkl"), [layer], origin, ppm)
+    px, py = mm_to_px(0.0, 0.0, origin, ppm, img.size[1])
+    cx, cy = int(round(px)), int(round(py))
+    rad = 6
+    src = (float(cx - rad), float(cy - rad), float(rad * 2), float(rad * 2))
+    dest = (200, 200)
+    vector = tmp_path / "vector.png"
+    lanczos = tmp_path / "lanczos.png"
+    winforms_preview.write_aa_tile(png, lanczos, src, dest)
+    winforms_preview.write_aa_tile(
+        png,
+        vector,
+        src,
+        dest,
+        origin=origin,
+        ppm=ppm,
+        cache=png.with_suffix(".job.pkl"),
+    )
+
+    def edge_cv(path, thresh=80):
+        tile = np.array(Image.open(path).convert("RGB"))
+        m = tile[:, :, 0] > thresh
+        ys, xs = np.where(m)
+        cx, cy = float(xs.mean()), float(ys.mean())
+        interior = (
+            np.roll(m, 1, 0)
+            & np.roll(m, -1, 0)
+            & np.roll(m, 1, 1)
+            & np.roll(m, -1, 1)
+        )
+        ey, ex = np.where(m & ~interior)
+        r = np.hypot(ex - cx, ey - cy)
+        return float(r.std() / (r.mean() + 1e-9)), int(m.sum())
+
+    vec_cv, vec_n = edge_cv(vector)
+    lz_cv, _lz_n = edge_cv(lanczos)
+    assert vec_n > 400
+    assert vec_cv < 0.08
+    assert vec_cv < lz_cv
 
 
 def test_winforms_aa_tile_vector_window(tmp_path):
