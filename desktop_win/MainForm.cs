@@ -329,6 +329,9 @@ sealed class MainForm : Form
         item(file, Gv.EaglePads, ExtractEaglePads);
         item(file, Gv.DiptracePads, ExtractDiptracePads);
         item(file, Gv.GencadPads, ExtractGencadPads);
+        item(file, Gv.PadsPads, ExtractPadsPads);
+        item(file, Gv.DsnPads, ExtractDsnPads);
+        item(file, Gv.GedaPads, ExtractGedaPads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
         item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
@@ -2674,6 +2677,33 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-gencad-pads.plc");
         string args = "-m gerber_ocr job --action gencad-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.GencadPads, () => { LoadParts(outp); Flash(Gv.GencadPads); });
+    }
+
+    void ExtractPadsPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.PadsPads, Filter = "PADS ASCII|*.asc;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pads-pads.plc");
+        string args = "-m gerber_ocr job --action pads-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.PadsPads, () => { LoadParts(outp); Flash(Gv.PadsPads); });
+    }
+
+    void ExtractDsnPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.DsnPads, Filter = "Specctra DSN|*.dsn;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-dsn-pads.plc");
+        string args = "-m gerber_ocr job --action dsn-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.DsnPads, () => { LoadParts(outp); Flash(Gv.DsnPads); });
+    }
+
+    void ExtractGedaPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.GedaPads, Filter = "gEDA PCB|*.pcb;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-geda-pads.plc");
+        string args = "-m gerber_ocr job --action geda-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.GedaPads, () => { LoadParts(outp); Flash(Gv.GedaPads); });
     }
 
     void ApplyGbrjob()

@@ -105,9 +105,11 @@ from .cad_cam import (
     parse_ipc2581_outline,
     stamp_board_box,
     parse_specctra,
+    parse_specctra_pads,
     parse_ipc2581_layers,
     parse_pads_ascii,
     parse_pads_ascii_nets,
+    parse_pads_ascii_pads,
     parse_gbrjob,
     files_from_gbrjob,
     apply_gbrjob_file_functions,
@@ -140,6 +142,7 @@ from .cad_cam import (
     parse_boardstation,
     parse_designspark_pnp,
     parse_geda_pcb,
+    parse_geda_pads,
     parse_librepcb_pnp,
     parse_mentor_neu,
     parse_ipc2581_stackup,
@@ -2178,6 +2181,42 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         srcp = Path(kw.get("input") or plc)
         g = parse_gencad_pads(srcp)
         comps = components_from_layers([g], source="gencad")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "pads-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_pads_ascii_pads(srcp)
+        comps = components_from_layers([g], source="pads")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "dsn-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_specctra_pads(srcp)
+        comps = components_from_layers([g], source="dsn")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "geda-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_geda_pads(srcp)
+        comps = components_from_layers([g], source="geda")
         rows = match_hits_to_components(comps, [])
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")

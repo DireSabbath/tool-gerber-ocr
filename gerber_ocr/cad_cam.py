@@ -1216,6 +1216,140 @@ def parse_specctra_text(text: str) -> list[Placement]:
 def parse_specctra(path: str | Path) -> list[Placement]:
     return parse_specctra_text(Path(path).read_text(encoding="utf-8", errors="replace"))
 
+
+def _paren_from(text: str, start: int) -> str:
+    depth = 0
+    for i in range(start, len(text)):
+        ch = text[i]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+    return ""
+
+
+def parse_specctra_pads_text(text: str, *, path: str = "dsn") -> "GerberLayer":
+    """Specctra DSN padstack/image pins instantiated at placement (mm)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "dsn"
+    unit, div = "um", 1.0
+    m = SPEC_RES_RE.search(text or "")
+    if m:
+        unit = m.group(1).lower()
+        try:
+            div = float(m.group(2) or 1) or 1.0
+        except ValueError:
+            div = 1.0
+    umap = {"um": 0.001, "micron": 0.001, "mm": 1.0, "mil": 0.0254, "inch": 25.4, "in": 25.4}
+    scale = umap.get(unit, 0.001) / div
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    def geom_of(block: str):
+        cm = re.search(r"\(\s*circle\b([^)]*)\)", block, re.I)
+        if cm:
+            nums = [float(x) for x in re.findall(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", cm.group(1))]
+            d = abs(nums[-1]) * scale if nums else 0.5 * scale
+            if d <= 0:
+                d = 0.5 * scale
+            return "C", d, d
+        rm = re.search(r"\(\s*rect\b([^)]*)\)", block, re.I)
+        if not rm:
+            return "R", 0.5 * scale, 0.5 * scale
+        nums = [float(x) for x in re.findall(r"[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", rm.group(1))]
+        if len(nums) >= 5 and abs(nums[0]) < 1e-12:
+            nums = nums[1:]
+        if len(nums) >= 4:
+            x1, y1, x2, y2 = nums[0], nums[1], nums[2], nums[3]
+            w = abs(x2 - x1) * scale
+            h = abs(y2 - y1) * scale
+            if w <= 0:
+                w = 0.5 * scale
+            if h <= 0:
+                h = w
+            return "R", w, h
+        return "R", 0.5 * scale, 0.5 * scale
+
+    padstacks: dict[str, tuple] = {}
+    images: dict[str, list] = {}
+    body = text or ""
+    low = body.lower()
+    pos = 0
+    while True:
+        j = low.find("(padstack", pos)
+        if j < 0:
+            break
+        block = _paren_from(body, j)
+        nm = re.match(r'\(\s*padstack\s+"?([^"\s)]+)"?', block, re.I)
+        if nm:
+            padstacks[nm.group(1)] = geom_of(block)
+        pos = j + 1
+    pos = 0
+    while True:
+        j = low.find("(image", pos)
+        if j < 0:
+            break
+        block = _paren_from(body, j)
+        nm = re.match(r'\(\s*image\s+"?([^"\s)]+)"?', block, re.I)
+        name = nm.group(1) if nm else ""
+        pads = []
+        for pm in re.finditer(
+            r'\(\s*pin\s+"?([^"\s)]+)"?\s+"?([^"\s)]+)"?\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?',
+            block,
+            re.I,
+        ):
+            ps, pin, lx, ly = pm.group(1), pm.group(2), float(pm.group(3)), float(pm.group(4))
+            kind, w, h = padstacks.get(ps) or ("R", 0.5 * scale, 0.5 * scale)
+            pads.append((lx * scale, ly * scale, w, h, kind, pin))
+        if name:
+            images[name] = pads
+        pos = j + 1
+    for p in parse_specctra_text(text):
+        pkg = str(getattr(p, "part", "") or "")
+        pads = images.get(pkg) or []
+        if not pads:
+            continue
+        ex = float(getattr(p, "x", 0) or 0)
+        ey = float(getattr(p, "y", 0) or 0)
+        ang = float(getattr(p, "rotation", 0) or 0)
+        extra = dict(getattr(p, "extra", None) or {})
+        mirror = str(extra.get("side") or "T")[:1].upper() == "B"
+        for lx, ly, w, h, kind, pin in pads:
+            bx, by = _place_local(lx, ly, ex, ey, ang, mirror=mirror)
+            d = dcode(kind, w, h)
+            flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", getattr(p, "refdes", "") or "", "", pin))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "dsn"],
+    )
+
+
+def parse_specctra_pads(path: str | Path):
+    path = Path(path)
+    return parse_specctra_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
 # PADS ASCII, Gerber Job, IPC-2581 pads (industrial CAM / SMT CAD).
 
 PADS_HEAD_RE = re.compile(r"!PADS-POWERPCB-V[\d.]+-([A-Z]+)!", re.I)
@@ -1327,6 +1461,111 @@ def parse_pads_ascii_text(text: str) -> list[Placement]:
 
 def parse_pads_ascii(path: str | Path) -> list[Placement]:
     return parse_pads_ascii_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_pads_ascii_pads_text(text: str, *, path: str = "pads") -> "GerberLayer":
+    """Mentor PADS ASCII *PARTDECAL* PAD instantiated at *PART* (mm)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "pads"
+    scale = _pads_unit_scale(text)
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    decals: dict[str, list] = {}
+    section = ""
+    cur = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("!") or line.startswith("#"):
+            continue
+        if line.startswith("*"):
+            inner = line.strip("*").strip().upper()
+            section = inner.split()[0] if inner else ""
+            cur = ""
+            continue
+        if section != "PARTDECAL":
+            continue
+        bits = line.split()
+        if not bits:
+            continue
+        if bits[0].upper() == "PAD":
+            nums = []
+            pin = ""
+            for tok in bits[1:]:
+                try:
+                    nums.append(float(tok))
+                except ValueError:
+                    if not pin:
+                        pin = tok
+            if len(nums) >= 5 and abs(nums[0] - int(nums[0])) < 1e-9 and 0 <= abs(nums[0]) < 10000:
+                pin = pin or str(int(nums[0]))
+                lx, ly = nums[1], nums[2]
+                w, h = abs(nums[3]), abs(nums[4])
+                kind = "C" if abs(w - h) < 1e-9 else "R"
+            elif len(nums) >= 4:
+                lx, ly = nums[0], nums[1]
+                w, h = abs(nums[2]), abs(nums[3])
+                kind = "C" if abs(w - h) < 1e-9 else "R"
+            elif len(nums) >= 3:
+                lx, ly = nums[0], nums[1]
+                w = h = abs(nums[2])
+                kind = "C"
+            else:
+                continue
+            if w <= 0:
+                w = h or 0.5
+            if h <= 0:
+                h = w
+            if kind == "C":
+                h = w
+            if cur:
+                decals.setdefault(cur, []).append((lx * scale, ly * scale, w * scale, h * scale, kind, pin))
+            continue
+        if re.match(r"^[A-Za-z][A-Za-z0-9_.-]*$", bits[0]) and bits[0].upper() not in {"T", "OPEN", "CLOSED", "COPPER"}:
+            cur = bits[0]
+            decals.setdefault(cur, [])
+    for p in parse_pads_ascii_text(text):
+        pkg = str(getattr(p, "part", "") or "")
+        extra = dict(getattr(p, "extra", None) or {})
+        pads = decals.get(pkg) or decals.get(extra.get("footprint") or "") or []
+        if not pads:
+            continue
+        ex = float(getattr(p, "x", 0) or 0)
+        ey = float(getattr(p, "y", 0) or 0)
+        ang = float(getattr(p, "rotation", 0) or 0)
+        mirror = str(extra.get("side") or "T")[:1].upper() == "B"
+        for lx, ly, w, h, kind, pin in pads:
+            bx, by = _place_local(lx, ly, ex, ey, ang, mirror=mirror)
+            d = dcode(kind, w, h)
+            flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", getattr(p, "refdes", "") or "", "", pin))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "pads"],
+    )
+
+
+def parse_pads_ascii_pads(path: str | Path):
+    path = Path(path)
+    return parse_pads_ascii_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
 
 
 def parse_pads_ascii_nets_text(text: str) -> list[dict]:
@@ -3484,6 +3723,119 @@ def parse_geda_pcb_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_geda_pcb(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_geda_pcb_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def _geda_num(tok: str, scale: float):
+    t = str(tok or "").strip().strip('"')
+    m = re.match(r"([+-]?\d+(?:\.\d+)?)(mm|mil|in)?$", t, re.I)
+    if not m:
+        return None
+    v = float(m.group(1))
+    u = (m.group(2) or "").lower()
+    if u == "mm":
+        return v
+    if u == "mil":
+        return v * 0.0254
+    if u == "in":
+        return v * 25.4
+    return v * scale
+
+
+def parse_geda_pads_text(text: str, *, path: str = "geda") -> "GerberLayer":
+    """gEDA / PCB Element Pad[] / Pin[] as millimetre flashes (grab path)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "geda"
+    hits = list(GEDA_EL.finditer(text or ""))
+    nums = [(float(m.group(4)), float(m.group(5))) for m in hits]
+    scale = 0.000254 if nums and max(max(abs(a), abs(b)) for a, b in nums) > 100 else 1.0
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    body = text or ""
+    for m in hits:
+        ref = m.group(2)
+        if not re.match(r"^[A-Za-z]+", ref or ""):
+            continue
+        ex, ey = float(m.group(4)) * scale, float(m.group(5)) * scale
+        rest = body[m.end() :]
+        close = rest.find("]")
+        if close < 0:
+            continue
+        rest = rest[close + 1 :]
+        k = 0
+        while k < len(rest) and rest[k] in " \t\r\n":
+            k += 1
+        if k >= len(rest) or rest[k] != "(":
+            continue
+        blk = _paren_from(rest, k)
+        if not blk:
+            continue
+        for pm in re.finditer(r"Pad\[([^\]]+)\]", blk, re.I):
+            toks = pm.group(1).split()
+            vals = []
+            for tok in toks:
+                v = _geda_num(tok, scale)
+                if v is not None:
+                    vals.append(v)
+                if len(vals) >= 5:
+                    break
+            if len(vals) < 5:
+                continue
+            x1, y1, x2, y2, th = vals[0], vals[1], vals[2], vals[3], abs(vals[4]) or 0.3
+            lx, ly = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            w = abs(x2 - x1) + (0 if abs(x2 - x1) > 1e-12 else th)
+            h = abs(y2 - y1) + (0 if abs(y2 - y1) > 1e-12 else th)
+            if abs(x2 - x1) < 1e-12:
+                w = th
+            if abs(y2 - y1) < 1e-12:
+                h = th
+            kind = "C" if abs(w - h) < 1e-9 else "R"
+            if kind == "C":
+                h = w
+            d = dcode(kind, w, h)
+            flashes.append(Flash(layer_name, ex + lx, ey + ly, w, h, kind, d, (), "", ref, "", ""))
+        for pm in re.finditer(r"Pin\[([^\]]+)\]", blk, re.I):
+            toks = pm.group(1).split()
+            vals = []
+            for tok in toks:
+                v = _geda_num(tok, scale)
+                if v is not None:
+                    vals.append(v)
+                if len(vals) >= 3:
+                    break
+            if len(vals) < 3:
+                continue
+            lx, ly, th = vals[0], vals[1], abs(vals[2]) or 0.5
+            d = dcode("C", th, th)
+            flashes.append(Flash(layer_name, ex + lx, ey + ly, th, th, "C", d, (), "", ref, "", ""))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "geda"],
+    )
+
+
+def parse_geda_pads(path: str | Path):
+    path = Path(path)
+    return parse_geda_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
 
 
 def looks_like_geda_pcb(text: str) -> bool:

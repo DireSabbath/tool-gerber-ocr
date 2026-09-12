@@ -609,6 +609,12 @@ def test_remaining_python_feature_hooks():
     assert "def write_tm220_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "gencad-pads" in job_src
     assert "def parse_gencad_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "pads-pads" in job_src
+    assert "dsn-pads" in job_src
+    assert "geda-pads" in job_src
+    assert "def parse_pads_ascii_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_specctra_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_geda_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():
