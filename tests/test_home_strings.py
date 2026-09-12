@@ -641,6 +641,19 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "item(file, Gv.ImportYgx" in src
     assert "item(file, Gv.ImportOpt" in src
     assert "item(view, Gv.AllSides" in src
+    assert "item(view, Gv.TopSideOnly" in src
+    assert "item(view, Gv.BotSideOnly" in src
+    assert "void FilterCoordSide" in src
+    assert "void FinishProgramImport" in src
+    assert "void ApplyProgramSidecar" in src
+    assert "void ApplyTilesFile" in src
+    filt = src[src.find("void FilterCoordSide") : src.find("void ShowAllSides")]
+    assert "PreviewSide" not in filt
+    assert "StartPreview" not in filt
+    assert "StartPython" not in filt
+    show = src[src.find("void ShowAllSides") : src.find("void SetMarkFromPads")]
+    assert "PreviewSide" not in show
+    assert "StartPreview" not in show
     assert "item(graphic, Gv.SetMark1" in src
     assert "item(graphic, Gv.SetMark4" in src
     assert "void SetMarkFromPads" in src
@@ -720,6 +733,14 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "static string LayerKey" in src
     assert "def pad_overlay_prims" in pg
     assert "def layer_display_name" in Path(ROOT / "gerber_ocr" / "view_layers.py").read_text(encoding="utf-8")
+    assert "def write_program_sidecars" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
+    assert "write_program_sidecars" in job_src
+    assert "PcbW" in CS
+    assert "SetPanelGhosts" in CS
+    assert "DrawPcbFrame" in CS
+    assert "TopSideOnly" in CS
+    assert "BotSideOnly" in CS
+    assert "p.Rot + pr" in CS
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

@@ -2331,7 +2331,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         return {"action": action, "out": str(dest), "count": len(placements)}
 
     if action in ("crb-import", "ygx-import", "opt-import", "smt-import"):
-        from .smt_prog import parse_crb, parse_samsung_opt, parse_smt_program, parse_ygx
+        from .smt_prog import parse_crb, parse_samsung_opt, parse_smt_program, parse_ygx, write_program_sidecars
 
         srcp = Path(kw.get("input") or plc)
         if action == "crb-import":
@@ -2344,10 +2344,14 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             imported = parse_smt_program(srcp)
         placements, info = apply_cad_placements(placements, imported)
         dump_plc(placements, dest)
-        dest.with_suffix(".notes").write_text(
-            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
-            encoding="utf-8",
-        )
+        side = write_program_sidecars(placements, dest)
+        note_bits = ["matched={0} added={1}".format(info.get("matched"), info.get("added"))]
+        if side.get("size_x") or side.get("size_y"):
+            note_bits.append("board={0}x{1}".format(side.get("size_x") or "0", side.get("size_y") or "0"))
+        if side.get("panels"):
+            note_bits.append("panels={0}".format(side["panels"]))
+        dest.with_suffix(".notes").write_text("\n".join(note_bits) + "\n", encoding="utf-8")
+        info.update(side)
         info["action"] = action
         info["out"] = str(dest)
         return info

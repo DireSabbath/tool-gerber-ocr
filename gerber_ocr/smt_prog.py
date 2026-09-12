@@ -6,6 +6,7 @@ follow the SMT-MES pipelines (LotNames / Mount / CPlaceCad).
 
 from __future__ import annotations
 
+import math
 import re
 import struct
 import zipfile
@@ -20,6 +21,8 @@ _SECT_RE = re.compile(r"^\[([^\]]+)\]\s*$")
 _POS_RE = re.compile(r"^PositionData<(\d+)>$", re.I)
 _PAT_RE = re.compile(r"^PatternData<(\d+)>$", re.I)
 _PATTR_RE = re.compile(r"^PatternAttribute<(\d+)>$", re.I)
+_BOARDDATA_RE = re.compile(r"^BoardData<(\d+)>$", re.I)
+_KV_RE = re.compile(r"^([A-Za-z_]+)\s*[=:]\s*(.+)$")
 _BOARD_RE = re.compile(r"<Board_000\b([^>]*)>", re.I)
 _BOARD_ANY_RE = re.compile(r"<Board_\d+\b([^>]*)>", re.I)
 _BODY_TAGS = ("Part_013", "Part_016", "Part_012", "Part_014")
@@ -36,6 +39,32 @@ def _num(v, default: float = 0.0) -> float:
         return float(str(v or "").strip() or default)
     except ValueError:
         return default
+
+
+def _nonzero(v) -> bool:
+    try:
+        return abs(float(v or 0)) > 1e-12
+    except (TypeError, ValueError):
+        return False
+
+
+def panel_copy_xy(
+    x: float,
+    y: float,
+    ox: float,
+    oy: float,
+    rot: float,
+    ox0: float = 0.0,
+    oy0: float = 0.0,
+) -> tuple[float, float]:
+    """SMT-MES iter_expanded_comp for k>0: rotate around first-panel origin when rot."""
+    if abs(float(rot or 0)) < 1e-12:
+        return float(x) + float(ox), float(y) + float(oy)
+    th = math.radians(float(rot))
+    dx = float(x) - float(ox0)
+    dy = float(y) - float(oy0)
+    c, s = math.cos(th), math.sin(th)
+    return float(ox) + dx * c - dy * s, float(oy) + dx * s + dy * c
 
 
 def _split_row(line: str) -> list[str]:
@@ -68,6 +97,7 @@ def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
     parts_spec: dict[str, str] = {}
     pnum_of: dict[str, int] = {}
     panel_xy: dict[str, tuple[float, float, float]] = {}
+    board: dict[str, str] = {}
     section = ""
     header: dict[str, int] | None = None
     rows: list[Placement] = []
@@ -109,6 +139,18 @@ def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
                     skip.add(ref.upper())
             except ValueError:
                 pass
+            continue
+        if _BOARDDATA_RE.match(section) or section.upper().startswith("BOARDDATA"):
+            kv = _KV_RE.match(line)
+            if kv:
+                key = kv.group(1).upper()
+                val = kv.group(2)
+                if key in ("X", "SIZEX", "LENGTH"):
+                    board["board_x"] = str(_num(val))
+                elif key in ("Y", "SIZEY", "WIDTH"):
+                    board["board_y"] = str(_num(val))
+                elif key in ("Z", "SIZEZ", "THICK", "THICKNESS"):
+                    board["board_z"] = str(_num(val))
             continue
         if _PATTR_RE.match(section):
             bits = _split_row(line)
@@ -178,6 +220,20 @@ def parse_crb_text(text: str, *, path: str = "") -> list[Placement]:
                     extra=extra,
                 )
             )
+    panels_by_n: dict[int, tuple[float, float, float]] = {}
+    for idnum, pnum in pnum_of.items():
+        if pnum not in panels_by_n:
+            panels_by_n[pnum] = panel_xy.get(idnum, (0.0, 0.0, 0.0))
+    panel_blob = ";".join(
+        "{0}:{1:.4f},{2:.4f},{3:.4f}".format(n, ox, oy, rot)
+        for n, (ox, oy, rot) in sorted(panels_by_n.items())
+    )
+    for p in rows:
+        extra = dict(p.extra or {})
+        extra.update(board)
+        if panel_blob:
+            extra["panels"] = panel_blob
+        p.extra = extra
     return rows
 
 
@@ -332,6 +388,72 @@ def parse_samsung_opt_bytes(data: bytes, *, path: str = "") -> list[Placement]:
             extra["partno"] = pn
         rows.append(Placement(ref, x, y, rot, 0, 0.0, 0.0, 0.9, "OPT", part=str(pn or ""), extra=extra))
     return rows
+
+
+
+def parse_panels_blob(raw: str) -> list[tuple[int, float, float, float]]:
+    out: list[tuple[int, float, float, float]] = []
+    for chunk in str(raw or "").split(";"):
+        chunk = chunk.strip()
+        if not chunk or ":" not in chunk:
+            continue
+        n_s, rest = chunk.split(":", 1)
+        bits = [b.strip() for b in rest.split(",")]
+        if len(bits) < 2:
+            continue
+        try:
+            pnum = int(float(n_s))
+            ox = float(bits[0])
+            oy = float(bits[1])
+            rot = float(bits[2]) if len(bits) > 2 else 0.0
+        except ValueError:
+            continue
+        out.append((pnum, ox, oy, rot))
+    return out
+
+
+def write_program_sidecars(placements, dest) -> dict:
+    """SMT-MES fillback: .board size and .tiles from PatternAttribute OX/OY/ROT."""
+    dest = Path(dest)
+    extra: dict = {}
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        if _nonzero(extra.get("board_x")) or _nonzero(extra.get("board_y")) or extra.get("panels"):
+            break
+    info: dict = {}
+    if _nonzero(extra.get("board_x")) or _nonzero(extra.get("board_y")):
+        lines = ["size_x\tsize_y\tsize_z\torigin_x\torigin_y"]
+        lines.append(
+            "\t".join(
+                [
+                    extra.get("board_x") or "0",
+                    extra.get("board_y") or "0",
+                    extra.get("board_z") or "0",
+                    extra.get("origin_x") or "0",
+                    extra.get("origin_y") or "0",
+                ]
+            )
+        )
+        path = dest.with_suffix(".board")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        info["board"] = str(path)
+        info["size_x"] = extra.get("board_x") or "0"
+        info["size_y"] = extra.get("board_y") or "0"
+    panels = parse_panels_blob(extra.get("panels") or "")
+    if panels:
+        lines = ["index\tx\ty\tcount\tpitch_x\tpitch_y\tmark\trot"]
+        ncomp = len(list(placements or []))
+        for i, (pnum, ox, oy, rot) in enumerate(panels, start=1):
+            lines.append(
+                "{0}\t{1:.4f}\t{2:.4f}\t{3}\t0\t0\tP{4}\t{5:.4f}".format(
+                    i, ox, oy, ncomp, pnum, rot
+                )
+            )
+        path = dest.with_suffix(".tiles")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        info["tiles"] = str(path)
+        info["panels"] = len(panels)
+    return info
 
 
 def parse_crb(path: str | Path) -> list[Placement]:

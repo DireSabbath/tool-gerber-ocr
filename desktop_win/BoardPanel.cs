@@ -99,6 +99,10 @@ sealed class BoardPanel : Panel
     public double CadRot;
     public double CadOffX;
     public double CadOffY;
+    public double PcbW;
+    public double PcbH;
+    public double PcbOx;
+    public double PcbOy;
     public double BoardEntryDeg { get; set; }
     public string ProductionLine = "";
     public Point MouseClient => _mouse;
@@ -636,7 +640,7 @@ sealed class BoardPanel : Panel
         }
         BlitRgb24(_aa, _frame, ax, ay, clip);
         _frameG = Graphics.FromImage(_frame);
-        if (_showMarkers && Parts.Count > 0)
+        if (_showMarkers && (Parts.Count > 0 || PcbW > 0.01))
         {
             var oldClip = _frameG.Clip;
             _frameG.SetClip(clip, CombineMode.Intersect);
@@ -712,7 +716,7 @@ sealed class BoardPanel : Panel
                     g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
             }
         }
-        if (_showMarkers && Parts.Count > 0)
+        if (_showMarkers && (Parts.Count > 0 || PcbW > 0.01))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TranslateTransform(dx, dy);
@@ -821,6 +825,7 @@ sealed class BoardPanel : Panel
         sel.Width = pad.Width;
         using var gpen = new Pen(Color.FromArgb(80, 180, 220), 0f);
         gpen.Width = pad.Width;
+        DrawPcbFrame(g, pad.Width);
         foreach (var gp in GraphicPads)
         {
             var outline = ScreenPoly(gp);
@@ -869,7 +874,9 @@ sealed class BoardPanel : Panel
             ghost.DashStyle = DashStyle.Dash;
             foreach (var p in ArrayGhosts)
             {
-                PointF[] box = WorldBoxScreen(p.X, p.Y, p.W, p.H, p.Rot);
+                CadWorld(p, out double gx, out double gy);
+                CadBodySize(p, out double gw, out double gh);
+                PointF[] box = WorldBoxScreen(gx, gy, gw, gh, p.Rot + CadRot);
                 g.DrawPolygon(ghost, box);
             }
         }
@@ -1564,6 +1571,83 @@ sealed class BoardPanel : Panel
             }
         }
         Invalidate();
+    }
+
+    public void SetPanelGhosts(double[] ox, double[] oy, double[] rot)
+    {
+        ArrayGhosts.Clear();
+        if (ox == null || oy == null || rot == null)
+        {
+            Invalidate();
+            return;
+        }
+        int n = ox.Length;
+        if (oy.Length < n) n = oy.Length;
+        if (rot.Length < n) n = rot.Length;
+        if (n < 2)
+        {
+            Invalidate();
+            return;
+        }
+        double ox0 = ox[0];
+        double oy0 = oy[0];
+        for (int k = 1; k < n; k++)
+        {
+            double pr = rot[k];
+            double th = pr * Math.PI / 180.0;
+            double c = Math.Cos(th);
+            double s = Math.Sin(th);
+            bool spin = Math.Abs(pr) > 1e-12;
+            foreach (var p in Parts)
+            {
+                double nx, ny;
+                if (spin)
+                {
+                    double dx = p.X - ox0;
+                    double dy = p.Y - oy0;
+                    nx = ox[k] + dx * c - dy * s;
+                    ny = oy[k] + dx * s + dy * c;
+                }
+                else
+                {
+                    nx = p.X + ox[k];
+                    ny = p.Y + oy[k];
+                }
+                ArrayGhosts.Add(new BoardPart
+                {
+                    Refdes = p.Refdes,
+                    X = nx,
+                    Y = ny,
+                    W = p.W,
+                    H = p.H,
+                    Rot = p.Rot + pr,
+                });
+            }
+        }
+        Invalidate();
+    }
+
+    void DrawPcbFrame(Graphics g, float width)
+    {
+        if (PcbW < 0.01 || PcbH < 0.01)
+            return;
+        using var pen = new Pen(Color.FromArgb(160, 80, 180, 220), 0f);
+        pen.Width = width;
+        pen.DashStyle = DashStyle.Dash;
+        var dummy = new BoardPart();
+        var pts = new PointF[4];
+        double[] xs = { PcbOx, PcbOx + PcbW, PcbOx + PcbW, PcbOx };
+        double[] ys = { PcbOy, PcbOy, PcbOy + PcbH, PcbOy + PcbH };
+        for (int i = 0; i < 4; i++)
+        {
+            dummy.X = xs[i];
+            dummy.Y = ys[i];
+            CadWorld(dummy, out double wx, out double wy);
+            pts[i] = new PointF(
+                (float)((wx - Origin[0]) * Ppm),
+                (float)((Origin[3] - wy) * Ppm));
+        }
+        g.DrawPolygon(pen, pts);
     }
 
     static bool gpSel(GraphicPad g) => g.Selected;

@@ -4,7 +4,15 @@ from zipfile import ZipFile
 
 from gerber_ocr.job_cli import run_job
 from gerber_ocr.job_ops import dump_plc, load_plc_ex
-from gerber_ocr.smt_prog import parse_crb_text, parse_samsung_opt_bytes, parse_smt_program, parse_ygx_text
+from gerber_ocr.smt_prog import (
+    parse_crb_text,
+    parse_panels_blob,
+    parse_samsung_opt_bytes,
+    parse_smt_program,
+    parse_ygx_text,
+    panel_copy_xy,
+    write_program_sidecars,
+)
 
 CRB = """[LotNames]
 LotNum	Lot	Lane
@@ -275,10 +283,14 @@ LotNum	Lot	Lane
 [PartsData]
 IDNUM	NAME	C	FA	FE
 1	R0603	10k	FA0010	8
+[BoardData<1>]
+X=120
+Y=80
+Z=1.6
 [PatternAttribute<1>]
 IDNUM	PNUM	OX	OY	ROT
 1	1	0	0	0
-2	2	100	0	0
+2	2	100	0	180
 [PositionData<1>]
 X	Y	A	C	PARTS	SIDE	B
 10.0	20.0	90	R1	1	T	1
@@ -296,6 +308,44 @@ def test_crb_pattern_attribute_keeps_first_panel():
     assert abs(by["R1"].x - 10) < 1e-9
     assert by["R1"].extra.get("pnum") == "1"
     assert abs(float(by["R1"].extra.get("panel_ox") or 0)) < 1e-9
+    assert abs(float(by["R1"].extra.get("board_x") or 0) - 120) < 1e-9
+    assert abs(float(by["R1"].extra.get("board_y") or 0) - 80) < 1e-9
+    blob = by["R1"].extra.get("panels") or ""
+    panels = parse_panels_blob(blob)
+    assert [(n, ox, oy, rot) for n, ox, oy, rot in panels] == [
+        (1, 0.0, 0.0, 0.0),
+        (2, 100.0, 0.0, 180.0),
+    ]
+
+
+def test_program_sidecars_and_panel_copy(tmp_path: Path):
+    gx, gy = panel_copy_xy(10.0, 20.0, 100.0, 0.0, 180.0, 0.0, 0.0)
+    assert abs(gx - 90.0) < 1e-9
+    assert abs(gy - (-20.0)) < 1e-9
+    tx, ty = panel_copy_xy(10.0, 20.0, 100.0, 0.0, 0.0)
+    assert abs(tx - 110.0) < 1e-9
+    assert abs(ty - 20.0) < 1e-9
+
+    src = tmp_path / "p.crb"
+    src.write_text(CRB_PANEL, encoding="utf-8")
+    job = run_job(action="crb-import", input=str(src), out=str(tmp_path / "c.plc"))
+    notes = Path(job["out"]).with_suffix(".notes").read_text(encoding="utf-8")
+    assert "board=120" in notes.replace(".0", "")
+    assert "panels=2" in notes
+    board = Path(job["out"]).with_suffix(".board").read_text(encoding="utf-8")
+    assert "120" in board and "80" in board
+    tiles = Path(job["out"]).with_suffix(".tiles").read_text(encoding="utf-8")
+    lines = [ln for ln in tiles.splitlines() if ln and not ln.startswith("index")]
+    assert len(lines) == 2
+    assert lines[0].split("\t")[7].startswith("0")
+    assert "180" in lines[1].split("\t")[7]
+    ysrc = tmp_path / "t.ygx"
+    ysrc.write_text(YGX, encoding="utf-8")
+    yjob = run_job(action="ygx-import", input=str(ysrc), out=str(tmp_path / "y.plc"))
+    assert Path(yjob["out"]).with_suffix(".board").is_file()
+    info = write_program_sidecars(parse_crb_text(CRB_PANEL), tmp_path / "direct.plc")
+    assert info.get("panels") == 2
+    assert abs(float(info.get("size_x") or 0) - 120) < 1e-9
 
 
 def test_set_mark_from_selected_pads(tmp_path: Path):

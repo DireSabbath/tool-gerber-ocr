@@ -338,6 +338,8 @@ static class Gv
     public const string ImportYgx = "\u5bfc\u5165\u96c5\u9a6c\u54c1YGX";
     public const string ImportOpt = "\u5bfc\u5165\u4e09\u661fOPT";
     public const string AllSides = "\u5168\u90e8\u9762";
+    public const string TopSideOnly = "\u4ec5T\u9762";
+    public const string BotSideOnly = "\u4ec5B\u9762";
     public const string SetMark1 = "\u8bbe\u4e3a MARK1 \u5750\u6807\uff08\u9009\u4e2d\u710a\u76d8\u8d28\u5fc3\uff09";
     public const string SetMark2 = "\u8bbe\u4e3a MARK2 \u5750\u6807\uff08\u9009\u4e2d\u710a\u76d8\u8d28\u5fc3\uff09";
     public const string SetMark3 = "\u8bbe\u4e3a MARK3 \u5750\u6807\uff08\u9009\u4e2d\u710a\u76d8\u8d28\u5fc3\uff09";

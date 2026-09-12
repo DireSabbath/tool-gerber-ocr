@@ -203,6 +203,11 @@ def test_winforms_project_is_gerview_stack():
     assert ".notes" in src
     assert "CenterOnMm" in src
     assert "SetArrayGhosts" in src
+    assert "SetPanelGhosts" in src
+    assert "PcbW" in src
+    assert "DrawPcbFrame" in src
+    assert "FinishProgramImport" in src
+    assert "FilterCoordSide" in src
     assert "UndoDeletedPads" in src
     assert "LiveChanged" in src
     assert "InsertAtCross" in src
