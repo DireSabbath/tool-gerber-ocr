@@ -12,7 +12,7 @@ from .gerber import (
     query_geom_ids,
     union_bounds,
 )
-from .pad_geom import obround_poly
+from .pad_geom import polygon_poly
 
 
 def mm_to_px(
@@ -164,26 +164,41 @@ def _fill_region(draw: ImageDraw.ImageDraw, r: Region, to_px, fill: int) -> None
 def _fill_flash(
     draw: ImageDraw.ImageDraw, f: Flash, to_px, ppm: float, fill: int
 ) -> None:
+    """smt-mes `_pil_flash`: R rectangle, O rounded_rectangle stadium, P n-gon, else circle."""
     cx, cy = to_px((f.x, f.y))
     rw = f.width * ppm / 2.0
     rh = f.height * ppm / 2.0
     box = [cx - rw, cy - rh, cx + rw, cy + rh]
+    kind = str(f.kind or "C").upper()
     outline = getattr(f, "outline", ()) or ()
+    if kind == "R":
+        draw.rectangle(box, fill=fill)
+        return
+    if kind == "O":
+        draw.rounded_rectangle(box, radius=min(rw, rh), fill=fill)
+        return
+    if kind == "P":
+        if len(outline) >= 3:
+            pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
+        else:
+            dia = max(abs(f.width), abs(f.height), 0.05)
+            pts = [to_px(p) for p in polygon_poly(f.x, f.y, dia, 6)]
+        if len(pts) >= 3:
+            draw.polygon(pts, fill=fill)
+        return
+    if kind == "C":
+        r = max(rw, rh)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
+        return
     if len(outline) >= 3:
         pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
         draw.polygon(pts, fill=fill)
         return
-    kind = f.kind.upper()
-    if kind in ("R", "M"):
+    if kind in ("M",):
         draw.rectangle(box, fill=fill)
-    elif kind == "O":
-        pts = [to_px(p) for p in obround_poly(f.x, f.y, f.width, f.height)]
-        if len(pts) >= 3:
-            draw.polygon(pts, fill=fill)
-        else:
-            draw.ellipse(box, fill=fill)
-    else:
-        draw.ellipse(box, fill=fill)
+        return
+    r = max(rw, rh)
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
 
 
 def _stroke(

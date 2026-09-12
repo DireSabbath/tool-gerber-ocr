@@ -82,19 +82,16 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "DrawImageUnscaled(_aa" in overlay
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
-    pad_aa = board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
-    assert "EnsurePadTints" in pad_aa
-    assert "SmoothingMode.HighQuality" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    assert "CreateOblongPath" in board
-    assert "CreatePolygonPath" in board
-    assert "g.FillPath" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
-    assert "DrawPadEdgesAa" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    fill = board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
-    assert "Pts.Length >= 8" not in fill
-    assert "LooksLikeEllipse" not in fill
-    assert "path.AddEllipse" in fill
-    assert "path.AddRectangle" in fill
-    assert "FillMode.Alternate" in fill
+    paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "OverlayAa" in paint
+    assert "DrawPadEdgesAa" not in paint
+    assert "SmoothingMode.None" in paint
+    assert "SmoothingMode.HighQuality" not in paint
+    assert "DrawPadEdgesAa" not in board
+    assert "CreateOblongPath" not in board
+    assert "CreatePolygonPath" not in board
+    assert "LooksLikeEllipse" not in board
+    assert "Pts.Length >= 8" not in board
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]

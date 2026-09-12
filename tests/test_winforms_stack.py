@@ -50,18 +50,17 @@ def test_winforms_project_is_gerview_stack():
     assert "DrawImage" in paint
     assert "NearestNeighbor" in paint
     assert "HighQualityBicubic" not in paint
-    assert "DrawPadEdgesAa" in src
-    assert "SmoothingMode.HighQuality" in src
-    assert "CreateOblongPath" in src
-    assert "g.FillPath" in src
-    assert "CreatePolygonPath" in src
-    assert "g.FillEllipse" in src
+    paint_into = src[src.find("void PaintBoardInto") : src.find("bool PanByScrollWindow")]
+    assert "DrawPadEdgesAa" not in src
+    assert "CreateOblongPath" not in src
+    assert "CreatePolygonPath" not in src
+    assert "SmoothingMode.HighQuality" not in src
     assert "LooksLikeEllipse" not in src
-    fill = src[src.find("void DrawOnePadFill") : src.find("void EnsurePadTints")]
-    assert "Pts.Length >= 8" not in fill
-    assert "0.12 * span" not in fill
-    assert "path.AddEllipse" in fill
-    assert "FillMode.Alternate" in fill
+    assert "Pts.Length >= 8" not in src
+    assert "0.12 * span" not in src
+    assert "OverlayAa" in paint_into
+    assert "SmoothingMode.None" in paint_into
+    assert "g.FillEllipse" in src
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint
@@ -168,7 +167,7 @@ def test_winforms_project_is_gerview_stack():
     assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")]
     assert "抗锯齿跳过" in src
     assert "ScheduleAaTile" in src
-    assert "Interval = 50" in src
+    assert "Interval = 120" in src
     assert "--gerber" in src
     assert "--cache=" in src
     assert "--origin=" in src
@@ -178,6 +177,11 @@ def test_winforms_project_is_gerview_stack():
     assert "Resampling.BOX" in preview
     assert "LANCZOS" not in preview
     assert "compose_window" in preview
+    tile_fn = preview[preview.find("def write_aa_tile") :]
+    assert "size=(dw, dh)" in tile_fn
+    assert "dpi * 2" not in tile_fn
+    assert "dw * 2" not in tile_fn
+    assert "rounded_rectangle" in (ROOT / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     assert "write_job_cache" in preview
     assert "save_preview_outputs" in preview
     assert "write_face_pngs" in preview
@@ -689,8 +693,10 @@ def test_winforms_aa_tile_vector_window(tmp_path):
     lz_stair, lz_unique, lz_reds, _lz = edge_shape(lanczos)
     vec_stair, vec_unique, vec_reds, vec_img = edge_shape(vector)
     assert vec_img.size == dest
-    assert any(20 < r < 180 for r in vec_reds)
-    # PNG upsample of a ~15px flash stays chunky; vector 2x+coverage downsample is round.
+    # smt-mes 1:1 PIL fill is binary; roundness is screen-resolution geometry, not coverage gray.
+    assert vec_img.getpixel((dest[0] // 2, dest[1] // 2))[0] > 180
+    assert vec_img.getpixel((2, 2))[0] < 20
+    # PNG upsample of a ~15px flash stays chunky; 1:1 vector idle redraw is round.
     assert vec_stair < lz_stair
     assert vec_unique > lz_unique
     assert vec_unique >= 40

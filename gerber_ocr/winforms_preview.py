@@ -548,7 +548,7 @@ def write_aa_tile(
     ppm: float | None = None,
     cache=None,
 ) -> None:
-    """Visible window at client pixels. Prefer vector compose_window (2x + coverage downsample)."""
+    """smt-mes idle full redraw: vector at client W×H (1:1). Wheel stays NN blit."""
     import math
 
     from PIL import Image
@@ -608,20 +608,19 @@ def write_aa_tile(
             bounds = (xmin, ymin, xmax, ymax)
             span_x = max(xmax - xmin, 1e-9)
             dpi = float(dw) / span_x * 25.4
-            hi = compose_window(
+            # smt-mes _pil_flash: Image.new(W,H) then ellipse/rectangle/rounded_rectangle.
+            tile = compose_window(
                 layers,
                 bounds,
-                dpi * 2.0,
+                dpi,
                 src_px=(ix0, iy0, ix1, iy1),
-                size=(dw * 2, dh * 2),
+                size=(dw, dh),
             )
-            if hi.size == (8, 8) and (dw > 8 or dh > 8):
+            if tile.size == (8, 8) and (dw > 8 or dh > 8):
                 raise RuntimeError("aa-vector-empty")
-            if hi.size[0] >= 8 and hi.size[1] >= 8:
-                tile = _resize_aa(hi, (dw, dh))
-                if _tile_lit(tile):
-                    tile.save(out_png)
-                    return
+            if tile.size[0] >= 8 and tile.size[1] >= 8 and _tile_lit(tile):
+                tile.save(out_png)
+                return
         except Exception as exc:
             sys.stderr.write("aa-vector: {0}\n".format(exc))
     png_fallback()

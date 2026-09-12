@@ -256,21 +256,84 @@ def test_preview_pads_write_aperture_kinds(tmp_path):
     assert "flash" not in kinds
 
 
-def test_cs_overlay_matches_gerbervs_aperture_paths():
+def test_cs_paint_has_no_pad_aa_overlay():
     root = __import__("pathlib").Path(__file__).resolve().parents[1]
     board = (root / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
-    fill = board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
-    assert "CreateOblongPath" in fill
-    assert "CreatePolygonPath" in fill
-    assert "path.AddEllipse" in fill
-    assert "path.AddRectangle" in fill
-    assert "path.AddPolygon" in fill
-    assert "g.FillPath" in fill
-    assert 'kind == "C"' in fill
-    assert 'kind == "R"' in fill
-    assert 'kind == "O"' in fill
-    assert 'kind == "P"' in fill
+    main = (root / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "DrawPadEdgesAa" not in board
+    assert "void DrawOnePadFill" not in board
+    assert "CreateOblongPath" not in board
+    assert "CreatePolygonPath" not in board
     assert "LooksLikeEllipse" not in board
-    aa = board[board.find("static bool ShouldAaFill") : board.find("void DrawOnePadFill")]
-    assert "gp.Kind" in aa
-    assert '"path"' in aa
+    assert "OverlayAa" in paint
+    assert "DrawImageUnscaled(_aa" in board
+    assert "Interval = 120" in main
+
+
+def test_smtmes_aa_tile_is_client_1to1():
+    root = __import__("pathlib").Path(__file__).resolve().parents[1]
+    preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
+    tile = preview[preview.find("def write_aa_tile") :]
+    assert "size=(dw, dh)" in tile
+    assert "dpi * 2" not in tile
+    assert "dw * 2" not in tile
+    fill = (root / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
+    body = fill[fill.find("def _fill_flash") : fill.find("def _stroke")]
+    assert "rounded_rectangle" in body
+    assert "polygon_poly" in body
+    assert "max(rw, rh)" in body
+
+
+def test_smtmes_raster_apertures_match_pil_flash():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.render import rasterize_layers
+
+    layer = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n"
+        "%ADD10C,1.0*%\n%ADD11R,1.2X0.6*%\n%ADD12O,2.0X0.6*%\n%ADD13P,1.0X6*%\n"
+        "D10*\nX0Y0D03*\nD11*\nX3000000Y0D03*\nD12*\nX7000000Y0D03*\n"
+        "D13*\nX11000000Y0D03*\nM02*\n",
+        path="apers.gbx",
+    )
+    img, _, _ = rasterize_layers(
+        [layer], dpi=2540, pad_mm=0.0, bounds=(-0.7, -0.5, 12.0, 0.5), size=(1270, 100)
+    )
+    arr = np.array(img) > 40
+    assert arr.any()
+
+    def crop_mm(xmin, xmax):
+        x0 = int(round((xmin + 0.7) * 100))
+        x1 = int(round((xmax + 0.7) * 100))
+        return arr[:, max(0, x0) : max(x0 + 1, x1)]
+
+    circle = crop_mm(-0.55, 0.55)
+    rect = crop_mm(2.35, 3.65)
+    stadium = crop_mm(5.95, 8.05)
+    hexagon = crop_mm(10.45, 11.55)
+    assert circle.any() and rect.any() and stadium.any() and hexagon.any()
+
+    def lit_bbox(m):
+        ys, xs = np.where(m)
+        return int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+
+    cw, ch = lit_bbox(circle)
+    assert abs(cw - ch) <= 3
+    sw, sh = lit_bbox(stadium)
+    assert sw > sh * 2
+    mid = stadium.shape[0] // 2
+    # Parallel sides of a stadium stay wide; an AABB ellipse would already neck in.
+    y = mid - 12
+    stadium_w = int(stadium[y].sum()) if 0 <= y < stadium.shape[0] else 0
+    ellipse_w = int(round(200.0 * np.sqrt(max(0.0, 1.0 - (12.0 / 30.0) ** 2))))
+    assert stadium_w > ellipse_w + 8
+    rw, rh = lit_bbox(rect)
+    assert rw > rh
+    hw, hh = lit_bbox(hexagon)
+    assert hw > 70 and hh > 70
+    # Hexagon is not a filled circle: columns away from center are shorter than the mid row.
+    hx = hexagon.shape[1] // 2
+    hy = hexagon.shape[0] // 2
+    mid_h = int(hexagon[:, hx].sum()) if hexagon[:, hx].any() else 0
+    edge_h = int(hexagon[:, max(0, hx - 28)].sum())
+    assert mid_h > edge_h + 4

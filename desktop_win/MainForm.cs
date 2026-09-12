@@ -30,7 +30,7 @@ sealed class MainForm : Form
     readonly ListView _layers = new();
     readonly ListView _coords = new();
     readonly Label _moveHint = new();
-    readonly Timer _aaTimer = new() { Interval = 50 };
+    readonly Timer _aaTimer = new() { Interval = 120 };
     bool _busy;
     bool _previewLive;
     bool _tileBusy;
