@@ -47,6 +47,36 @@ def ellipse_poly(cx: float, cy: float, hw: float, hh: float, n: int = 20) -> Pol
     )
 
 
+def obround_poly(cx: float, cy: float, w: float, h: float, n: int = 24) -> Poly:
+    """Gerber O aperture: rectangle with semicircle caps (stadium), not an ellipse."""
+    w, h = abs(float(w)), abs(float(h))
+    if min(w, h) < 1e-9:
+        return rect_poly(cx, cy, max(w, 0.05), max(h, 0.05))
+    if abs(w - h) < 1e-6:
+        return ellipse_poly(cx, cy, w / 2.0, h / 2.0, n=max(n, 16))
+    n_cap = max(8, n // 2)
+    pts: list[tuple[float, float]] = []
+    if w >= h:
+        r = h / 2.0
+        dx = w / 2.0 - r
+        for i in range(n_cap + 1):
+            ang = -math.pi / 2.0 + math.pi * i / n_cap
+            pts.append((cx + dx + r * math.cos(ang), cy + r * math.sin(ang)))
+        for i in range(n_cap + 1):
+            ang = math.pi / 2.0 + math.pi * i / n_cap
+            pts.append((cx - dx + r * math.cos(ang), cy + r * math.sin(ang)))
+    else:
+        r = w / 2.0
+        dy = h / 2.0 - r
+        for i in range(n_cap + 1):
+            ang = math.pi * i / n_cap
+            pts.append((cx + r * math.cos(ang), cy + dy + r * math.sin(ang)))
+        for i in range(n_cap + 1):
+            ang = math.pi + math.pi * i / n_cap
+            pts.append((cx + r * math.cos(ang), cy - dy + r * math.sin(ang)))
+    return _dedupe_ring(pts)
+
+
 def rect_poly(cx: float, cy: float, w: float, h: float) -> Poly:
     hw, hh = max(w, 0.05) / 2.0, max(h, 0.05) / 2.0
     return (
@@ -83,6 +113,8 @@ def flash_poly(flash) -> Poly:
     h = float(getattr(flash, "height", 0.0) or w)
     if kind in ("R", "M"):
         return rect_poly(flash.x, flash.y, w, h)
+    if kind == "O":
+        return obround_poly(flash.x, flash.y, w, h)
     return ellipse_poly(flash.x, flash.y, max(w, 0.05) / 2.0, max(h, 0.05) / 2.0)
 
 

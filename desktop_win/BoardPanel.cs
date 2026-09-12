@@ -932,14 +932,20 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// GerView flash edges at the current zoom: AntiAlias + HighQuality
-    /// pixel offset, FillEllipse/FillPolygon. Do not bicubic-stretch _board.
+    /// Zoom-time pad fills in client pixels. A board-pixel FillEllipse under
+    /// ScaleTransform makes GDI+ AA look like flowers; only true circles use
+    /// FillEllipse, and only after mapping to screen pixels.
     /// </summary>
     void DrawPadEdgesAa(Graphics g)
     {
         if (GraphicPads.Count == 0)
             return;
         EnsurePadTints();
+        var state = g.Save();
+        g.ResetTransform();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingQuality = CompositingQuality.HighQuality;
         Color last = Color.Empty;
         SolidBrush? fill = null;
         try
@@ -961,43 +967,66 @@ sealed class BoardPanel : Panel
         finally
         {
             fill?.Dispose();
+            g.Restore(state);
         }
     }
 
     void DrawOnePadFill(Graphics g, GraphicPad gp, Brush fill)
     {
-        float gw = (float)(Math.Abs(gp.W) * Ppm);
-        float gh = (float)(Math.Abs(gp.H) * Ppm);
-        if (gw < 0.15f && gh < 0.15f)
+        float sx = Math.Max(ScaleFactorX, 1e-4f);
+        float sy = Math.Max(ScaleFactorY, 1e-4f);
+        int dx = ViewDx();
+        int dy = ViewDy();
+        float gw = (float)(Math.Abs(gp.W) * Ppm * sx);
+        float gh = (float)(Math.Abs(gp.H) * Ppm * sy);
+        if (gw < 0.8f && gh < 0.8f)
             return;
-        bool ellipse = gp.Pts != null && gp.Pts.Length >= 8;
-        if (!ellipse)
+        float cx = dx + (float)((gp.X - Origin[0]) * Ppm * sx);
+        float cy = dy + (float)((Origin[3] - gp.Y) * Ppm * sy);
+        if (IsCirclePad(gp))
         {
-            double span = Math.Max(Math.Abs(gp.W), Math.Abs(gp.H));
-            ellipse = span > 1e-6 && Math.Abs(gp.W - gp.H) <= 0.12 * span;
-        }
-        if (ellipse)
-        {
-            float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
-            float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-            g.FillEllipse(fill, gx, gy, Math.Max(gw, 0.2f), Math.Max(gh, 0.2f));
+            float d = Math.Max(Math.Max(gw, gh), 0.8f);
+            g.FillEllipse(fill, cx - d / 2f, cy - d / 2f, d, d);
             return;
         }
-        var outline = ScreenPoly(gp);
+        var outline = ClientPoly(gp, dx, dy, sx, sy);
         if (outline.Length >= 3)
         {
             g.FillPolygon(fill, outline);
             return;
         }
-        float rx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
-        float ry = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-        g.FillPolygon(fill, new[]
+        g.FillRectangle(fill, cx - gw / 2f, cy - gh / 2f, Math.Max(gw, 0.8f), Math.Max(gh, 0.8f));
+    }
+
+    static bool IsCirclePad(GraphicPad gp)
+    {
+        double w = Math.Abs(gp.W), h = Math.Abs(gp.H);
+        double span = Math.Max(w, h);
+        if (span < 1e-9 || Math.Abs(w - h) > 0.08 * span)
+            return false;
+        if (gp.Pts == null || gp.Pts.Length < 8)
+            return false;
+        double rMin = double.MaxValue, rMax = 0;
+        for (int i = 0; i < gp.Pts.Length; i++)
         {
-            new PointF(rx, ry),
-            new PointF(rx + gw, ry),
-            new PointF(rx + gw, ry + gh),
-            new PointF(rx, ry + gh),
-        });
+            double px = gp.Pts[i].X - gp.X;
+            double py = gp.Pts[i].Y - gp.Y;
+            double r = Math.Sqrt(px * px + py * py);
+            if (r < rMin) rMin = r;
+            if (r > rMax) rMax = r;
+        }
+        return rMax > 1e-9 && (rMax - rMin) / rMax <= 0.12;
+    }
+
+    PointF[] ClientPoly(GraphicPad gp, int dx, int dy, float sx, float sy)
+    {
+        var board = ScreenPoly(gp);
+        if (board.Length < 3)
+            return board;
+        var pts = new PointF[board.Length];
+        for (int i = 0; i < board.Length; i++)
+            pts[i] = new PointF(dx + board[i].X * sx, dy + board[i].Y * sy);
+        return pts;
     }
 
     void EnsurePadTints()
