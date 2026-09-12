@@ -745,3 +745,328 @@ def parse_specctra_text(text: str) -> list[Placement]:
 
 def parse_specctra(path: str | Path) -> list[Placement]:
     return parse_specctra_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+# PADS ASCII, Gerber Job, IPC-2581 pads (industrial CAM / SMT CAD).
+
+PADS_HEAD_RE = re.compile(r"!PADS-POWERPCB-V[\d.]+-([A-Z]+)!", re.I)
+PADS_PIN_RE = re.compile(r"^([A-Za-z]{1,8}\d{1,5}[A-Za-z]?)[.\-](\S+)$")
+
+
+def _pads_unit_scale(text: str) -> float:
+    m = PADS_HEAD_RE.search(text or "")
+    if m:
+        u = m.group(1).upper()
+        if u in {"MILS", "MIL"}:
+            return 0.0254
+        if u in {"INCH", "INCHES", "IN"}:
+            return 25.4
+        return 1.0
+    if re.search(r"(?im)^\s*UNITS?\s+MILS?\b", text or ""):
+        return 0.0254
+    if re.search(r"(?im)^\s*UNITS?\s+INCH", text or ""):
+        return 25.4
+    return 1.0
+
+
+def _pads_side(token: str) -> str:
+    u = str(token or "").upper()
+    if u[:1] in {"B", "D"} or "BOT" in u or "BACK" in u:
+        return "B"
+    return "T"
+
+
+def parse_pads_ascii_text(text: str) -> list[Placement]:
+    """Mentor PADS Layout ASCII *PART* (GerView-class SMT CAD import)."""
+    scale = _pads_unit_scale(text)
+    rows: list[Placement] = []
+    section = ""
+    pending: dict | None = None
+
+    def add(ref, pkg, x, y, rot, side):
+        if not ref:
+            return
+        extra = {"cad": "PADS"}
+        if side:
+            extra["side"] = _pads_side(side)
+        rows.append(
+            Placement(
+                ref,
+                float(x) * scale,
+                float(y) * scale,
+                float(rot or 0),
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "PADS",
+                part=str(pkg or ""),
+                extra=extra,
+            )
+        )
+
+    def side_of(bits):
+        for tok in bits:
+            if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                return tok
+        return "TOP"
+
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line.startswith("*"):
+            inner = line[1:]
+            if inner.upper().startswith("SIGNAL") or line.endswith("*"):
+                section = inner.split("*", 1)[0].upper() if inner.upper().startswith("SIGNAL") else line.strip("*").upper()
+                pending = None
+                continue
+        if not line or line.startswith("#") or line.startswith("!"):
+            continue
+        if section not in {"PART", "PARTS", "COMPONENT", "COMPONENTS"}:
+            continue
+        bits = line.split()
+        is_ref = bool(bits and re.match(r"^[A-Za-z]+", bits[0]))
+        if is_ref and len(bits) >= 4:
+            try:
+                x, y = float(bits[2]), float(bits[3])
+            except ValueError:
+                x = None
+            else:
+                try:
+                    rot = float(bits[4]) if len(bits) > 4 else 0.0
+                except ValueError:
+                    rot = 0.0
+                add(bits[0], bits[1], x, y, rot, side_of(bits))
+                pending = None
+                continue
+        if pending is not None and len(bits) >= 2:
+            try:
+                x, y = float(bits[0]), float(bits[1])
+            except ValueError:
+                x = None
+            else:
+                try:
+                    rot = float(bits[2]) if len(bits) > 2 else 0.0
+                except ValueError:
+                    rot = 0.0
+                add(pending.get("ref"), pending.get("pkg"), x, y, rot, side_of(bits))
+                pending = None
+                continue
+        if is_ref:
+            pending = {"ref": bits[0], "pkg": bits[1] if len(bits) > 1 else ""}
+    return rows
+
+
+def parse_pads_ascii(path: str | Path) -> list[Placement]:
+    return parse_pads_ascii_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_pads_ascii_nets_text(text: str) -> list[dict]:
+    rows: list[dict] = []
+    section = ""
+    net = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("*"):
+            inner = line[1:]
+            if inner.upper().startswith("SIGNAL"):
+                section = "SIGNAL"
+                net = inner[6:].lstrip("*").strip()
+                continue
+            if line.endswith("*"):
+                section = line.strip("*").upper()
+                net = ""
+                continue
+        if section != "SIGNAL":
+            continue
+        if not net:
+            net = line.split()[0] if line else ""
+            continue
+        for tok in line.replace(",", " ").split():
+            m = PADS_PIN_RE.match(tok)
+            if m:
+                rows.append({"refdes": m.group(1), "pin": m.group(2), "net": net})
+    return rows
+
+
+def parse_pads_ascii_nets(path: str | Path) -> list[dict]:
+    return parse_pads_ascii_nets_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_gbrjob_text(text: str) -> list[dict]:
+    """Ucamco Gerber Job File FilesAttributes -> layer role/side/function."""
+    import json
+
+    data = json.loads(text)
+    items = data.get("FilesAttributes") or data.get("filesAttributes") or []
+    rows: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        path = str(item.get("Path") or item.get("path") or "")
+        ff = item.get(".FileFunction") or item.get("FileFunction") or item.get("file_function") or []
+        bits = [str(x) for x in ([ff] if isinstance(ff, str) else ff) if str(x).strip()]
+        blob = " ".join(bits).lower()
+        role = ""
+        for key, role_n in _LAYER_ROLE.items():
+            if key in blob:
+                role = role_n
+                break
+        side = ""
+        joined = [b.lower() for b in bits]
+        if any(t in {"bottom", "bot", "back"} for t in joined) or "bottom" in blob:
+            side = "B"
+        elif any(t in {"top", "front"} for t in joined) or "top" in blob:
+            side = "T"
+        rows.append(
+            {
+                "path": path,
+                "name": Path(path).name,
+                "function": ("FileFunction," + ",".join(bits)) if bits else "",
+                "role": role,
+                "side": side,
+            }
+        )
+    return rows
+
+
+def parse_gbrjob(path: str | Path) -> list[dict]:
+    return parse_gbrjob_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def find_gbrjob(folder: str | Path) -> Path | None:
+    folder = Path(folder)
+    if folder.is_file():
+        if folder.suffix.lower() == ".gbrjob":
+            return folder
+        folder = folder.parent
+    try:
+        for child in folder.iterdir():
+            if child.is_file() and child.suffix.lower() == ".gbrjob":
+                return child
+    except OSError:
+        return None
+    return None
+
+
+def files_from_gbrjob(path: str | Path) -> list[str]:
+    path = Path(path)
+    out: list[str] = []
+    seen: set[str] = set()
+    for spec in parse_gbrjob(path):
+        raw = spec.get("path") or ""
+        if not raw:
+            continue
+        cand = Path(raw)
+        if not cand.is_file():
+            cand = path.parent / Path(raw).name
+        if not cand.is_file():
+            cand = path.parent / raw
+        if not cand.is_file() or cand.suffix.lower() == ".gbrjob":
+            continue
+        key = str(cand)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return out
+
+
+def apply_gbrjob_file_functions(parsed: dict, specs) -> int:
+    n = 0
+    by = {}
+    for spec in specs or []:
+        name = Path(str(spec.get("path") or spec.get("name") or "")).name.lower()
+        if name:
+            by[name] = spec
+    for path, layer in dict(parsed or {}).items():
+        spec = by.get(Path(str(path)).name.lower())
+        if spec is None:
+            continue
+        ff = spec.get("function") or ""
+        if ff:
+            try:
+                layer.file_function = ff
+            except Exception:
+                pass
+            n += 1
+    return n
+
+
+def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer":
+    """IPC-2581 Pad/Location (+ PadStack) as flashes for the same grab path as ODB features."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    root = ET.fromstring(text)
+    scale = _ipc2581_scale(root)
+    stacks: dict[str, tuple[str, float, float]] = {}
+    for el in root.iter():
+        if _local(el.tag) not in {"PadStack", "Padstack", "PadstackDef"}:
+            continue
+        name = _attr(el, "name", "nameRef")
+        kind, w, h = "C", 0.5, 0.5
+        for ch in el.iter():
+            ln = _local(ch.tag)
+            if ln == "Circle":
+                d = _float(_attr(ch, "diameter", "Diameter"))
+                if d > 0:
+                    kind, w, h = "C", d, d
+            elif ln in {"Rect", "Rectangle"}:
+                w = _float(_attr(ch, "width", "Width"))
+                h = _float(_attr(ch, "height", "Height")) or w
+                if w > 0:
+                    kind = "R"
+        if name:
+            stacks[name.lower()] = (kind, w, h)
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    for el in root.iter():
+        if _local(el.tag) != "Pad":
+            continue
+        x = _attr(el, "x", "X")
+        y = _attr(el, "y", "Y")
+        if x == "" or y == "":
+            x = y = ""
+            for ch in el:
+                if _local(ch.tag) in {"Location", "Xform", "Transform"}:
+                    x = _attr(ch, "x", "X")
+                    y = _attr(ch, "y", "Y")
+                    if x != "" and y != "":
+                        break
+        if x == "" or y == "":
+            continue
+        stack = _attr(el, "stack", "padStack", "padStackRef", "padstack").lower()
+        kind, w, h = stacks.get(stack, ("C", 0.5, 0.5))
+        ww, hh = w * scale, h * scale
+        d = dcode(kind, ww, hh)
+        flashes.append(Flash("ipc2581", _float(x) * scale, _float(y) * scale, ww, hh, kind, d))
+    ff = "FileFunction,Copper"
+    return GerberLayer(
+        path=path,
+        unit="mm",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=["ipc2581"],
+        source_names=[Path(path).name],
+        file_function=ff,
+    )
+
+
+def parse_ipc2581_pads(path: str | Path):
+    path = Path(path)
+    return parse_ipc2581_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

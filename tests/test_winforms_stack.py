@@ -270,6 +270,16 @@ def test_winforms_project_is_gerview_stack():
     assert "ExtractOdbPads" in src
     assert "ExportShortage" in src
     assert "ApplyIpc2581Layers" in src
+    assert "pads-import" in src
+    assert "gbrjob-apply" in src
+    assert "ipc2581-pads" in src
+    assert "mycronic-export" in src
+    assert "samsung-export" in src
+    assert "ImportPadsAscii" in src
+    assert "ApplyGbrjob" in src
+    assert "ExtractIpc2581Pads" in src
+    assert "ExportMycronic" in src
+    assert "ExportSamsung" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

@@ -247,6 +247,11 @@ static class Gv
     public const string Shortage = "\u7f3a\u6599\u8868";
     public const string OdbPads = "\u4eceODB\u63d0\u53d6\u710a\u76d8";
     public const string Ipc2581Layers = "\u5e94\u7528IPC2581\u53e0\u5c42";
+    public const string ImportPads = "\u5bfc\u5165PADS";
+    public const string ApplyGbrjob = "\u5e94\u7528GerberJob";
+    public const string Ipc2581Pads = "\u4eceIPC2581\u63d0\u53d6\u710a\u76d8";
+    public const string MycronicExport = "\u5bfc\u51faMycronic";
+    public const string SamsungExport = "\u5bfc\u51faSamsung";
 }
 
 

@@ -71,7 +71,7 @@ GERBER_EXTS = {
     ".exc",
 }
 
-IMPORT_EXTS = GERBER_EXTS | {".dxf", ".dwg", ".kcjson", ".kc"}
+IMPORT_EXTS = GERBER_EXTS | {".dxf", ".dwg", ".kcjson", ".kc", ".gbrjob", ".asc"}
 SKIP_DIR_NAMES = {
     ".git",
     "__pycache__",
@@ -264,9 +264,26 @@ def job_key(name: str) -> str:
 
 
 def collect_job_gerbers(path: str | Path) -> list[str]:
-    """打开单个文件时带上同工程其它层；合并导出的单 .gbx 只开它自己。"""
+    """打开单个文件时带上同工程其它层；合并导出的单 .gbx 只开它自己。Ucamco .gbrjob 按 FilesAttributes 选层。"""
     path = Path(path)
+    if path.suffix.lower() == ".gbrjob":
+        from .cad_cam import files_from_gbrjob
+
+        found = files_from_gbrjob(path)
+        if found:
+            return found
+        return collect_gerbers(path.parent)
     if path.is_dir():
+        try:
+            from .cad_cam import find_gbrjob, files_from_gbrjob
+
+            job = find_gbrjob(path)
+        except Exception:
+            job = None
+        if job is not None:
+            found = files_from_gbrjob(job)
+            if found:
+                return found
         return collect_gerbers(path)
     files = collect_gerbers(path.parent)
     resolved = path.resolve()

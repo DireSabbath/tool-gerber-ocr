@@ -68,6 +68,21 @@ def view_kind_for(path: str) -> str:
     return "unknown"
 
 
+def view_kind_from_function(ff: str, fallback: str = "unknown") -> str:
+    low = str(ff or "").lower()
+    if "paste" in low:
+        return "paste"
+    if "legend" in low or "silk" in low:
+        return "silk"
+    if "mask" in low or "resist" in low:
+        return "mask"
+    if "profile" in low or "outline" in low:
+        return "outline"
+    if "copper" in low or "signal" in low:
+        return "copper"
+    return fallback
+
+
 def layer_side(layer: ViewLayer) -> str:
     """front / back / both / none from filename (gtl vs gbl, 表面 vs 里面)."""
     if getattr(layer, "kind", "") == "coord":
@@ -345,7 +360,7 @@ def build_view_layers(
         ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False),
     ]
     for i, (path, g) in enumerate(gerbers):
-        kind = view_kind_for(path)
+        kind = view_kind_from_function(getattr(g, "file_function", ""), view_kind_for(path))
         mask = None
         if full_masks:
             img, origin, ppm = rasterize_layers(

@@ -300,7 +300,10 @@ sealed class MainForm : Form
         item(file, Gv.ImportGencad, ImportGencad);
         item(file, Gv.ImportIdf, ImportIdf);
         item(file, Gv.ImportDsn, ImportDsn);
+        item(file, Gv.ImportPads, ImportPadsAscii);
         item(file, Gv.OdbPads, ExtractOdbPads);
+        item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
+        item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
         item(file, Gv.ImportStock, ImportStock);
         item(file, Gv.MergeCadBom, MergeCadBom);
@@ -317,6 +320,8 @@ sealed class MainForm : Form
         item(file, Gv.CentroidExport, ExportCentroid);
         item(file, Gv.PanasonicExport, ExportPanasonic);
         item(file, Gv.FujiExport, ExportFuji);
+        item(file, Gv.MycronicExport, ExportMycronic);
+        item(file, Gv.SamsungExport, ExportSamsung);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -1899,6 +1904,56 @@ sealed class MainForm : Form
         using var dlg = new OpenFileDialog { Title = Gv.Ipc2581Layers, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunCam("ipc2581-layers", "--input " + Q(dlg.FileName), Gv.Ipc2581Layers);
+    }
+
+    void ImportPadsAscii()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportPads, Filter = "PADS ASCII|*.asc;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pads.plc");
+        string args = "-m gerber_ocr job --action pads-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportPads, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ExtractIpc2581Pads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.Ipc2581Pads, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-ipc2581-pads.plc");
+        string args = "-m gerber_ocr job --action ipc2581-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.Ipc2581Pads, () => { LoadParts(outp); Flash(Gv.Ipc2581Pads); });
+    }
+
+    void ApplyGbrjob()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ApplyGbrjob, Filter = "Gerber Job|*.gbrjob;*.json|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunCam("gbrjob-apply", "--input " + Q(dlg.FileName), Gv.ApplyGbrjob);
+    }
+
+    void ExportMycronic()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.MycronicExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "mycronic.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action mycronic-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.MycronicExport, () => Flash(Gv.MycronicExport));
+    }
+
+    void ExportSamsung()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.SamsungExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "samsung.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action samsung-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.SamsungExport, () => Flash(Gv.SamsungExport));
     }
 
     void ImportBom()

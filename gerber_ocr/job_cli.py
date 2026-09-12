@@ -41,6 +41,8 @@ from .job_ops import (
     write_centroid_csv,
     write_panasonic_csv,
     write_fuji_csv,
+    write_mycronic_csv,
+    write_samsung_csv,
     assign_barcodes,
     check_kitting,
     write_kitting_list,
@@ -63,6 +65,12 @@ from .cad_cam import (
     stamp_board_box,
     parse_specctra,
     parse_ipc2581_layers,
+    parse_pads_ascii,
+    parse_pads_ascii_nets,
+    parse_gbrjob,
+    files_from_gbrjob,
+    apply_gbrjob_file_functions,
+    parse_ipc2581_pads,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
@@ -1088,6 +1096,16 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
 
+    if action == "mycronic-export":
+        path = write_mycronic_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "samsung-export":
+        path = write_samsung_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
     if action == "ipc356-import":
         recs = parse_ipc356(kw.get("input") or plc)
         info = apply_ipc356(placements, recs)
@@ -1284,6 +1302,56 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         info["action"] = action
         info["out"] = str(dest)
         return info
+
+    if action == "pads-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_pads_ascii(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        nets = parse_pads_ascii_nets(srcp)
+        if nets:
+            info["nets"] = apply_cad_nets(placements, nets).get("matched", 0)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "gbrjob-apply":
+        srcp = Path(kw.get("input") or plc)
+        specs = parse_gbrjob(srcp)
+        n = 0
+        if kw.get("cache"):
+            layers, origin, ppm = _load_cache(kw)
+            n = apply_layer_roles(layers, specs)
+            parsed = {}
+            for la in layers or []:
+                g = getattr(la, "parsed", None)
+                pth = getattr(la, "path", None) or getattr(la, "name", "")
+                if g is not None and pth:
+                    parsed[str(pth)] = g
+            if parsed:
+                apply_gbrjob_file_functions(parsed, specs)
+            from .winforms_preview import write_job_cache
+
+            write_job_cache(kw.get("cache"), layers, origin, ppm)
+        dest.write_text(json.dumps(specs, ensure_ascii=False, indent=2), encoding="utf-8")
+        dest.with_suffix(".notes").write_text("layers={0} applied={1}\n".format(len(specs), n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "layers": len(specs), "applied": n}
+
+    if action == "ipc2581-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_ipc2581_pads(srcp)
+        comps = components_from_layers([g], source="ipc2581")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0}\n".format(len(rows)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows)}
 
     raise SystemExit("unknown job action %s" % action)
 

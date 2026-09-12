@@ -65,6 +65,20 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
         elif kind == "dxf":
             drawing, _note = value
             dxf_parsed[path] = drawing
+    try:
+        from .cad_cam import apply_gbrjob_file_functions, find_gbrjob, parse_gbrjob
+
+        job = None
+        for path in files:
+            if Path(path).suffix.lower() == ".gbrjob":
+                job = Path(path)
+                break
+        if job is None and files:
+            job = find_gbrjob(Path(files[0]).parent)
+        if job is not None:
+            apply_gbrjob_file_functions(parsed, parse_gbrjob(job))
+    except Exception:
+        pass
     if do_ocr:
         _progress(n, n, "ocr")
     result, layers, origin, ppm, _note = assemble_loaded_job(

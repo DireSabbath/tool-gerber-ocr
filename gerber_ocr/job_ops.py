@@ -1227,6 +1227,50 @@ def write_fuji_csv(placements, path: str | Path) -> Path:
     return path
 
 
+def write_mycronic_csv(placements, path: str | Path) -> Path:
+    """Mycronic TPSys pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#MYCRONIC", "Ref,X,Y,A,Pnr,Skip"]
+    for p in sort_for_run(placements):
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+                1 if is_skipped(p) else 0,
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_samsung_csv(placements, path: str | Path) -> Path:
+    """Hanwha / Samsung SM pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#SAMSUNG-SM", "Ref,X,Y,R,Skip,Part"]
+    for p in sort_for_run(placements):
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                1 if is_skipped(p) else 0,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def assign_barcodes(placements, *, program: str = "") -> int:
     """SMT kitting barcode: material (or program-material) when missing."""
     n = 0
@@ -1403,10 +1447,14 @@ def load_inventory(path: str | Path) -> dict[str, dict]:
             "warehouse": str(extra.get("warehouse") or extra.get("wh") or ""),
             "feeder": str(extra.get("feeder") or extra.get("\u4f9b\u6599\u5668") or ""),
         }
+        subst = str(extra.get("subst") or extra.get("alt") or extra.get("substitute") or "")
+        rec["subst"] = subst
         out[str(mat).strip().upper()] = rec
         code = rec["barcode"].upper()
         if code:
             out.setdefault(code, rec)
+        if subst.strip():
+            out.setdefault(subst.strip().upper(), rec)
     return out
 
 
@@ -1440,6 +1488,8 @@ def apply_inventory(placements, inventory: dict | None) -> int:
         if hit.get("feeder") and not extra_get(p, "feeder", "\u4f9b\u6599\u5668"):
             extra["feeder"] = hit["feeder"]
         extra["stock"] = str(hit.get("qty") or 0)
+        if hit.get("subst"):
+            extra["subst"] = hit["subst"]
         p.extra = extra
         n += 1
     return n
@@ -1469,6 +1519,10 @@ def check_kitting(placements, inventory=None) -> dict:
         have = None
         if inventory:
             rec = inventory.get(str(mat).upper())
+            if rec is None:
+                alt = extra_get(rows[0], "subst", "alt", "substitute", "\u66ff\u4ee3", "\u66ff\u4ee3\u6599")
+                if alt:
+                    rec = inventory.get(str(alt).upper())
             if rec is None:
                 issues.append({"refdes": mat, "err": "stock-missing", "need": demand, "have": 0})
                 shortages.append({"material": mat, "need": demand, "have": 0})

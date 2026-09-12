@@ -264,6 +264,11 @@ def test_home_and_gerview_commands_live_in_winforms():
         "Shortage",
         "OdbPads",
         "Ipc2581Layers",
+        "ImportPads",
+        "ApplyGbrjob",
+        "Ipc2581Pads",
+        "MycronicExport",
+        "SamsungExport",
     ):
         assert s in CS, s
 
@@ -405,6 +410,15 @@ def test_remaining_python_feature_hooks():
     assert "def gerber_from_odb_features" in Path(ROOT / "gerber_ocr" / "odb.py").read_text(encoding="utf-8")
     assert "def load_inventory" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def apply_layer_roles" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "pads-import" in job_src
+    assert "gbrjob-apply" in job_src
+    assert "ipc2581-pads" in job_src
+    assert "mycronic-export" in job_src
+    assert "samsung-export" in job_src
+    assert "def parse_pads_ascii" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_gbrjob" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_mycronic_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_samsung_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():
