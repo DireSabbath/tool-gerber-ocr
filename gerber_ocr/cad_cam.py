@@ -1032,23 +1032,42 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
             next_d += 1
         return d_of[key]
 
-    for el in root.iter():
-        if _local(el.tag) != "Pad":
-            continue
+    def xy_of(el):
         x = _attr(el, "x", "X")
         y = _attr(el, "y", "Y")
-        if x == "" or y == "":
-            x = y = ""
-            for ch in el:
-                if _local(ch.tag) in {"Location", "Xform", "Transform"}:
-                    x = _attr(ch, "x", "X")
-                    y = _attr(ch, "y", "Y")
-                    if x != "" and y != "":
-                        break
-        if x == "" or y == "":
+        if x != "" and y != "":
+            return x, y
+        for ch in el:
+            if _local(ch.tag) in {"Location", "Xform", "Transform"}:
+                x = _attr(ch, "x", "X")
+                y = _attr(ch, "y", "Y")
+                if x != "" and y != "":
+                    return x, y
+        return "", ""
+
+    for el in root.iter():
+        tag = _local(el.tag)
+        if tag == "Pad":
+            x, y = xy_of(el)
+            if x == "" or y == "":
+                continue
+            stack = _attr(el, "stack", "padStack", "padStackRef", "padstack").lower()
+            kind, w, h = stacks.get(stack, ("C", 0.5, 0.5))
+        elif tag in {"Fiducial", "Fid"}:
+            x, y = xy_of(el)
+            if x == "" or y == "":
+                continue
+            kind, w, h = "C", 1.0, 1.0
+        elif tag == "Hole":
+            x, y = xy_of(el)
+            if x == "" or y == "":
+                continue
+            dia = _float(_attr(el, "diameter", "Diameter"))
+            if dia <= 0:
+                dia = 0.3
+            kind, w, h = "C", dia, dia
+        else:
             continue
-        stack = _attr(el, "stack", "padStack", "padStackRef", "padstack").lower()
-        kind, w, h = stacks.get(stack, ("C", 0.5, 0.5))
         ww, hh = w * scale, h * scale
         d = dcode(kind, ww, hh)
         flashes.append(Flash("ipc2581", _float(x) * scale, _float(y) * scale, ww, hh, kind, d))
@@ -1070,3 +1089,118 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
 def parse_ipc2581_pads(path: str | Path):
     path = Path(path)
     return parse_ipc2581_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+
+def _cad_unit_scale(text: str, default: float = 1.0) -> float:
+    head = (text or "")[:4096]
+    if re.search(r"(?im)\bUNITS?\s*[:=]?\s*INCH", head) or re.search(r"(?im)\bUNIT\s*=\s*inch", head):
+        return 25.4
+    if re.search(r"(?im)\bUNITS?\s*[:=]?\s*MILS?\b", head) or re.search(r"(?im)\bGRID\s+MILS?\b", head):
+        return 0.0254
+    if re.search(r"(?im)\bUNITS?\s*[:=]?\s*MM\b", head) or re.search(r"(?im)\bUNIT\s*=\s*mm", head):
+        return 1.0
+    return default
+
+
+def parse_eagle_mnt_text(text: str, *, path: str = "") -> list[Placement]:
+    """CadSoft / Autodesk Eagle mount file (.mnt top, .drd bottom)."""
+    scale = _cad_unit_scale(text, 1.0)
+    side0 = "B" if re.search(r"(bot|bottom|drd)", Path(path).name.lower()) else "T"
+    rows: list[Placement] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line[0] in {";", "#", "%"}:
+            continue
+        if line.startswith("*") or line.upper().startswith("GRID"):
+            continue
+        bits = [tok for tok in line.replace(",", " ").split() if tok]
+        if len(bits) < 4 or not re.match(r"^[A-Za-z]+", bits[0]):
+            continue
+        try:
+            x, y, rot = float(bits[1]), float(bits[2]), float(bits[3])
+        except ValueError:
+            continue
+        part = bits[4] if len(bits) > 4 else ""
+        pkg = bits[5] if len(bits) > 5 else ""
+        side = side0
+        for tok in bits[4:]:
+            if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                side = _pads_side(tok)
+        extra = {"cad": "EAGLE", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(
+                bits[0],
+                x * scale,
+                y * scale,
+                rot,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "EAGLE",
+                part=str(part or pkg or ""),
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_eagle_mnt(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_eagle_mnt_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_orcad_max_text(text: str) -> list[Placement]:
+    """OrCAD Layout MAX ASCII .PARTS (industrial SMT CAD when GerView has no MAX importer)."""
+    scale = _cad_unit_scale(text, 0.0254)
+    rows: list[Placement] = []
+    section = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("."):
+            section = line.split()[0].lstrip(".").upper()
+            continue
+        if section and section not in {"PARTS", "PART", "COMPONENTS", "COMPONENT"}:
+            continue
+        bits = [tok for tok in line.replace(",", " ").split() if tok]
+        if len(bits) < 4 or not re.match(r"^[A-Za-z]+", bits[0]):
+            continue
+        pkg = bits[1] if len(bits) > 1 else ""
+        try:
+            x, y = float(bits[2]), float(bits[3])
+        except (ValueError, IndexError):
+            continue
+        try:
+            rot = float(bits[4]) if len(bits) > 4 else 0.0
+        except ValueError:
+            rot = 0.0
+        side = "T"
+        for tok in bits[4:]:
+            if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                side = _pads_side(tok)
+        extra = {"cad": "ORCAD", "side": side}
+        rows.append(
+            Placement(
+                bits[0],
+                x * scale,
+                y * scale,
+                rot,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "ORCAD",
+                part=str(pkg or ""),
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_orcad_max(path: str | Path) -> list[Placement]:
+    return parse_orcad_max_text(Path(path).read_text(encoding="utf-8", errors="replace"))

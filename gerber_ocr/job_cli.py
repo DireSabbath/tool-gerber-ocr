@@ -43,6 +43,7 @@ from .job_ops import (
     write_fuji_csv,
     write_mycronic_csv,
     write_samsung_csv,
+    write_siplace_csv,
     assign_barcodes,
     check_kitting,
     write_kitting_list,
@@ -71,6 +72,8 @@ from .cad_cam import (
     files_from_gbrjob,
     apply_gbrjob_file_functions,
     parse_ipc2581_pads,
+    parse_eagle_mnt,
+    parse_orcad_max,
 )
 from .netlist import apply_ipc356, parse_ipc356, write_ipc356
 from .cam_ops import (
@@ -1106,6 +1109,11 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
 
+    if action == "siplace-export":
+        path = write_siplace_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
     if action == "ipc356-import":
         recs = parse_ipc356(kw.get("input") or plc)
         info = apply_ipc356(placements, recs)
@@ -1352,6 +1360,32 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(rows, dest)
         dest.with_suffix(".notes").write_text("count={0}\n".format(len(rows)), encoding="utf-8")
         return {"action": action, "out": str(dest), "count": len(rows)}
+
+    if action == "eagle-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_eagle_mnt(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "orcad-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_orcad_max(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
 
     raise SystemExit("unknown job action %s" % action)
 

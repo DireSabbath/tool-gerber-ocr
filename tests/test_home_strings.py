@@ -269,6 +269,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "Ipc2581Pads",
         "MycronicExport",
         "SamsungExport",
+        "ImportEagle",
+        "ImportOrcad",
+        "SiplaceExport",
     ):
         assert s in CS, s
 
@@ -419,6 +422,12 @@ def test_remaining_python_feature_hooks():
     assert "def parse_gbrjob" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def write_mycronic_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def write_samsung_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "eagle-import" in job_src
+    assert "orcad-import" in job_src
+    assert "siplace-export" in job_src
+    assert "def parse_eagle_mnt" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_orcad_max" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_siplace_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

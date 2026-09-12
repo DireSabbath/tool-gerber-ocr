@@ -1271,6 +1271,28 @@ def write_samsung_csv(placements, path: str | Path) -> Path:
     return path
 
 
+def write_siplace_csv(placements, path: str | Path) -> Path:
+    """ASM SIPLACE pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#SIPLACE", "Ref,X,Y,Phi,Part,Skip"]
+    for p in sort_for_run(placements):
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+                1 if is_skipped(p) else 0,
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def assign_barcodes(placements, *, program: str = "") -> int:
     """SMT kitting barcode: material (or program-material) when missing."""
     n = 0

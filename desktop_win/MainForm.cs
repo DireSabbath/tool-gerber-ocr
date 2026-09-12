@@ -301,6 +301,8 @@ sealed class MainForm : Form
         item(file, Gv.ImportIdf, ImportIdf);
         item(file, Gv.ImportDsn, ImportDsn);
         item(file, Gv.ImportPads, ImportPadsAscii);
+        item(file, Gv.ImportEagle, ImportEagleMnt);
+        item(file, Gv.ImportOrcad, ImportOrcadMax);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -322,6 +324,7 @@ sealed class MainForm : Form
         item(file, Gv.FujiExport, ExportFuji);
         item(file, Gv.MycronicExport, ExportMycronic);
         item(file, Gv.SamsungExport, ExportSamsung);
+        item(file, Gv.SiplaceExport, ExportSiplace);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -1777,7 +1780,7 @@ sealed class MainForm : Form
 
     void ImportPnp()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportPnp, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        using var dlg = new OpenFileDialog { Title = Gv.ImportPnp, Filter = "CSV / Excel / POS|*.csv;*.xlsx;*.xls;*.txt;*.pos|*.*|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1954,6 +1957,42 @@ sealed class MainForm : Form
         WritePartsPlc(plc);
         string args = "-m gerber_ocr job --action samsung-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.SamsungExport, () => Flash(Gv.SamsungExport));
+    }
+
+
+    void ImportEagleMnt()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportEagle, Filter = "Eagle|*.mnt;*.drd;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-eagle.plc");
+        string args = "-m gerber_ocr job --action eagle-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportEagle, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportOrcadMax()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportOrcad, Filter = "OrCAD MAX|*.max;*.txt;*.asc|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-orcad.plc");
+        string args = "-m gerber_ocr job --action orcad-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportOrcad, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ExportSiplace()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.SiplaceExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "siplace.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action siplace-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.SiplaceExport, () => Flash(Gv.SiplaceExport));
     }
 
     void ImportBom()

@@ -280,6 +280,12 @@ def test_winforms_project_is_gerview_stack():
     assert "ExtractIpc2581Pads" in src
     assert "ExportMycronic" in src
     assert "ExportSamsung" in src
+    assert "eagle-import" in src
+    assert "orcad-import" in src
+    assert "siplace-export" in src
+    assert "ImportEagleMnt" in src
+    assert "ImportOrcadMax" in src
+    assert "ExportSiplace" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

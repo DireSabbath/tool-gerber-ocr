@@ -160,6 +160,7 @@ _HEADER_MAP = {
     "package": "footprint",
     "pkg": "footprint",
     "val": "part",
+    "phi": "rotation",
     "midx(mm)": "x",
     "midy(mm)": "y",
     "cx": "x",

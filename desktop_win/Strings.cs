@@ -252,6 +252,9 @@ static class Gv
     public const string Ipc2581Pads = "\u4eceIPC2581\u63d0\u53d6\u710a\u76d8";
     public const string MycronicExport = "\u5bfc\u51faMycronic";
     public const string SamsungExport = "\u5bfc\u51faSamsung";
+    public const string ImportEagle = "\u5bfc\u5165Eagle";
+    public const string ImportOrcad = "\u5bfc\u5165OrCAD";
+    public const string SiplaceExport = "\u5bfc\u51faSIPLACE";
 }
 
 
