@@ -372,6 +372,10 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportBoardstation" in src
     assert "ExportCharmhigh" in src
     assert "ExportMirae" in src
+    assert "lpkf-export" in src
+    assert "ExportLpkf" in src
+    assert "*.kicad_pcb" in src
+    assert "*.brd" in src
     assert "SameSlot" in src
     assert "SamePolar" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")

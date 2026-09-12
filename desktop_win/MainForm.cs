@@ -351,6 +351,7 @@ sealed class MainForm : Form
         item(file, Gv.QuadExport, ExportQuad);
         item(file, Gv.CharmhighExport, ExportCharmhigh);
         item(file, Gv.MiraeExport, ExportMirae);
+        item(file, Gv.LpkfExport, ExportLpkf);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -1372,8 +1373,18 @@ sealed class MainForm : Form
         StartPython(args, Gv.MiraeExport, () => Flash(Gv.MiraeExport));
     }
 
-
-
+    void ExportLpkf()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.LpkfExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "lpkf.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action lpkf-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.LpkfExport, () => Flash(Gv.LpkfExport));
+    }
 
     void ExportJuki()
     {
@@ -1620,7 +1631,7 @@ sealed class MainForm : Form
 
     void ImportKicadPos()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportKicad, Filter = "KiCad POS|*.pos;*.csv;*.txt|*.*|*.*" };
+        using var dlg = new OpenFileDialog { Title = Gv.ImportKicad, Filter = "KiCad|*.pos;*.kicad_pcb;*.kicad_mod;*.csv;*.txt;*.net|*.*|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2451,7 +2462,7 @@ sealed class MainForm : Form
 
     void ImportEagleMnt()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportEagle, Filter = "Eagle|*.mnt;*.drd;*.txt|*.*|*.*" };
+        using var dlg = new OpenFileDialog { Title = Gv.ImportEagle, Filter = "Eagle|*.brd;*.mnt;*.drd;*.txt|*.*|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);

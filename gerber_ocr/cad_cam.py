@@ -1508,6 +1508,63 @@ def parse_eagle_mnt(path: str | Path) -> list[Placement]:
     return parse_eagle_mnt_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
 
 
+def parse_eagle_brd_text(text: str, *, path: str = "") -> list[Placement]:
+    """Autodesk Eagle board XML <element> (mm)."""
+    xml = re.sub(r"<!DOCTYPE[^>]*>", "", text or "", count=1, flags=re.I)
+    xml = xml.lstrip("\ufeff")
+    rows: list[Placement] = []
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return rows
+    for el in root.iter():
+        if _local(el.tag).lower() != "element":
+            continue
+        name = _attr(el, "name")
+        if not re.match(r"^[A-Za-z]+", name or ""):
+            continue
+        x = _float(_attr(el, "x"))
+        y = _float(_attr(el, "y"))
+        rot = _attr(el, "rot") or "R0"
+        ru = rot.upper()
+        side = "B" if "M" in ru else "T"
+        ang = 0.0
+        rm = re.search(r"(-?\d+(?:\.\d*)?)", ru)
+        if rm:
+            ang = float(rm.group(1))
+        pkg = _attr(el, "package")
+        val = _attr(el, "value") or pkg
+        extra = {"cad": "EAGLE", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(
+                name,
+                x,
+                y,
+                ang,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "EAGLE",
+                part=str(val or ""),
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_eagle_brd(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_eagle_brd_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def looks_like_eagle_brd(text: str) -> bool:
+    blob = (text or "")[:262144].lower()
+    return "<eagle" in blob and "<element" in blob
+
+
 def parse_orcad_max_text(text: str) -> list[Placement]:
     """OrCAD Layout MAX ASCII .PARTS (industrial SMT CAD when GerView has no MAX importer)."""
     scale = _cad_unit_scale(text, 0.0254)
@@ -1873,6 +1930,132 @@ def parse_kicad_pos_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_kicad_pos(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_kicad_pos_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def _paren_blocks(text: str, names: tuple[str, ...]) -> list[str]:
+    out: list[str] = []
+    i = 0
+    n = len(text or "")
+    low = (text or "").lower()
+    while i < n:
+        hit = -1
+        for name in names:
+            tok = "(" + name
+            j = low.find(tok, i)
+            if j < 0:
+                continue
+            end = j + len(tok)
+            if end < n and low[end] not in " \t\n\r\")":
+                continue
+            if hit < 0 or j < hit:
+                hit = j
+        if hit < 0:
+            break
+        depth = 0
+        k = hit
+        while k < n:
+            ch = text[k]
+            if ch == '"':
+                k += 1
+                while k < n and text[k] != '"':
+                    k += 2 if text[k] == "\\" else 1
+                k += 1
+                continue
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    out.append(text[hit : k + 1])
+                    i = k + 1
+                    break
+            k += 1
+        else:
+            break
+    return out
+
+
+def parse_kicad_pcb_text(text: str, *, path: str = "") -> list[Placement]:
+    """KiCad board file (.kicad_pcb) footprint / module (mm)."""
+    rows: list[Placement] = []
+    for block in _paren_blocks(text or "", ("footprint", "module")):
+        if "exclude_from_pos_files" in block:
+            continue
+        atm = re.search(
+            r"\(at\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?",
+            block,
+        )
+        if not atm:
+            continue
+        x, y = float(atm.group(1)), float(atm.group(2))
+        rot = float(atm.group(3) or 0)
+        refm = re.search(r'\(property\s+"Reference"\s+"([^"]+)"', block)
+        if not refm:
+            refm = re.search(r'\(fp_text\s+reference\s+"?([^)\s"]+)"?', block, re.I)
+        valm = re.search(r'\(property\s+"Value"\s+"([^"]+)"', block)
+        if not valm:
+            valm = re.search(r'\(fp_text\s+value\s+"?([^)\s"]+)"?', block, re.I)
+        pkgm = re.match(r'\((?:footprint|module)\s+"([^"]+)"', block, re.I)
+        if not pkgm:
+            pkgm = re.match(r"\((?:footprint|module)\s+(\S+)", block, re.I)
+        layer = ""
+        lm = re.search(r'\(layer\s+"?([^)\s"]+)"?', block, re.I)
+        if lm:
+            layer = lm.group(1)
+        lu = layer.upper()
+        side = "B" if lu.startswith("B") or "BACK" in lu or "BOTTOM" in lu else "T"
+        ref = (refm.group(1) if refm else "") or ""
+        if not ref or not re.match(r"^[A-Za-z]+", ref):
+            continue
+        pkg = pkgm.group(1) if pkgm else ""
+        val = valm.group(1) if valm else pkg
+        extra = {"cad": "KICAD", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        pad = re.search(
+            r'\(pad\s+"?1"?[\s\S]{0,240}?\(at\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)',
+            block,
+        )
+        if not pad:
+            pad = re.search(
+                r'\(pad\s+"A1"[\s\S]{0,240}?\(at\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)',
+                block,
+                re.I,
+            )
+        if pad:
+            dx, dy = float(pad.group(1)), float(pad.group(2))
+            rad = math.radians(rot)
+            extra["polar_x"] = str(round(dx * math.cos(rad) - dy * math.sin(rad), 4))
+            extra["polar_y"] = str(round(dx * math.sin(rad) + dy * math.cos(rad), 4))
+            extra["pin"] = "1"
+        rows.append(
+            Placement(
+                ref,
+                x,
+                y,
+                rot,
+                0,
+                0.0,
+                0.0,
+                0.9,
+                "KICAD",
+                part=str(val or ""),
+                extra=extra,
+            )
+        )
+    return rows
+
+
+def parse_kicad_pcb(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_kicad_pcb_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def looks_like_kicad_pcb(text: str) -> bool:
+    head = (text or "")[:8192].lower()
+    if "(kicad_pcb" in head:
+        return True
+    return ("(footprint" in head or "(module" in head) and "(at" in head
 
 
 def parse_zuken_fte_text(text: str, *, path: str = "") -> list[Placement]:

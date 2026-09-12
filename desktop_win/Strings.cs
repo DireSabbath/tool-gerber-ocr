@@ -300,6 +300,7 @@ static class Gv
     public const string MiraeExport = "\u5bfc\u51faMirae";
     public const string SameSlot = "\u9009\u4e2d\u540c\u69fd\u4f4d";
     public const string SamePolar = "\u9009\u4e2d\u540c\u6781\u6027";
+    public const string LpkfExport = "\u5bfc\u51faLPKF";
 }
 
 

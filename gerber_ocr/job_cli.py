@@ -62,6 +62,7 @@ from .job_ops import (
     write_quad_csv,
     write_charmhigh_csv,
     write_mirae_csv,
+    write_lpkf_csv,
     assign_feeders,
     assign_stations,
     assign_slots,
@@ -101,9 +102,13 @@ from .cad_cam import (
     apply_gbrjob_file_functions,
     parse_ipc2581_pads,
     parse_eagle_mnt,
+    parse_eagle_brd,
+    looks_like_eagle_brd,
     parse_orcad_max,
     parse_cadence,
     parse_kicad_pos,
+    parse_kicad_pcb,
+    looks_like_kicad_pcb,
     parse_kicad_nets,
     parse_zuken_fte,
     parse_altium_pnp,
@@ -1469,7 +1474,13 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "eagle-import":
         srcp = Path(kw.get("input") or plc)
-        imported = parse_eagle_mnt(srcp)
+        peek = (
+            srcp.read_text(encoding="utf-8", errors="replace")[:262144] if srcp.is_file() else ""
+        )
+        if srcp.suffix.lower() == ".brd" or looks_like_eagle_brd(peek):
+            imported = parse_eagle_brd(srcp)
+        else:
+            imported = parse_eagle_mnt(srcp)
         placements, info = apply_cad_placements(placements, imported)
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text(
@@ -1565,11 +1576,18 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
     if action == "kicad-import":
         srcp = Path(kw.get("input") or plc)
         info = {"matched": 0, "added": 0}
-        if srcp.suffix.lower() == ".net":
+        suf = srcp.suffix.lower()
+        if suf == ".net":
             nets = parse_kicad_nets(srcp)
             info.update(apply_cad_nets(placements, nets))
         else:
-            imported = parse_kicad_pos(srcp)
+            peek = (
+                srcp.read_text(encoding="utf-8", errors="replace")[:8192] if srcp.is_file() else ""
+            )
+            if suf in {".kicad_pcb", ".kicad_mod"} or looks_like_kicad_pcb(peek):
+                imported = parse_kicad_pcb(srcp)
+            else:
+                imported = parse_kicad_pos(srcp)
             placements, info = apply_cad_placements(placements, imported)
             netp = srcp.with_suffix(".net")
             if netp.is_file():
@@ -1889,6 +1907,15 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "mirae-export":
         path = write_mirae_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "lpkf-export":
+        path = write_lpkf_csv(
             placements,
             dest if dest.suffix else dest.with_suffix(".csv"),
             side=kw.get("side") or "T",

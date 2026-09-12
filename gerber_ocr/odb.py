@@ -28,7 +28,14 @@ def looks_like_odb_features(text: str) -> bool:
     gerberish = sum(1 for ln in lines[:40] if ln.startswith("%") or ln.endswith("*"))
     if gerberish >= 3:
         return False
-    p_n = sum(1 for ln in lines[:80] if P_HEAD.match(ln) or ln[:2].upper() in {"A ", "S ", "T ", "B "})
+    p_n = sum(
+        1
+        for ln in lines[:80]
+        if P_HEAD.match(ln)
+        or ln[:2].upper() in {"A ", "S ", "T ", "B "}
+        or ln.upper().startswith("PAD ")
+        or ln.upper().startswith("BARCODE ")
+    )
     dollar = sum(1 for ln in lines[:80] if ln.startswith("$") and len(ln) > 1)
     return (p_n >= 1 and dollar >= 1) or (p_n >= 3)
 
@@ -240,8 +247,8 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
         if not parts:
             continue
         head = parts[0].upper()
-        if P_HEAD.match(line):
-            parsed = _parse_p(parts)
+        if P_HEAD.match(line) or head == "PAD":
+            parsed = _parse_p(["P"] + parts[1:] if head == "PAD" else parts)
             if not parsed:
                 continue
             x, y, _rot, sym, pol = parsed
@@ -273,7 +280,7 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
                 continue
             arc_draws(xs, ys, xe, ye, xc, yc, cw, 0.15 * scale, pol)
             continue
-        if head == "B" and len(parts) >= 3:
+        if head in {"B", "BARCODE"} and len(parts) >= 3:
             try:
                 x, y = float(parts[1]), float(parts[2])
             except ValueError:
