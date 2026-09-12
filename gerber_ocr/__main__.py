@@ -96,7 +96,8 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
         src = [Path(p) for p in srcs]
 
-    meta = write_preview(src, Path(args.out), do_ocr=bool(getattr(args, "ocr", False)), side=getattr(args, "side", None) or None)
+    dpi = int(getattr(args, "dpi", 0) or 0)
+    meta = write_preview(src, Path(args.out), do_ocr=bool(getattr(args, "ocr", False)), side=getattr(args, "side", None) or None, dpi=dpi if dpi > 0 else None)
 
     print(json.dumps(meta, ensure_ascii=False))
 
@@ -440,6 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     prev.add_argument("-o", "--out", required=True, help="预览 PNG 路径")
 
     prev.add_argument("--ocr", action="store_true", help="识别丝印位号")
+
+    prev.add_argument("--dpi", type=int, default=0, help="preview DPI")
 
     prev.add_argument("--side", default="", help="front/T or back/B")
 

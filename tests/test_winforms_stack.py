@@ -155,7 +155,7 @@ def test_winforms_project_is_gerview_stack():
     assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void GrabCoords")]
     assert "抗锯齿跳过" in src
     assert "ScheduleAaTile" in src
-    assert "Interval = 150" in src
+    assert "Interval = 50" in src
     assert "--gerber" in src
     assert "--cache=" in src
     assert "--origin=" in src

@@ -165,3 +165,6 @@ def test_import_dialog_refresh_lists_gbo_and_scrollbar(tmp_path):
     src = Path("desktop_win/ImportListForm.cs").read_text(encoding="utf-8")
     assert "class ImportListForm" in src
     assert "[DIR] " in src
+    assert "SelectionMode.MultiExtended" in src
+    assert "FolderBrowserDialog" in src
+    assert "SelectedPaths" in src

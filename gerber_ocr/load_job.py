@@ -62,6 +62,7 @@ def assemble_loaded_job(
     *,
     do_ocr: bool,
     side: str | None = None,
+    dpi: int | None = None,
 ) -> tuple[PipelineResult, list, tuple, float, str]:
     gerber_files = [f for f in files if Path(f).suffix.lower() not in SKIP_PARSE]
     dxf_files = [f for f in files if Path(f).suffix.lower() in DXF_SUF]
@@ -88,9 +89,10 @@ def assemble_loaded_job(
         extra = placements_from_dxf(drawing)
         result.placements.extend(extra)
         result.notes.append(f"DXF {Path(path).name} \u6587\u5b57 {len(extra)}")
+    use_dpi = int(dpi) if dpi and int(dpi) > 0 else preview_dpi(max(len(files), 1))
     layers, origin, ppm = build_view_layers(
         files,
-        dpi=preview_dpi(max(len(files), 1)),
+        dpi=use_dpi,
         parsed=parsed,
         drawings=dxf_parsed,
         full_masks=True,

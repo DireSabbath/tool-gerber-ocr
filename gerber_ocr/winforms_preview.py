@@ -38,7 +38,7 @@ def _progress(i: int, n: int, name: str) -> None:
     sys.stdout.flush()
 
 
-def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None = None) -> dict:
+def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None = None, dpi: int | None = None) -> dict:
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from .load_job import assemble_loaded_job, parse_import_path
@@ -82,7 +82,7 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
     if do_ocr:
         _progress(n, n, "ocr")
     result, layers, origin, ppm, _note = assemble_loaded_job(
-        files, parsed, dxf_parsed, do_ocr=do_ocr, side=side
+        files, parsed, dxf_parsed, do_ocr=do_ocr, side=side, dpi=dpi
     )
     if side:
         from .view_layers import layer_side

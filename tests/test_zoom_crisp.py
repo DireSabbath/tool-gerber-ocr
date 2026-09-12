@@ -73,3 +73,14 @@ def test_winforms_zoom_uses_hq_bicubic_and_frame():
     assert "PanByScrollWindow" in cs
     assert "Negative" in cs
     assert "g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel)" in cs
+    assert "void OverlayAa" in cs
+    assert "g.DrawImage(_aa, new RectangleF" in cs
+    board = (root / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
+    wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
+    assert "DropAa()" not in wheel
+    mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]
+    assert "DropAa()" not in mouseup
+    zoom = board[board.find("void ZoomToMm") : board.find("void ClearArrayGhosts")]
+    assert "DropAa()" not in zoom
+    assert "void ShouldDrawParts" in board
+    assert "GraphicPads.Count > 0" in board[board.find("bool ShouldDrawParts") : board.find("void DrawBoardVis")]
