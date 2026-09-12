@@ -50,6 +50,9 @@ def test_winforms_project_is_gerview_stack():
     assert "DrawImage" in paint
     assert "NearestNeighbor" in paint
     assert "HighQualityBicubic" not in paint
+    assert "DrawPadEdgesAa" in src
+    assert "PixelOffsetMode.HighQuality" in src
+    assert "g.FillEllipse" in src
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint

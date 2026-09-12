@@ -82,6 +82,13 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "DrawImageUnscaled(_aa" in overlay
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
+    pad_aa = board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
+    assert "EnsurePadTints" in pad_aa
+    assert "SmoothingMode.AntiAlias" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "PixelOffsetMode.HighQuality" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "DrawPadEdgesAa" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "g.FillEllipse" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
+    assert "g.FillPolygon" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]
