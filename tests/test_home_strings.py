@@ -310,6 +310,8 @@ def test_home_and_gerview_commands_live_in_winforms():
         "ImportMentor",
         "NovastarExport",
         "LiteplacerExport",
+        "ImportIdx",
+        "ManncorpExport",
     ):
         assert s in CS, s
 
@@ -569,6 +571,12 @@ def test_remaining_python_feature_hooks():
     assert "def parse_mentor_neu" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def write_novastar_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def write_liteplacer_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "idx-import" in job_src
+    assert "manncorp-export" in job_src
+    assert "def parse_easyeda_json_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_idx_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_manncorp_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_hpgl_text" in Path(ROOT / "gerber_ocr" / "hpgl.py").read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

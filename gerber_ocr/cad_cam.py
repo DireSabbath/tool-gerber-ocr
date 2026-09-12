@@ -3156,3 +3156,280 @@ def parse_mentor_neu_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_mentor_neu(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_mentor_neu_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+def parse_easyeda_json_text(text: str, *, path: str = "") -> list[Placement]:
+    """EasyEDA / LCEDA board JSON (LIB~x~y~rot + PACKAGE~footprint~refdes)."""
+    import json
+
+    blob = (text or "").lstrip("\ufeff \t\r\n")
+    if not blob:
+        return []
+    try:
+        obj = json.loads(blob)
+    except json.JSONDecodeError:
+        return []
+    if isinstance(obj, dict) and isinstance(obj.get("dataStr"), str):
+        inner = str(obj.get("dataStr") or "").strip()
+        if inner[:1] in {"{", "["}:
+            try:
+                obj["dataStr"] = json.loads(inner)
+            except json.JSONDecodeError:
+                pass
+    if isinstance(obj, dict) and isinstance(obj.get("result"), dict):
+        nxt = obj["result"]
+        if isinstance(nxt.get("dataStr"), str):
+            inner = str(nxt.get("dataStr") or "").strip()
+            if inner[:1] in {"{", "["}:
+                try:
+                    nxt["dataStr"] = json.loads(inner)
+                except json.JSONDecodeError:
+                    pass
+        obj = nxt
+    scale = 0.254
+    unit_hits: list[str] = []
+
+    def hunt_unit(o, depth: int = 0) -> None:
+        if depth > 5:
+            return
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if str(k).lower() in {"unit", "units"} and isinstance(v, str) and v.strip():
+                    unit_hits.append(v)
+                elif isinstance(v, (dict, list)):
+                    hunt_unit(v, depth + 1)
+        elif isinstance(o, list):
+            for v in o[:40]:
+                hunt_unit(v, depth + 1)
+
+    hunt_unit(obj)
+    for u in unit_hits:
+        ul = str(u).strip().lower()
+        if "inch" in ul or ul in {"in", "imperial"}:
+            scale = 25.4
+            break
+        if ul in {"mm", "millimeter", "millimetre"}:
+            scale = 1.0
+            break
+
+    def shape_strings(o, depth: int = 0):
+        if depth > 8:
+            return
+        if isinstance(o, str):
+            if "LIB~" in o.upper():
+                yield o
+            return
+        if isinstance(o, list):
+            for x in o:
+                yield from shape_strings(x, depth + 1)
+            return
+        if isinstance(o, dict):
+            for k in ("shape", "shapes", "dataStr", "result"):
+                if k in o:
+                    yield from shape_strings(o[k], depth + 1)
+
+    rows: list[Placement] = []
+    seen: set[str] = set()
+    pkg_re = re.compile(r"PACKAGE~([^~]*)~([^~]*)", re.I)
+    pkg2 = re.compile(r"package`([^`]+)`([^`~]*)", re.I)
+    ref_re = re.compile(r"`([A-Za-z]{1,8}\d{1,5}[A-Za-z]?)`")
+    for blob in shape_strings(obj):
+        chunks = re.split(r"(?=LIB~)", blob, flags=re.I)
+        for ch in chunks:
+            if not ch.upper().startswith("LIB~"):
+                continue
+            bits = ch.split("~")
+            if len(bits) < 3:
+                continue
+            try:
+                x = float(bits[1] or 0)
+                y = float(bits[2] or 0)
+            except ValueError:
+                continue
+            rot = 0.0
+            if len(bits) > 3:
+                try:
+                    rot = float(bits[3])
+                except ValueError:
+                    rot = 0.0
+            pkg = ""
+            ref = ""
+            pm = pkg_re.search(ch)
+            if pm:
+                pkg = (pm.group(1) or "").strip()
+                ref = (pm.group(2) or "").strip()
+            else:
+                pm2 = pkg2.search(ch)
+                if pm2:
+                    ref = (pm2.group(1) or "").strip()
+                    pkg = (pm2.group(2) or "").strip()
+            if not ref:
+                rm = ref_re.search(ch)
+                if rm:
+                    ref = rm.group(1)
+            if not ref or not re.match(r"^[A-Za-z]{1,8}\d{1,5}[A-Za-z]?$", ref):
+                continue
+            key = ref.upper()
+            if key in seen:
+                continue
+            seen.add(key)
+            extra = {"cad": "EASYEDA", "side": "T"}
+            if pkg:
+                extra["footprint"] = pkg
+            rows.append(
+                Placement(ref, x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "EASYEDA", part=str(pkg or ""), extra=extra)
+            )
+    if rows:
+        return rows
+
+    def walk(o, depth: int = 0) -> None:
+        if depth > 10:
+            return
+        if isinstance(o, list):
+            for x in o:
+                walk(x, depth + 1)
+            return
+        if not isinstance(o, dict):
+            return
+        by = {str(k).lower().replace(" ", "").replace("_", ""): v for k, v in o.items()}
+        ref = str(by.get("refdes") or by.get("designator") or by.get("ref") or by.get("reference") or by.get("identifier") or by.get("name") or "")
+        if re.match(r"^[A-Za-z]{1,8}\d{1,5}[A-Za-z]?$", ref):
+            def num(*keys):
+                for k in keys:
+                    v = by.get(k)
+                    if v in (None, ""):
+                        continue
+                    try:
+                        return float(re.sub(r"[^0-9.+-]", "", str(v)) or 0)
+                    except ValueError:
+                        continue
+                return None
+            x = num("x", "posx", "centerx", "midx", "positionx")
+            y = num("y", "posy", "centery", "midy", "positiony")
+            if x is not None and y is not None:
+                rot = num("rotation", "rot", "angle") or 0.0
+                side = _pads_side(str(by.get("side") or by.get("layer") or "T"))
+                pkg = str(by.get("footprint") or by.get("package") or by.get("value") or by.get("part") or "")
+                key = ref.upper()
+                if key not in seen:
+                    seen.add(key)
+                    extra = {"cad": "EASYEDA", "side": side}
+                    if pkg:
+                        extra["footprint"] = pkg
+                    rows.append(
+                        Placement(ref, x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "EASYEDA", part=str(pkg or ""), extra=extra)
+                    )
+        for v in o.values():
+            if isinstance(v, (dict, list)):
+                walk(v, depth + 1)
+
+    walk(obj)
+    return rows
+
+
+def parse_easyeda_json(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_easyeda_json_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_easyeda(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    text = path.read_text(encoding="utf-8", errors="replace")
+    peek = text.lstrip("\ufeff \t\r\n")[:1]
+    if path.suffix.lower() == ".json" or peek in {"{", "["}:
+        return parse_easyeda_json_text(text, path=str(path))
+    return parse_easyeda_pnp(path)
+
+
+def parse_idx_text(text: str, *, path: str = "") -> list[Placement]:
+    """IDX / IDF-XML Component+Location (not IPC-2581 CadHeader/Xform)."""
+    xml = re.sub(r"<!DOCTYPE[^>]*>", "", text or "", count=1, flags=re.I)
+    xml = xml.lstrip("\ufeff")
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return []
+    scale = _cad_unit_scale(text, 1.0)
+    for el in root.iter():
+        units = _attr(el, "units", "unit")
+        if units:
+            up = units.upper()
+            if "INCH" in up or up in {"IN", "IMPERIAL"}:
+                scale = 25.4
+            elif "MIL" in up:
+                scale = 0.0254
+            elif "MM" in up or "MILLI" in up:
+                scale = 1.0
+            break
+    rows: list[Placement] = []
+    seen: set[str] = set()
+    for el in root.iter():
+        if _local(el.tag) != "Component":
+            continue
+        ref = _attr(el, "name", "refdes", "designator", "refDes", "RefDes")
+        pkg = _attr(el, "package", "Package", "footprint", "decal", "Decal")
+        for ch in el:
+            ln = _local(ch.tag)
+            if ln in {"RefDes", "Refdes", "Name", "Designator"} and (ch.text or "").strip():
+                if not ref:
+                    ref = (ch.text or "").strip()
+            if ln in {"Package", "Footprint", "Decal"} and (ch.text or "").strip():
+                if not pkg:
+                    pkg = (ch.text or "").strip()
+        loc = None
+        for ch in el:
+            if _local(ch.tag) in {"Location", "Placement"}:
+                loc = ch
+                break
+        x = y = None
+        rot = 0.0
+        side = "T"
+        if loc is not None:
+            xa = _attr(loc, "x", "X", "locX")
+            ya = _attr(loc, "y", "Y", "locY")
+            if xa != "" and ya != "":
+                x, y = _float(xa), _float(ya)
+            else:
+                xs = ys = ""
+                for ch in loc:
+                    ln = _local(ch.tag).lower()
+                    if ln in {"x", "locx"}:
+                        xs = (ch.text or "").strip()
+                    if ln in {"y", "locy"}:
+                        ys = (ch.text or "").strip()
+                    if ln in {"rotation", "rot", "angle"}:
+                        rot = _float(ch.text)
+                    if ln in {"side", "layer"}:
+                        side = _pads_side(ch.text or "T")
+                if xs != "" and ys != "":
+                    x, y = _float(xs), _float(ys)
+            ra = _attr(loc, "rotation", "rot", "angle", "theta")
+            if ra != "":
+                rot = _float(ra)
+            sa = _attr(loc, "side", "layer")
+            if sa:
+                side = _pads_side(sa)
+        else:
+            xa = _attr(el, "x", "X")
+            ya = _attr(el, "y", "Y")
+            if xa != "" and ya != "":
+                x, y = _float(xa), _float(ya)
+                rot = _float(_attr(el, "rotation", "rot", "angle"))
+                side = _pads_side(_attr(el, "side", "layer") or "T")
+        if x is None or y is None or not ref or not re.match(r"^[A-Za-z]+", ref):
+            continue
+        key = ref.upper()
+        if key in seen:
+            continue
+        seen.add(key)
+        extra = {"cad": "IDX", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(ref, x * scale, y * scale, float(rot or 0), 0, 0.0, 0.0, 0.9, "IDX", part=str(pkg or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_idx(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_idx_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

@@ -818,7 +818,12 @@ def parse_gerber(path: str | Path) -> GerberLayer:
         if looks_like_odb_features(text) or name in {"features", "features2"}:
             layer = gerber_from_odb_features_text(text, path=str(path))
         else:
-            layer = parse_gerber_text(text, path=str(path))
+            from .hpgl import looks_like_hpgl, parse_hpgl_text
+
+            if looks_like_hpgl(text, str(path)):
+                layer = parse_hpgl_text(text, path=str(path))
+            else:
+                layer = parse_gerber_text(text, path=str(path))
     _PARSE_CACHE[key] = layer
     if len(_PARSE_CACHE) > 512:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))

@@ -320,6 +320,7 @@ sealed class MainForm : Form
         item(file, Gv.ImportGeda, ImportGeda);
         item(file, Gv.ImportLibrepcb, ImportLibrepcb);
         item(file, Gv.ImportMentor, ImportMentorNeu);
+        item(file, Gv.ImportIdx, ImportIdx);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -359,6 +360,7 @@ sealed class MainForm : Form
         item(file, Gv.OpenpnpExport, ExportOpenpnp);
         item(file, Gv.NovastarExport, ExportNovastar);
         item(file, Gv.LiteplacerExport, ExportLiteplacer);
+        item(file, Gv.ManncorpExport, ExportManncorp);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -1105,7 +1107,7 @@ sealed class MainForm : Form
 
     void ImportEasyeda()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportEasyeda, Filter = "EasyEDA|*.csv;*.txt|*.*|*.*" };
+        using var dlg = new OpenFileDialog { Title = Gv.ImportEasyeda, Filter = "EasyEDA|*.csv;*.txt;*.json|*.*|*.*" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1402,6 +1404,18 @@ sealed class MainForm : Form
         StartPython(args, Gv.ImportMentor, () => { LoadParts(outp); Flash(Gv.CadImported); });
     }
 
+    void ImportIdx()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportIdx, Filter = "IDX|*.idx;*.xml;*.idxxml|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-idx.plc");
+        string args = "-m gerber_ocr job --action idx-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportIdx, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
     void ExportCharmhigh()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
@@ -1478,6 +1492,19 @@ sealed class MainForm : Form
             + " --side " + (_side ?? "T")
             + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.LiteplacerExport, () => Flash(Gv.LiteplacerExport));
+    }
+
+    void ExportManncorp()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.ManncorpExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "manncorp.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action manncorp-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.ManncorpExport, () => Flash(Gv.ManncorpExport));
     }
 
     void ExportJuki()
@@ -3076,7 +3103,7 @@ sealed class MainForm : Form
         using var dlg = new OpenFileDialog
         {
             Title = Gv.Merge,
-            Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.dwg;*.*|*.*|*.*",
+            Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.dwg;*.plt;*.hpgl;*.hpg;*.*|*.*|*.*",
             Multiselect = true,
         };
         if (dlg.ShowDialog(this) != DialogResult.OK)

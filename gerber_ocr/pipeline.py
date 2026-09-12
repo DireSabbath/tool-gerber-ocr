@@ -69,6 +69,9 @@ GERBER_EXTS = {
     ".drl",
     ".xln",
     ".exc",
+    ".plt",
+    ".hpgl",
+    ".hpg",
 }
 
 IMPORT_EXTS = GERBER_EXTS | {".dxf", ".dwg", ".kcjson", ".kc", ".gbrjob", ".asc"}

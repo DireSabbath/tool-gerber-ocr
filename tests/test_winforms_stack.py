@@ -388,6 +388,10 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportMentorNeu" in src
     assert "ExportNovastar" in src
     assert "ExportLiteplacer" in src
+    assert "idx-import" in src
+    assert "manncorp-export" in src
+    assert "ImportIdx" in src
+    assert "ExportManncorp" in src
     assert "*.kicad_pcb" in src
     assert "*.brd" in src
     assert "SameSlot" in src
