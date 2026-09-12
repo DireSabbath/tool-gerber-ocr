@@ -314,6 +314,9 @@ static class Gv
     public const string QiheExport = "\u5bfc\u51faQihe";
     public const string IdfOutline = "\u5bfc\u5165IDF\u5916\u5f62";
     public const string ApertureList = "\u5bfc\u51fa\u5149\u5708\u8868";
+    public const string EasyedaPads = "\u6293\u53d6EasyEDA\u710a\u76d8";
+    public const string KicadPads = "\u6293\u53d6KiCad\u710a\u76d8";
+    public const string HondeExport = "\u5bfc\u51faHONDE";
 }
 
 

@@ -324,6 +324,8 @@ sealed class MainForm : Form
         item(file, Gv.ImportIdx, ImportIdx);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
+        item(file, Gv.EasyedaPads, ExtractEasyedaPads);
+        item(file, Gv.KicadPads, ExtractKicadPads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
         item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
@@ -364,6 +366,7 @@ sealed class MainForm : Form
         item(file, Gv.ManncorpExport, ExportManncorp);
         item(file, Gv.EtonExport, ExportEton);
         item(file, Gv.QiheExport, ExportQihe);
+        item(file, Gv.HondeExport, ExportHonde);
         item(file, Gv.ApertureList, ExportApertures);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
@@ -1537,6 +1540,19 @@ sealed class MainForm : Form
         StartPython(args, Gv.QiheExport, () => Flash(Gv.QiheExport));
     }
 
+    void ExportHonde()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.HondeExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "honde.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action honde-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.HondeExport, () => Flash(Gv.HondeExport));
+    }
+
     void ExportApertures()
     {
         using var open = new OpenFileDialog { Title = Gv.ApertureList, Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.*|*.*|*.*" };
@@ -2596,6 +2612,24 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-ipc2581-pads.plc");
         string args = "-m gerber_ocr job --action ipc2581-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.Ipc2581Pads, () => { LoadParts(outp); Flash(Gv.Ipc2581Pads); });
+    }
+
+    void ExtractEasyedaPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.EasyedaPads, Filter = "EasyEDA JSON|*.json|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-easyeda-pads.plc");
+        string args = "-m gerber_ocr job --action easyeda-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.EasyedaPads, () => { LoadParts(outp); Flash(Gv.EasyedaPads); });
+    }
+
+    void ExtractKicadPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.KicadPads, Filter = "KiCad PCB|*.kicad_pcb;*.kicad_mod|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-kicad-pads.plc");
+        string args = "-m gerber_ocr job --action kicad-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.KicadPads, () => { LoadParts(outp); Flash(Gv.KicadPads); });
     }
 
     void ApplyGbrjob()

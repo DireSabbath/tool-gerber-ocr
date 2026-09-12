@@ -69,6 +69,7 @@ from .job_ops import (
     write_manncorp_csv,
     write_eton_csv,
     write_qihe_csv,
+    write_honde_csv,
     write_aperture_csv,
     assign_feeders,
     assign_stations,
@@ -122,6 +123,8 @@ from .cad_cam import (
     parse_altium_pnp,
     parse_easyeda_pnp,
     parse_easyeda,
+    parse_easyeda_pads,
+    parse_kicad_pads,
     parse_idx,
     parse_expedition,
     parse_proteus_pnp,
@@ -2097,6 +2100,39 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         )
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path), "apertures": max(0, len(path.read_text(encoding="utf-8").splitlines()) - 2)}
+
+    if action == "easyeda-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_easyeda_pads(srcp)
+        comps = components_from_layers([g], source="easyeda")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes), "draws": len(g.draws)}
+
+    if action == "kicad-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_kicad_pads(srcp)
+        comps = components_from_layers([g], source="kicad")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
+
+    if action == "honde-export":
+        path = write_honde_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
 
     raise SystemExit("unknown job action %s" % action)
 

@@ -400,6 +400,12 @@ def test_winforms_project_is_gerview_stack():
     assert "aperture-list" in src
     assert "ImportIdfOutline" in src
     assert "ExportApertures" in src
+    assert "easyeda-pads" in src
+    assert "kicad-pads" in src
+    assert "honde-export" in src
+    assert "ExtractEasyedaPads" in src
+    assert "ExtractKicadPads" in src
+    assert "ExportHonde" in src
     assert "*.kicad_pcb" in src
     assert "*.brd" in src
     assert "SameSlot" in src

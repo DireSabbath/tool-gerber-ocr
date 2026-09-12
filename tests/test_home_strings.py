@@ -316,6 +316,9 @@ def test_home_and_gerview_commands_live_in_winforms():
         "QiheExport",
         "IdfOutline",
         "ApertureList",
+        "EasyedaPads",
+        "KicadPads",
+        "HondeExport",
     ):
         assert s in CS, s
 
@@ -591,6 +594,12 @@ def test_remaining_python_feature_hooks():
     assert "def parse_idf_outline_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def write_aperture_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def append_parsed_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
+    assert "easyeda-pads" in job_src
+    assert "kicad-pads" in job_src
+    assert "honde-export" in job_src
+    assert "def parse_easyeda_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_kicad_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_honde_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

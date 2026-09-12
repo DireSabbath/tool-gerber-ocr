@@ -3542,3 +3542,278 @@ def parse_idf_outline_text(text: str, *, path: str = "idf") -> "GerberLayer":
 def parse_idf_outline(path: str | Path):
     path = Path(path)
     return parse_idf_outline_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+def _easyeda_json_obj(text: str):
+    import json
+
+    blob = (text or "").lstrip("\ufeff \t\r\n")
+    if not blob:
+        return None
+    try:
+        obj = json.loads(blob)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(obj, dict) and isinstance(obj.get("dataStr"), str):
+        inner = str(obj.get("dataStr") or "").strip()
+        if inner[:1] in {"{", "["}:
+            try:
+                obj["dataStr"] = json.loads(inner)
+            except json.JSONDecodeError:
+                pass
+    if isinstance(obj, dict) and isinstance(obj.get("result"), dict):
+        nxt = obj["result"]
+        if isinstance(nxt.get("dataStr"), str):
+            inner = str(nxt.get("dataStr") or "").strip()
+            if inner[:1] in {"{", "["}:
+                try:
+                    nxt["dataStr"] = json.loads(inner)
+                except json.JSONDecodeError:
+                    pass
+        obj = nxt
+    return obj
+
+
+def _easyeda_unit_scale(obj) -> float:
+    unit_hits: list[str] = []
+
+    def hunt(o, depth: int = 0) -> None:
+        if depth > 5:
+            return
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if str(k).lower() in {"unit", "units"} and isinstance(v, str) and v.strip():
+                    unit_hits.append(v)
+                elif isinstance(v, (dict, list)):
+                    hunt(v, depth + 1)
+        elif isinstance(o, list):
+            for v in o[:40]:
+                hunt(v, depth + 1)
+
+    hunt(obj)
+    for u in unit_hits:
+        ul = str(u).strip().lower()
+        if "inch" in ul or ul in {"in", "imperial"}:
+            return 25.4
+        if ul in {"mm", "millimeter", "millimetre"}:
+            return 1.0
+    return 0.254
+
+
+def _easyeda_shape_blobs(obj, depth: int = 0):
+    if depth > 8:
+        return
+    if isinstance(obj, str):
+        yield obj
+        return
+    if isinstance(obj, list):
+        for x in obj:
+            yield from _easyeda_shape_blobs(x, depth + 1)
+        return
+    if isinstance(obj, dict):
+        for k in ("shape", "shapes", "dataStr", "result"):
+            if k in obj:
+                yield from _easyeda_shape_blobs(obj[k], depth + 1)
+
+
+def parse_easyeda_pads_text(text: str, *, path: str = "easyeda") -> "GerberLayer":
+    """EasyEDA / LCEDA PAD~ / TRACK~ / HOLE~ as flashes and draws (same grab path as ODB)."""
+    from .gerber import Aperture, Draw, Flash, GerberLayer
+
+    obj = _easyeda_json_obj(text)
+    scale = _easyeda_unit_scale(obj) if obj is not None else 0.254
+    flashes: list[Flash] = []
+    draws: list[Draw] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "easyeda"
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    def nums_after(bits):
+        out = []
+        started = False
+        for b in bits[1:]:
+            try:
+                out.append(float(b))
+                started = True
+            except ValueError:
+                if started:
+                    break
+                continue
+        return out
+
+    blobs = list(_easyeda_shape_blobs(obj)) if obj is not None else []
+    if not blobs and text:
+        blobs = [text]
+    for blob in blobs:
+        parts = re.split(r"`", blob)
+        if len(parts) == 1:
+            parts = re.split(r"(?=(?:PAD|TRACK|HOLE)~)", blob, flags=re.I)
+        for part in parts:
+            u = str(part or "").strip()
+            if not u:
+                continue
+            up = u.upper()
+            bits = u.split("~")
+            if up.startswith("PAD~"):
+                rest = nums_after(bits)
+                if rest and rest[0] in (0.0, 1.0, 2.0, 3.0) and len(rest) >= 4:
+                    rest = rest[1:]
+                if len(rest) < 2:
+                    continue
+                x, y = rest[0] * scale, rest[1] * scale
+                if len(rest) >= 4:
+                    w, h = abs(rest[2] * scale), abs(rest[3] * scale)
+                elif len(rest) >= 3:
+                    w = h = abs(rest[2] * scale)
+                else:
+                    w = h = 0.5
+                if w <= 0:
+                    w = 0.5
+                if h <= 0:
+                    h = w
+                kind = "C" if abs(w - h) < 1e-6 else "R"
+                d = dcode(kind, w, h)
+                flashes.append(Flash(layer_name, x, y, w, h, kind, d, (), "", "", "", ""))
+            elif up.startswith("HOLE~"):
+                rest = nums_after(bits)
+                if len(rest) < 2:
+                    continue
+                x, y = rest[0] * scale, rest[1] * scale
+                dia = abs(rest[2] * scale) if len(rest) >= 3 else 0.3
+                if dia <= 0:
+                    dia = 0.3
+                d = dcode("C", dia, dia)
+                flashes.append(Flash(layer_name, x, y, dia, dia, "C", d, (), "FileFunction,Drill", "", "", ""))
+            elif up.startswith("TRACK~"):
+                width = 0.15
+                if len(bits) > 1:
+                    try:
+                        width = max(0.05, abs(float(bits[1])) * scale)
+                    except ValueError:
+                        width = 0.15
+                pts_field = ""
+                for b in bits[4:]:
+                    if re.search(r"[0-9].*[ \t].*[0-9]", b or ""):
+                        pts_field = b
+                        break
+                if not pts_field and len(bits) > 4:
+                    pts_field = bits[4]
+                nums = [float(x) for x in re.findall(r"[+-]?\d*\.?\d+", pts_field or "")]
+                pts = [(nums[i] * scale, nums[i + 1] * scale) for i in range(0, len(nums) - 1, 2)]
+                for i in range(len(pts) - 1):
+                    x0, y0 = pts[i]
+                    x1, y1 = pts[i + 1]
+                    if abs(x1 - x0) < 1e-12 and abs(y1 - y0) < 1e-12:
+                        continue
+                    draws.append(Draw(layer_name, x0, y0, x1, y1, width, "D"))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=draws,
+        layers=[layer_name],
+        source_names=[layer_name, "easyeda"],
+    )
+
+
+def parse_easyeda_pads(path: str | Path):
+    path = Path(path)
+    return parse_easyeda_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_kicad_pads_text(text: str, *, path: str = "kicad") -> "GerberLayer":
+    """KiCad .kicad_pcb pad records as millimetre flashes (grab path)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "kicad"
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    for block in _paren_blocks(text or "", ("footprint", "module")):
+        atm = re.search(
+            r"\(at\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?",
+            block,
+        )
+        if not atm:
+            continue
+        fx, fy = float(atm.group(1)), float(atm.group(2))
+        frot = float(atm.group(3) or 0)
+        rad = math.radians(frot)
+        c, s = math.cos(rad), math.sin(rad)
+        for m in re.finditer(r"\(pad\s+", block, re.I):
+            chunk = block[m.start() : m.start() + 700]
+            at = re.search(
+                r"\(at\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?",
+                chunk,
+            )
+            sz = re.search(
+                r"\(size\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)(?:\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?))?",
+                chunk,
+            )
+            if not at or not sz:
+                continue
+            ly = re.search(r"\(layers?\s+([^)]*)\)", chunk, re.I)
+            ly_s = (ly.group(1) if ly else "").lower()
+            if ly_s and "cu" not in ly_s and "paste" not in ly_s and "*" not in ly_s:
+                continue
+            dx, dy = float(at.group(1)), float(at.group(2))
+            w = abs(float(sz.group(1)))
+            h = abs(float(sz.group(2) or sz.group(1)))
+            if w <= 0:
+                w = 0.3
+            if h <= 0:
+                h = w
+            sh = ""
+            shm = re.search(r"\(pad\s+\"?[^\"]*\"?\s+\S+\s+(\w+)", chunk, re.I)
+            if shm:
+                sh = shm.group(1).lower()
+            kind = "C" if sh in {"circle", "round"} or (sh in {"oval"} and abs(w - h) < 1e-6) else ("O" if sh == "oval" else "R")
+            if kind == "C":
+                h = w
+            bx = fx + dx * c - dy * s
+            by = fy + dx * s + dy * c
+            d = dcode(kind, w, h)
+            pin = ""
+            pm = re.search(r'\(pad\s+"?([^")\s]+)"?', chunk)
+            if pm:
+                pin = pm.group(1)
+            flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", "", "", pin))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "kicad"],
+    )
+
+
+def parse_kicad_pads(path: str | Path):
+    path = Path(path)
+    return parse_kicad_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
