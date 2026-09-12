@@ -846,6 +846,183 @@ def parse_gencad(path: str | Path) -> list[Placement]:
     return parse_gencad_text(Path(path).read_text(encoding="utf-8", errors="replace"))
 
 
+def _gencad_unit_scale(text: str) -> float:
+    m = re.search(r"(?im)^\s*UNITS?\s+(\S+)", text or "")
+    if not m:
+        return 1.0
+    u = m.group(1).upper()
+    if "MIL" in u:
+        return 0.0254
+    if "INCH" in u or u in {"IN", "IMP", "IMPERIAL"}:
+        return 25.4
+    return 1.0
+
+
+def _gencad_geom(bits: list[str]):
+    joined = " ".join(bits).upper()
+    nums = []
+    for tok in bits:
+        try:
+            nums.append(float(tok))
+        except ValueError:
+            continue
+    if "CIRCLE" in joined or "ROUND" in joined or "ANNULAR" in joined:
+        d = abs(nums[-1]) if nums else 0.5
+        if d <= 0:
+            d = 0.5
+        return "C", d, d
+    if "SQUARE" in joined:
+        d = abs(nums[-1]) if nums else 0.5
+        if d <= 0:
+            d = 0.5
+        return "R", d, d
+    if "OBLONG" in joined or "OVAL" in joined:
+        w = abs(nums[-2]) if len(nums) >= 2 else (abs(nums[-1]) if nums else 0.5)
+        h = abs(nums[-1]) if nums else w
+        if w <= 0:
+            w = h or 0.5
+        if h <= 0:
+            h = w
+        return "O", w, h
+    if "RECT" in joined or "FINGER" in joined:
+        w = abs(nums[-2]) if len(nums) >= 2 else (abs(nums[-1]) if nums else 0.5)
+        h = abs(nums[-1]) if nums else w
+        if w <= 0:
+            w = h or 0.5
+        if h <= 0:
+            h = w
+        return "R", w, h
+    return None
+
+
+def _gencad_pin(line: str):
+    bits = line.split()
+    if len(bits) < 4 or bits[0].upper() != "PIN":
+        return None
+    pin = bits[1]
+    padstack = ""
+    nums = []
+    for tok in bits[2:]:
+        try:
+            nums.append(float(tok))
+        except ValueError:
+            if tok.upper() not in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK", "ALL", "S", "P"}:
+                padstack = tok
+    if len(nums) < 2:
+        return None
+    if len(nums) >= 4 and abs(nums[0] - int(nums[0])) < 1e-9 and int(nums[0]) in {0, 1, 2}:
+        x, y = nums[1], nums[2]
+        rot = nums[3]
+    else:
+        x, y = nums[0], nums[1]
+        rot = nums[2] if len(nums) > 2 else 0.0
+    return pin, x, y, rot, padstack
+
+
+def parse_gencad_pads_text(text: str, *, path: str = "gencad") -> "GerberLayer":
+    """GenCAD $PADSTACKS / $SHAPES instantiated at $COMPONENTS (mm)."""
+    from .gerber import Aperture, Flash, GerberLayer
+
+    flashes: list[Flash] = []
+    apertures: dict[int, Aperture] = {}
+    next_d = 10
+    d_of: dict[tuple, int] = {}
+    layer_name = Path(path).stem or "gencad"
+    scale = _gencad_unit_scale(text)
+
+    def dcode(kind: str, w: float, h: float) -> int:
+        nonlocal next_d
+        key = (kind, round(w, 4), round(h, 4))
+        if key not in d_of:
+            apertures[next_d] = Aperture(next_d, kind, w, h)
+            d_of[key] = next_d
+            next_d += 1
+        return d_of[key]
+
+    padstacks: dict[str, tuple] = {}
+    shapes: dict[str, list] = {}
+    section = ""
+    cur = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up.startswith("$PADSTACK"):
+            section = "PAD"
+            cur = ""
+            continue
+        if up.startswith("$SHAPE"):
+            section = "SHAPE"
+            cur = ""
+            continue
+        if up.startswith("$"):
+            section = ""
+            cur = ""
+            continue
+        bits = line.split()
+        if section == "PAD":
+            if bits[0].upper() == "PADSTACK" and len(bits) > 1:
+                cur = bits[1]
+                continue
+            geom = _gencad_geom(bits)
+            if geom is not None and cur:
+                padstacks[cur] = geom
+                continue
+            if geom is None:
+                cur = bits[0]
+                continue
+        if section == "SHAPE":
+            if bits[0].upper() == "SHAPE" and len(bits) > 1:
+                cur = bits[1]
+                shapes.setdefault(cur, [])
+                continue
+            pin = _gencad_pin(line)
+            if pin is not None:
+                if not cur:
+                    continue
+                pname, lx, ly, prot, ps = pin
+                geom = padstacks.get(ps) or ("R", 0.5, 0.5)
+                shapes.setdefault(cur, []).append((lx * scale, ly * scale, geom[1] * scale if geom[0] else 0.5, geom[2] * scale, geom[0], pname))
+                continue
+            if bits[0].upper() == "INSERT":
+                continue
+            if not any(bits[0].upper().startswith(k) for k in ("PIN", "INSERT", "LINE", "ARC", "CIRCLE", "RECT")):
+                cur = bits[0]
+                shapes.setdefault(cur, [])
+    for p in parse_gencad_text(text):
+        name = str(getattr(p, "part", "") or "")
+        extra = dict(getattr(p, "extra", None) or {})
+        key = extra.get("footprint") or name
+        pads = shapes.get(key) or shapes.get(name) or []
+        if not pads:
+            continue
+        ex = float(getattr(p, "x", 0) or 0) * scale
+        ey = float(getattr(p, "y", 0) or 0) * scale
+        ang = float(getattr(p, "rotation", 0) or 0)
+        mirror = str(extra.get("side") or "T")[:1].upper() == "B"
+        for lx, ly, w, h, kind, pin in pads:
+            bx, by = _place_local(lx, ly, ex, ey, ang, mirror=mirror)
+            d = dcode(kind, w, h)
+            flashes.append(Flash(layer_name, bx, by, w, h, kind, d, (), "", getattr(p, "refdes", "") or "", "", pin))
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=4,
+        apertures=apertures,
+        flashes=flashes,
+        regions=[],
+        draws=[],
+        layers=[layer_name],
+        source_names=[layer_name, "gencad"],
+    )
+
+
+def parse_gencad_pads(path: str | Path):
+    path = Path(path)
+    return parse_gencad_pads_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
 def parse_gencad_nets_text(text: str) -> list[dict]:
     rows: list[dict] = []
     in_sig = False

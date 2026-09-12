@@ -320,6 +320,7 @@ static class Gv
     public const string EaglePads = "\u6293\u53d6Eagle\u710a\u76d8";
     public const string DiptracePads = "\u6293\u53d6DipTrace\u710a\u76d8";
     public const string Tm220Export = "\u5bfc\u51faTM220";
+    public const string GencadPads = "\u6293\u53d6GenCAD\u710a\u76d8";
 }
 
 

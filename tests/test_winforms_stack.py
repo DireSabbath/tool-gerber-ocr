@@ -412,6 +412,8 @@ def test_winforms_project_is_gerview_stack():
     assert "ExtractEaglePads" in src
     assert "ExtractDiptracePads" in src
     assert "ExportTm220" in src
+    assert "gencad-pads" in src
+    assert "ExtractGencadPads" in src
     assert "*.xml;*.dip" in src
     assert "*.kicad_pcb" in src
     assert "*.brd" in src

@@ -99,6 +99,7 @@ from .cad_cam import (
     parse_odb_nets,
     parse_gencad,
     parse_gencad_nets,
+    parse_gencad_pads,
     parse_idf,
     parse_idf_outline,
     parse_ipc2581_outline,
@@ -2169,6 +2170,18 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         )
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
+
+    if action == "gencad-pads":
+        from .match import match_hits_to_components
+        from .pads import components_from_layers
+
+        srcp = Path(kw.get("input") or plc)
+        g = parse_gencad_pads(srcp)
+        comps = components_from_layers([g], source="gencad")
+        rows = match_hits_to_components(comps, [])
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("count={0} flashes={1}\n".format(len(rows), len(g.flashes)), encoding="utf-8")
+        return {"action": action, "out": str(dest), "count": len(rows), "flashes": len(g.flashes)}
 
     raise SystemExit("unknown job action %s" % action)
 

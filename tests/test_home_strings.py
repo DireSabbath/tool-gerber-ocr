@@ -607,6 +607,8 @@ def test_remaining_python_feature_hooks():
     assert "def parse_diptrace_xml_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def parse_diptrace_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def write_tm220_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "gencad-pads" in job_src
+    assert "def parse_gencad_pads_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

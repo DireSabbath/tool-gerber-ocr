@@ -328,6 +328,7 @@ sealed class MainForm : Form
         item(file, Gv.KicadPads, ExtractKicadPads);
         item(file, Gv.EaglePads, ExtractEaglePads);
         item(file, Gv.DiptracePads, ExtractDiptracePads);
+        item(file, Gv.GencadPads, ExtractGencadPads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
         item(file, Gv.Ipc2581Layers, ApplyIpc2581Layers);
         item(file, Gv.Ipc2581Panel, ApplyIpc2581Panel);
@@ -2664,6 +2665,15 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-diptrace-pads.plc");
         string args = "-m gerber_ocr job --action diptrace-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.DiptracePads, () => { LoadParts(outp); Flash(Gv.DiptracePads); });
+    }
+
+    void ExtractGencadPads()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.GencadPads, Filter = "GenCAD|*.cad;*.gcd;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-gencad-pads.plc");
+        string args = "-m gerber_ocr job --action gencad-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.GencadPads, () => { LoadParts(outp); Flash(Gv.GencadPads); });
     }
 
     void ApplyGbrjob()
