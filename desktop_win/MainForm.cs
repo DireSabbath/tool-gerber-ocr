@@ -959,7 +959,7 @@ sealed class MainForm : Form
 
     void ImportBalls()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportBalls, Filter = "POS / CSV|*.pos;*.csv;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportBalls, "POS / CSV|*.pos;*.csv;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-balls.plc");
         string args = "-m gerber_ocr job --action import-balls --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -1254,7 +1254,7 @@ sealed class MainForm : Form
 
     void ImportSkipList()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportSkip, Filter = "CSV / TXT|*.csv;*.txt;*.xlsx;*.xls|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportSkip, "CSV / TXT|*.csv;*.txt;*.xlsx;*.xls|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunJob("skip-import", "--input " + Q(dlg.FileName), Gv.ImportSkip);
     }
@@ -1267,7 +1267,7 @@ sealed class MainForm : Form
 
     void ImportAltiumPnp()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportAltium, Filter = "Altium PnP|*.csv;*.txt;*.pnp|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportAltium, "Altium PnP|*.csv;*.txt;*.pnp|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1279,7 +1279,7 @@ sealed class MainForm : Form
 
     void ImportEasyeda()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportEasyeda, Filter = "EasyEDA|*.csv;*.txt;*.json|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportEasyeda, "EasyEDA|*.csv;*.txt;*.json|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1291,7 +1291,7 @@ sealed class MainForm : Form
 
     void ImportExpedition()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportExpedition, Filter = "Expedition|*.txt;*.rep;*.csv|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportExpedition, "Expedition|*.txt;*.rep;*.csv|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1303,7 +1303,7 @@ sealed class MainForm : Form
 
     void ImportProteus()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportProteus, Filter = "Proteus|*.csv;*.txt;*.pof|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportProteus, "Proteus|*.csv;*.txt;*.pof|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1357,7 +1357,7 @@ sealed class MainForm : Form
 
     void ImportDiptrace()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportDiptrace, Filter = "DipTrace|*.csv;*.txt;*.xml;*.dip|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportDiptrace, "DipTrace|*.csv;*.txt;*.xml;*.dip|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1369,7 +1369,7 @@ sealed class MainForm : Form
 
     void ImportPcad()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportPcad, Filter = "P-CAD|*.pcb;*.asc;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportPcad, "P-CAD|*.pcb;*.asc;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1426,7 +1426,7 @@ sealed class MainForm : Form
 
     void ImportTarget()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportTarget, Filter = "Target 3001|*.csv;*.txt;*.pos|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportTarget, "Target 3001|*.csv;*.txt;*.pos|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1438,7 +1438,7 @@ sealed class MainForm : Form
 
     void ImportPulsonix()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportPulsonix, Filter = "Pulsonix|*.csv;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportPulsonix, "Pulsonix|*.csv;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1450,7 +1450,7 @@ sealed class MainForm : Form
 
     void ImportHyperlynx()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportHyperlynx, Filter = "HyperLynx|*.hyp;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportHyperlynx, "HyperLynx|*.hyp;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1518,7 +1518,7 @@ sealed class MainForm : Form
 
     void ImportBoardstation()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportBoardstation, Filter = "Board Station|*.asc;*.txt;*.rpt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportBoardstation, "Board Station|*.asc;*.txt;*.rpt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1530,7 +1530,7 @@ sealed class MainForm : Form
 
     void ImportDesignspark()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportDesignspark, Filter = "DesignSpark|*.csv;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportDesignspark, "DesignSpark|*.csv;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1542,7 +1542,7 @@ sealed class MainForm : Form
 
     void ImportGeda()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportGeda, Filter = "gEDA PCB|*.pcb;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportGeda, "gEDA PCB|*.pcb;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1554,7 +1554,7 @@ sealed class MainForm : Form
 
     void ImportLibrepcb()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportLibrepcb, Filter = "LibrePCB|*.csv;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportLibrepcb, "LibrePCB|*.csv;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1566,7 +1566,7 @@ sealed class MainForm : Form
 
     void ImportMentorNeu()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportMentor, Filter = "Mentor Neutral|*.neu;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportMentor, "Mentor Neutral|*.neu;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1578,7 +1578,7 @@ sealed class MainForm : Form
 
     void ImportIdx()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportIdx, Filter = "IDX|*.idx;*.xml;*.idxxml|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportIdx, "IDX|*.idx;*.xml;*.idxxml|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -1733,7 +1733,7 @@ sealed class MainForm : Form
 
     void ExportApertures()
     {
-        using var open = new OpenFileDialog { Title = Gv.ApertureList, Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.*|*.*|*.*" };
+        using var open = ExplorerOpen(Gv.ApertureList, Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.*|*.*|*.*");
         if (open.ShowDialog(this) != DialogResult.OK) return;
         using var dlg = new SaveFileDialog { Title = Gv.ApertureList, Filter = "CSV|*.csv|*.*|*.*", FileName = "apertures.csv" };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
@@ -1866,7 +1866,7 @@ sealed class MainForm : Form
 
     void LoadJobDb()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.LoadJobDb, Filter = "SQLite|*.sqlite;*.db|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.LoadJobDb, "SQLite|*.sqlite;*.db|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string listp = Path.Combine(Path.GetTempPath(), "gerber-ocr-db-list.txt");
         string args = "-m gerber_ocr job --action db-list --input " + Q(dlg.FileName) + " -o " + Q(listp);
@@ -2001,7 +2001,7 @@ sealed class MainForm : Form
 
     void ImportKicadPos()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportKicad, Filter = "KiCad|*.pos;*.kicad_pcb;*.kicad_mod;*.csv;*.txt;*.net|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportKicad, "KiCad|*.pos;*.kicad_pcb;*.kicad_mod;*.csv;*.txt;*.net|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2013,7 +2013,7 @@ sealed class MainForm : Form
 
     void ImportZukenFte()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportZuken, Filter = "Zuken FTE|*.fte;*.txt;*.csv|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportZuken, "Zuken FTE|*.fte;*.txt;*.csv|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2246,14 +2246,14 @@ sealed class MainForm : Form
 
     void ImportPdfOverlay()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportPdf, Filter = "PDF / PNG|*.pdf;*.png;*.jpg;*.jpeg;*.bmp|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportPdf, "PDF / PNG|*.pdf;*.png;*.jpg;*.jpeg;*.bmp|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunCam("import-pdf", "--input " + Q(dlg.FileName), Gv.ImportPdf);
     }
 
     void ViewPdfInfo()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ViewPdf, Filter = "PDF|*.pdf|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ViewPdf, "PDF|*.pdf|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pdf.json");
         string args = "-m gerber_ocr job --action pdf-info --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2268,14 +2268,14 @@ sealed class MainForm : Form
 
     void CheckCoords()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.CoordCheck, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.CoordCheck, "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunJob("check-coords", "--input " + Q(dlg.FileName), Gv.Checked);
     }
 
     void ImportCoordCheck()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportCoordCheck, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportCoordCheck, "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunJob("check-coords", "--input " + Q(dlg.FileName), Gv.ImportCoordCheck);
     }
@@ -2474,7 +2474,7 @@ sealed class MainForm : Form
 
     void SimplifyBomFile()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.SimplifyBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.SimplifyBom, "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-simple.plc");
         StartPython("-m gerber_ocr job --action simplify-bom --input " + Q(dlg.FileName) + " -o " + Q(outp) + " --stem simple", Gv.SimplifyBom, () =>
@@ -2498,7 +2498,7 @@ sealed class MainForm : Form
 
     void ImportDeviceLib()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportLib, Filter = "FDX|*.fdx;*.csv|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportLib, "FDX|*.fdx;*.csv|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-lib.txt");
         StartPython("-m gerber_ocr job --action lib-import --input " + Q(dlg.FileName) + " --line user -o " + Q(outp), Gv.ImportLib, () => Flash(Gv.ImportLib));
@@ -2506,7 +2506,7 @@ sealed class MainForm : Form
 
     void PrecheckBom()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.PrecheckBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.PrecheckBom, "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-precheck.json");
         StartPython("-m gerber_ocr job --action precheck-bom --input " + Q(dlg.FileName) + " -o " + Q(outp), Gv.PrecheckBom, () =>
@@ -2518,7 +2518,7 @@ sealed class MainForm : Form
 
     void ImportMesTicket()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportMes, Filter = "JSON|*.json|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportMes, "JSON|*.json|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2572,7 +2572,7 @@ sealed class MainForm : Form
     void ImportNetlist()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
-        using var dlg = new OpenFileDialog { Title = Gv.ImportNet, Filter = "IPC-D-356|*.356;*.ipc;*.net;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportNet, "IPC-D-356|*.356;*.ipc;*.net;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
@@ -2596,7 +2596,7 @@ sealed class MainForm : Form
 
     void ImportIpc2581()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportIpc2581, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportIpc2581, "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2608,7 +2608,7 @@ sealed class MainForm : Form
 
     void ImportOdb()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportOdb, Filter = "ODB++|components;comp_+*;comp_-*|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportOdb, "ODB++|components;comp_+*;comp_-*|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2621,7 +2621,7 @@ sealed class MainForm : Form
 
     void ImportPnp()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportPnp, Filter = "CSV / Excel / POS|*.csv;*.xlsx;*.xls;*.txt;*.pos|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportPnp, "CSV / Excel / POS|*.csv;*.xlsx;*.xls;*.txt;*.pos|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2633,7 +2633,7 @@ sealed class MainForm : Form
 
     void ImportPanasonicCrb()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportCrb, Filter = "Panasonic CRB / ZIP|*.crb;*.zip;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportCrb, "Panasonic CRB / ZIP|*.crb;*.zip;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2645,7 +2645,7 @@ sealed class MainForm : Form
 
     void ImportYamahaYgx()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportYgx, Filter = "Yamaha YGX / ZIP|*.ygx;*.xml;*.zip|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportYgx, "Yamaha YGX / ZIP|*.ygx;*.xml;*.zip|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2657,7 +2657,7 @@ sealed class MainForm : Form
 
     void ImportSamsungOpt()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportOpt, Filter = "Samsung OPT / ZIP|*.opt;*.zip|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportOpt, "Samsung OPT / ZIP|*.opt;*.zip|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2669,7 +2669,7 @@ sealed class MainForm : Form
 
     void ImportGencad()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportGencad, Filter = "GenCAD|*.cad;*.gcd;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportGencad, "GenCAD|*.cad;*.gcd;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2682,7 +2682,7 @@ sealed class MainForm : Form
 
     void ImportIdf()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportIdf, Filter = "IDF|*.emn;*.emp;*.idf;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportIdf, "IDF|*.emn;*.emp;*.idf;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2694,7 +2694,7 @@ sealed class MainForm : Form
 
     void ImportIdfOutline()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.IdfOutline, Filter = "IDF|*.emn;*.emp;*.idf;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.IdfOutline, "IDF|*.emn;*.emp;*.idf;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunCam("idf-outline", "--input " + Q(dlg.FileName), Gv.IdfOutline);
     }
@@ -2702,7 +2702,7 @@ sealed class MainForm : Form
 
     void ImportDsn()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportDsn, Filter = "Specctra DSN|*.dsn;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportDsn, "Specctra DSN|*.dsn;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2735,7 +2735,7 @@ sealed class MainForm : Form
     void CheckKitting()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
-        using var dlg = new OpenFileDialog { Title = Gv.ImportStock, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportStock, "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*");
         string extra = "";
         if (dlg.ShowDialog(this) == DialogResult.OK)
             extra = "--input " + Q(dlg.FileName);
@@ -2744,7 +2744,7 @@ sealed class MainForm : Form
 
     void ImportStock()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportStock, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportStock, "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2757,7 +2757,7 @@ sealed class MainForm : Form
     void ExportShortage()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
-        using var inv = new OpenFileDialog { Title = Gv.ImportStock, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*" };
+        using var inv = ExplorerOpen(Gv.ImportStock, "CSV / Excel|*.csv;*.xlsx;*.xls;*.txt|*.*|*.*");
         string extra = "";
         if (inv.ShowDialog(this) == DialogResult.OK)
             extra = " --input " + Q(inv.FileName);
@@ -2771,16 +2771,9 @@ sealed class MainForm : Form
 
     void ExtractOdbPads()
     {
-        using var dlg = new FolderBrowserDialog { Description = Gv.OdbPads };
-        string src = "";
-        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
-            src = dlg.SelectedPath;
-        else
-        {
-            using var file = new OpenFileDialog { Title = Gv.OdbPads, Filter = "ODB++|features;features2;matrix|*.*|*.*" };
-            if (file.ShowDialog(this) != DialogResult.OK) return;
-            src = file.FileName;
-        }
+        using var dlg = ExplorerOpen(Gv.OdbPads, "ODB++|features;features2;matrix|*.*|*.*");
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string src = dlg.FileName;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-odb-pads.plc");
         string args = "-m gerber_ocr job --action odb-pads --input " + Q(src) + " -o " + Q(outp);
         StartPython(args, Gv.OdbPads, () => { LoadParts(outp); Flash(Gv.OdbPads); });
@@ -2788,7 +2781,7 @@ sealed class MainForm : Form
 
     void ApplyIpc2581Panel()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.Ipc2581Panel, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.Ipc2581Panel, "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2800,16 +2793,9 @@ sealed class MainForm : Form
 
     void ApplyOdbPanel()
     {
-        using var dlg = new FolderBrowserDialog { Description = Gv.OdbPanel };
-        string src = "";
-        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
-            src = dlg.SelectedPath;
-        else
-        {
-            using var file = new OpenFileDialog { Title = Gv.OdbPanel, Filter = "ODB++|stephdr|*.*|*.*" };
-            if (file.ShowDialog(this) != DialogResult.OK) return;
-            src = file.FileName;
-        }
+        using var dlg = ExplorerOpen(Gv.OdbPanel, "ODB++|stephdr|*.*|*.*");
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string src = dlg.FileName;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-odb-panel.plc");
@@ -2831,14 +2817,14 @@ sealed class MainForm : Form
 
     void ApplyIpc2581Layers()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.Ipc2581Layers, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.Ipc2581Layers, "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunCam("ipc2581-layers", "--input " + Q(dlg.FileName), Gv.Ipc2581Layers);
     }
 
     void ImportPadsAscii()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportPads, Filter = "PADS ASCII|*.asc;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportPads, "PADS ASCII|*.asc;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2850,7 +2836,7 @@ sealed class MainForm : Form
 
     void ExtractIpc2581Pads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.Ipc2581Pads, Filter = "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.Ipc2581Pads, "IPC-2581|*.xml;*.cvg;*.ipc|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-ipc2581-pads.plc");
         string args = "-m gerber_ocr job --action ipc2581-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2859,7 +2845,7 @@ sealed class MainForm : Form
 
     void ExtractEasyedaPads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.EasyedaPads, Filter = "EasyEDA JSON|*.json|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.EasyedaPads, "EasyEDA JSON|*.json|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-easyeda-pads.plc");
         string args = "-m gerber_ocr job --action easyeda-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2868,7 +2854,7 @@ sealed class MainForm : Form
 
     void ExtractKicadPads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.KicadPads, Filter = "KiCad PCB|*.kicad_pcb;*.kicad_mod|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.KicadPads, "KiCad PCB|*.kicad_pcb;*.kicad_mod|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-kicad-pads.plc");
         string args = "-m gerber_ocr job --action kicad-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2877,7 +2863,7 @@ sealed class MainForm : Form
 
     void ExtractEaglePads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.EaglePads, Filter = "Eagle|*.brd;*.xml|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.EaglePads, "Eagle|*.brd;*.xml|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-eagle-pads.plc");
         string args = "-m gerber_ocr job --action eagle-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2886,7 +2872,7 @@ sealed class MainForm : Form
 
     void ExtractDiptracePads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.DiptracePads, Filter = "DipTrace XML|*.xml;*.dip|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.DiptracePads, "DipTrace XML|*.xml;*.dip|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-diptrace-pads.plc");
         string args = "-m gerber_ocr job --action diptrace-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2895,7 +2881,7 @@ sealed class MainForm : Form
 
     void ExtractGencadPads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.GencadPads, Filter = "GenCAD|*.cad;*.gcd;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.GencadPads, "GenCAD|*.cad;*.gcd;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-gencad-pads.plc");
         string args = "-m gerber_ocr job --action gencad-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2904,7 +2890,7 @@ sealed class MainForm : Form
 
     void ExtractPadsPads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.PadsPads, Filter = "PADS ASCII|*.asc;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.PadsPads, "PADS ASCII|*.asc;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pads-pads.plc");
         string args = "-m gerber_ocr job --action pads-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2913,7 +2899,7 @@ sealed class MainForm : Form
 
     void ExtractDsnPads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.DsnPads, Filter = "Specctra DSN|*.dsn;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.DsnPads, "Specctra DSN|*.dsn;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-dsn-pads.plc");
         string args = "-m gerber_ocr job --action dsn-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2922,7 +2908,7 @@ sealed class MainForm : Form
 
     void ExtractGedaPads()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.GedaPads, Filter = "gEDA PCB|*.pcb;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.GedaPads, "gEDA PCB|*.pcb;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-geda-pads.plc");
         string args = "-m gerber_ocr job --action geda-pads --input " + Q(dlg.FileName) + " -o " + Q(outp);
@@ -2931,7 +2917,7 @@ sealed class MainForm : Form
 
     void ApplyGbrjob()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ApplyGbrjob, Filter = "Gerber Job|*.gbrjob;*.json|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ApplyGbrjob, "Gerber Job|*.gbrjob;*.json|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunCam("gbrjob-apply", "--input " + Q(dlg.FileName), Gv.ApplyGbrjob);
     }
@@ -2961,7 +2947,7 @@ sealed class MainForm : Form
 
     void ImportEagleMnt()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportEagle, Filter = "Eagle|*.brd;*.mnt;*.drd;*.txt|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportEagle, "Eagle|*.brd;*.mnt;*.drd;*.txt|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2973,7 +2959,7 @@ sealed class MainForm : Form
 
     void ImportCadenceReport()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportCadence, Filter = "Cadence|*.txt;*.rpt;*.csv|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportCadence, "Cadence|*.txt;*.rpt;*.csv|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -2985,7 +2971,7 @@ sealed class MainForm : Form
 
     void ImportOrcadMax()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportOrcad, Filter = "OrCAD MAX|*.max;*.txt;*.asc|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportOrcad, "OrCAD MAX|*.max;*.txt;*.asc|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         if (_board.Parts.Count > 0) WritePartsPlc(plc);
@@ -3030,7 +3016,7 @@ sealed class MainForm : Form
 
     void ImportBom()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportBom, "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
@@ -3044,11 +3030,11 @@ sealed class MainForm : Form
         string cad = "";
         if (_board.Parts.Count == 0)
         {
-            using var cadDlg = new OpenFileDialog { Title = Gv.MergeCadBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+            using var cadDlg = ExplorerOpen(Gv.MergeCadBom, "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*");
             if (cadDlg.ShowDialog(this) != DialogResult.OK) return;
             cad = cadDlg.FileName;
         }
-        using var bomDlg = new OpenFileDialog { Title = Gv.ImportBom, Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*" };
+        using var bomDlg = ExplorerOpen(Gv.ImportBom, "CSV / Excel|*.csv;*.xlsx;*.xls|*.*|*.*");
         if (bomDlg.ShowDialog(this) != DialogResult.OK) return;
         string extra = "--bom " + Q(bomDlg.FileName);
         if (!string.IsNullOrEmpty(cad))
@@ -3643,29 +3629,31 @@ sealed class MainForm : Form
         StartPreview(files, ocr: true, after: AfterGerberImport);
     }
 
+    OpenFileDialog ExplorerOpen(string title, string filter, bool multi = false)
+    {
+        string start = Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory();
+        return ExplorerDlg.Open(title, filter, multi, start);
+    }
+
     void OpenGerber()
     {
-        using var dlg = new ImportListForm(Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory());
+        using var dlg = ExplorerOpen(
+            Gv.FileImport,
+            Gv.Rs274 + "|*.gbx;*.gbr;*.ger;*.gtl;*.gbl;*.gto;*.gbo;*.gtp;*.gbp;*.gts;*.gbs;*.gko;*.pho;*.art;*.gm1;*.gd1;*.gml;*.dxf;*.dwg;*.drl;*.xln;*.exc;*.gbrjob;*.plt;*.hpgl;*.hpg;*.*|*.*|*.*",
+            true);
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
-        if (dlg.SelectedPaths == null || dlg.SelectedPaths.Length == 0)
+        if (dlg.FileNames == null || dlg.FileNames.Length == 0)
             return;
-        if (dlg.FontPt > 0.1f)
-        {
-            try { _board.Font = new Font(_board.Font.FontFamily, dlg.FontPt); }
-            catch (Exception) { }
-        }
-        StartPreview(dlg.SelectedPaths, ocr: true, after: AfterGerberImport, dpi: dlg.PreviewDpi);
+        StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport);
     }
 
     void MergeGerber()
     {
-        using var dlg = new OpenFileDialog
-        {
-            Title = Gv.Merge,
-            Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.dwg;*.plt;*.hpgl;*.hpg;*.*|*.*|*.*",
-            Multiselect = true,
-        };
+        using var dlg = ExplorerOpen(
+            Gv.Merge,
+            Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.gts;*.gbs;*.gto;*.gtp;*.dxf;*.dwg;*.plt;*.hpgl;*.hpg;*.*|*.*|*.*",
+            true);
         if (dlg.ShowDialog(this) != DialogResult.OK)
             return;
         var files = new List<string>();
@@ -3699,7 +3687,7 @@ sealed class MainForm : Form
                 return dxf;
         }
         Flash(Gv.DwgNeedDxf);
-        using var pick = new OpenFileDialog { Title = Gv.PickSavedDxf, Filter = "DXF|*.dxf|*.*|*.*" };
+        using var pick = ExplorerOpen(Gv.PickSavedDxf, "DXF|*.dxf|*.*|*.*");
         if (pick.ShowDialog(this) != DialogResult.OK) return null;
         return pick.FileName;
     }
@@ -4059,7 +4047,7 @@ sealed class MainForm : Form
 
     void LoadArchive()
     {
-        using var dlg = new OpenFileDialog { Filter = "存档|*.gjob;*.json;*.kcjson|所有文件|*.*" };
+        using var dlg = ExplorerOpen(Gv.LoadArchive, "存档|*.gjob;*.json;*.kcjson|所有文件|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string head = "";
         try { head = File.ReadAllText(dlg.FileName, Encoding.UTF8); } catch (Exception) { }

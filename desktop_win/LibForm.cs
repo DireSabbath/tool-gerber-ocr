@@ -165,7 +165,7 @@ sealed class LibForm : Form
 
     void Import()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportLib, Filter = "FDX|*.fdx;*.csv|*.*|*.*" };
+        using var dlg = ExplorerDlg.Open(Gv.ImportLib, "FDX|*.fdx;*.csv|*.*|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunJob("--action lib-import --input " + Q(dlg.FileName) + " --line " + _which
             + " -o " + Q(Path.Combine(Path.GetTempPath(), "gerber-ocr-lib.txt")));

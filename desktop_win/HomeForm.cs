@@ -105,6 +105,11 @@ sealed class HomeForm : Form
 
     string Samples() => Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory();
 
+    OpenFileDialog ExplorerOpen(string title, string filter)
+    {
+        return ExplorerDlg.Open(title, filter, false, Samples());
+    }
+
     static string Q(string s)
     {
         if (string.IsNullOrEmpty(s)) return "\"" + "\"";
@@ -115,11 +120,7 @@ sealed class HomeForm : Form
 
     void PickBom()
     {
-        using var dlg = new OpenFileDialog
-        {
-            Title = Gv.PickBom,
-            Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|\u5168\u90e8|*.*",
-        };
+        using var dlg = ExplorerOpen(Gv.PickBom, "CSV / Excel|*.csv;*.xlsx;*.xls|\u5168\u90e8|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         _bomPath = dlg.FileName;
         _bom.Text = _bomPath;
@@ -128,11 +129,7 @@ sealed class HomeForm : Form
 
     void PickTable()
     {
-        using var dlg = new OpenFileDialog
-        {
-            Title = "CAD / BOM",
-            Filter = "CSV / Excel|*.csv;*.xlsx;*.xls|\u5168\u90e8|*.*",
-        };
+        using var dlg = ExplorerOpen("CAD / BOM", "CSV / Excel|*.csv;*.xlsx;*.xls|\u5168\u90e8|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         Ingest(dlg.FileName);
     }
@@ -215,7 +212,7 @@ sealed class HomeForm : Form
 
         void ViewPdf()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ViewPdf, Filter = "PDF|*.pdf|全部|*.*" };
+        using var dlg = ExplorerOpen(Gv.ViewPdf, "PDF|*.pdf|全部|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         RunTable("pdf-info", dlg.FileName);
         if (!string.IsNullOrEmpty(_cadPath) && !string.IsNullOrEmpty(_bomPath))
@@ -224,7 +221,7 @@ sealed class HomeForm : Form
 
     void ImportLib()
     {
-        using var dlg = new OpenFileDialog { Title = Gv.ImportLib, Filter = "FDX|*.fdx;*.csv|\u5168\u90e8|*.*" };
+        using var dlg = ExplorerOpen(Gv.ImportLib, "FDX|*.fdx;*.csv|\u5168\u90e8|*.*");
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string args = "-m gerber_ocr job --action lib-import --input " + Q(dlg.FileName) + " --line user -o " + Q(Path.Combine(Path.GetTempPath(), "gerber-ocr-lib.txt"));
         var psi = new ProcessStartInfo
