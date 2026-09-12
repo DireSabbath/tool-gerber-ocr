@@ -273,6 +273,8 @@ sealed class BoardPanel : Panel
         var old = _board;
         _board = bmp;
         old?.Dispose();
+        foreach (var gp in GraphicPads)
+            gp.Tint = Color.Empty;
         if (!keepMarks)
         {
             _userZoom = false;
@@ -706,11 +708,15 @@ sealed class BoardPanel : Panel
             var oldClip = _frameG.Clip;
             _frameG.SetClip(clip, CombineMode.Intersect);
             _frameG.SmoothingMode = SmoothingMode.AntiAlias;
+            _frameG.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            _frameG.CompositingQuality = CompositingQuality.HighQuality;
             _frameG.TranslateTransform(dx, dy);
             _frameG.ScaleTransform(ScaleFactorX, ScaleFactorY);
             DrawParts(_frameG);
             _frameG.ResetTransform();
             _frameG.SmoothingMode = SmoothingMode.None;
+            _frameG.PixelOffsetMode = PixelOffsetMode.None;
+            _frameG.CompositingQuality = CompositingQuality.HighSpeed;
             _frameG.Clip = oldClip;
         }
     }
@@ -743,6 +749,7 @@ sealed class BoardPanel : Panel
         Rectangle vis = Rectangle.Intersect(dest, clip);
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
+        bool haveAa = _aa != null && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f;
         if (vis.Width > 0 && vis.Height > 0)
         {
             DrawBoardVis(g, vis, dx, dy, sx, sy);
@@ -751,11 +758,17 @@ sealed class BoardPanel : Panel
         if (ShouldDrawParts())
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.CompositingQuality = CompositingQuality.HighQuality;
             g.TranslateTransform(dx, dy);
             g.ScaleTransform(ScaleFactorX, ScaleFactorY);
+            if (!haveAa && ScaleFactorX > 1.02f)
+                DrawPadEdgesAa(g);
             DrawParts(g);
             g.ResetTransform();
             g.SmoothingMode = SmoothingMode.None;
+            g.PixelOffsetMode = PixelOffsetMode.None;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
         }
         g.Clip = oldClip;
     }
@@ -916,6 +929,115 @@ sealed class BoardPanel : Panel
                 g.DrawPolygon(ghost, box);
             }
         }
+    }
+
+    /// <summary>
+    /// GerView flash edges at the current zoom: AntiAlias + HighQuality
+    /// pixel offset, FillEllipse/FillPolygon. Do not bicubic-stretch _board.
+    /// </summary>
+    void DrawPadEdgesAa(Graphics g)
+    {
+        if (GraphicPads.Count == 0)
+            return;
+        EnsurePadTints();
+        Color last = Color.Empty;
+        SolidBrush? fill = null;
+        try
+        {
+            foreach (var gp in GraphicPads)
+            {
+                Color tint = gp.Tint.IsEmpty ? Color.FromArgb(210, 32, 120) : gp.Tint;
+                if (tint.R < 8 && tint.G < 8 && tint.B < 8)
+                    continue;
+                if (fill == null || tint.ToArgb() != last.ToArgb())
+                {
+                    fill?.Dispose();
+                    fill = new SolidBrush(tint);
+                    last = tint;
+                }
+                DrawOnePadFill(g, gp, fill);
+            }
+        }
+        finally
+        {
+            fill?.Dispose();
+        }
+    }
+
+    void DrawOnePadFill(Graphics g, GraphicPad gp, Brush fill)
+    {
+        float gw = (float)(Math.Abs(gp.W) * Ppm);
+        float gh = (float)(Math.Abs(gp.H) * Ppm);
+        if (gw < 0.15f && gh < 0.15f)
+            return;
+        bool ellipse = gp.Pts != null && gp.Pts.Length >= 8;
+        if (!ellipse)
+        {
+            double span = Math.Max(Math.Abs(gp.W), Math.Abs(gp.H));
+            ellipse = span > 1e-6 && Math.Abs(gp.W - gp.H) <= 0.12 * span;
+        }
+        if (ellipse)
+        {
+            float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
+            float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
+            g.FillEllipse(fill, gx, gy, Math.Max(gw, 0.2f), Math.Max(gh, 0.2f));
+            return;
+        }
+        var outline = ScreenPoly(gp);
+        if (outline.Length >= 3)
+        {
+            g.FillPolygon(fill, outline);
+            return;
+        }
+        float rx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
+        float ry = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
+        g.FillPolygon(fill, new[]
+        {
+            new PointF(rx, ry),
+            new PointF(rx + gw, ry),
+            new PointF(rx + gw, ry + gh),
+            new PointF(rx, ry + gh),
+        });
+    }
+
+    void EnsurePadTints()
+    {
+        if (_board == null)
+            return;
+        foreach (var gp in GraphicPads)
+        {
+            if (!gp.Tint.IsEmpty)
+                continue;
+            Color tint = SamplePadTint(gp);
+            gp.Tint = tint.IsEmpty ? Color.FromArgb(1, 0, 0, 0) : tint;
+        }
+    }
+
+    Color SamplePadTint(GraphicPad gp)
+    {
+        if (_board == null)
+            return Color.Empty;
+        int cx = (int)Math.Round((gp.X - Origin[0]) * Ppm);
+        int cy = (int)Math.Round((Origin[3] - gp.Y) * Ppm);
+        int rad = Math.Max(1, (int)Math.Round(Math.Min(Math.Abs(gp.W), Math.Abs(gp.H)) * Ppm * 0.25));
+        int[] ox = { 0, rad, -rad, 0, 0, rad, -rad };
+        int[] oy = { 0, 0, 0, rad, -rad, rad, -rad };
+        for (int i = 0; i < ox.Length; i++)
+        {
+            Color c = SampleBoardPx(cx + ox[i], cy + oy[i]);
+            if (c.R >= 8 || c.G >= 8 || c.B >= 8)
+                return c;
+        }
+        return Color.Empty;
+    }
+
+    Color SampleBoardPx(int x, int y)
+    {
+        if (_board == null)
+            return Color.Empty;
+        if (x < 0 || y < 0 || x >= _board.Width || y >= _board.Height)
+            return Color.Empty;
+        return _board.GetPixel(x, y);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -1952,6 +2074,7 @@ sealed class GraphicPad
     public bool Selected;
     public string Layer = "";
     public PointD[] Pts = new PointD[0];
+    public Color Tint;
 }
 
 readonly struct PointD
