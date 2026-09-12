@@ -13,6 +13,11 @@ Poly = tuple[tuple[float, float], ...]
 _SKIP_LAYER = ("cut", "outline", "profile", "board", "cutting", "gko", "border", "fiducial")
 
 MIN_PAD_EDGE = 0.15
+# Overlay AA must keep true aperture rings; 32 pts chopped thermals/macros into blobs.
+PAD_OVERLAY_OUTLINE_MAX = 256
+ELLIPSE_MIN_PTS = 12
+ELLIPSE_RADIAL_TOL = 0.08
+ELLIPSE_SPAN_FRAC = 0.75
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,72 @@ def ellipse_poly(cx: float, cy: float, hw: float, hh: float, n: int = 20) -> Pol
         )
         for i in range(n)
     )
+
+
+def obround_poly(cx: float, cy: float, w: float, h: float, n: int = 16) -> Poly:
+    """Gerber O: stadium (two caps + parallel sides), not a bounding ellipse."""
+    w, h = abs(float(w)), abs(float(h))
+    w = max(w, 0.05)
+    h = max(h, 0.05)
+    if abs(w - h) <= 1e-9 * max(w, h):
+        return ellipse_poly(cx, cy, w / 2.0, h / 2.0, n)
+    pts: list[tuple[float, float]] = []
+    if w >= h:
+        r = h / 2.0
+        dx = (w - h) / 2.0
+        for i in range(n + 1):
+            ang = -math.pi / 2.0 + math.pi * i / n
+            pts.append((cx + dx + r * math.cos(ang), cy + r * math.sin(ang)))
+        for i in range(n + 1):
+            ang = math.pi / 2.0 + math.pi * i / n
+            pts.append((cx - dx + r * math.cos(ang), cy + r * math.sin(ang)))
+    else:
+        r = w / 2.0
+        dy = (h - w) / 2.0
+        for i in range(n + 1):
+            ang = math.pi + math.pi * i / n
+            pts.append((cx + r * math.cos(ang), cy - dy + r * math.sin(ang)))
+        for i in range(n + 1):
+            ang = math.pi * i / n
+            pts.append((cx + r * math.cos(ang), cy + dy + r * math.sin(ang)))
+    return _dedupe_ring(pts)
+
+
+def outline_is_ellipse(
+    pts: Sequence[tuple[float, float]] | None,
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    *,
+    min_pts: int = ELLIPSE_MIN_PTS,
+    tol: float = ELLIPSE_RADIAL_TOL,
+    span_frac: float = ELLIPSE_SPAN_FRAC,
+) -> bool:
+    """True only when vertices sample the AABB ellipse (C/oval flash), not 8+ custom rings."""
+    if pts is None or len(pts) < min_pts:
+        return False
+    hw = abs(float(w)) / 2.0
+    hh = abs(float(h)) / 2.0
+    if hw < 1e-9 or hh < 1e-9:
+        return False
+    xs = [float(p[0]) for p in pts]
+    ys = [float(p[1]) for p in pts]
+    if (max(xs) - min(xs)) < span_frac * abs(float(w)):
+        return False
+    if (max(ys) - min(ys)) < span_frac * abs(float(h)):
+        return False
+    for x, y in zip(xs, ys):
+        nx = (x - float(cx)) / hw
+        ny = (y - float(cy)) / hh
+        if abs(nx * nx + ny * ny - 1.0) > tol:
+            return False
+    return True
+
+
+def should_aa_fill_prim(kind: str) -> bool:
+    """Stroke capsules must not be filled as pads: that boxes round-capped D01 draws."""
+    return str(kind or "").lower() != "path"
 
 
 def rect_poly(cx: float, cy: float, w: float, h: float) -> Poly:
@@ -83,6 +154,8 @@ def flash_poly(flash) -> Poly:
     h = float(getattr(flash, "height", 0.0) or w)
     if kind in ("R", "M"):
         return rect_poly(flash.x, flash.y, w, h)
+    if kind == "O":
+        return obround_poly(flash.x, flash.y, w, h)
     return ellipse_poly(flash.x, flash.y, max(w, 0.05) / 2.0, max(h, 0.05) / 2.0)
 
 

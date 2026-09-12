@@ -12,6 +12,7 @@ from .gerber import (
     query_geom_ids,
     union_bounds,
 )
+from .pad_geom import obround_poly
 
 
 def mm_to_px(
@@ -175,6 +176,12 @@ def _fill_flash(
     kind = f.kind.upper()
     if kind in ("R", "M"):
         draw.rectangle(box, fill=fill)
+    elif kind == "O":
+        pts = [to_px(p) for p in obround_poly(f.x, f.y, f.width, f.height)]
+        if len(pts) >= 3:
+            draw.polygon(pts, fill=fill)
+        else:
+            draw.ellipse(box, fill=fill)
     else:
         draw.ellipse(box, fill=fill)
 

@@ -85,10 +85,15 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     pad_aa = board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
     assert "EnsurePadTints" in pad_aa
     assert "SmoothingMode.AntiAlias" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    assert "PixelOffsetMode.HighQuality" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "PixelOffsetMode.HighQuality" in board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
+    assert "ResetTransform" in board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
     assert "DrawPadEdgesAa" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    assert "g.FillEllipse" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
-    assert "g.FillPolygon" in board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
+    fill = board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
+    assert "Pts.Length >= 8" not in fill
+    assert "LooksLikeEllipse" in fill
+    assert "FillMode.Winding" in fill
+    assert "g.FillEllipse" in fill
+    assert "g.FillPolygon" in fill
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]

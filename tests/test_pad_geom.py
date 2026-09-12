@@ -351,3 +351,62 @@ def test_pad_overlay_includes_short_path():
     kinds = {prim.kind for prim in pad_overlay_prims(layer)}
     assert "flash" in kinds
     assert "path" in kinds
+
+
+def _plus_poly(cx, cy, arm=1.2, thick=0.3):
+    a, t = arm / 2.0, thick / 2.0
+    return (
+        (cx - t, cy - a),
+        (cx + t, cy - a),
+        (cx + t, cy - t),
+        (cx + a, cy - t),
+        (cx + a, cy + t),
+        (cx + t, cy + t),
+        (cx + t, cy + a),
+        (cx - t, cy + a),
+        (cx - t, cy + t),
+        (cx - a, cy + t),
+        (cx - a, cy - t),
+        (cx - t, cy - t),
+    )
+
+
+def test_outline_is_ellipse_accepts_circle_flash_not_square_or_thermal():
+    from gerber_ocr.pad_geom import ellipse_poly, outline_is_ellipse, obround_poly, rect_poly
+
+    circle = ellipse_poly(0.0, 0.0, 0.4, 0.4)
+    assert outline_is_ellipse(circle, 0.0, 0.0, 0.8, 0.8)
+    square = rect_poly(0.0, 0.0, 0.8, 0.8)
+    assert not outline_is_ellipse(square, 0.0, 0.0, 0.8, 0.8)
+    plus = _plus_poly(0.0, 0.0)
+    assert not outline_is_ellipse(plus, 0.0, 0.0, 1.2, 1.2)
+    octagon = ellipse_poly(0.0, 0.0, 0.5, 0.5, n=8)
+    assert not outline_is_ellipse(octagon, 0.0, 0.0, 1.0, 1.0)
+    slot = obround_poly(0.0, 0.0, 2.0, 0.6)
+    assert not outline_is_ellipse(slot, 0.0, 0.0, 2.0, 0.6)
+    small_circle_in_big_box = ellipse_poly(0.0, 0.0, 0.2, 0.2)
+    assert not outline_is_ellipse(small_circle_in_big_box, 0.0, 0.0, 2.0, 2.0)
+
+
+def test_obround_flash_is_stadium_not_ellipse():
+    from gerber_ocr.pad_geom import flash_poly, outline_is_ellipse, obround_poly
+
+    f = Flash("s", 1.0, 1.0, 2.0, 0.6, "O", 10)
+    pts = flash_poly(f)
+    assert len(pts) > 8
+    assert not outline_is_ellipse(pts, 1.0, 1.0, 2.0, 0.6)
+    stadium = obround_poly(1.0, 1.0, 2.0, 0.6)
+    assert abs(min(p[0] for p in pts) - min(p[0] for p in stadium)) < 1e-6
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    assert max(xs) - min(xs) > 1.9
+    assert 0.55 < max(ys) - min(ys) < 0.65
+
+
+def test_should_aa_fill_skips_path_capsules():
+    from gerber_ocr.pad_geom import should_aa_fill_prim
+
+    assert should_aa_fill_prim("flash")
+    assert should_aa_fill_prim("poly")
+    assert not should_aa_fill_prim("path")
+    assert should_aa_fill_prim("")

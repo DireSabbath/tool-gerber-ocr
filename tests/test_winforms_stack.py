@@ -53,6 +53,11 @@ def test_winforms_project_is_gerview_stack():
     assert "DrawPadEdgesAa" in src
     assert "PixelOffsetMode.HighQuality" in src
     assert "g.FillEllipse" in src
+    assert "LooksLikeEllipse" in src
+    assert "FillMode.Winding" in src
+    fill = src[src.find("void DrawOnePadFill") : src.find("void EnsurePadTints")]
+    assert "Pts.Length >= 8" not in fill
+    assert "0.12 * span" not in fill
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint
@@ -165,7 +170,9 @@ def test_winforms_project_is_gerview_stack():
     assert "--origin=" in src
     preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
     assert "write_aa_tile" in preview
-    assert "LANCZOS" in preview
+    assert "_resize_aa" in preview
+    assert "Resampling.BOX" in preview
+    assert "LANCZOS" not in preview
     assert "compose_window" in preview
     assert "write_job_cache" in preview
     assert "save_preview_outputs" in preview
@@ -584,6 +591,7 @@ def test_winforms_preview_writes_bitmap(tmp_path):
     pads_txt = png.with_suffix(".pads").read_text(encoding="utf-8")
     assert pads_txt.splitlines()[0].startswith("x\ty\tw\th\tlayer")
     assert "\tpts" in pads_txt.splitlines()[0]
+    assert pads_txt.splitlines()[0].endswith("\tkind") or "\tkind" in pads_txt.splitlines()[0]
     assert "DrawPolygon" in _cs()
     assert "DrawPolarDot" in _cs()
     plc = png.with_suffix(".plc").read_text(encoding="utf-8")
@@ -603,7 +611,7 @@ def test_winforms_aa_tile_lanczos(tmp_path):
     tile = Image.open(out)
     assert tile.size == (256, 64)
     pix = tile.load()
-    # LANCZOS of a hard edge must produce intermediate samples (not only 0/220).
+    # Coverage/bilinear of a hard edge must produce intermediate samples (not only 0/220).
     reds = {pix[x, 16][0] for x in range(tile.size[0])}
     assert min(reds) < 20
     assert max(reds) > 180
@@ -678,7 +686,7 @@ def test_winforms_aa_tile_vector_window(tmp_path):
     vec_stair, vec_unique, vec_reds, vec_img = edge_shape(vector)
     assert vec_img.size == dest
     assert any(20 < r < 180 for r in vec_reds)
-    # PNG LANCZOS of a ~15px flash stays chunky; vector 2x+LANCZOS is round.
+    # PNG upsample of a ~15px flash stays chunky; vector 2x+coverage downsample is round.
     assert vec_stair < lz_stair
     assert vec_unique > lz_unique
     assert vec_unique >= 40

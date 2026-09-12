@@ -2078,7 +2078,7 @@ sealed class MainForm : Form
         foreach (var gp in _board.GraphicPads)
         {
             if (!gp.Selected) continue;
-            var copy = new GraphicPad { X = gp.X, Y = gp.Y, W = gp.W, H = gp.H, Layer = gp.Layer };
+            var copy = new GraphicPad { X = gp.X, Y = gp.Y, W = gp.W, H = gp.H, Layer = gp.Layer, Kind = gp.Kind };
             if (gp.Pts != null && gp.Pts.Length > 0)
             {
                 copy.Pts = new PointD[gp.Pts.Length];
@@ -4752,6 +4752,7 @@ sealed class MainForm : Form
                 }
                 if (pts.Count >= 3) gp.Pts = pts.ToArray();
             }
+            if (c.Length > 6) gp.Kind = c[6];
             if (keepSel.Contains(GraphicPadKey(gp))) gp.Selected = true;
             _board.GraphicPads.Add(gp);
         }

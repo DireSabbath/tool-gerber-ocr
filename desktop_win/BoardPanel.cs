@@ -707,8 +707,10 @@ sealed class BoardPanel : Panel
         {
             var oldClip = _frameG.Clip;
             _frameG.SetClip(clip, CombineMode.Intersect);
+            // HighQuality pixel offset is 0.5 world unit; with ScaleTransform that
+            // becomes 0.5*zoom screen pixels and ghosts geometry. Keep None here.
             _frameG.SmoothingMode = SmoothingMode.AntiAlias;
-            _frameG.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            _frameG.PixelOffsetMode = PixelOffsetMode.None;
             _frameG.CompositingQuality = CompositingQuality.HighQuality;
             _frameG.TranslateTransform(dx, dy);
             _frameG.ScaleTransform(ScaleFactorX, ScaleFactorY);
@@ -757,13 +759,13 @@ sealed class BoardPanel : Panel
         }
         if (ShouldDrawParts())
         {
+            if (!haveAa && ScaleFactorX > 1.02f)
+                DrawPadEdgesAa(g, dx, dy, sx, sy);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.PixelOffsetMode = PixelOffsetMode.None;
             g.CompositingQuality = CompositingQuality.HighQuality;
             g.TranslateTransform(dx, dy);
             g.ScaleTransform(ScaleFactorX, ScaleFactorY);
-            if (!haveAa && ScaleFactorX > 1.02f)
-                DrawPadEdgesAa(g);
             DrawParts(g);
             g.ResetTransform();
             g.SmoothingMode = SmoothingMode.None;
@@ -877,7 +879,7 @@ sealed class BoardPanel : Panel
             var outline = ScreenPoly(gp);
             if (outline.Length >= 3)
             {
-                g.FillPolygon(glowPad, outline);
+                g.FillPolygon(glowPad, outline, FillMode.Winding);
                 g.DrawPolygon(sel, outline);
             }
             else
@@ -901,7 +903,7 @@ sealed class BoardPanel : Panel
             if (_findPulse && p.Selected)
             {
                 using var glow = new SolidBrush(Color.FromArgb(160, 242, 225, 74));
-                g.FillPolygon(glow, box);
+                g.FillPolygon(glow, box, FillMode.Winding);
             }
             g.DrawPolygon(p.Selected ? sel : pad, box);
             DrawPolarDot(g, p, px, py, pw, ph, deg, sel);
@@ -932,20 +934,30 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// GerView flash edges at the current zoom: AntiAlias + HighQuality
-    /// pixel offset, FillEllipse/FillPolygon. Do not bicubic-stretch _board.
+    /// GerView flash edges at the current zoom. Fill true outlines in device
+    /// pixels (AntiAlias + HighQuality offset of 0.5 screen px). Do not treat
+    /// 8+ vertex rings as ellipses, and do not ScaleTransform+HighQuality
+    /// (0.5 world unit becomes 0.5*zoom screen px and ghosts geometry).
     /// </summary>
-    void DrawPadEdgesAa(Graphics g)
+    void DrawPadEdgesAa(Graphics g, int dx, int dy, float sx, float sy)
     {
         if (GraphicPads.Count == 0)
             return;
         EnsurePadTints();
         Color last = Color.Empty;
         SolidBrush? fill = null;
+        var state = g.Save();
         try
         {
+            g.ResetTransform();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.CompositingMode = CompositingMode.SourceOver;
             foreach (var gp in GraphicPads)
             {
+                if (!ShouldAaFill(gp))
+                    continue;
                 Color tint = gp.Tint.IsEmpty ? Color.FromArgb(210, 32, 120) : gp.Tint;
                 if (tint.R < 8 && tint.G < 8 && tint.B < 8)
                     continue;
@@ -955,49 +967,102 @@ sealed class BoardPanel : Panel
                     fill = new SolidBrush(tint);
                     last = tint;
                 }
-                DrawOnePadFill(g, gp, fill);
+                DrawOnePadFill(g, gp, fill, dx, dy, sx, sy);
             }
         }
         finally
         {
             fill?.Dispose();
+            g.Restore(state);
         }
     }
 
-    void DrawOnePadFill(Graphics g, GraphicPad gp, Brush fill)
+    static bool ShouldAaFill(GraphicPad gp)
+    {
+        return gp.Kind == null
+            || gp.Kind.Length == 0
+            || !string.Equals(gp.Kind, "path", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool LooksLikeEllipse(GraphicPad gp)
+    {
+        if (gp.Pts == null || gp.Pts.Length < 12)
+            return false;
+        double hw = Math.Abs(gp.W) / 2.0;
+        double hh = Math.Abs(gp.H) / 2.0;
+        if (hw < 1e-9 || hh < 1e-9)
+            return false;
+        double minX = gp.Pts[0].X, maxX = gp.Pts[0].X;
+        double minY = gp.Pts[0].Y, maxY = gp.Pts[0].Y;
+        for (int i = 1; i < gp.Pts.Length; i++)
+        {
+            double x = gp.Pts[i].X, y = gp.Pts[i].Y;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+        if ((maxX - minX) < 0.75 * Math.Abs(gp.W) || (maxY - minY) < 0.75 * Math.Abs(gp.H))
+            return false;
+        const double tol = 0.08;
+        for (int i = 0; i < gp.Pts.Length; i++)
+        {
+            double nx = (gp.Pts[i].X - gp.X) / hw;
+            double ny = (gp.Pts[i].Y - gp.Y) / hh;
+            if (Math.Abs(nx * nx + ny * ny - 1.0) > tol)
+                return false;
+        }
+        return true;
+    }
+
+    PointF BoardToScreen(float bx, float by, int dx, int dy, float sx, float sy)
+    {
+        return new PointF(dx + bx * sx, dy + by * sy);
+    }
+
+    PointF[] BoardPolyToScreen(PointF[] board, int dx, int dy, float sx, float sy)
+    {
+        var pts = new PointF[board.Length];
+        for (int i = 0; i < board.Length; i++)
+            pts[i] = BoardToScreen(board[i].X, board[i].Y, dx, dy, sx, sy);
+        return pts;
+    }
+
+    void DrawOnePadFill(Graphics g, GraphicPad gp, Brush fill, int dx, int dy, float sx, float sy)
     {
         float gw = (float)(Math.Abs(gp.W) * Ppm);
         float gh = (float)(Math.Abs(gp.H) * Ppm);
         if (gw < 0.15f && gh < 0.15f)
             return;
-        bool ellipse = gp.Pts != null && gp.Pts.Length >= 8;
-        if (!ellipse)
+        float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
+        float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
+        if (LooksLikeEllipse(gp))
         {
-            double span = Math.Max(Math.Abs(gp.W), Math.Abs(gp.H));
-            ellipse = span > 1e-6 && Math.Abs(gp.W - gp.H) <= 0.12 * span;
-        }
-        if (ellipse)
-        {
-            float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
-            float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-            g.FillEllipse(fill, gx, gy, Math.Max(gw, 0.2f), Math.Max(gh, 0.2f));
+            var a = BoardToScreen(gx, gy, dx, dy, sx, sy);
+            g.FillEllipse(fill, a.X, a.Y, Math.Max(gw, 0.2f) * sx, Math.Max(gh, 0.2f) * sy);
             return;
         }
         var outline = ScreenPoly(gp);
         if (outline.Length >= 3)
         {
-            g.FillPolygon(fill, outline);
+            g.FillPolygon(fill, BoardPolyToScreen(outline, dx, dy, sx, sy), FillMode.Winding);
             return;
         }
-        float rx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
-        float ry = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-        g.FillPolygon(fill, new[]
-        {
-            new PointF(rx, ry),
-            new PointF(rx + gw, ry),
-            new PointF(rx + gw, ry + gh),
-            new PointF(rx, ry + gh),
-        });
+        var a2 = BoardToScreen(gx, gy, dx, dy, sx, sy);
+        float sw = Math.Max(gw, 0.2f) * sx;
+        float sh = Math.Max(gh, 0.2f) * sy;
+        double span = Math.Max(Math.Abs(gp.W), Math.Abs(gp.H));
+        bool circle = span > 1e-6 && Math.Abs(gp.W - gp.H) <= 0.02 * span;
+        if (circle)
+            g.FillEllipse(fill, a2.X, a2.Y, sw, sh);
+        else
+            g.FillPolygon(fill, new[]
+            {
+                a2,
+                new PointF(a2.X + sw, a2.Y),
+                new PointF(a2.X + sw, a2.Y + sh),
+                new PointF(a2.X, a2.Y + sh),
+            }, FillMode.Winding);
     }
 
     void EnsurePadTints()
@@ -2073,6 +2138,7 @@ sealed class GraphicPad
     public double H = 0.4;
     public bool Selected;
     public string Layer = "";
+    public string Kind = "";
     public PointD[] Pts = new PointD[0];
     public Color Tint;
 }

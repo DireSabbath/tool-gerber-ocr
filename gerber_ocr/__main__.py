@@ -450,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 
-    tile = sub.add_parser("tile", help="LANCZOS 放大可见窗口（抗锯齿）")
+    tile = sub.add_parser("tile", help="矢量覆盖抗锯齿可见窗口")
 
     tile.add_argument("--image", required=True, help="全板 PNG")
 
