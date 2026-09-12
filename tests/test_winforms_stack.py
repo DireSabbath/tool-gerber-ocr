@@ -286,6 +286,10 @@ def test_winforms_project_is_gerview_stack():
     assert "ImportEagleMnt" in src
     assert "ImportOrcadMax" in src
     assert "ExportSiplace" in src
+    assert "assembleon-export" in src
+    assert "universal-export" in src
+    assert "ExportAssembleon" in src
+    assert "ExportUniversal" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

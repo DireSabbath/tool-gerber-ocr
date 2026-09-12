@@ -325,6 +325,8 @@ sealed class MainForm : Form
         item(file, Gv.MycronicExport, ExportMycronic);
         item(file, Gv.SamsungExport, ExportSamsung);
         item(file, Gv.SiplaceExport, ExportSiplace);
+        item(file, Gv.AssembleonExport, ExportAssembleon);
+        item(file, Gv.UniversalExport, ExportUniversal);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
         item(file, Gv.SimplifyBom, SimplifyBomFile);
@@ -1993,6 +1995,28 @@ sealed class MainForm : Form
         WritePartsPlc(plc);
         string args = "-m gerber_ocr job --action siplace-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.SiplaceExport, () => Flash(Gv.SiplaceExport));
+    }
+
+    void ExportAssembleon()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.AssembleonExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "assembleon.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action assembleon-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.AssembleonExport, () => Flash(Gv.AssembleonExport));
+    }
+
+    void ExportUniversal()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.UniversalExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "universal.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action universal-export --plc " + Q(plc) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.UniversalExport, () => Flash(Gv.UniversalExport));
     }
 
     void ImportBom()

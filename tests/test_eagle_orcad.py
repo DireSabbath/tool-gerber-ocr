@@ -103,3 +103,44 @@ def test_siplace_export_roundtrip(tmp_path: Path):
     assert abs(by["R1"].x - 1.25) < 1e-9
     assert abs(by["R1"].rotation - 90) < 1e-9
     assert by["C1"].extra.get("skip") == "1"
+
+
+IPC_FEAT = """<?xml version="1.0"?>
+<IPC-2581>
+  <CadHeader units="MILLIMETER"/>
+  <CadData>
+    <LayerFeature>
+      <Line startX="0" startY="0" endX="10" endY="0" lineWidth="0.2"/>
+      <Polygon>
+        <PolyBegin x="0" y="0"/>
+        <PolyStep x="2" y="0"/>
+        <PolyStep x="2" y="1"/>
+        <PolyStep x="0" y="1"/>
+      </Polygon>
+    </LayerFeature>
+  </CadData>
+</IPC-2581>
+"""
+
+
+def test_ipc2581_line_and_polygon():
+    g = parse_ipc2581_pads_text(IPC_FEAT)
+    assert len(g.draws) == 1
+    assert abs(g.draws[0].x1 - 10) < 1e-9
+    assert abs(g.draws[0].width - 0.2) < 1e-9
+    assert len(g.regions) == 1
+    assert len(g.regions[0].points) >= 3
+
+
+def test_assembleon_and_universal_export(tmp_path: Path):
+    from gerber_ocr.job_ops import write_assembleon_csv, write_universal_csv
+
+    src = [_p("R1", 1.25, 2.5, rot=90, part="10k")]
+    a = write_assembleon_csv(src, tmp_path / "a.csv")
+    u = write_universal_csv(src, tmp_path / "u.csv")
+    assert "#ASSEMBLEON" in a.read_text(encoding="utf-8")
+    assert "#UNIVERSAL" in u.read_text(encoding="utf-8")
+    ja = run_job(action="assembleon-export", plc=str(dump_plc(src, tmp_path / "ap.plc")), out=str(tmp_path / "a2.csv"))
+    ju = run_job(action="universal-export", plc=str(dump_plc(src, tmp_path / "up.plc")), out=str(tmp_path / "u2.csv"))
+    assert "R1" in Path(ja["out"]).read_text(encoding="utf-8")
+    assert "R1" in Path(ju["out"]).read_text(encoding="utf-8")

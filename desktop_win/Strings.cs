@@ -255,6 +255,8 @@ static class Gv
     public const string ImportEagle = "\u5bfc\u5165Eagle";
     public const string ImportOrcad = "\u5bfc\u5165OrCAD";
     public const string SiplaceExport = "\u5bfc\u51faSIPLACE";
+    public const string AssembleonExport = "\u5bfc\u51faAssembleon";
+    public const string UniversalExport = "\u5bfc\u51faUniversal";
 }
 
 

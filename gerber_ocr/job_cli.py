@@ -44,6 +44,8 @@ from .job_ops import (
     write_mycronic_csv,
     write_samsung_csv,
     write_siplace_csv,
+    write_assembleon_csv,
+    write_universal_csv,
     assign_barcodes,
     check_kitting,
     write_kitting_list,
@@ -1111,6 +1113,16 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "siplace-export":
         path = write_siplace_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "assembleon-export":
+        path = write_assembleon_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "universal-export":
+        path = write_universal_csv(placements, dest if dest.suffix else dest.with_suffix(".csv"))
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
 

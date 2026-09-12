@@ -995,7 +995,7 @@ def apply_gbrjob_file_functions(parsed: dict, specs) -> int:
 
 def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer":
     """IPC-2581 Pad/Location (+ PadStack) as flashes for the same grab path as ODB features."""
-    from .gerber import Aperture, Flash, GerberLayer
+    from .gerber import Aperture, Draw, Flash, GerberLayer, Region
 
     root = ET.fromstring(text)
     scale = _ipc2581_scale(root)
@@ -1019,6 +1019,8 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
         if name:
             stacks[name.lower()] = (kind, w, h)
     flashes: list[Flash] = []
+    draws: list[Draw] = []
+    regions: list[Region] = []
     apertures: dict[int, Aperture] = {}
     next_d = 10
     d_of: dict[tuple, int] = {}
@@ -1071,6 +1073,42 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
         ww, hh = w * scale, h * scale
         d = dcode(kind, ww, hh)
         flashes.append(Flash("ipc2581", _float(x) * scale, _float(y) * scale, ww, hh, kind, d))
+    for el in root.iter():
+        if _local(el.tag) != "Line":
+            continue
+        x0 = _attr(el, "startX", "x1", "xStart")
+        y0 = _attr(el, "startY", "y1", "yStart")
+        x1 = _attr(el, "endX", "x2", "xEnd")
+        y1 = _attr(el, "endY", "y2", "yEnd")
+        wline = _float(_attr(el, "lineWidth", "width", "LineWidth")) or 0.15
+        if x0 == "" or y0 == "" or x1 == "" or y1 == "":
+            continue
+        draws.append(
+            Draw(
+                "ipc2581",
+                _float(x0) * scale,
+                _float(y0) * scale,
+                _float(x1) * scale,
+                _float(y1) * scale,
+                wline * scale,
+                "D",
+            )
+        )
+    for feat in root.iter():
+        if _local(feat.tag) != "LayerFeature":
+            continue
+        for el in feat.iter():
+            if _local(el.tag) != "Polygon":
+                continue
+            pts = []
+            for ch in el.iter():
+                if _local(ch.tag) not in {"PolyBegin", "PolyStep", "Vertex", "Point"}:
+                    continue
+                xx, yy = _attr(ch, "x", "X"), _attr(ch, "y", "Y")
+                if xx != "" and yy != "":
+                    pts.append((_float(xx) * scale, _float(yy) * scale))
+            if len(pts) >= 3:
+                regions.append(Region("ipc2581", "D", pts))
     ff = "FileFunction,Copper"
     return GerberLayer(
         path=path,
@@ -1078,8 +1116,8 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
         decimals=4,
         apertures=apertures,
         flashes=flashes,
-        regions=[],
-        draws=[],
+        regions=regions,
+        draws=draws,
         layers=["ipc2581"],
         source_names=[Path(path).name],
         file_function=ff,
