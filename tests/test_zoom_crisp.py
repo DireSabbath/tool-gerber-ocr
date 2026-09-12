@@ -82,5 +82,5 @@ def test_winforms_zoom_uses_hq_bicubic_and_frame():
     assert "DropAa()" not in mouseup
     zoom = board[board.find("void ZoomToMm") : board.find("void ClearArrayGhosts")]
     assert "DropAa()" not in zoom
-    assert "void ShouldDrawParts" in board
+    assert "bool ShouldDrawParts" in board
     assert "GraphicPads.Count > 0" in board[board.find("bool ShouldDrawParts") : board.find("void DrawBoardVis")]
