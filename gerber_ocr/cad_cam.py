@@ -1297,6 +1297,7 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
         return "", ""
 
     for el in root.iter():
+        fn = ""
         tag = _local(el.tag)
         if tag == "Pad":
             x, y = xy_of(el)
@@ -1317,11 +1318,17 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
             if dia <= 0:
                 dia = 0.3
             kind, w, h = "C", dia, dia
+        elif tag in {"Text", "Textual"}:
+            x, y = xy_of(el)
+            if x == "" or y == "":
+                continue
+            kind, w, h = "C", 0.2, 0.2
+            fn = "Text"
         else:
             continue
         ww, hh = w * scale, h * scale
         d = dcode(kind, ww, hh)
-        flashes.append(Flash("ipc2581", _float(x) * scale, _float(y) * scale, ww, hh, kind, d))
+        flashes.append(Flash("ipc2581", _float(x) * scale, _float(y) * scale, ww, hh, kind, d, function=fn))
     for el in root.iter():
         if _local(el.tag) != "Line":
             continue
@@ -2392,3 +2399,201 @@ def parse_pcad_ascii_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_pcad_ascii(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_pcad_ascii_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def _norm_cad_head(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(s or "").lower())
+
+
+def _len_tok(s, scale: float) -> float:
+    t = str(s or "").strip()
+    low = t.lower()
+    m = re.search(r"[+-]?[0-9.]+", t)
+    if not m:
+        return 0.0
+    v = float(m.group(0))
+    if "mm" in low:
+        return v
+    if "inch" in low or re.search(r"\bin\b", low):
+        return v * 25.4
+    if "mil" in low:
+        return v * 0.0254
+    return v * scale
+
+
+def _table_records(text: str) -> list[list[str]]:
+    import csv
+    from io import StringIO
+
+    buf = []
+    for ln in (text or "").splitlines():
+        s = ln.strip()
+        if not s:
+            continue
+        if s[0] in {";", "#"}:
+            continue
+        if s.startswith("%"):
+            continue
+        if re.match(r"(?i)^UNITS?\b", s):
+            continue
+        buf.append(s)
+    if not buf:
+        return []
+    sample = buf[0]
+    for s in buf:
+        if s.count(";") >= 2 or s.count(",") >= 2 or s.count("	") >= 2:
+            sample = s
+            break
+    delim = ","
+    if sample.count(";") > sample.count(","):
+        delim = ";"
+    if sample.count("\t") >= max(sample.count(delim), 1) and "\t" in sample:
+        delim = "\t"
+    out = []
+    for rec in csv.reader(StringIO("\n".join(buf)), delimiter=delim):
+        rec = [str(c or "").strip().strip('"') for c in rec]
+        if len(rec) == 1:
+            rec = [t for t in rec[0].replace(",", " ").split() if t]
+        if rec and rec[0]:
+            out.append(rec)
+    return out
+
+
+def parse_target3001_text(text: str, *, path: str = "") -> list[Placement]:
+    """Target 3001! / PCB-POOL pick-place (semicolon or header CSV)."""
+    scale = _cad_unit_scale(text, 1.0)
+    rows: list[Placement] = []
+    header = None
+    for rec in _table_records(text):
+        low = [_norm_cad_head(c) for c in rec]
+        if header is None and any(h in {"refdes", "ref", "designator", "bauteil", "part"} for h in low):
+            if any(h in {"x", "xmm", "xmil", "midx"} for h in low) or "bauteil" in low:
+                header = low
+                continue
+        if header is None:
+            if not re.match(r"^[A-Za-z]+", rec[0]) or len(rec) < 3:
+                continue
+            try:
+                x, y = _len_tok(rec[1], scale), _len_tok(rec[2], scale)
+            except (ValueError, IndexError):
+                continue
+            rot = _len_tok(rec[3], 1.0) if len(rec) > 3 else 0.0
+            side = "T"
+            pkg = rec[5] if len(rec) > 5 else (rec[4] if len(rec) > 4 else "")
+            val = rec[4] if len(rec) > 4 else pkg
+            for tok in rec[3:]:
+                if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                    side = _pads_side(tok)
+            extra = {"cad": "TARGET3001", "side": side}
+            if pkg:
+                extra["footprint"] = pkg
+            rows.append(Placement(rec[0], x, y, rot, 0, 0.0, 0.0, 0.9, "TARGET3001", part=str(val or ""), extra=extra))
+            continue
+        by = {header[i]: (rec[i] if i < len(rec) else "") for i in range(len(header))}
+        if not re.match(r"^[A-Za-z]+", rec[0]):
+            continue
+        def gf(*keys):
+            for k in keys:
+                v = by.get(k)
+                if v in (None, ""):
+                    continue
+                return _len_tok(v, 1.0)
+            return 0.0
+        x = gf("xmm", "xmil", "midx", "x")
+        y = gf("ymm", "ymil", "midy", "y")
+        if "xmil" in by or "ymil" in by:
+            x, y = x * 0.0254, y * 0.0254
+        else:
+            x, y = x * scale if "xmm" not in by else x, y * scale if "ymm" not in by else y
+        rot = gf("drehung", "rotation", "rot", "phi", "angle")
+        side = _pads_side(by.get("lage") or by.get("layer") or by.get("side") or by.get("seite") or "T")
+        pkg = by.get("gehaeuse") or by.get("package") or by.get("footprint") or by.get("gehaus") or by.get("gehuse") or ""
+        val = by.get("wert") or by.get("value") or by.get("comment") or pkg
+        ref = by.get("bauteil") or by.get("refdes") or by.get("ref") or by.get("designator") or rec[0]
+        extra = {"cad": "TARGET3001", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(Placement(ref, x, y, rot, 0, 0.0, 0.0, 0.9, "TARGET3001", part=str(val or ""), extra=extra))
+    return rows
+
+
+def parse_target3001(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_target3001_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_pulsonix_text(text: str, *, path: str = "") -> list[Placement]:
+    """Pulsonix quoted centroid CSV (Component ID / X Coordinate)."""
+    scale = _cad_unit_scale(text, 1.0)
+    rows: list[Placement] = []
+    header = None
+    for rec in _table_records(text):
+        low = [_norm_cad_head(c) for c in rec]
+        if header is None and any(h in {"componentid", "refdes", "designator", "ref"} for h in low):
+            header = low
+            continue
+        if header is None or not re.match(r"^[A-Za-z]+", rec[0]):
+            continue
+        by = {header[i]: (rec[i] if i < len(rec) else "") for i in range(len(header))}
+        def gf(*keys):
+            for k in keys:
+                v = by.get(k)
+                if v in (None, ""):
+                    continue
+                return _len_tok(v, 1.0)
+            return 0.0
+        x = gf("xcoordinate", "xmm", "midx", "x")
+        y = gf("ycoordinate", "ymm", "midy", "y")
+        x, y = x * scale, y * scale
+        rot = gf("rotation", "rot", "angle", "phi")
+        side = _pads_side(by.get("side") or by.get("layer") or by.get("placementlayer") or "T")
+        pkg = by.get("partname") or by.get("footprint") or by.get("pattern") or by.get("package") or ""
+        val = by.get("value") or by.get("comment") or pkg
+        ref = by.get("componentid") or by.get("refdes") or by.get("designator") or by.get("ref") or rec[0]
+        extra = {"cad": "PULSONIX", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(Placement(ref, x, y, rot, 0, 0.0, 0.0, 0.9, "PULSONIX", part=str(val or ""), extra=extra))
+    return rows
+
+
+def parse_pulsonix(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_pulsonix_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_hyperlynx_text(text: str, *, path: str = "") -> list[Placement]:
+    """Mentor HyperLynx Board File COMPONENT blocks (default mils)."""
+    scale = _cad_unit_scale(text, 0.0254)
+    rows: list[Placement] = []
+
+    def one(name: str, body: str):
+        def gv(*keys):
+            for key in keys:
+                mm = re.search(r"(?im)(?:^|[\s{(])" + re.escape(key) + r"\s*=\s*([^\s,}\r\n]+)", body)
+                if mm:
+                    return mm.group(1).strip().strip('"')
+            return ""
+        xs, ys = gv("X", "XPOS"), gv("Y", "YPOS")
+        if xs == "" or ys == "":
+            return
+        x, y = _len_tok(xs, scale), _len_tok(ys, scale)
+        rot = _len_tok(gv("ROTATION", "ROT", "ANGLE") or "0", 1.0)
+        side = _pads_side(gv("LAYER", "SIDE", "PLACEMENT") or "T")
+        pkg = gv("PACKAGE", "DEVICETYPE", "FOOTPRINT", "DEVICE")
+        extra = {"cad": "HYPERLYNX", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(Placement(name, x, y, rot, 0, 0.0, 0.0, 0.9, "HYPERLYNX", part=str(pkg or ""), extra=extra))
+
+    for m in re.finditer(r"\{COMPONENT\s+([^\s}]+)([^}]*)\}", text or "", re.I | re.S):
+        one(m.group(1).strip().strip('"'), m.group(2))
+    if not rows:
+        for m in re.finditer(r"\(COMPONENT\s+([^\s)]+)([^)]*)\)", text or "", re.I | re.S):
+            one(m.group(1).strip().strip('"'), m.group(2))
+    return rows
+
+
+def parse_hyperlynx(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_hyperlynx_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

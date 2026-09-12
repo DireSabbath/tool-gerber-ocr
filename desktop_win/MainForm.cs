@@ -312,6 +312,9 @@ sealed class MainForm : Form
         item(file, Gv.ImportProteus, ImportProteus);
         item(file, Gv.ImportDiptrace, ImportDiptrace);
         item(file, Gv.ImportPcad, ImportPcad);
+        item(file, Gv.ImportTarget, ImportTarget);
+        item(file, Gv.ImportPulsonix, ImportPulsonix);
+        item(file, Gv.ImportHyperlynx, ImportHyperlynx);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -343,6 +346,8 @@ sealed class MainForm : Form
         item(file, Gv.IpulseExport, ExportIpulse);
         item(file, Gv.EssemtecExport, ExportEssemtec);
         item(file, Gv.NeodenExport, ExportNeoden);
+        item(file, Gv.AutotronikExport, ExportAutotronik);
+        item(file, Gv.QuadExport, ExportQuad);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -387,6 +392,7 @@ sealed class MainForm : Form
         item(graphic, Gv.ExtractSameMaterial, ExtractSameMaterialPads);
         item(graphic, Gv.ExtractFiducials, ExtractFiducialPads);
         item(graphic, Gv.FiducialExport, ExportFiducials);
+        item(graphic, Gv.PolarFromPads, PolarFromPads);
         item(graphic, Gv.ExtractBadmarks, ExtractBadmarkPads);
         item(graphic, Gv.BadmarkExport, ExportBadmarksCsv);
         item(graphic, Gv.RandomBga, ExtractRandomBga);
@@ -452,6 +458,7 @@ sealed class MainForm : Form
         item(job, Gv.F9Align, BeginF9);
         item(job, Gv.TwoPoint, BeginTwoPoint);
         item(job, Gv.SetOrigin, SetAutoOrigin);
+        item(job, Gv.FiducialOrigin, FiducialOrigin);
         item(job, Gv.Locate, LocateSelected);
         item(job, Gv.FillFromTile, FillFromTiles);
         item(job, Gv.TileInfo, ShowTileInfo);
@@ -467,6 +474,7 @@ sealed class MainForm : Form
         item(job, Gv.AssignNozzle, AssignNozzles);
         item(job, Gv.AssignHead, AssignHeads);
         item(job, Gv.AssignFeeder, AssignFeeders);
+        item(job, Gv.AssignStation, AssignStations);
         item(job, Gv.AssignHeight, AssignHeights);
         item(job, Gv.OptimizePath, OptimizePath);
         item(job, Gv.Changeover, ExportChangeover);
@@ -1223,6 +1231,86 @@ sealed class MainForm : Form
             + " --side " + (_side ?? "T")
             + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.NeodenExport, () => Flash(Gv.NeodenExport));
+    }
+
+    void ImportTarget()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportTarget, Filter = "Target 3001|*.csv;*.txt;*.pos|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-target.plc");
+        string args = "-m gerber_ocr job --action target-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportTarget, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportPulsonix()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportPulsonix, Filter = "Pulsonix|*.csv;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pulsonix.plc");
+        string args = "-m gerber_ocr job --action pulsonix-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportPulsonix, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportHyperlynx()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportHyperlynx, Filter = "HyperLynx|*.hyp;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-hyperlynx.plc");
+        string args = "-m gerber_ocr job --action hyperlynx-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportHyperlynx, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ExportAutotronik()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.AutotronikExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "autotronik.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action autotronik-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.AutotronikExport, () => Flash(Gv.AutotronikExport));
+    }
+
+    void ExportQuad()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.QuadExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "quad.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action quad-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.QuadExport, () => Flash(Gv.QuadExport));
+    }
+
+    void AssignStations()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("assign-station", "", Gv.AssignStation);
+    }
+
+    void FiducialOrigin()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NeedGrab); return; }
+        RunJob("fiducial-origin", "", Gv.FiducialOrigin);
+    }
+
+    void PolarFromPads()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("polar-from-pads", "", Gv.PolarFromPads);
     }
 
 

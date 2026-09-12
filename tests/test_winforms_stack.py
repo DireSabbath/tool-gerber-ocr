@@ -346,6 +346,22 @@ def test_winforms_project_is_gerview_stack():
     assert "ExportIpulse" in src
     assert "ExportEssemtec" in src
     assert "ExportNeoden" in src
+    assert "target-import" in src
+    assert "pulsonix-import" in src
+    assert "hyperlynx-import" in src
+    assert "autotronik-export" in src
+    assert "quad-export" in src
+    assert "assign-station" in src
+    assert "fiducial-origin" in src
+    assert "polar-from-pads" in src
+    assert "ImportTarget" in src
+    assert "ImportPulsonix" in src
+    assert "ImportHyperlynx" in src
+    assert "ExportAutotronik" in src
+    assert "ExportQuad" in src
+    assert "AssignStations" in src
+    assert "FiducialOrigin" in src
+    assert "PolarFromPads" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

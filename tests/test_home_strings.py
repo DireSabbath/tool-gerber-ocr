@@ -517,6 +517,22 @@ def test_remaining_python_feature_hooks():
     assert "def parse_pcad_ascii" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def optimize_path" in Path(gerview.__file__).read_text(encoding="utf-8")
     assert "def write_ipulse_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "target-import" in job_src
+    assert "pulsonix-import" in job_src
+    assert "hyperlynx-import" in job_src
+    assert "autotronik-export" in job_src
+    assert "quad-export" in job_src
+    assert "assign-station" in job_src
+    assert "fiducial-origin" in job_src
+    assert "polar-from-pads" in job_src
+    assert "def parse_target3001" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_pulsonix" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_hyperlynx" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def assign_stations" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def origin_from_fiducials" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def stamp_polar_from_pads" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_autotronik_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def write_quad_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

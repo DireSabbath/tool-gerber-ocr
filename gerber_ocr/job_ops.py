@@ -710,7 +710,17 @@ def write_station_list(
             if side_u in ("T", "B"):
                 name = f"{side_u}{name}" if name and not name.upper().startswith(("T", "B")) else name
             refs.append(name)
-        ws.cell(r, STATION_COLUMNS["station"], n)
+        stations = [extra_get(p, "station") for p in items]
+        stations = [s for s in stations if s]
+        if len(set(stations)) == 1:
+            st_val = stations[0]
+            try:
+                st_val = int(st_val)
+            except ValueError:
+                pass
+        else:
+            st_val = n
+        ws.cell(r, STATION_COLUMNS["station"], st_val)
         ws.cell(r, STATION_COLUMNS["feeder"], feeder)
         ws.cell(r, STATION_COLUMNS["material"], mat)
         ws.cell(r, STATION_COLUMNS["desc"], items[0].part or mat)
@@ -1134,6 +1144,42 @@ def assign_feeders(placements, *, overwrite: bool = False) -> int:
     return n
 
 
+def assign_stations(placements, *, overwrite: bool = False) -> int:
+    """Unique (feeder, material) -> extra station 1..n (MaterialList grouping)."""
+    seen: dict[tuple[str, str], str] = {}
+    used: set[int] = set()
+    nxt = 1
+    if not overwrite:
+        for p in placements or []:
+            s = extra_get(p, "station")
+            if not s:
+                continue
+            try:
+                used.add(int(s))
+            except ValueError:
+                pass
+    n = 0
+    for p in placements or []:
+        if is_skipped(p) or is_fiducial(p) or is_badmark(p):
+            continue
+        extra = dict(getattr(p, "extra", None) or {})
+        if extra.get("station") and not overwrite:
+            continue
+        feeder = extra_get(p, "feeder", "\u4f9b\u6599\u5668") or "8mm\u5e26\u5f0f"
+        mat = p.material or p.part or p.refdes or ""
+        key = (feeder, mat)
+        if key not in seen:
+            while nxt in used:
+                nxt += 1
+            seen[key] = str(nxt)
+            used.add(nxt)
+            nxt += 1
+        extra["station"] = seen[key]
+        p.extra = extra
+        n += 1
+    return n
+
+
 def write_changeover(
     placements,
     path: str | Path,
@@ -1449,6 +1495,26 @@ def set_auto_origin(placements: list[Placement], *, selected=None, bounds=None) 
             extra["board_h"] = str(bh)
             p.extra = extra
     return rows, (spec.x, spec.y)
+
+
+def origin_from_fiducials(placements: list[Placement]) -> tuple[list[Placement], tuple[float, float]]:
+    """First fiducial as origin; two or more rotate so FID1->FID2 lies on +X."""
+    fids = [p for p in (placements or []) if is_fiducial(p) and not is_skipped(p)]
+    if not fids:
+        return list(placements or []), (0.0, 0.0)
+    fids = sorted(fids, key=lambda p: str(getattr(p, "refdes", "") or ""))
+    fx, fy = float(fids[0].x), float(fids[0].y)
+    rows = origin_shift(placements, (fx, fy))
+    if len(fids) >= 2:
+        sx = float(fids[1].x) - fx
+        sy = float(fids[1].y) - fy
+        if abs(sx) > 1e-9 or abs(sy) > 1e-9:
+            rows = rotate_align(rows, (0.0, 0.0), (sx, sy))
+    for p in rows:
+        extra = dict(getattr(p, "extra", None) or {})
+        extra["origin"] = "fiducial"
+        p.extra = extra
+    return rows, (fx, fy)
 
 
 def stamp_skip(placements, indices=None, *, skip: bool = True) -> int:
@@ -1846,6 +1912,54 @@ def write_neoden_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     return path
 
 
+def write_autotronik_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Autotronik / AIT pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#AUTOTRONIK", "Ref;X;Y;Phi;Side;Part"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0};{1:.4f};{2:.4f};{3:.3f};{4};{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                sd,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_quad_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Quad / Tyco Quad pick-and-place CSV (industrial SMT)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#QUAD", "Ref,X,Y,R,Side,Part"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                sd,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def write_spi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     """Solder-paste inspection centroid CSV (Koh Young / TRI class)."""
     from .gerview import sort_for_run
@@ -1893,6 +2007,36 @@ def is_badmark(p) -> bool:
         return True
     ref = str(getattr(p, "refdes", "") or "").upper()
     return ref.startswith("BAD")
+
+
+def stamp_polar_from_pads(placements, *, overwrite: bool = False) -> int:
+    """Pin-1 / first-pad offset from body center -> extra polar_x / polar_y (mm)."""
+    n = 0
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        if extra.get("polar_x") not in (None, "") and not overwrite:
+            continue
+        px = py = None
+        pins = extra.get("pins")
+        if isinstance(pins, list) and pins:
+            first = pins[0]
+            if isinstance(first, dict):
+                try:
+                    px = float(first.get("x"))
+                    py = float(first.get("y"))
+                except (TypeError, ValueError):
+                    px = py = None
+        if px is None:
+            pads = getattr(p, "pads", None) or ()
+            if pads and len(pads[0]) >= 2:
+                px, py = float(pads[0][0]), float(pads[0][1])
+        if px is None:
+            continue
+        extra["polar_x"] = str(round(px - float(p.x), 4))
+        extra["polar_y"] = str(round(py - float(p.y), 4))
+        p.extra = extra
+        n += 1
+    return n
 
 
 def write_fiducial_csv(placements, path: str | Path, *, side: str = "T") -> Path:

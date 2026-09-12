@@ -285,6 +285,14 @@ static class Gv
     public const string IpulseExport = "\u5bfc\u51faI-Pulse";
     public const string EssemtecExport = "\u5bfc\u51faEssemtec";
     public const string NeodenExport = "\u5bfc\u51faNeoden";
+    public const string ImportTarget = "\u5bfc\u5165Target3001";
+    public const string ImportPulsonix = "\u5bfc\u5165Pulsonix";
+    public const string ImportHyperlynx = "\u5bfc\u5165HyperLynx";
+    public const string AutotronikExport = "\u5bfc\u51faAutotronik";
+    public const string QuadExport = "\u5bfc\u51faQuad";
+    public const string AssignStation = "\u5206\u914d\u7ad9\u4f4d";
+    public const string FiducialOrigin = "\u90e8\u57fa\u51c6\u8bbe\u96f6";
+    public const string PolarFromPads = "\u710a\u76d8\u6781\u6027";
 }
 
 

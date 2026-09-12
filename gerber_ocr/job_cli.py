@@ -58,7 +58,12 @@ from .job_ops import (
     write_ipulse_csv,
     write_essemtec_csv,
     write_neoden_csv,
+    write_autotronik_csv,
+    write_quad_csv,
     assign_feeders,
+    assign_stations,
+    origin_from_fiducials,
+    stamp_polar_from_pads,
     load_skip_list,
     apply_skip_list,
     assign_barcodes,
@@ -103,6 +108,9 @@ from .cad_cam import (
     parse_proteus_pnp,
     parse_diptrace_pnp,
     parse_pcad_ascii,
+    parse_target3001,
+    parse_pulsonix,
+    parse_hyperlynx,
     parse_ipc2581_stackup,
     stamp_board_thickness,
     parse_ipc2581_panel,
@@ -1756,6 +1764,83 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "neoden-export":
         path = write_neoden_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "assign-station":
+        n = assign_stations(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("assigned={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "fiducial-origin":
+        rows, origin = origin_from_fiducials(placements)
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text(
+            "origin={0},{1}\n".format(origin[0], origin[1]), encoding="utf-8"
+        )
+        return {"action": action, "out": str(dest), "origin": origin}
+
+    if action == "polar-from-pads":
+        n = stamp_polar_from_pads(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("n={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "target-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_target3001(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "pulsonix-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_pulsonix(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "hyperlynx-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_hyperlynx(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "autotronik-export":
+        path = write_autotronik_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "quad-export":
+        path = write_quad_csv(
             placements,
             dest if dest.suffix else dest.with_suffix(".csv"),
             side=kw.get("side") or "T",

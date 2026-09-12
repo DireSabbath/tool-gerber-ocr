@@ -28,7 +28,7 @@ def looks_like_odb_features(text: str) -> bool:
     gerberish = sum(1 for ln in lines[:40] if ln.startswith("%") or ln.endswith("*"))
     if gerberish >= 3:
         return False
-    p_n = sum(1 for ln in lines[:80] if P_HEAD.match(ln) or ln[:2].upper() in {"A ", "S "})
+    p_n = sum(1 for ln in lines[:80] if P_HEAD.match(ln) or ln[:2].upper() in {"A ", "S ", "T "})
     dollar = sum(1 for ln in lines[:80] if ln.startswith("$") and len(ln) > 1)
     return (p_n >= 1 and dollar >= 1) or (p_n >= 3)
 
@@ -272,6 +272,21 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
             if pol == "N":
                 continue
             arc_draws(xs, ys, xe, ye, xc, yc, cw, 0.15 * scale, pol)
+            continue
+        if head == "T" and len(parts) >= 3:
+            try:
+                x, y = float(parts[1]), float(parts[2])
+            except ValueError:
+                continue
+            pol = "P"
+            for t in parts[3:]:
+                if t.upper() in {"P", "N"}:
+                    pol = t.upper()
+                    break
+            if pol == "N":
+                continue
+            d, kind, w, h = dcode_for("r0.2")
+            flashes.append(Flash(layer, x * scale, y * scale, w, h, kind, d, function="Text"))
             continue
         if head == "S":
             if surf_pts and len(surf_pts) >= 3:
