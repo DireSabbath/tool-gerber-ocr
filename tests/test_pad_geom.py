@@ -7,6 +7,8 @@ from gerber_ocr.pad_geom import (
     flash_poly,
     group_same_size,
     isolated_pad_indices,
+    match_pad_rotation,
+    MIN_PAD_EDGE,
     item_hits_marquee_mm,
     pad_hits_rect,
     pad_size_key,
@@ -252,7 +254,7 @@ def test_lamp_ring_quads_keep_12_on_circle():
         ang = 2.0 * math.pi * i / 12.0
         tight.extend(led(radius * math.cos(ang), radius * math.sin(ang)))
     tight_quads = cluster_lamp_quads(tight)
-    assert len(tight_quads) >= 10
+    assert len(tight_quads) == 12
     assert all(len(q) == 4 for q in tight_quads)
 
 
@@ -270,3 +272,35 @@ def test_pads_from_view_layers_uses_view_kind():
     named, _ = pads_from_view_layers([copper, paste], layer_name="copper")
     assert len(named) == 1
     assert abs(named[0][0] - 9.0) < 1e-9
+
+
+def test_match_pad_rotation_rejects_mirror():
+    a = [
+        (0.0, 0.0, 0.4, 0.4),
+        (2.0, 0.0, 0.4, 0.4),
+        (0.0, 1.2, 0.4, 0.4),
+        (2.4, 0.5, 0.4, 0.4),
+    ]
+    rot = [(-y + 12.0, x + 3.0, w, h) for x, y, w, h in a]
+    mirror = [(-x + 20.0, y, w, h) for x, y, w, h in a]
+    assert match_pad_rotation(a, a) == 0.0
+    assert match_pad_rotation(a, rot) == 0.0
+    assert match_pad_rotation(a, mirror) is None
+    pads = a + rot + mirror
+    groups = group_same_size(pads, 4, seed=a[0], template=a)
+    assert len(groups) == 2
+    used = {i for g in groups for i in g}
+    assert used == {0, 1, 2, 3, 4, 5, 6, 7}
+
+
+def test_pads_from_view_layers_drops_thin_fragments():
+    flashes = [
+        Flash("p", 0.0, 0.0, 0.10, 2.0, "R", 10),
+        Flash("p", 3.0, 0.0, 0.60, 0.60, "C", 11),
+    ]
+    layer = GerberLayer("x.gtp", "mm", 4, {}, flashes, [], [])
+    paste = SimpleNamespace(name="paste", kind="paste", view_kind="paste", visible=True, parsed=layer)
+    pads, _out = pads_from_view_layers([paste])
+    assert MIN_PAD_EDGE == 0.15
+    assert len(pads) == 1
+    assert abs(pads[0][0] - 3.0) < 1e-9

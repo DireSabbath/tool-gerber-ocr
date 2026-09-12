@@ -243,3 +243,19 @@ def test_cad_world_pos_is_display():
     milx, mily = cad_world_pos(1000.0, 2000.0, scale=0.0254)
     assert abs(milx - 25.4) < 1e-9
     assert abs(mily - 50.8) < 1e-9
+
+
+def test_extract_same_size_seed_boxes_skips_mirror(tmp_path: Path):
+    a = "0,0,0.4,0.4;2,0,0.4,0.4;0,1.2,0.4,0.4;2.4,0.5,0.4,0.4"
+    rot = "12,3,0.4,0.4;12,5,0.4,0.4;10.8,3,0.4,0.4;11.5,5.4,0.4,0.4"
+    # rot90 of A: (-y+12, x+3) -> (12,3), (12,5), (10.8,3), (11.5,5.4)
+    mirror = "20,0,0.4,0.4;18,0,0.4,0.4;20,1.2,0.4,0.4;17.6,0.5,0.4,0.4"
+    job = run_job(
+        action="extract-same-size",
+        boxes=a + ";" + rot + ";" + mirror,
+        seed_boxes=a,
+        count=4,
+        lib_value="0.4,0.4",
+        out=str(tmp_path / "same.plc"),
+    )
+    assert job["count"] == 2

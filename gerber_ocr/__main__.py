@@ -313,6 +313,7 @@ def cmd_job(args: argparse.Namespace) -> int:
         visible=getattr(args, "visible", "") or "",
         axis=getattr(args, "axis", "") or "",
         count=getattr(args, "count", 0) or 0,
+        seed_boxes=getattr(args, "seed_boxes", "") or "",
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
@@ -559,6 +560,7 @@ def main(argv: list[str] | None = None) -> int:
     job.add_argument("--my", type=float, default=1)
     job.add_argument("--factor", type=float, default=1)
     job.add_argument("--count", type=int, default=0)
+    job.add_argument("--seed-boxes", default="")
     job.set_defaults(func=cmd_job)
 
 

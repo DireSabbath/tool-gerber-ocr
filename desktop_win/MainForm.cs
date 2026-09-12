@@ -1110,6 +1110,9 @@ sealed class MainForm : Form
                     + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
         }
         if (nSel > 1) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
+        string seedBoxes = SelectedGraphicBoxes();
+        if (nSel > 0 && seedBoxes.Length > 0)
+            extra += " --seed-boxes " + Q(seedBoxes);
         if (!_includeSamples) extra += " --visible 0";
         string layer = SelectedLayerName();
         if (layer.Length > 0) extra += " --layer " + Q(layer);
@@ -3689,6 +3692,9 @@ sealed class MainForm : Form
                         + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
             }
             if (nSel > 0) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
+            string seedBoxes = SelectedGraphicBoxes();
+            if (nSel > 0 && seedBoxes.Length > 0)
+                extra += " --seed-boxes " + Q(seedBoxes);
             if (!_includeSamples) extra += " --visible 0";
             string layer = SelectedLayerName();
             if (layer.Length > 0) extra += " --layer " + Q(layer);

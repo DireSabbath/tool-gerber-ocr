@@ -12,6 +12,8 @@ Poly = tuple[tuple[float, float], ...]
 
 _SKIP_LAYER = ("cut", "outline", "profile", "board", "cutting", "gko", "border", "fiducial")
 
+MIN_PAD_EDGE = 0.15
+
 
 @dataclass(frozen=True)
 class LayerPrim:
@@ -514,13 +516,34 @@ def _max_pairwise(pads: Sequence[Pad], idxs: Sequence[int]) -> float:
     return md
 
 
+def _quad_side_spread(pads: Sequence[Pad], idxs: Sequence[int]) -> float:
+    """Spread of the four shortest pairwise distances (square sides vs skinny mix)."""
+    pts = [_xy(pads[i]) for i in idxs]
+    ds: list[float] = []
+    for a, (xa, ya) in enumerate(pts):
+        for xb, yb in pts[a + 1 :]:
+            ds.append(math.hypot(xa - xb, ya - yb))
+    if len(ds) < 4:
+        return 0.0
+    ds.sort()
+    return ds[3] - ds[0]
+
+
 def _tightest_quad(pads: Sequence[Pad], pool: Sequence[int], threshold: float) -> list[int] | None:
     best: list[int] | None = None
     best_d: float | None = None
+    best_spread: float | None = None
     for quad in itertools.combinations(pool, 4):
         md = _max_pairwise(pads, quad)
-        if best_d is None or md < best_d:
-            best, best_d = list(quad), md
+        if best_d is not None and md > best_d + 1e-9:
+            continue
+        spread = _quad_side_spread(pads, quad)
+        if (
+            best_d is None
+            or md < best_d - 1e-9
+            or (abs(md - best_d) <= 1e-9 and spread < (best_spread or 0.0))
+        ):
+            best, best_d, best_spread = list(quad), md, spread
     if best is None or best_d is None or best_d > threshold:
         return None
     return best
@@ -748,8 +771,55 @@ def same_pad_wh(a: Pad, b: Pad, tol: float = 0.001) -> bool:
     )
 
 
+def pad_shape_fingerprint(pads: Sequence[Pad]) -> list[tuple[float, float]]:
+    """Centroid-normalized pad centers (SMT-MES _pad_shape_fingerprint)."""
+    n = len(pads)
+    if n == 0:
+        return []
+    cx = sum(float(p[0]) for p in pads) / n
+    cy = sum(float(p[1]) for p in pads) / n
+    return [(float(p[0]) - cx, float(p[1]) - cy) for p in pads]
+
+
+def sort_pts(pts: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    return sorted(((round(float(x), 3), round(float(y), 3)) for x, y in pts))
+
+
+def match_pad_rotation(
+    pads1: Sequence[Pad], pads2: Sequence[Pad], *, tol: float = 0.05
+) -> float | None:
+    """Rotation-invariant shape match; mirror returns None (SMT-MES _match_pad_rotation)."""
+    if len(pads1) != len(pads2):
+        return None
+    n = len(pads1)
+    if n <= 1:
+        return 0.0
+    a = sort_pts(pad_shape_fingerprint(pads1))
+    b = sort_pts(pad_shape_fingerprint(pads2))
+    if all(math.hypot(a[i][0] - b[i][0], a[i][1] - b[i][1]) < tol for i in range(n)):
+        return 0.0
+    ax0, ay0 = a[0]
+    r0 = math.hypot(ax0, ay0)
+    for j in range(n):
+        bx, by = b[j]
+        if abs(math.hypot(bx, by) - r0) > tol:
+            continue
+        th = math.atan2(by, bx) - math.atan2(ay0, ax0)
+        ca, sa = math.cos(th), math.sin(th)
+        rb = [(p[0] * ca + p[1] * sa, -p[0] * sa + p[1] * ca) for p in b]
+        rbs = sort_pts(rb)
+        if all(math.hypot(a[i][0] - rbs[i][0], a[i][1] - rbs[i][1]) < tol for i in range(n)):
+            return 0.0
+    return None
+
+
 def group_same_size(
-    pads: Sequence[Pad], n: int, seed: Pad | None = None, *, tol: float = 0.001
+    pads: Sequence[Pad],
+    n: int,
+    seed: Pad | None = None,
+    *,
+    tol: float = 0.001,
+    template: Sequence[Pad] | None = None,
 ) -> list[list[int]]:
     """Same-size filter then every-N spatial groups (SMT-MES extract_same_size_pads)."""
     if n <= 0 or not pads:
@@ -774,6 +844,12 @@ def group_same_size(
         groups.append([seed_i] + take)
         used = {seed_i, *take}
         pool = [j for j in pool if j not in used]
+    if template is not None and len(template) == n:
+        groups = [
+            g
+            for g in groups
+            if match_pad_rotation(template, [pads[i] for i in g], tol=max(tol, 0.05)) is not None
+        ]
     return groups
 
 def _layer_role(ly) -> str:
@@ -804,6 +880,8 @@ def pads_from_view_layers(layers, *, layer_name: str = "", skip_path: bool = Tru
             continue
         for prim in collect_layer_prims(parsed):
             if skip_path and prim.kind == "path":
+                continue
+            if min(abs(float(prim.w)), abs(float(prim.h))) < MIN_PAD_EDGE:
                 continue
             pads.append(prim.pad)
             outlines.append(prim.poly)

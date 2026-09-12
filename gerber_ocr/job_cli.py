@@ -328,7 +328,10 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                 except ValueError:
                     seed = None
             n = int(kw.get("count") or 0)
-            rows = extract_pad_recog(pads, seed=seed, n=n, tol=tol or 0.001, outlines=outlines)
+            template = pads_from_box_text(kw.get("seed_boxes") or "") or None
+            rows = extract_pad_recog(
+                pads, seed=seed, n=n, tol=tol or 0.001, outlines=outlines, template=template
+            )
         else:
             seed = None
             raw = str(kw.get("lib_value") or "")
@@ -339,8 +342,11 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
                 except ValueError:
                     seed = None
             n = int(kw.get("count") or 0)
+            template = pads_from_box_text(kw.get("seed_boxes") or "") or None
             if n > 1:
-                rows = extract_same_size(pads, n, seed=seed, tol=tol or 0.001, outlines=outlines)
+                rows = extract_same_size(
+                    pads, n, seed=seed, tol=tol or 0.001, outlines=outlines, template=template
+                )
             else:
                 rows = extract_matching_size(pads, seed, tol=tol, outlines=outlines)
         dump_plc(rows, dest)

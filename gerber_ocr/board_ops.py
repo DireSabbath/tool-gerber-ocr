@@ -117,14 +117,14 @@ def extract_isolated(pads, outlines=None) -> list[Placement]:
     return placements_from_pad_groups(groups, pads, prefix="TP", outlines=outlines)
 
 
-def extract_pad_recog(pads, seed=None, n: int = 0, *, tol: float = 0.001, outlines=None) -> list[Placement]:
+def extract_pad_recog(pads, seed=None, n: int = 0, *, tol: float = 0.001, outlines=None, template=None) -> list[Placement]:
     """SMT-MES Gerber recognize: same-size groups if seeded, else lamp quads + isolated."""
     n = int(n or 0)
     if seed is not None and n <= 0:
         n = 1
     if seed is not None:
         if n > 1:
-            return extract_same_size(pads, n, seed=seed, tol=tol, outlines=outlines)
+            return extract_same_size(pads, n, seed=seed, tol=tol, outlines=outlines, template=template)
         return extract_matching_size(pads, seed, tol=tol, outlines=outlines)
     lamps = extract_lamp(pads, outlines=outlines)
     if lamps:
@@ -132,8 +132,8 @@ def extract_pad_recog(pads, seed=None, n: int = 0, *, tol: float = 0.001, outlin
     return []
 
 
-def extract_same_size(pads, n: int, seed=None, *, tol: float = 0.001, outlines=None) -> list[Placement]:
-    groups = group_same_size(pads, n, seed=seed, tol=tol)
+def extract_same_size(pads, n: int, seed=None, *, tol: float = 0.001, outlines=None, template=None) -> list[Placement]:
+    groups = group_same_size(pads, n, seed=seed, tol=tol, template=template)
     return placements_from_pad_groups(groups, pads, prefix="P", outlines=outlines)
 
 

@@ -698,6 +698,11 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "layer-flip-vis" in src
     assert "def rot90_visible_layers" in Path(ROOT / "gerber_ocr" / "cam_ops.py").read_text(encoding="utf-8")
     assert "def _layer_role" in Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
+    pg = Path(ROOT / "gerber_ocr" / "pad_geom.py").read_text(encoding="utf-8")
+    assert "MIN_PAD_EDGE = 0.15" in pg
+    assert "def match_pad_rotation" in pg
+    assert "--seed-boxes" in src
+    assert "--seed-boxes" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "layer-rot90" in job_src
 
 def test_drop_helpers_have_no_tk():
