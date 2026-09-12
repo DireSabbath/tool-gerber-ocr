@@ -690,7 +690,12 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "void SilkOcr()" in src
     assert "StartPreview(new[] { _source! }, ocr: false, after: runPadRecog)" in src
     assert "item(job, Gv.AutoMark, SilkOcr)" in src
-    assert src.count("ocr: true") == 1
+    assert "void AfterGerberImport()" in src
+    assert "_board.GraphicMode = true" in src[src.find("void AfterGerberImport") : src.find("void StartPreview")]
+    assert "StartPreview(dlg.SelectedPaths, ocr: true, after: AfterGerberImport, dpi: dlg.PreviewDpi)" in src
+    assert "StartPreview(new[] { _source! }, ocr: true, after: () =>" in src
+    assert src.count("ocr: true") >= 4
+    assert "ocr: false, after: runPadRecog" in src
     assert "extract-pad-recog" in src
     assert "HasCadOverlay" in src
     assert "extract-pad-recog" in job_src

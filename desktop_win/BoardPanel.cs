@@ -616,6 +616,60 @@ sealed class BoardPanel : Panel
         PresentFrame(g, clip);
     }
 
+    bool ShouldDrawParts()
+    {
+        return GraphicPads.Count > 0 || (_showMarkers && (Parts.Count > 0 || PcbW > 0.01));
+    }
+
+    void DrawBoardVis(Graphics g, Rectangle vis, int dx, int dy, float sx, float sy)
+    {
+        if (_board == null || vis.Width <= 0 || vis.Height <= 0)
+            return;
+        float srcX = (vis.X - dx) / sx;
+        float srcY = (vis.Y - dy) / sy;
+        float srcW = vis.Width / sx;
+        float srcH = vis.Height / sy;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        if (Negative)
+        {
+            using var ia = new ImageAttributes();
+            ia.SetColorMatrix(new ColorMatrix(new float[][]
+            {
+                new float[] { -1, 0, 0, 0, 0 },
+                new float[] { 0, -1, 0, 0, 0 },
+                new float[] { 0, 0, -1, 0, 0 },
+                new float[] { 0, 0, 0, 1, 0 },
+                new float[] { 1, 1, 1, 0, 1 },
+            }));
+            g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel, ia);
+        }
+        else
+            g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
+    }
+
+    void OverlayAa(Graphics g, int dx, int dy, float sx, float sy)
+    {
+        if (_aa == null)
+            return;
+        if (Math.Abs(_aaSx - ScaleFactorX) < 1e-4f)
+        {
+            int ax = dx + (int)Math.Round(_aaSrc.X * sx);
+            int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
+            g.PixelOffsetMode = PixelOffsetMode.None;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.DrawImageUnscaled(_aa, ax, ay);
+            return;
+        }
+        float axf = dx + _aaSrc.X * sx;
+        float ayf = dy + _aaSrc.Y * sy;
+        float aw = Math.Max(1f, _aaSrc.Width * sx);
+        float ah = Math.Max(1f, _aaSrc.Height * sy);
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.DrawImage(_aa, new RectangleF(axf, ayf, aw, ah));
+    }
+
     void PaintAaFrame(Rectangle clip)
     {
         if (_frame == null || _aa == null)
@@ -637,10 +691,19 @@ sealed class BoardPanel : Panel
                 using var bg = new SolidBrush(Color.Black);
                 g.FillRectangle(bg, clip);
             }
+            if (_board != null)
+            {
+                int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
+                int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
+                var dest = new Rectangle(dx, dy, dw, dh);
+                Rectangle vis = Rectangle.Intersect(dest, clip);
+                if (vis.Width > 0 && vis.Height > 0)
+                    DrawBoardVis(g, vis, dx, dy, sx, sy);
+            }
         }
         BlitRgb24(_aa, _frame, ax, ay, clip);
         _frameG = Graphics.FromImage(_frame);
-        if (_showMarkers && (Parts.Count > 0 || PcbW > 0.01))
+        if (ShouldDrawParts())
         {
             var oldClip = _frameG.Clip;
             _frameG.SetClip(clip, CombineMode.Intersect);
@@ -680,43 +743,14 @@ sealed class BoardPanel : Panel
         int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
         var dest = new Rectangle(dx, dy, dw, dh);
         Rectangle vis = Rectangle.Intersect(dest, clip);
+        float sx = Math.Max(ScaleFactorX, 1e-4f);
+        float sy = Math.Max(ScaleFactorY, 1e-4f);
         if (vis.Width > 0 && vis.Height > 0)
         {
-            float sx = Math.Max(ScaleFactorX, 1e-4f);
-            float sy = Math.Max(ScaleFactorY, 1e-4f);
-            bool aa = !_panning && _aa != null && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f;
-            if (aa)
-            {
-                int ax = dx + (int)Math.Round(_aaSrc.X * sx);
-                int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
-                g.PixelOffsetMode = PixelOffsetMode.None;
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.DrawImageUnscaled(_aa!, ax, ay);
-            }
-            else
-            {
-                float srcX = (vis.X - dx) / sx;
-                float srcY = (vis.Y - dy) / sy;
-                float srcW = vis.Width / sx;
-                float srcH = vis.Height / sy;
-                if (Negative)
-                {
-                    using var ia = new ImageAttributes();
-                    ia.SetColorMatrix(new ColorMatrix(new float[][]
-                    {
-                        new float[] { -1, 0, 0, 0, 0 },
-                        new float[] { 0, -1, 0, 0, 0 },
-                        new float[] { 0, 0, -1, 0, 0 },
-                        new float[] { 0, 0, 0, 1, 0 },
-                        new float[] { 1, 1, 1, 0, 1 },
-                    }));
-                    g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel, ia);
-                }
-                else
-                    g.DrawImage(_board, vis, srcX, srcY, srcW, srcH, GraphicsUnit.Pixel);
-            }
+            DrawBoardVis(g, vis, dx, dy, sx, sy);
+            OverlayAa(g, dx, dy, sx, sy);
         }
-        if (_showMarkers && (Parts.Count > 0 || PcbW > 0.01))
+        if (ShouldDrawParts())
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TranslateTransform(dx, dy);
@@ -900,7 +934,6 @@ sealed class BoardPanel : Panel
         ScaleFactorX = ScaleFactorY = next;
         SyncScrollSize();
         KeepBoardUnderClient(board, client);
-        DropAa();
         if (next <= 1.02f)
             DropFrame();
         Invalidate();
@@ -985,7 +1018,6 @@ sealed class BoardPanel : Panel
             Cursor = Cursors.Default;
             _scroll = new Point(_panNx, _panNy);
             ClampScroll();
-            DropAa();
             ShowCrossAt(e.Location);
             ViewIdle?.Invoke();
             return;
@@ -1540,7 +1572,6 @@ sealed class BoardPanel : Panel
         float bx = (float)((cx - Origin[0]) * Ppm);
         float by = (float)((Origin[3] - cy) * Ppm);
         KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
-        DropAa();
         DropFrame();
         Invalidate();
         ViewIdle?.Invoke();

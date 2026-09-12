@@ -30,7 +30,7 @@ sealed class MainForm : Form
     readonly ListView _layers = new();
     readonly ListView _coords = new();
     readonly Label _moveHint = new();
-    readonly Timer _aaTimer = new() { Interval = 150 };
+    readonly Timer _aaTimer = new() { Interval = 50 };
     bool _busy;
     bool _tileBusy;
     bool _aaPending;
@@ -3633,14 +3633,22 @@ sealed class MainForm : Form
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        StartPreview(files, ocr: false);
+        StartPreview(files, ocr: true, after: AfterGerberImport);
     }
 
     void OpenGerber()
     {
         using var dlg = new ImportListForm(Args.CleanPath(_args.Samples) ?? Directory.GetCurrentDirectory());
-        if (dlg.ShowDialog(this) == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
-            StartPreview(new[] { dlg.SelectedPath! }, ocr: false);
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+        if (dlg.SelectedPaths == null || dlg.SelectedPaths.Length == 0)
+            return;
+        if (dlg.FontPt > 0.1f)
+        {
+            try { _board.Font = new Font(_board.Font.FontFamily, dlg.FontPt); }
+            catch (Exception) { }
+        }
+        StartPreview(dlg.SelectedPaths, ocr: true, after: AfterGerberImport, dpi: dlg.PreviewDpi);
     }
 
     void MergeGerber()
@@ -3668,7 +3676,7 @@ sealed class MainForm : Form
                 files.Add(name);
         }
         if (files.Count == 0) { Flash(Gv.DwgNeedDxf); return; }
-        StartPreview(files.ToArray(), ocr: false);
+        StartPreview(files.ToArray(), ocr: true, after: AfterGerberImport);
     }
 
     string? PrepDwg(string dwg)
@@ -3735,7 +3743,7 @@ sealed class MainForm : Form
         string? sample = GuessSampleGerber();
         if (!string.IsNullOrEmpty(sample))
         {
-            StartPreview(new[] { sample! }, ocr: false);
+            StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport);
         }
     }
 
@@ -4094,7 +4102,26 @@ sealed class MainForm : Form
         });
     }
 
-    void StartPreview(string[] files, bool ocr, Action? after = null)
+    void AfterGerberImport()
+    {
+        _board.GraphicMode = true;
+        if (_board.GraphicPads.Count > 0 || _board.Parts.Count > 0 || _board.PcbW > 0.01)
+            _board.ShowMarkers = true;
+        if (_board.Parts.Count > 0)
+            _board.ShowLabels = true;
+        RefreshCoordList();
+        int named = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!string.IsNullOrEmpty(p.Refdes)) named++;
+        }
+        if (_board.Parts.Count > 0)
+            _meta.Text = "\u8bc6\u522b\u5b8c\u6210 " + named + "/" + _board.Parts.Count;
+        else if (_board.GraphicPads.Count > 0)
+            _meta.Text = Gv.GraphicMarquee;
+    }
+
+    void StartPreview(string[] files, bool ocr, Action? after = null, int dpi = 0)
     {
         if (files.Length == 0)
             return;
@@ -4105,6 +4132,8 @@ sealed class MainForm : Form
         sb.Append(Q(png));
         if (ocr)
             sb.Append(" --ocr");
+        if (dpi > 0)
+            sb.Append(" --dpi=").Append(dpi.ToString(CultureInfo.InvariantCulture));
         if (_sideFilter && !string.IsNullOrEmpty(_side))
             sb.Append(" --side=").Append(_side);
         foreach (var f in files)

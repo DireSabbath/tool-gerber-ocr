@@ -191,6 +191,15 @@ static class Gv
     public const string PickColor = "选择颜色";
     public const string CoordLayer = "坐标层";
     public const string Rs274 = "RS274X 或 DXF 文件";
+    public const string LookIn = "\u67e5\u627e\u8303\u56f4:";
+    public const string Browse = "\u6d4f\u89c8";
+    public const string ProcessOpts = "\u5904\u7406\u9009\u9879";
+    public const string FontSize = "\u5b57\u4f53\u5927\u5c0f";
+    public const string RefSize = "\u4f4d\u53f7\u5927\u5c0f";
+    public const string PreviewDpi = "\u9884\u89c8 DPI";
+    public const string FileNameN = "\u6587\u4ef6\u540d(N):";
+    public const string OpenO = "\u6253\u5f00(O)";
+    public const string DlgCancel = "\u53d6\u6d88";
     public const string StationList = "导出站位表";
     public const string CopyAndSetMenu = "复制并设置";
     public const string LibHint = "双击单元格可改供料器和元件类别";
