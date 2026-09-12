@@ -334,6 +334,18 @@ def test_winforms_project_is_gerview_stack():
     assert "AssignHeights" in src
     assert "AssignFeeders" in src
     assert "ExportEuroplacer" in src
+    assert "diptrace-import" in src
+    assert "pcad-import" in src
+    assert "optimize-path" in src
+    assert "ipulse-export" in src
+    assert "essemtec-export" in src
+    assert "neoden-export" in src
+    assert "ImportDiptrace" in src
+    assert "ImportPcad" in src
+    assert "OptimizePath" in src
+    assert "ExportIpulse" in src
+    assert "ExportEssemtec" in src
+    assert "ExportNeoden" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

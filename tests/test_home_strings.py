@@ -296,6 +296,12 @@ def test_home_and_gerview_commands_live_in_winforms():
         "AssignHeight",
         "AssignFeeder",
         "EuroplacerExport",
+        "ImportDiptrace",
+        "ImportPcad",
+        "OptimizePath",
+        "IpulseExport",
+        "EssemtecExport",
+        "NeodenExport",
     ):
         assert s in CS, s
 
@@ -501,6 +507,16 @@ def test_remaining_python_feature_hooks():
     assert "def assign_feeders" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def parse_odb_eda_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
     assert "def load_nozzle_types" in Path(library.__file__).read_text(encoding="utf-8")
+    assert "diptrace-import" in job_src
+    assert "pcad-import" in job_src
+    assert "optimize-path" in job_src
+    assert "ipulse-export" in job_src
+    assert "essemtec-export" in job_src
+    assert "neoden-export" in job_src
+    assert "def parse_diptrace_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_pcad_ascii" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def optimize_path" in Path(gerview.__file__).read_text(encoding="utf-8")
+    assert "def write_ipulse_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

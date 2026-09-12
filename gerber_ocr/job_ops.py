@@ -1774,6 +1774,78 @@ def write_europlacer_csv(placements, path: str | Path, *, side: str = "T") -> Pa
     return path
 
 
+def write_ipulse_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """I-Pulse pick-and-place CSV (industrial when GerView has no I-Pulse exporter)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#IPULSE", "Ref,X,Y,R,Skip,Part"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                1 if is_skipped(p) else 0,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_essemtec_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Essemtec Fox / Puma centroid CSV."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#ESSEMTEC", "Ref,X,Y,R,Side,Part"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                sd,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def write_neoden_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Neoden / DDM Novastar pick-and-place CSV."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#NEODEN", "Designator,Footprint,Mid X,Mid Y,Layer,Rotation,Comment"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1},{2:.4f},{3:.4f},{4},{5:.3f},{6}".format(
+                getattr(p, "refdes", "") or "",
+                extra.get("footprint") or getattr(p, "part", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                "Top" if sd != "B" else "Bottom",
+                float(getattr(p, "rotation", 0) or 0),
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def write_spi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     """Solder-paste inspection centroid CSV (Koh Young / TRI class)."""
     from .gerview import sort_for_run

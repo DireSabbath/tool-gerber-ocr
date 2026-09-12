@@ -297,11 +297,46 @@ def placement_run_key(p) -> tuple:
     w = float(getattr(p, "width", 0) or 0)
     h = float(getattr(p, "height", 0) or 0)
     n = int(getattr(p, "pad_count", 0) or len(getattr(p, "pads", ()) or ()) or 0)
+    try:
+        seq = int(str(extra_get(p, "seq") or "").strip())
+    except ValueError:
+        seq = 10**9
     if is_chip_refdes(ref):
-        return (skip, 0, max(w, h), ref)
+        return (skip, 0, seq, max(w, h), ref)
     if ref.startswith(LED_PREFIX) or looks_like_led_package(pad_count=max(n, 2), width=w, height=h):
-        return (skip, 1, max(w, h), ref)
-    return (skip, 2, -n, ref)
+        return (skip, 1, seq, max(w, h), ref)
+    return (skip, 2, seq, -n, ref)
+
+
+def optimize_path(placements, *, start=None) -> int:
+    """Nearest-neighbor pickup order within GerView chip/LED/IC groups."""
+    groups: dict[tuple, list] = {}
+    for p in placements or []:
+        if is_skipped(p):
+            continue
+        key = placement_run_key(p)[:2]
+        groups.setdefault(key, []).append(p)
+    if start is None:
+        cx = cy = 0.0
+    else:
+        cx, cy = float(start[0]), float(start[1])
+    seq = 1
+    n = 0
+    for key in sorted(groups):
+        left = list(groups[key])
+        while left:
+            j = min(
+                range(len(left)),
+                key=lambda i: (float(left[i].x) - cx) ** 2 + (float(left[i].y) - cy) ** 2,
+            )
+            p = left.pop(j)
+            extra = dict(getattr(p, "extra", None) or {})
+            extra["seq"] = str(seq)
+            p.extra = extra
+            cx, cy = float(p.x), float(p.y)
+            seq += 1
+            n += 1
+    return n
 
 
 def sort_for_run(placements):

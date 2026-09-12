@@ -1207,6 +1207,9 @@ def ysup_placement_line(index: int, p, *, current: bool = False, back: bool = Fa
     )
     if ref:
         line += f" {ref}"
+    head = str(extra.get("head") or "").strip()
+    if head:
+        line += f" {head}"
     return line
 
 

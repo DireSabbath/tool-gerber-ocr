@@ -55,6 +55,9 @@ from .job_ops import (
     write_nozzle_setup,
     write_changeover,
     write_europlacer_csv,
+    write_ipulse_csv,
+    write_essemtec_csv,
+    write_neoden_csv,
     assign_feeders,
     load_skip_list,
     apply_skip_list,
@@ -98,6 +101,8 @@ from .cad_cam import (
     parse_easyeda_pnp,
     parse_expedition,
     parse_proteus_pnp,
+    parse_diptrace_pnp,
+    parse_pcad_ascii,
     parse_ipc2581_stackup,
     stamp_board_thickness,
     parse_ipc2581_panel,
@@ -1690,6 +1695,67 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
 
     if action == "europlacer-export":
         path = write_europlacer_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "diptrace-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_diptrace_pnp(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "pcad-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_pcad_ascii(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "optimize-path":
+        from .gerview import optimize_path
+
+        n = optimize_path(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("n={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "ipulse-export":
+        path = write_ipulse_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "essemtec-export":
+        path = write_essemtec_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
+
+    if action == "neoden-export":
+        path = write_neoden_csv(
             placements,
             dest if dest.suffix else dest.with_suffix(".csv"),
             side=kw.get("side") or "T",

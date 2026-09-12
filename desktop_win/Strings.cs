@@ -279,6 +279,12 @@ static class Gv
     public const string AssignHeight = "\u5143\u4ef6\u9ad8\u5ea6";
     public const string AssignFeeder = "\u5206\u914d\u4f9b\u6599\u5668";
     public const string EuroplacerExport = "\u5bfc\u51faEuroplacer";
+    public const string ImportDiptrace = "\u5bfc\u5165DipTrace";
+    public const string ImportPcad = "\u5bfc\u5165P-CAD";
+    public const string OptimizePath = "\u4f18\u5316\u8d34\u88c5\u8def\u5f84";
+    public const string IpulseExport = "\u5bfc\u51faI-Pulse";
+    public const string EssemtecExport = "\u5bfc\u51faEssemtec";
+    public const string NeodenExport = "\u5bfc\u51faNeoden";
 }
 
 

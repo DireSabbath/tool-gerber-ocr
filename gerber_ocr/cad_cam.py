@@ -1379,7 +1379,7 @@ def parse_ipc2581_pads_text(text: str, *, path: str = "ipc2581") -> "GerberLayer
         if _local(feat.tag) != "LayerFeature":
             continue
         for el in feat.iter():
-            if _local(el.tag) != "Polygon":
+            if _local(el.tag) not in {"Polygon", "Outline", "Contour", "Cutout"}:
                 continue
             pts = []
             for ch in el.iter():
@@ -2260,3 +2260,135 @@ def parse_proteus_pnp_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_proteus_pnp(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_proteus_pnp_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_diptrace_pnp_text(text: str, *, path: str = "") -> list[Placement]:
+    """DipTrace pick-and-place CSV (RefDes, Name, X, Y, Side, Rotate)."""
+    import csv
+    from io import StringIO
+
+    scale = _cad_unit_scale(text, 1.0)
+    rows: list[Placement] = []
+    header = None
+    buf = [ln for ln in (text or "").splitlines() if ln.strip() and not (ln.strip().startswith(";") or ln.strip().startswith("#"))]
+    if not buf:
+        return rows
+    for rec in csv.reader(StringIO("\n".join(buf))):
+        rec = [str(c or "").strip().strip('"') for c in rec]
+        if not rec or not rec[0]:
+            continue
+        low = [re.sub(r"\s+", "", c.lower()) for c in rec]
+        if header is None and any(h in {"refdes", "ref", "designator"} for h in low):
+            header = low
+            continue
+        if header is None or not re.match(r"^[A-Za-z]+", rec[0]):
+            continue
+        by = {header[i]: (rec[i] if i < len(rec) else "") for i in range(len(header))}
+        ref = by.get("refdes") or by.get("ref") or by.get("designator") or rec[0]
+        def gf(*keys):
+            for k in keys:
+                v = by.get(k)
+                if v in (None, ""):
+                    continue
+                try:
+                    return float(re.sub(r"[^0-9.+-]", "", str(v)) or 0)
+                except ValueError:
+                    continue
+            return 0.0
+        x = gf("x(mm)", "x(mil)", "midx", "x")
+        y = gf("y(mm)", "y(mil)", "midy", "y")
+        if "x(mil)" in by or "y(mil)" in by:
+            x, y = x * 0.0254, y * 0.0254
+        else:
+            x, y = x * scale, y * scale
+        rot = gf("rotate", "rotation", "rot", "angle")
+        side = _pads_side(by.get("side") or by.get("layer") or "T")
+        pkg = by.get("name") or by.get("footprint") or by.get("pattern") or ""
+        val = by.get("value") or by.get("comment") or pkg
+        extra = {"cad": "DIPTRACE", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(Placement(ref, x, y, rot, 0, 0.0, 0.0, 0.9, "DIPTRACE", part=str(val or ""), extra=extra))
+    return rows
+
+
+def parse_diptrace_pnp(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_diptrace_pnp_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_pcad_ascii_text(text: str, *, path: str = "") -> list[Placement]:
+    """P-CAD / ACCEL ASCII *PART* (mils unless UNITS say otherwise)."""
+    scale = _cad_unit_scale(text, 0.0254)
+    rows: list[Placement] = []
+    section = ""
+    ref = ""
+    pkg = ""
+    for raw in (text or "").splitlines():
+        line = raw.strip().strip("()")
+        if not line or line.startswith("."):
+            continue
+        if line.startswith("*") and line.endswith("*"):
+            section = line.strip("*").upper().split()[0]
+            ref = pkg = ""
+            continue
+        if line.upper().startswith("ACCEL") or line.upper().startswith("UNITS"):
+            continue
+        if section not in {"PART", "COMP", "COMPONENT"}:
+            continue
+        bits = [tok for tok in line.replace(",", " ").replace("\t", " ").split() if tok]
+        if not bits:
+            continue
+        if not ref:
+            if not re.match(r"^[A-Za-z]+", bits[0]) or bits[0].upper() in {"TOP", "BOTTOM"}:
+                continue
+            ref = bits[0]
+            if len(bits) >= 5:
+                pkg = bits[1]
+                try:
+                    x, y = float(bits[2]), float(bits[3])
+                    rot = float(bits[4]) if len(bits) > 4 else 0.0
+                except ValueError:
+                    ref = pkg = ""
+                    continue
+                side = "T"
+                for tok in bits[5:]:
+                    if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                        side = _pads_side(tok)
+                extra = {"cad": "PCAD", "side": side}
+                if pkg:
+                    extra["footprint"] = pkg
+                rows.append(Placement(ref, x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "PCAD", part=str(pkg or ""), extra=extra))
+                ref = pkg = ""
+            elif len(bits) > 1 and not re.match(r"^[+-]?\d", bits[1]):
+                pkg = bits[1]
+            continue
+        try:
+            x, y = float(bits[0]), float(bits[1])
+        except ValueError:
+            if not pkg:
+                pkg = bits[0]
+            elif bits[0].upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                pass
+            continue
+        rot = 0.0
+        if len(bits) > 2:
+            try:
+                rot = float(bits[2])
+            except ValueError:
+                rot = 0.0
+        side = "T"
+        for tok in bits[2:]:
+            if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                side = _pads_side(tok)
+        extra = {"cad": "PCAD", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(Placement(ref, x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "PCAD", part=str(pkg or ""), extra=extra))
+        ref = pkg = ""
+    return rows
+
+
+def parse_pcad_ascii(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_pcad_ascii_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

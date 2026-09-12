@@ -11,7 +11,9 @@ import os
 import re
 from pathlib import Path
 
-from .gerber import Aperture, Draw, Flash, GerberLayer
+import math
+
+from .gerber import Aperture, Draw, Flash, GerberLayer, Region
 
 P_HEAD = re.compile(r"^P\s+", re.I)
 L_HEAD = re.compile(r"^L\s+", re.I)
@@ -26,7 +28,7 @@ def looks_like_odb_features(text: str) -> bool:
     gerberish = sum(1 for ln in lines[:40] if ln.startswith("%") or ln.endswith("*"))
     if gerberish >= 3:
         return False
-    p_n = sum(1 for ln in lines[:80] if P_HEAD.match(ln))
+    p_n = sum(1 for ln in lines[:80] if P_HEAD.match(ln) or ln[:2].upper() in {"A ", "S "})
     dollar = sum(1 for ln in lines[:80] if ln.startswith("$") and len(ln) > 1)
     return (p_n >= 1 and dollar >= 1) or (p_n >= 3)
 
@@ -185,6 +187,7 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
         symbols.setdefault(str(k), v)
     flashes: list[Flash] = []
     draws: list[Draw] = []
+    regions: list[Region] = []
     apertures: dict[int, Aperture] = {}
     next_d = 10
     sym_d: dict[str, int] = {}
@@ -205,12 +208,38 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
         ap = apertures[d]
         return d, ap.kind, ap.width_mm, ap.height_mm
 
+    def arc_draws(xs, ys, xe, ye, xc, yc, cw, width, pol):
+        fx0, fy0 = xs * scale, ys * scale
+        fx1, fy1 = xe * scale, ye * scale
+        fcx, fcy = xc * scale, yc * scale
+        a0 = math.atan2(fy0 - fcy, fx0 - fcx)
+        a1 = math.atan2(fy1 - fcy, fx1 - fcx)
+        if cw:
+            if a1 >= a0:
+                a1 -= 2 * math.pi
+        else:
+            if a1 <= a0:
+                a1 += 2 * math.pi
+        rad = math.hypot(fx0 - fcx, fy0 - fcy) or 0.15
+        steps = 16
+        prev = (fcx + rad * math.cos(a0), fcy + rad * math.sin(a0))
+        for i in range(1, steps + 1):
+            t = a0 + (a1 - a0) * i / steps
+            cur = (fcx + rad * math.cos(t), fcy + rad * math.sin(t))
+            draws.append(Draw(layer, prev[0], prev[1], cur[0], cur[1], width, "D" if pol != "N" else "C"))
+            prev = cur
+
     scale = 25.4 if re.search(r"(?im)^\s*UNITS?\s*[:=]\s*INCH", text or "") else 1.0
+    surf_pts: list[tuple[float, float]] | None = None
+    surf_pol = "D"
     for raw in (text or "").splitlines():
         line = raw.split(";", 1)[0].strip()
         if not line or line.startswith("#") or line.startswith("$"):
             continue
         parts = line.split()
+        if not parts:
+            continue
+        head = parts[0].upper()
         if P_HEAD.match(line):
             parsed = _parse_p(parts)
             if not parsed:
@@ -227,6 +256,53 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
                 continue
             x0, y0, x1, y1, pol = parsed
             draws.append(Draw(layer, x0 * scale, y0 * scale, x1 * scale, y1 * scale, 0.15 * scale, "D" if pol != "N" else "C"))
+            continue
+        if head == "A" and len(parts) >= 8:
+            try:
+                xs, ys, xe, ye, xc, yc = (float(parts[i]) for i in range(1, 7))
+            except ValueError:
+                continue
+            cw_tok = parts[7].upper()
+            cw = cw_tok in {"Y", "1", "CW", "YES"}
+            pol = "P"
+            for t in parts[8:]:
+                if t.upper() in {"P", "N"}:
+                    pol = t.upper()
+                    break
+            if pol == "N":
+                continue
+            arc_draws(xs, ys, xe, ye, xc, yc, cw, 0.15 * scale, pol)
+            continue
+        if head == "S":
+            if surf_pts and len(surf_pts) >= 3:
+                regions.append(Region(layer, surf_pol, list(surf_pts)))
+            surf_pol = "C" if any(t.upper() == "N" for t in parts[1:]) else "D"
+            surf_pts = []
+            continue
+        if head == "OB" and len(parts) >= 3:
+            try:
+                surf_pts = [(float(parts[1]) * scale, float(parts[2]) * scale)]
+            except ValueError:
+                surf_pts = []
+            continue
+        if head == "OS" and surf_pts is not None and len(parts) >= 3:
+            try:
+                surf_pts.append((float(parts[1]) * scale, float(parts[2]) * scale))
+            except ValueError:
+                pass
+            continue
+        if head == "OE":
+            if surf_pts and len(surf_pts) >= 3:
+                regions.append(Region(layer, surf_pol, list(surf_pts)))
+            surf_pts = []
+            continue
+        if head == "SE":
+            if surf_pts and len(surf_pts) >= 3:
+                regions.append(Region(layer, surf_pol, list(surf_pts)))
+            surf_pts = None
+            continue
+    if surf_pts and len(surf_pts) >= 3:
+        regions.append(Region(layer, surf_pol, list(surf_pts)))
     ff = _function_from_name(layer) or _function_from_name(Path(path).name)
     return GerberLayer(
         path=path,
@@ -234,13 +310,12 @@ def gerber_from_odb_features_text(text: str, *, path: str = "features", extra_sy
         decimals=4,
         apertures=apertures,
         flashes=flashes,
-        regions=[],
+        regions=regions,
         draws=draws,
         layers=[layer],
         source_names=[Path(path).name],
         file_function=ff,
     )
-
 
 def gerber_from_odb_features(path: str | Path) -> GerberLayer:
     path = Path(path)

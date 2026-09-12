@@ -310,6 +310,8 @@ sealed class MainForm : Form
         item(file, Gv.ImportEasyeda, ImportEasyeda);
         item(file, Gv.ImportExpedition, ImportExpedition);
         item(file, Gv.ImportProteus, ImportProteus);
+        item(file, Gv.ImportDiptrace, ImportDiptrace);
+        item(file, Gv.ImportPcad, ImportPcad);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -338,6 +340,9 @@ sealed class MainForm : Form
         item(file, Gv.UniversalExport, ExportUniversal);
         item(file, Gv.AoiExport, ExportAoi);
         item(file, Gv.EuroplacerExport, ExportEuroplacer);
+        item(file, Gv.IpulseExport, ExportIpulse);
+        item(file, Gv.EssemtecExport, ExportEssemtec);
+        item(file, Gv.NeodenExport, ExportNeoden);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -463,6 +468,7 @@ sealed class MainForm : Form
         item(job, Gv.AssignHead, AssignHeads);
         item(job, Gv.AssignFeeder, AssignFeeders);
         item(job, Gv.AssignHeight, AssignHeights);
+        item(job, Gv.OptimizePath, OptimizePath);
         item(job, Gv.Changeover, ExportChangeover);
         item(job, Gv.Kitting, ExportKitting);
         item(job, Gv.KittingCheck, CheckKitting);
@@ -1149,6 +1155,76 @@ sealed class MainForm : Form
             + " -o " + Q(dlg.FileName);
         StartPython(args, Gv.EuroplacerExport, () => Flash(Gv.EuroplacerExport));
     }
+
+    void ImportDiptrace()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportDiptrace, Filter = "DipTrace|*.csv;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-diptrace.plc");
+        string args = "-m gerber_ocr job --action diptrace-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportDiptrace, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportPcad()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportPcad, Filter = "P-CAD|*.pcb;*.asc;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-pcad.plc");
+        string args = "-m gerber_ocr job --action pcad-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportPcad, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void OptimizePath()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("optimize-path", "", Gv.OptimizePath);
+    }
+
+    void ExportIpulse()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.IpulseExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "ipulse.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action ipulse-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.IpulseExport, () => Flash(Gv.IpulseExport));
+    }
+
+    void ExportEssemtec()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.EssemtecExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "essemtec.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action essemtec-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.EssemtecExport, () => Flash(Gv.EssemtecExport));
+    }
+
+    void ExportNeoden()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.NeodenExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "neoden.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action neoden-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.NeodenExport, () => Flash(Gv.NeodenExport));
+    }
+
 
 
 
