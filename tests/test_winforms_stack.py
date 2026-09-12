@@ -35,7 +35,7 @@ def test_winforms_project_is_gerview_stack():
     assert "PcbImagePanel_Paint" in src
     assert "PaintBoard" in src
     assert "g.Clear(Color.Black)" in src
-    assert "HighQualityBicubic" in src
+    assert "NearestNeighbor" in src
     assert "GraphicsUnit.Pixel" in src
     assert "BitBlt" not in src
     assert "BlitCache" not in src
@@ -48,7 +48,8 @@ def test_winforms_project_is_gerview_stack():
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "PaintBoard" in paint
     assert "DrawImage" in paint
-    assert "HighQualityBicubic" in paint
+    assert "NearestNeighbor" in paint
+    assert "HighQualityBicubic" not in paint
     assert "g.Clear(Color.Black)" in paint
     assert "DrawHairOn" not in paint
     assert "DrawReversibleLine" not in paint

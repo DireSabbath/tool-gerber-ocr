@@ -591,8 +591,9 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// GerView pcbImagePanel_Paint: fill black + DrawImage(_board) at scroll×scale.
-    /// HighQualityBicubic anti-aliases copper edges when zoomed.
+    /// GerView pcbImagePanel_Paint: fill black + DrawImage(_board) at scroll*scale.
+    /// NearestNeighbor keeps copper pixels sharp while zooming; vector AA
+    /// overlays after idle (smt-mes: fast blit during wheel, full redraw after).
     /// </summary>
     void PaintBoard(Graphics g)
     {
@@ -631,8 +632,8 @@ sealed class BoardPanel : Panel
         float srcY = (vis.Y - dy) / sy;
         float srcW = vis.Width / sx;
         float srcH = vis.Height / sy;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.None;
         if (Negative)
         {
             using var ia = new ImageAttributes();
@@ -663,13 +664,8 @@ sealed class BoardPanel : Panel
             g.DrawImageUnscaled(_aa, ax, ay);
             return;
         }
-        float axf = dx + _aaSrc.X * sx;
-        float ayf = dy + _aaSrc.Y * sy;
-        float aw = Math.Max(1f, _aaSrc.Width * sx);
-        float ah = Math.Max(1f, _aaSrc.Height * sy);
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.DrawImage(_aa, new RectangleF(axf, ayf, aw, ah));
+        // Scale changed: skip stale AA. Bicubic-stretching it is the
+        // "zoom then instantly blur" path. Idle tile replaces it.
     }
 
     void PaintAaFrame(Rectangle clip)
@@ -724,9 +720,9 @@ sealed class BoardPanel : Panel
         clip = Rectangle.Intersect(clip, ClientRectangle);
         if (clip.Width <= 0 || clip.Height <= 0)
             return;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.None;
+        g.CompositingQuality = CompositingQuality.HighSpeed;
         g.SmoothingMode = SmoothingMode.None;
         if (clip.Contains(ClientRectangle))
             g.Clear(Color.Black);
@@ -864,6 +860,7 @@ sealed class BoardPanel : Panel
         foreach (var gp in GraphicPads)
         {
             if (!gp.Selected) continue;
+            if (!PassesGraphicLayer(gp)) continue;
             var outline = ScreenPoly(gp);
             if (outline.Length >= 3)
             {
@@ -1158,6 +1155,11 @@ sealed class BoardPanel : Panel
         MmAtClient(client, out double x, out double y);
         if (GraphicMode)
         {
+            if (string.IsNullOrEmpty(GraphicLayer))
+            {
+                ToolFlash?.Invoke("pick-layer");
+                return;
+            }
             if (!GraphicLayerVisible)
             {
                 ToolFlash?.Invoke("layer-hidden");
@@ -1199,6 +1201,11 @@ sealed class BoardPanel : Panel
         bool add = AdditiveMarquee || (Control.ModifierKeys & Keys.Control) != 0;
         if (GraphicMode)
         {
+            if (string.IsNullOrEmpty(GraphicLayer))
+            {
+                ToolFlash?.Invoke("pick-layer");
+                return;
+            }
             if (!GraphicLayerVisible)
             {
                 ToolFlash?.Invoke("layer-hidden");
@@ -1271,8 +1278,9 @@ sealed class BoardPanel : Panel
     {
         if (gp.Pts != null && gp.Pts.Length >= 3)
             return PtInPoly(gp.Pts, x, y);
-        return Math.Abs(gp.X - x) <= Math.Max(gp.W, 0.4) / 2.0
-            && Math.Abs(gp.Y - y) <= Math.Max(gp.H, 0.4) / 2.0;
+        double hw = Math.Abs(gp.W) / 2.0;
+        double hh = Math.Abs(gp.H) / 2.0;
+        return Math.Abs(gp.X - x) <= hw && Math.Abs(gp.Y - y) <= hh;
     }
 
     static bool HitsRotated(double cx, double cy, double w, double h, double deg, double x, double y)
@@ -1353,7 +1361,7 @@ sealed class BoardPanel : Panel
 
     public bool PassesGraphicLayer(GraphicPad gp)
     {
-        if (string.IsNullOrEmpty(GraphicLayer)) return true;
+        if (string.IsNullOrEmpty(GraphicLayer)) return false;
         return string.Equals(gp.Layer, GraphicLayer, StringComparison.OrdinalIgnoreCase);
     }
 
