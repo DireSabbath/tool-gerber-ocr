@@ -353,9 +353,8 @@ def prim_hits_rect(
     xmax: float,
     ymax: float,
 ) -> bool:
-    if prim.kind == "path":
-        return _pt_in_rect(prim.x, prim.y, xmin, ymin, xmax, ymax)
-    return pad_hits_rect(prim.pad, xmin, ymin, xmax, ymax, prim.poly)
+    """smt-mes marquee: only the primitive center counts, not the outline."""
+    return _pt_in_rect(prim.x, prim.y, xmin, ymin, xmax, ymax)
 
 
 def item_hits_marquee_mm(

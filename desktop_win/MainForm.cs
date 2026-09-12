@@ -111,6 +111,7 @@ sealed class MainForm : Form
         _layers.DrawSubItem -= UiChrome.PaintListSubItem;
         _layers.DrawSubItem += PaintLayerSubItem;
         _layers.MouseClick += OnLayerMouseClick;
+        _layers.SelectedIndexChanged += (_, _) => SyncGraphicLayer();
         _layers.MouseDoubleClick += OnLayerDoubleClick;
         _layers.MouseUp += OnLayerRightClick;
 
@@ -356,8 +357,8 @@ sealed class MainForm : Form
         var graphic = top(Gv.GraphicAct);
         item(graphic, Gv.GraphicSelectAll, () => { _board.SelectAllGraphics(); Flash(Gv.AllSelected); });
         item(graphic, Gv.InvertGraphic, InvertGraphics);
-        item(graphic, Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
-        item(graphic, Gv.AltGraphic, () => { _board.GraphicMode = true; Flash(Gv.AltGraphic); });
+        item(graphic, Gv.GraphicMarquee, () => { _board.GraphicMode = true; SyncGraphicLayer(); Flash(Gv.GraphicMarquee); });
+        item(graphic, Gv.AltGraphic, () => { _board.GraphicMode = true; SyncGraphicLayer(); Flash(Gv.AltGraphic); });
         item(graphic, Gv.ExtractPadCenter, ExtractPadCenters);
         item(graphic, Gv.ExtractSameSize, ExtractSameSizePads);
         item(graphic, Gv.ExtractIsolated, ExtractIsolatedPads);
@@ -505,7 +506,7 @@ sealed class MainForm : Form
         add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
         add(Gv.CompMarquee, () => { _board.GraphicMode = false; Flash(Gv.CompMarquee); });
         add(Gv.CtrlMarquee, () => { _board.AdditiveMarquee = true; _board.GraphicMode = false; Flash(Gv.CtrlMarquee); });
-        add(Gv.GraphicMarquee, () => { _board.GraphicMode = true; Flash(Gv.GraphicMarquee); });
+        add(Gv.GraphicMarquee, () => { _board.GraphicMode = true; SyncGraphicLayer(); Flash(Gv.GraphicMarquee); });
         add(Gv.ExtractPadCenter, ExtractPadCenters);
         add(Gv.ExtractSameSize, ExtractSameSizePads);
         add(Gv.ExtractIsolated, ExtractIsolatedPads);
@@ -577,6 +578,12 @@ sealed class MainForm : Form
         {
             RotateAlignJob(msg.Substring("rot-done:".Length));
         }
+        else if (msg == "pad-miss") Flash(Gv.ClickMissPad);
+        else if (msg == "marquee-miss") Flash(Gv.MarqueeMissPads);
+        else if (msg.StartsWith("boxed-pads:", StringComparison.Ordinal))
+            Flash(Gv.BoxedPads + " " + msg.Substring("boxed-pads:".Length));
+        else if (msg == "pick-layer") Flash(Gv.PickLayerFirst);
+        else if (msg == "layer-hidden") Flash(Gv.LayerHiddenPick);
         else Flash(msg);
     }
 
@@ -4105,6 +4112,7 @@ sealed class MainForm : Form
     void AfterGerberImport()
     {
         _board.GraphicMode = true;
+        SyncGraphicLayer();
         if (_board.GraphicPads.Count > 0 || _board.Parts.Count > 0 || _board.PcbW > 0.01)
             _board.ShowMarkers = true;
         if (_board.Parts.Count > 0)
@@ -4351,6 +4359,27 @@ sealed class MainForm : Form
                 break;
             }
         }
+        SyncGraphicLayer();
+    }
+
+    void SyncGraphicLayer()
+    {
+        string name = SelectedLayerName();
+        _board.GraphicLayer = name;
+        bool vis = true;
+        foreach (ListViewItem it in _layers.Items)
+        {
+            if (LayerKey(it) != name) continue;
+            vis = (it.Tag as string) != "0";
+            break;
+        }
+        _board.GraphicLayerVisible = vis;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!_board.PassesGraphicLayer(gp)) gp.Selected = false;
+        }
+        if (_board.IsHandleCreated)
+            _board.Invalidate();
     }
 
     void PaintLayerSubItem(object? sender, DrawListViewSubItemEventArgs e)
@@ -4432,6 +4461,7 @@ sealed class MainForm : Form
         _layers.Invalidate(row.Bounds);
         string extra = "--layer " + Q(LayerKey(row)) + " --visible " + (on ? "1" : "0");
         RunCam("set-visible", extra, on ? Gv.LayerShown : Gv.LayerHidden);
+        SyncGraphicLayer();
     }
 
     void FinishProgramImport(string outp)
