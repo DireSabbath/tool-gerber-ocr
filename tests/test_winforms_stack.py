@@ -396,6 +396,10 @@ def test_winforms_project_is_gerview_stack():
     assert "qihe-export" in src
     assert "ExportEton" in src
     assert "ExportQihe" in src
+    assert "idf-outline" in src
+    assert "aperture-list" in src
+    assert "ImportIdfOutline" in src
+    assert "ExportApertures" in src
     assert "*.kicad_pcb" in src
     assert "*.brd" in src
     assert "SameSlot" in src

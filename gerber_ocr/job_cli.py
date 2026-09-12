@@ -69,6 +69,7 @@ from .job_ops import (
     write_manncorp_csv,
     write_eton_csv,
     write_qihe_csv,
+    write_aperture_csv,
     assign_feeders,
     assign_stations,
     assign_slots,
@@ -97,6 +98,7 @@ from .cad_cam import (
     parse_gencad,
     parse_gencad_nets,
     parse_idf,
+    parse_idf_outline,
     parse_ipc2581_outline,
     stamp_board_box,
     parse_specctra,
@@ -167,6 +169,7 @@ from .cam_ops import (
     shift_named_layer,
     flip_named_layer,
     xor_as_layer,
+    append_parsed_layer,
 )
 from .match import Placement
 from .panel import PanelSpec
@@ -2053,6 +2056,47 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         )
         dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
         return {"action": action, "out": str(path)}
+
+    if action == "idf-outline":
+        srcp = Path(kw.get("input") or plc)
+        g = parse_idf_outline(srcp)
+        n = len(getattr(g, "draws", ()) or ())
+        info = {"action": action, "draws": n}
+        if g.draws:
+            xs = [d.x0 for d in g.draws] + [d.x1 for d in g.draws]
+            ys = [d.y0 for d in g.draws] + [d.y1 for d in g.draws]
+            stamp_board_box(placements, (min(xs), min(ys), max(xs), max(ys)))
+            dump_plc(placements, dest if dest.suffix.lower() == ".plc" else dest.with_suffix(".plc"))
+        if kw.get("cache"):
+            layers, origin, ppm = _load_cache(kw)
+            cam = append_parsed_layer(layers, origin, ppm, g, key="idf-outline", name="IDF", view_kind="outline")
+            from .winforms_preview import write_job_cache
+
+            write_job_cache(kw.get("cache"), layers, origin, ppm)
+            png = _preview_png(kw, dest)
+            rewrite_preview(layers, origin, ppm, png, placements=placements)
+            info.update(cam)
+            info["png"] = str(png)
+        dest.with_suffix(".notes").write_text("draws={0}\n".format(n), encoding="utf-8")
+        info["out"] = str(dest)
+        return info
+
+    if action == "aperture-list":
+        from .gerber import parse_gerber
+
+        gs = []
+        srcp = Path(kw.get("input") or "")
+        if srcp.is_file():
+            gs.append(parse_gerber(srcp))
+        elif kw.get("cache"):
+            layers, origin, ppm = _load_cache(kw)
+            gs = [L.parsed for L in layers if getattr(L, "parsed", None) is not None]
+        path = write_aperture_csv(
+            gs,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "apertures": max(0, len(path.read_text(encoding="utf-8").splitlines()) - 2)}
 
     raise SystemExit("unknown job action %s" % action)
 

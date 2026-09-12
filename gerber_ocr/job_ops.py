@@ -2220,6 +2220,36 @@ def write_qihe_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     return path
 
 
+def write_aperture_csv(parsed_layers, path: str | Path) -> Path:
+    """Ucamco / CAM350-class D-code aperture report."""
+    from collections import Counter
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    specs = {}
+    counts: Counter = Counter()
+    for g in parsed_layers or []:
+        for d, ap in (getattr(g, "apertures", None) or {}).items():
+            try:
+                specs[int(d)] = ap
+            except (TypeError, ValueError):
+                continue
+        for f in getattr(g, "flashes", ()) or ():
+            try:
+                counts[int(getattr(f, "dcode", 0) or 0)] += 1
+            except (TypeError, ValueError):
+                continue
+    lines = ["#DCODE", "D,Kind,W,H,Count"]
+    for d in sorted(set(specs) | {k for k in counts if k > 0}):
+        ap = specs.get(d)
+        kind = getattr(ap, "kind", "C") if ap is not None else "C"
+        w = float(getattr(ap, "width_mm", 0) or 0) if ap is not None else 0.0
+        h = float(getattr(ap, "height_mm", 0) or 0) if ap is not None else 0.0
+        lines.append("{0},{1},{2:.4f},{3:.4f},{4}".format(d, kind, w, h, int(counts.get(d, 0))))
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def write_spi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     """Solder-paste inspection centroid CSV (Koh Young / TRI class)."""
     from .gerview import sort_for_run

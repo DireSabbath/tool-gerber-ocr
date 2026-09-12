@@ -299,6 +299,7 @@ sealed class MainForm : Form
         item(file, Gv.ImportPnp, ImportPnp);
         item(file, Gv.ImportGencad, ImportGencad);
         item(file, Gv.ImportIdf, ImportIdf);
+        item(file, Gv.IdfOutline, ImportIdfOutline);
         item(file, Gv.ImportDsn, ImportDsn);
         item(file, Gv.ImportPads, ImportPadsAscii);
         item(file, Gv.ImportEagle, ImportEagleMnt);
@@ -363,6 +364,7 @@ sealed class MainForm : Form
         item(file, Gv.ManncorpExport, ExportManncorp);
         item(file, Gv.EtonExport, ExportEton);
         item(file, Gv.QiheExport, ExportQihe);
+        item(file, Gv.ApertureList, ExportApertures);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -1535,6 +1537,16 @@ sealed class MainForm : Form
         StartPython(args, Gv.QiheExport, () => Flash(Gv.QiheExport));
     }
 
+    void ExportApertures()
+    {
+        using var open = new OpenFileDialog { Title = Gv.ApertureList, Filter = Gv.Rs274 + "|*.gbx;*.gbr;*.gtl;*.gbl;*.*|*.*|*.*" };
+        if (open.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new SaveFileDialog { Title = Gv.ApertureList, Filter = "CSV|*.csv|*.*|*.*", FileName = "apertures.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string args = "-m gerber_ocr job --action aperture-list --input " + Q(open.FileName) + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.ApertureList, () => Flash(Gv.ApertureList));
+    }
+
     void ExportJuki()
     {
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
@@ -2419,6 +2431,13 @@ sealed class MainForm : Form
         string args = "-m gerber_ocr job --action idf-import --plc " + Q(plc)
             + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
         StartPython(args, Gv.ImportIdf, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportIdfOutline()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.IdfOutline, Filter = "IDF|*.emn;*.emp;*.idf;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        RunCam("idf-outline", "--input " + Q(dlg.FileName), Gv.IdfOutline);
     }
 
 

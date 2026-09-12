@@ -671,3 +671,28 @@ def import_pdf_overlay(layers, path: str | Path, origin, ppm: float) -> dict:
 
     info = pdf_info(path)
     return {"name": layer.name, "pages": info.get("pages"), "title": info.get("title")}
+
+def append_parsed_layer(layers, origin, ppm, parsed, *, key="idf-outline", name="IDF", view_kind="outline", color=(186, 176, 230)):
+    """Add a parsed GerberLayer as a preview overlay (IDF outline / CAM import)."""
+    layer = ViewLayer(
+        key=key,
+        name=name,
+        kind="gerber",
+        color=color,
+        visible=True,
+        path=str(getattr(parsed, "path", key) or key),
+        parsed=parsed,
+        view_kind=view_kind,
+        count=0,
+        selectable=True,
+    )
+    remask_layer(layer, origin, ppm)
+    keep = [L for L in layers if getattr(L, "key", "") != key]
+    layers[:] = keep
+    layers.append(layer)
+    return {
+        "name": name,
+        "count": layer.count,
+        "draws": len(getattr(parsed, "draws", ()) or ()),
+        "flashes": len(getattr(parsed, "flashes", ()) or ()),
+    }

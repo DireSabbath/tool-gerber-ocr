@@ -3433,3 +3433,112 @@ def parse_idx_text(text: str, *, path: str = "") -> list[Placement]:
 def parse_idx(path: str | Path) -> list[Placement]:
     path = Path(path)
     return parse_idx_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+def parse_idf_outline_text(text: str, *, path: str = "idf") -> "GerberLayer":
+    """IDF 2.0/3.0 .BOARD_OUTLINE / .ROUTE_OUTLINE as millimetre draws."""
+    from .gerber import Draw, GerberLayer
+
+    scale = 1.0
+    section = ""
+    thickness = None
+    loops: dict[int, list[tuple[float, float]]] = {}
+    draws: list = []
+    layer_name = Path(path).stem or "idf"
+
+    def flush():
+        for pts in loops.values():
+            if len(pts) < 2:
+                continue
+            seq = list(pts)
+            if math.hypot(seq[0][0] - seq[-1][0], seq[0][1] - seq[-1][1]) > 1e-6:
+                seq.append(seq[0])
+            for i in range(len(seq) - 1):
+                x0, y0 = seq[i]
+                x1, y1 = seq[i + 1]
+                if abs(x1 - x0) < 1e-12 and abs(y1 - y0) < 1e-12:
+                    continue
+                draws.append(Draw(layer_name, x0, y0, x1, y1, 0.15, "D"))
+
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up.startswith(".HEADER"):
+            section = "header"
+            continue
+        if up.startswith(".BOARD_OUTLINE") or up.startswith(".ROUTE_OUTLINE") or up.startswith(".OTHER_OUTLINE"):
+            flush()
+            loops = {}
+            thickness = None
+            section = "outline"
+            bits = line.split()
+            if len(bits) > 1:
+                tok = bits[1].upper()
+                if tok in {"THOU", "MIL"}:
+                    scale = 0.0254
+                elif tok in {"INCH", "IN"}:
+                    scale = 25.4
+                elif tok in {"MM", "MILLIMETER", "MILLIMETRE"}:
+                    scale = 1.0
+            continue
+        if up.startswith(".END"):
+            if section == "outline":
+                flush()
+                loops = {}
+            section = ""
+            continue
+        if section == "header":
+            token = line.split()[0].upper() if line.split() else ""
+            if token in {"MM", "MILLIMETER", "MILLIMETRE"}:
+                scale = 1.0
+            elif token in {"THOU", "MIL"}:
+                scale = 0.0254
+            elif token in {"INCH", "IN"}:
+                scale = 25.4
+            continue
+        if section != "outline":
+            continue
+        bits = [tok for tok in line.replace(",", " ").split() if tok]
+        if not bits:
+            continue
+        if thickness is None:
+            try:
+                thickness = float(bits[0]) * scale
+            except ValueError:
+                thickness = 0.0
+            continue
+        try:
+            x = float(bits[0]) * scale
+            y = float(bits[1]) * scale
+        except (ValueError, IndexError):
+            continue
+        loop = 0
+        if len(bits) >= 4:
+            try:
+                loop = int(float(bits[3]))
+            except ValueError:
+                loop = 0
+        elif len(bits) == 3:
+            try:
+                loop = int(float(bits[2]))
+            except ValueError:
+                loop = 0
+        loops.setdefault(loop, []).append((x, y))
+    flush()
+    return GerberLayer(
+        path=str(path),
+        unit="MM",
+        decimals=3,
+        apertures={},
+        flashes=[],
+        regions=[],
+        draws=draws,
+        layers=[layer_name],
+        source_names=[layer_name, "idf"],
+    )
+
+
+def parse_idf_outline(path: str | Path):
+    path = Path(path)
+    return parse_idf_outline_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

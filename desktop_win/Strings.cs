@@ -312,6 +312,8 @@ static class Gv
     public const string ManncorpExport = "\u5bfc\u51faManncorp";
     public const string EtonExport = "\u5bfc\u51faETON";
     public const string QiheExport = "\u5bfc\u51faQihe";
+    public const string IdfOutline = "\u5bfc\u5165IDF\u5916\u5f62";
+    public const string ApertureList = "\u5bfc\u51fa\u5149\u5708\u8868";
 }
 
 

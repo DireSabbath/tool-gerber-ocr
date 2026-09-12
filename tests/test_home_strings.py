@@ -314,6 +314,8 @@ def test_home_and_gerview_commands_live_in_winforms():
         "ManncorpExport",
         "EtonExport",
         "QiheExport",
+        "IdfOutline",
+        "ApertureList",
     ):
         assert s in CS, s
 
@@ -584,6 +586,11 @@ def test_remaining_python_feature_hooks():
     assert "def write_eton_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def write_qihe_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def parse_rs274d_text" in Path(ROOT / "gerber_ocr" / "rs274d.py").read_text(encoding="utf-8")
+    assert "idf-outline" in job_src
+    assert "aperture-list" in job_src
+    assert "def parse_idf_outline_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_aperture_csv" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def append_parsed_layer" in Path(cam_ops.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():
