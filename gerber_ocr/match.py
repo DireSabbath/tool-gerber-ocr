@@ -11,6 +11,7 @@ from .gerview import (
     PACKAGE_OPTIMIZE_LED_FIRST,
     is_chip_refdes,
     looks_like_led_package,
+    looks_like_lamp_quad,
     snap_angle,
 )
 from .ocr import OcrHit, REFDES_RE
@@ -41,7 +42,7 @@ class Placement:
             "位号": self.refdes,
             "X(mm)": round(self.x, 4),
             "Y(mm)": round(self.y, 4),
-            "旋转": int(self.rotation),
+            "旋转": int(round(self.rotation)),
             "焊盘数": self.pad_count,
             "宽度(mm)": round(self.width, 4),
             "高度(mm)": round(self.height, 4),
@@ -523,6 +524,8 @@ def _prefix_kind(comp: Component) -> str:
     if 5 <= n <= 7 and min(comp.width, comp.height) >= 2.0:
         return "B"
     if n >= 4:
+        if looks_like_lamp_quad(pad_count=n, width=comp.width, height=comp.height):
+            return "LED"
         return "J"
     if n == 3:
         return "Q"
@@ -561,7 +564,12 @@ def _is_radial_array(comps: list[Component]) -> bool:
     if any(c.pad_count >= 10 for c in comps):
         return False
     two = sum(1 for c in comps if c.pad_count == 2)
-    if two < max(30, len(comps) * 0.45):
+    four_led = sum(
+        1
+        for c in comps
+        if looks_like_lamp_quad(pad_count=c.pad_count, width=c.width, height=c.height)
+    )
+    if (two + four_led) < max(30, len(comps) * 0.45):
         return False
     cx = sum(c.x for c in comps) / len(comps)
     cy = sum(c.y for c in comps) / len(comps)
@@ -585,16 +593,13 @@ def fill_unmatched(placements: list[Placement], components: list[Component]) -> 
         unnamed.sort(key=lambda p: math.atan2(p.y - cy, p.x - cx))
         for p in unnamed:
             span = max(p.width, p.height)
-            if p.pad_count == 1 and span < 1.2:
-                name = _next_index(used, "FID")
-                p.match = "自动-基准"
-            elif (
-                p.pad_count == 1
-                and 4.6 <= span <= 6.5
-                and abs(p.width - p.height) < 0.6
-            ):
+            near_round = abs(p.width - p.height) < 0.6
+            if p.pad_count == 1 and 4.6 <= span <= 6.5 and near_round:
                 name = _next_index(used, "H")
                 p.match = "自动-孔"
+            elif p.pad_count == 1:
+                name = _next_index(used, "TP")
+                p.match = "自动-测试点"
             else:
                 name = _next_index(used, "LED")
                 p.match = "自动-阵列"

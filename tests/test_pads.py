@@ -1,9 +1,12 @@
 import pytest
 
+from gerber_ocr.gerview import looks_like_lamp_quad
+
 from gerber_ocr.pads import (
     _split_round_discretes,
     _component_from_pads,
     merge_single_pad_pairs,
+    merge_lamp_quads,
     drop_nested_components,
     split_round_quads,
     Component,
@@ -251,3 +254,28 @@ def test_connector_row_not_split_by_compact_rule():
     groups = _split_compact_pad_groups(pads, [list(range(4))])
     assert groups == [list(range(4))], groups
 
+def test_merge_lamp_quads_joins_two_pairs():
+    pads = [
+        (0.0, 0.0, 1.5, 1.5),
+        (2.8, 0.0, 1.5, 1.5),
+        (0.0, 2.6, 1.5, 1.5),
+        (2.8, 2.6, 1.5, 1.5),
+    ]
+    a = _component_from_pads(pads[:2], "paste")
+    b = _component_from_pads(pads[2:], "paste")
+    out = merge_lamp_quads([a, b])
+    fours = [c for c in out if c.pad_count == 4]
+    assert len(fours) == 1, [(c.pad_count, c.width, c.height) for c in out]
+    assert looks_like_lamp_quad(pad_count=4, width=fours[0].width, height=fours[0].height)
+
+def test_merge_lamp_quads_skips_111_neighbor_span():
+    pads = [
+        (0.0, 0.0, 0.9, 0.9),
+        (1.6, 0.0, 0.9, 0.9),
+        (0.0, 6.5, 0.9, 0.9),
+        (1.6, 6.5, 0.9, 0.9),
+    ]
+    a = _component_from_pads(pads[:2], "paste")
+    b = _component_from_pads(pads[2:], "paste")
+    out = merge_lamp_quads([a, b])
+    assert all(c.pad_count == 2 for c in out), [(c.pad_count, c.width, c.height) for c in out]

@@ -98,6 +98,19 @@ def looks_like_led_package(*, pad_count: int, width: float, height: float) -> bo
     return 2.4 <= span <= 5.8
 
 
+def looks_like_lamp_quad(*, pad_count: int, width: float, height: float) -> bool:
+    """SMT-MES 4-pad lamp LED body (compact square), not two neighboring 111 pairs."""
+    if pad_count != 4:
+        return False
+    span = max(abs(width), abs(height))
+    thin = min(abs(width), abs(height))
+    if thin < 2.2 or span < 3.8 or span > 5.8:
+        return False
+    if thin / max(span, 1e-9) < 0.45:
+        return False
+    return True
+
+
 def snap_angle(deg: float, err: float = ANGLE_ERROR_DEG) -> float:
     r = float(deg) % 360.0
     if r < 0:

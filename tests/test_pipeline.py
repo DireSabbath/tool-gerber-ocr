@@ -283,9 +283,17 @@ def test_lamp_board_adapts_without_ocr():
     two = sum(1 for c in result.components if c.pad_count == 2)
     four = sum(1 for c in result.components if c.pad_count == 4)
     assert 200 < len(result.components) < 1600, len(result.components)
-    assert two >= 400, two
-    assert four < 80, four
+    assert four >= 300, (four, two, len(result.components))
+    fids = [p for p in result.placements if p.refdes.startswith("FID")]
+    assert len(fids) < 20, [p.refdes for p in fids]
+    leds = [p for p in result.placements if p.refdes.startswith("LED")]
+    assert len(leds) >= 300, len(leds)
     assert all(p.refdes for p in result.placements)
+    from gerber_ocr.pipeline import export_all
+    written = export_all(result, Path("/tmp/lamp-export-quality"), stem="lamp")
+    csv_text = Path(written["csv"]).read_text(encoding="utf-8")
+    assert csv_text.count("LED") >= 300
+    assert csv_text.count("FID") < 20
     with_ocr = run_pipeline([str(LAMP)], do_ocr=True, roi_ocr=True)
     assert with_ocr.components
     assert with_ocr.placements

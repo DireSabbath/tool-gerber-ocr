@@ -15,6 +15,7 @@ from .pads import (
     Component,
     components_from_layers,
     merge_single_pad_pairs,
+    merge_lamp_quads,
     drop_nested_components,
     peel_stray_from_soic_rows,
     merge_soic_rows,
@@ -424,6 +425,7 @@ def run_pipeline(
                 seen.add(key)
             components.sort(key=lambda c: (-c.y, c.x))
         components = merge_single_pad_pairs(components)
+        components = merge_lamp_quads(components)
         components = drop_nested_components(components)
         components = peel_stray_from_soic_rows(components)
         components = merge_soic_rows(components)
