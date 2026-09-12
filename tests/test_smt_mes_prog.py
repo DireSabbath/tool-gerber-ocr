@@ -78,3 +78,28 @@ def test_crb_and_ygx_and_opt(tmp_path: Path):
     zjob = run_job(action="smt-import", input=str(zpath), out=str(tmp_path / "z.plc"))
     assert zjob["added"] == 2
     assert parse_smt_program(src)[0].refdes == "R1"
+
+
+def test_extract_pad_recog_lamp_and_seed(tmp_path: Path):
+    from gerber_ocr.board_ops import extract_pad_recog
+    from gerber_ocr.job_cli import run_job
+
+    lamp = [
+        (0.0, 0.0, 0.8, 0.8),
+        (1.4, 0.0, 0.8, 0.8),
+        (0.0, 1.4, 0.8, 0.8),
+        (1.4, 1.4, 0.8, 0.8),
+        (20.0, 20.0, 0.8, 0.8),
+    ]
+    rows = extract_pad_recog(lamp)
+    assert any(r.refdes.startswith("LED") for r in rows)
+    assert any(r.refdes.startswith("TP") for r in rows)
+
+    mixed = [(0.0, 0.0, 0.5, 0.4), (2.0, 0.0, 0.5, 0.4), (8.0, 0.0, 1.2, 1.2)]
+    assert extract_pad_recog(mixed) == []
+    same = extract_pad_recog(mixed, seed=(0.0, 0.0, 0.5, 0.4), n=2)
+    assert len(same) == 1
+
+    boxes = "0,0,0.8,0.8;1.4,0,0.8,0.8;0,1.4,0.8,0.8;1.4,1.4,0.8,0.8;20,20,0.8,0.8"
+    job = run_job(action="extract-pad-recog", boxes=boxes, out=str(tmp_path / "r.plc"))
+    assert job["count"] >= 2

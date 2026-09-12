@@ -662,10 +662,12 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "def parse_crb_text" in Path(ROOT / "gerber_ocr" / "smt_prog.py").read_text(encoding="utf-8")
     src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     assert "void SilkOcr()" in src
-    assert "StartPreview(new[] { _source! }, ocr: false, after: finish)" in src
+    assert "StartPreview(new[] { _source! }, ocr: false, after: runPadRecog)" in src
     assert "item(job, Gv.AutoMark, SilkOcr)" in src
     assert src.count("ocr: true") == 1
-
+    assert "extract-pad-recog" in src
+    assert "HasCadOverlay" in src
+    assert "extract-pad-recog" in job_src
 
 def test_drop_helpers_have_no_tk():
     src = Path(dnd.__file__).read_text(encoding="utf-8")

@@ -1690,7 +1690,7 @@ sealed class MainForm : Form
         Flash(Gv.PrimTol + " " + _primTol.ToString("0.###", CultureInfo.InvariantCulture));
     }
 
-    void ExtractPadsJob(string action, string extra, string done)
+    void ExtractPadsJob(string action, string extra, string done, bool replace = false)
     {
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
         WritePartsPlc(plc);
@@ -1699,7 +1699,20 @@ sealed class MainForm : Form
         if (!string.IsNullOrEmpty(extra)) args += " " + extra;
         StartPython(args, done, () =>
         {
-            if (File.Exists(outp)) AppendParts(outp);
+            if (File.Exists(outp))
+            {
+                int n = 0;
+                foreach (var line in File.ReadAllLines(outp, Encoding.UTF8))
+                {
+                    if (line.Length == 0 || line.StartsWith("refdes", StringComparison.Ordinal)) continue;
+                    n++;
+                }
+                if (replace)
+                {
+                    if (n > 0) LoadParts(outp);
+                }
+                else AppendParts(outp);
+            }
             _board.ShowMarkers = true;
             RefreshCoordList();
             _board.Invalidate();
@@ -2850,6 +2863,7 @@ sealed class MainForm : Form
         foreach (var p in _board.Parts)
             p.Selected = string.Equals(p.Refdes, name, StringComparison.OrdinalIgnoreCase);
         RefreshCoordList();
+        LocateSelected();
         _board.Invalidate();
     }
 
@@ -2860,6 +2874,7 @@ sealed class MainForm : Form
         foreach (var p in _board.Parts) p.Selected = false;
         _board.Parts[i - 1].Selected = true;
         RefreshCoordList();
+        LocateSelected();
         _board.Invalidate();
     }
 
@@ -3385,6 +3400,18 @@ sealed class MainForm : Form
         _board.Invalidate();
     }
 
+    bool HasCadOverlay()
+    {
+        foreach (var p in _board.Parts)
+        {
+            string cad = ExtraOf(p, "cad");
+            if (cad.Length > 0) return true;
+            string match = p.Match ?? "";
+            if (match == "CRB" || match == "YGX" || match == "OPT") return true;
+        }
+        return false;
+    }
+
     void Recognize()
     {
         if (string.IsNullOrEmpty(_source))
@@ -3399,12 +3426,37 @@ sealed class MainForm : Form
             RefreshCoordList();
             _meta.Text = "识别完成 " + _board.Parts.Count;
         }
-        if (_board.GraphicPads.Count > 0 || _board.Parts.Count > 0)
+        void runPadRecog()
         {
-            finish();
-            return;
+            if (HasCadOverlay())
+            {
+                finish();
+                return;
+            }
+            string all = AllGraphicBoxes();
+            if (string.IsNullOrEmpty(all))
+            {
+                finish();
+                return;
+            }
+            string extra = "--boxes " + Q(all);
+            int nSel = 0;
+            foreach (var gp in _board.GraphicPads)
+            {
+                if (!gp.Selected) continue;
+                nSel++;
+                if (nSel == 1)
+                    extra += " --lib-value " + gp.W.ToString("0.####", CultureInfo.InvariantCulture)
+                        + "," + gp.H.ToString("0.####", CultureInfo.InvariantCulture);
+            }
+            if (nSel > 0) extra += " --count " + nSel.ToString(CultureInfo.InvariantCulture);
+            if (!_includeSamples) extra += " --visible 0";
+            ExtractPadsJob("extract-pad-recog", extra, Gv.Recognize, replace: true);
         }
-        StartPreview(new[] { _source! }, ocr: false, after: finish);
+        if (_board.GraphicPads.Count == 0)
+            StartPreview(new[] { _source! }, ocr: false, after: runPadRecog);
+        else
+            runPadRecog();
     }
 
     void SilkOcr()

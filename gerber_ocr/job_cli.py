@@ -233,6 +233,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         "extract-same-material",
         "extract-fiducials",
         "extract-badmarks",
+        "extract-pad-recog",
     ):
         from .board_ops import (
             extract_bga_from_pads,
@@ -242,6 +243,7 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             extract_lamp,
             extract_matching_size,
             extract_pad_centers,
+            extract_pad_recog,
             extract_same_material,
             extract_same_size,
             filter_sample_pads,
@@ -287,6 +289,17 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             rows = extract_fiducials(pads)
         elif action == "extract-badmarks":
             rows = extract_badmarks(pads)
+        elif action == "extract-pad-recog":
+            seed = None
+            raw = str(kw.get("lib_value") or "")
+            bits = [b.strip() for b in raw.replace(";", ",").split(",") if b.strip()]
+            if len(bits) >= 2:
+                try:
+                    seed = (0.0, 0.0, float(bits[0]), float(bits[1]))
+                except ValueError:
+                    seed = None
+            n = int(kw.get("count") or 0)
+            rows = extract_pad_recog(pads, seed=seed, n=n, tol=tol or 0.001)
         else:
             seed = None
             raw = str(kw.get("lib_value") or "")

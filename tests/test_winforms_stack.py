@@ -422,7 +422,7 @@ def test_winforms_project_is_gerview_stack():
     assert "item(job, Gv.Grab" in src
     assert "item(job, Gv.Recognize" in src
     assert "void SilkOcr()" in src
-    assert "ocr: false, after: finish" in src
+    assert "ocr: false, after: runPadRecog" in src
     assert "gencad-pads" in src
     assert "ExtractGencadPads" in src
     assert "pads-pads" in src
