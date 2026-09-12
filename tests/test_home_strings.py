@@ -288,6 +288,14 @@ def test_home_and_gerview_commands_live_in_winforms():
         "BadmarkExport",
         "ImportSkip",
         "AssignHead",
+        "ImportAltium",
+        "ImportEasyeda",
+        "ImportExpedition",
+        "ImportProteus",
+        "Changeover",
+        "AssignHeight",
+        "AssignFeeder",
+        "EuroplacerExport",
     ):
         assert s in CS, s
 
@@ -477,6 +485,22 @@ def test_remaining_python_feature_hooks():
     assert "assign-head" in job_src
     assert "def load_skip_list" in Path(job_ops.__file__).read_text(encoding="utf-8")
     assert "def assign_heads" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "altium-import" in job_src
+    assert "easyeda-import" in job_src
+    assert "expedition-import" in job_src
+    assert "proteus-import" in job_src
+    assert "changeover" in job_src
+    assert "assign-height" in job_src
+    assert "assign-feeder" in job_src
+    assert "europlacer-export" in job_src
+    assert "nozzle-list" in job_src
+    assert "def parse_altium_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_expedition" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def parse_proteus_pnp" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def write_changeover" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def assign_feeders" in Path(job_ops.__file__).read_text(encoding="utf-8")
+    assert "def parse_odb_eda_text" in Path(ROOT / "gerber_ocr" / "cad_cam.py").read_text(encoding="utf-8")
+    assert "def load_nozzle_types" in Path(library.__file__).read_text(encoding="utf-8")
 
 
 def test_excel_table_hooks_in_yamaha():

@@ -30,6 +30,13 @@ PART_KINDS = (
     "简易倒装芯片",
     "简易倒装片",
 )
+NOZZLE_TYPES = (
+    "TYPE-201",
+    "TYPE-202",
+    "TYPE-203",
+    "TYPE-204",
+)
+
 LIB_TABLE_COLUMNS = ("序号", "库号码", "名称", "供料器", "元件类别", "W", "H")
 LIB_TABLE_KEYS = ("seq", "library", "name", "feeder", "kind", "w", "h")
 
@@ -121,6 +128,7 @@ def _write_catalog(data: dict, root: str | Path | None = None) -> Path:
         "app": APP_TITLE,
         "feeders": list(data.get("feeders") or []),
         "kinds": list(data.get("kinds") or []),
+        "nozzles": list(data.get("nozzles") or []),
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
@@ -162,6 +170,23 @@ def save_part_kinds(items, root: str | Path | None = None) -> Path:
     data["kinds"] = list(_clean_names(items, PART_KINDS))
     if "feeders" not in data or not data["feeders"]:
         data["feeders"] = list(FEEDER_TYPES)
+    return _write_catalog(data, root)
+
+
+def load_nozzle_types(root: str | Path | None = None) -> tuple[str, ...]:
+    data = _read_catalog(root)
+    if "nozzles" not in data:
+        return tuple(NOZZLE_TYPES)
+    return _clean_names(data.get("nozzles"), NOZZLE_TYPES)
+
+
+def save_nozzle_types(items, root: str | Path | None = None) -> Path:
+    data = _read_catalog(root)
+    data["nozzles"] = list(_clean_names(items, NOZZLE_TYPES))
+    if "feeders" not in data or not data["feeders"]:
+        data["feeders"] = list(FEEDER_TYPES)
+    if "kinds" not in data or not data["kinds"]:
+        data["kinds"] = list(PART_KINDS)
     return _write_catalog(data, root)
 
 

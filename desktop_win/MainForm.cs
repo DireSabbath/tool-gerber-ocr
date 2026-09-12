@@ -306,6 +306,10 @@ sealed class MainForm : Form
         item(file, Gv.ImportCadence, ImportCadenceReport);
         item(file, Gv.ImportKicad, ImportKicadPos);
         item(file, Gv.ImportZuken, ImportZukenFte);
+        item(file, Gv.ImportAltium, ImportAltiumPnp);
+        item(file, Gv.ImportEasyeda, ImportEasyeda);
+        item(file, Gv.ImportExpedition, ImportExpedition);
+        item(file, Gv.ImportProteus, ImportProteus);
         item(file, Gv.OdbPads, ExtractOdbPads);
         item(file, Gv.Ipc2581Pads, ExtractIpc2581Pads);
         item(file, Gv.ApplyGbrjob, ApplyGbrjob);
@@ -333,6 +337,7 @@ sealed class MainForm : Form
         item(file, Gv.AssembleonExport, ExportAssembleon);
         item(file, Gv.UniversalExport, ExportUniversal);
         item(file, Gv.AoiExport, ExportAoi);
+        item(file, Gv.EuroplacerExport, ExportEuroplacer);
         item(file, Gv.SpiExport, ExportSpi);
         item(file, Gv.JobDb, SaveJobDb);
         item(file, Gv.LoadJobDb, LoadJobDb);
@@ -456,6 +461,9 @@ sealed class MainForm : Form
         item(job, Gv.NozzleSetup, ExportNozzleSetup);
         item(job, Gv.AssignNozzle, AssignNozzles);
         item(job, Gv.AssignHead, AssignHeads);
+        item(job, Gv.AssignFeeder, AssignFeeders);
+        item(job, Gv.AssignHeight, AssignHeights);
+        item(job, Gv.Changeover, ExportChangeover);
         item(job, Gv.Kitting, ExportKitting);
         item(job, Gv.KittingCheck, CheckKitting);
         item(job, Gv.Shortage, ExportShortage);
@@ -1051,6 +1059,97 @@ sealed class MainForm : Form
         if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
         RunJob("assign-head", "", Gv.AssignHead);
     }
+
+    void ImportAltiumPnp()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportAltium, Filter = "Altium PnP|*.csv;*.txt;*.pnp|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-altium.plc");
+        string args = "-m gerber_ocr job --action altium-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportAltium, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportEasyeda()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportEasyeda, Filter = "EasyEDA|*.csv;*.txt|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-easyeda.plc");
+        string args = "-m gerber_ocr job --action easyeda-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportEasyeda, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportExpedition()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportExpedition, Filter = "Expedition|*.txt;*.rep;*.csv|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-expedition.plc");
+        string args = "-m gerber_ocr job --action expedition-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportExpedition, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ImportProteus()
+    {
+        using var dlg = new OpenFileDialog { Title = Gv.ImportProteus, Filter = "Proteus|*.csv;*.txt;*.pof|*.*|*.*" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        if (_board.Parts.Count > 0) WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-proteus.plc");
+        string args = "-m gerber_ocr job --action proteus-import --plc " + Q(plc)
+            + " --input " + Q(dlg.FileName) + " -o " + Q(outp);
+        StartPython(args, Gv.ImportProteus, () => { LoadParts(outp); Flash(Gv.CadImported); });
+    }
+
+    void ExportChangeover()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var opt = new MesWipForm(_side);
+        if (opt.ShowDialog(this) != DialogResult.OK) return;
+        using var dlg = new SaveFileDialog { Title = Gv.Changeover, Filter = "Excel|*.xlsx", FileName = "changeover.xlsx" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action changeover --plc " + Q(plc)
+            + " --side " + opt.Side
+            + " --line " + Q(opt.Machine)
+            + " --stem " + Q(opt.Program)
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.Changeover, () => Flash(Gv.Changeover + " " + opt.Machine));
+    }
+
+    void AssignHeights()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("assign-height", "", Gv.AssignHeight);
+    }
+
+    void AssignFeeders()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        RunJob("assign-feeder", "", Gv.AssignFeeder);
+    }
+
+    void ExportEuroplacer()
+    {
+        if (_board.Parts.Count == 0) { Flash(Gv.NoParts); return; }
+        using var dlg = new SaveFileDialog { Title = Gv.EuroplacerExport, Filter = "CSV|*.csv|*.*|*.*", FileName = "europlacer.csv" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string args = "-m gerber_ocr job --action europlacer-export --plc " + Q(plc)
+            + " --side " + (_side ?? "T")
+            + " -o " + Q(dlg.FileName);
+        StartPython(args, Gv.EuroplacerExport, () => Flash(Gv.EuroplacerExport));
+    }
+
 
 
     void ExportJuki()

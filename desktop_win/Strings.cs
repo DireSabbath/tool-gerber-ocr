@@ -271,6 +271,14 @@ static class Gv
     public const string BadmarkExport = "\u5bfc\u51fa\u574f\u677f\u6807\u8bb0";
     public const string ImportSkip = "\u5bfc\u5165\u8df3\u8fc7\u8868";
     public const string AssignHead = "\u5206\u914d\u8d34\u88c5\u5934";
+    public const string ImportAltium = "\u5bfc\u5165Altium";
+    public const string ImportEasyeda = "\u5bfc\u5165EasyEDA";
+    public const string ImportExpedition = "\u5bfc\u5165Expedition";
+    public const string ImportProteus = "\u5bfc\u5165Proteus";
+    public const string Changeover = "\u6362\u7ebf\u8868";
+    public const string AssignHeight = "\u5143\u4ef6\u9ad8\u5ea6";
+    public const string AssignFeeder = "\u5206\u914d\u4f9b\u6599\u5668";
+    public const string EuroplacerExport = "\u5bfc\u51faEuroplacer";
 }
 
 

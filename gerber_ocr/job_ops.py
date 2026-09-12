@@ -1082,6 +1082,152 @@ def assign_heads(placements, *, overwrite: bool = False) -> int:
     return n
 
 
+def infer_feeder(p) -> str:
+    """GerView feeder magazine from EIA / IPC-7351 body (8/12/16/24/32mm / tray)."""
+    from .library import FEEDER_TYPES
+
+    extra = dict(getattr(p, "extra", None) or {})
+    part = " ".join(
+        [
+            str(getattr(p, "part", "") or ""),
+            str(getattr(p, "material", "") or ""),
+            str(extra.get("footprint") or extra.get("pkg") or extra.get("package") or ""),
+            str(getattr(p, "refdes", "") or ""),
+        ]
+    )
+    n = int(getattr(p, "pad_count", 0) or len(getattr(p, "pads", ()) or ()) or 0)
+    w = float(getattr(p, "width", 0) or 0)
+    h = float(getattr(p, "height", 0) or 0)
+    u = part.upper()
+    if extra.get("bga") or "BGA" in u or "LGA" in u or n >= 16:
+        return FEEDER_TYPES[-1]
+    eia = _eia_chip_size(part)
+    if eia in {"01005", "0201", "0402", "0603"}:
+        return FEEDER_TYPES[0]
+    if eia in {"0805", "1206"}:
+        return FEEDER_TYPES[1]
+    if eia in {"1210", "2010"}:
+        return FEEDER_TYPES[2]
+    if eia == "2512":
+        return FEEDER_TYPES[3]
+    span = max(w, h)
+    if span <= 2.0:
+        return FEEDER_TYPES[0]
+    if span <= 3.5:
+        return FEEDER_TYPES[1]
+    if span <= 5.0:
+        return FEEDER_TYPES[2]
+    if span <= 8.0:
+        return FEEDER_TYPES[3]
+    return FEEDER_TYPES[4]
+
+
+def assign_feeders(placements, *, overwrite: bool = False) -> int:
+    n = 0
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        if not overwrite and extra_get(p, "feeder"):
+            continue
+        extra["feeder"] = infer_feeder(p)
+        p.extra = extra
+        n += 1
+    return n
+
+
+def write_changeover(
+    placements,
+    path: str | Path,
+    *,
+    machine: str = "",
+    side: str = "T",
+    program: str = "",
+) -> Path:
+    """SMT changeover sheet: feeder + nozzle + head + body height."""
+    from datetime import datetime
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    assign_nozzles(placements)
+    assign_heads(placements)
+    assign_feeders(placements)
+    from .cam_ops import apply_export_profile
+
+    apply_export_profile(placements)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    machine = str(machine or "").strip()
+    if machine not in MES_MACHINES:
+        machine = MES_MACHINES[0]
+    side_u = (side or "T").upper()
+    if side_u not in MES_SIDES:
+        side_u = "T"
+    groups: dict[tuple[str, str, str, str], list] = {}
+    order = []
+    for p in placements:
+        if is_skipped(p):
+            continue
+        feeder = extra_get(p, "feeder") or infer_feeder(p)
+        nozzle = extra_get(p, "nozzle") or infer_nozzle(p)[0]
+        head = extra_get(p, "head") or "1"
+        mat = p.material or p.part or p.refdes or "-"
+        key = (feeder, nozzle, head, mat)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(p)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "\u6362\u7ebf\u8868"[:31]
+    ws["A1"] = "\u6362\u7ebf\u8868"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["C3"] = program or ""
+    ws["C5"] = machine
+    ws["E3"] = side_u
+    ws["F4"] = datetime.now().strftime("%Y-%m-%d")
+    ws["F5"] = len(order)
+    headers = [
+        "\u7ad9\u4f4d",
+        "\u4f9b\u6599\u5668",
+        "\u5438\u5634",
+        "\u8d34\u88c5\u5934",
+        "\u7269\u6599\u7f16\u7801",
+        "\u89c4\u683c\u578b\u53f7",
+        "\u7528\u91cf",
+        "\u5143\u4ef6\u9ad8\u5ea6",
+        "\u4f4d\u53f7",
+        "\u9762\u522b",
+        "\u673a\u53f0",
+        "\u7a0b\u5f0f",
+    ]
+    fill = PatternFill("solid", fgColor="1F4E79")
+    for i, h in enumerate(headers, 1):
+        cell = ws.cell(7, i, h)
+        cell.fill = fill
+        cell.font = Font(color="FFFFFF", bold=True)
+    for n, key in enumerate(order, start=1):
+        feeder, nozzle, head, mat = key
+        rows = groups[key]
+        h0 = extra_get(rows[0], "comp_height") or ""
+        refs = ",".join(p.refdes or "" for p in rows)
+        ws.cell(7 + n, 1, n)
+        ws.cell(7 + n, 2, feeder)
+        ws.cell(7 + n, 3, nozzle)
+        ws.cell(7 + n, 4, head)
+        ws.cell(7 + n, 5, mat)
+        ws.cell(7 + n, 6, rows[0].part or mat)
+        ws.cell(7 + n, 7, len(rows))
+        ws.cell(7 + n, 8, h0)
+        ws.cell(7 + n, 9, refs)
+        ws.cell(7 + n, 10, side_u)
+        ws.cell(7 + n, 11, machine)
+        ws.cell(7 + n, 12, program or "")
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 16
+    wb.save(path)
+    return path
+
+
 def write_nozzle_setup(
     placements,
     path: str | Path,
@@ -1601,6 +1747,33 @@ def write_aoi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     return path
 
 
+def write_europlacer_csv(placements, path: str | Path, *, side: str = "T") -> Path:
+    """Europlacer pick-and-place CSV (industrial when GerView has no Europlacer exporter)."""
+    from .gerview import sort_for_run
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["#EUROPLACER", "Ref,X,Y,R,Side,Part,Head,Nozzle,Feeder"]
+    for p in sort_for_run(placements):
+        extra = dict(getattr(p, "extra", None) or {})
+        sd = str(extra.get("side") or side or "T")[:1].upper() or "T"
+        lines.append(
+            "{0},{1:.4f},{2:.4f},{3:.3f},{4},{5},{6},{7},{8}".format(
+                getattr(p, "refdes", "") or "",
+                float(getattr(p, "x", 0) or 0),
+                float(getattr(p, "y", 0) or 0),
+                float(getattr(p, "rotation", 0) or 0),
+                sd,
+                getattr(p, "part", "") or getattr(p, "material", "") or "",
+                extra.get("head") or "",
+                extra.get("nozzle") or "",
+                extra.get("feeder") or "",
+            )
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
 def write_spi_csv(placements, path: str | Path, *, side: str = "T") -> Path:
     """Solder-paste inspection centroid CSV (Koh Young / TRI class)."""
     from .gerview import sort_for_run
@@ -1828,6 +2001,10 @@ def import_pnp_table(existing, path: str | Path) -> tuple[list, dict]:
 
 def _pnp_file_units(path: Path) -> str:
     head = path.read_bytes()[:4096].decode("utf-8", "replace").upper()
+    if re.search(r"UNITS?\s*[:=]\s*MILS?\b", head):
+        return "mil"
+    if re.search(r"UNITS?\s*[:=]\s*INCH", head):
+        return "inch"
     if "MILLI" in head or re.search(r"\bMM\b", head):
         return "mm"
     if re.search(r"\bMIL\b", head) or "THOU" in head:

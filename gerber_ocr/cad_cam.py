@@ -73,9 +73,20 @@ def parse_ipc2581_text(text: str) -> list[Placement]:
     root = ET.fromstring(text)
     scale = _ipc2581_scale(root)
     bom: dict[str, str] = {}
-    rows: list[Placement] = []
+    pkgs: dict[str, float] = {}
     for el in root.iter():
         name = _local(el.tag)
+        if name == "Package":
+            n = _attr(el, "name", "nameRef")
+            h = _attr(el, "height", "heightMm", "bodyHeight")
+            if not h:
+                for ch in el:
+                    if _local(ch.tag).lower() in {"height", "thickness", "bodyheight"}:
+                        h = (ch.text or "").strip() or _attr(ch, "value")
+                        break
+            if n and h:
+                pkgs[str(n).lower()] = _float(h) * scale
+            continue
         if name in {"BomItem", "BomItemRef"}:
             ref = _attr(el, "refDes", "OEMDesignNumberRef", "refdes")
             part = _attr(el, "internalPartNumber", "packageRef", "value")
@@ -87,6 +98,9 @@ def parse_ipc2581_text(text: str) -> list[Placement]:
                         part = (ch.text or "").strip()
             if ref:
                 bom[ref.upper()] = part or bom.get(ref.upper(), "")
+    rows: list[Placement] = []
+    for el in root.iter():
+        name = _local(el.tag)
         if name != "Component":
             continue
         ref = _attr(el, "refDes", "refdes")
@@ -102,6 +116,9 @@ def parse_ipc2581_text(text: str) -> list[Placement]:
                 rot = _float(_attr(ch, "rotation", "rot", "angle"))
         part = bom.get(ref.upper(), "") or pkg
         extra = {"cad": "IPC-2581"}
+        zh = pkgs.get(str(pkg or "").lower())
+        if zh:
+            extra["comp_height"] = str(round(zh, 4))
         if layer:
             extra["side"] = (
                 "B"
@@ -124,7 +141,6 @@ def parse_ipc2581_text(text: str) -> list[Placement]:
             )
         )
     return rows
-
 
 def parse_ipc2581(path: str | Path) -> list[Placement]:
     return parse_ipc2581_text(Path(path).read_text(encoding="utf-8", errors="replace"))
@@ -256,38 +272,132 @@ def stamp_board_box(placements, box) -> None:
         p.extra = extra
 
 
-def parse_odb_components_text(text: str) -> list[Placement]:
+def stamp_board_thickness(placements, thick) -> None:
+    if thick in (None, ""):
+        return
+    try:
+        t = str(round(float(thick), 4))
+    except (TypeError, ValueError):
+        return
+    for p in placements or []:
+        extra = dict(getattr(p, "extra", None) or {})
+        extra["board_t"] = t
+        p.extra = extra
+
+def parse_odb_components_text(text: str, *, packages=None, nets=None) -> list[Placement]:
+    """Valor ODB++ <layer>/components CMP + PRP + TOP (spec + extra-N dumps)."""
     rows: list[Placement] = []
     pkg = ""
     last = None
+    attr_names: dict[int, str] = {}
+    scale = 1.0
+    packages = list(packages or [])
+    nets = list(nets or [])
     for raw in text.splitlines():
         line = raw.strip()
-        if not line or line.startswith("#"):
+        if not line:
             continue
-        if line.upper().startswith("PRP") and "PACKAGE" in line.upper():
-            m = re.search(r"['\"]([^'\"]+)['\"]", line)
-            pkg = (m.group(1) if m else line.split()[-1]).strip()
-            if last is not None and pkg and not last.part:
-                last.part = pkg
+        up = line.upper()
+        if up.startswith("UNITS"):
+            if "INCH" in up:
+                scale = 25.4
+            elif re.search(r"MILS?\b", up):
+                scale = 0.0254
+            else:
+                scale = 1.0
             continue
-        m = CMP_RE.match(line)
-        if m:
-            ref = m.group(4)
-            part = ""
-            if ";" in line:
-                part = line.split(";", 1)[1].strip()
+        if line.startswith("#"):
+            continue
+        if line.startswith("@") and len(line) > 2:
+            bits = line.split()
+            try:
+                attr_names[int(bits[0][1:])] = bits[1].lstrip(".") if len(bits) > 1 else ""
+            except ValueError:
+                pass
+            continue
+        if line.upper().startswith("PRP"):
+            m = re.match(r"PRP\s+(\S+)\s+'([^']*)'", line, re.I)
+            name, val = "", ""
+            if m:
+                name, val = m.group(1).upper(), m.group(2).strip()
+            elif "PACKAGE" in up:
+                m2 = re.search(r"['\"]([^'\"]+)['\"]", line)
+                pkg = (m2.group(1) if m2 else line.split()[-1]).strip()
+                if last is not None and pkg and not last.part:
+                    last.part = pkg
+                continue
+            else:
+                continue
+            if last is None:
+                if name == "PACKAGE":
+                    pkg = val
+                continue
+            extra = dict(last.extra or {})
+            if name in {"VALUE", "PART_NUMBER", "IPN"} and val:
+                if not last.part or last.part in {"???", "-"}:
+                    last.part = val
+                extra[name.lower()] = val
+            elif name == "PACKAGE" and val:
+                pkg = val
+                extra["footprint"] = val
+                if not last.part:
+                    last.part = val
+            elif name in {"HEIGHT", "COMP_HEIGHT"} and val:
+                try:
+                    extra["comp_height"] = str(round(float(val) * (scale if scale != 1.0 else 1.0), 4))
+                except ValueError:
+                    extra["comp_height"] = val
+            last.extra = extra
+            continue
+        parsed = _parse_odb_cmp_line(line)
+        if parsed:
+            ref = parsed["ref"]
+            part = parsed["part"] or pkg
+            pkg_ref = parsed["pkg_ref"]
+            try:
+                idx = int(pkg_ref)
+                if 0 <= idx < len(packages) and packages[idx]:
+                    extra_fp = packages[idx]
+                    if not part or part in {"???", "-"}:
+                        part = extra_fp
+                else:
+                    extra_fp = ""
+            except ValueError:
+                extra_fp = str(pkg_ref or "")
+            extra = {"cad": "ODB++"}
+            if parsed["mirror"] == "M":
+                extra["side"] = "B"
+            if extra_fp:
+                extra["footprint"] = extra_fp
+            if parsed["attr"] and "=" not in parsed["attr"]:
+                part = parsed["attr"].split()[0] or part
+            elif parsed["attr"]:
+                for chunk in parsed["attr"].split(","):
+                    chunk = chunk.strip()
+                    if "=" not in chunk:
+                        continue
+                    k, _, v = chunk.partition("=")
+                    try:
+                        an = attr_names.get(int(k.strip()), "")
+                    except ValueError:
+                        continue
+                    if an.replace("_", "") in {"compheight", "height"}:
+                        try:
+                            extra["comp_height"] = str(round(float(v) * (1.0 if scale == 1.0 else scale), 4))
+                        except ValueError:
+                            extra["comp_height"] = v
             p = Placement(
                 ref,
-                float(m.group(1)),
-                float(m.group(2)),
-                float(m.group(3)),
+                parsed["x"] * scale,
+                parsed["y"] * scale,
+                parsed["rot"],
                 0,
                 0.0,
                 0.0,
                 0.9,
                 "ODB++",
                 part=part or pkg,
-                extra={"cad": "ODB++"},
+                extra=extra,
             )
             rows.append(p)
             last = p
@@ -296,8 +406,8 @@ def parse_odb_components_text(text: str) -> list[Placement]:
         if m:
             p = Placement(
                 m.group(1),
-                float(m.group(2)),
-                float(m.group(3)),
+                float(m.group(2)) * scale,
+                float(m.group(3)) * scale,
                 float(m.group(4)),
                 0,
                 0.0,
@@ -309,22 +419,154 @@ def parse_odb_components_text(text: str) -> list[Placement]:
             )
             rows.append(p)
             last = p
+            continue
+        if last is not None and up.startswith("TOP "):
+            bits = line.split()
+            if len(bits) >= 8:
+                pin = bits[-1]
+                try:
+                    net_i = int(bits[6])
+                except (ValueError, IndexError):
+                    net_i = -1
+                extra = dict(last.extra or {})
+                pins = list(extra.get("pins") or []) if isinstance(extra.get("pins"), list) else []
+                rec = {"pin": pin}
+                if 0 <= net_i < len(nets):
+                    rec["net"] = nets[net_i]
+                    extra["net"] = extra.get("net") or nets[net_i]
+                pins.append(rec)
+                extra["pins"] = pins
+                last.extra = extra
     return rows
+
+
+def _parse_odb_cmp_line(line: str) -> dict | None:
+    body, _, attr = line.partition(";")
+    bits = body.split()
+    if len(bits) < 6 or bits[0].upper() != "CMP":
+        return None
+    try:
+        x, y, rot = float(bits[2]), float(bits[3]), float(bits[4])
+    except (ValueError, IndexError):
+        return None
+    rest = bits[5:]
+    mirror = "N"
+    if rest and rest[0].upper() in {"N", "M"}:
+        mirror = rest[0].upper()
+        rest = rest[1:]
+    if (
+        rest
+        and rest[0].upper() in {"N", "M", "TOP", "BOT", "BOTTOM", "T", "B"}
+        and len(rest) >= 2
+        and re.match(r"^[A-Za-z]", rest[1])
+    ):
+        rest = rest[1:]
+    if not rest:
+        return None
+    ref = rest[0]
+    part = rest[1] if len(rest) > 1 and rest[1] not in {"???", "-", "."} else ("" if len(rest) <= 1 else "")
+    if len(rest) > 1 and rest[1] not in {"???", "-", "."}:
+        part = rest[1]
+    return {
+        "pkg_ref": bits[1],
+        "x": x,
+        "y": y,
+        "rot": rot,
+        "mirror": mirror,
+        "ref": ref,
+        "part": part,
+        "attr": attr.strip(),
+    }
+
+
+def find_odb_eda(path: str | Path) -> Path | None:
+    path = Path(path)
+    if path.is_file() and path.name.lower() == "data" and path.parent.name.lower() == "eda":
+        return path
+    start = path if path.is_dir() else path.parent
+    cur = start
+    for _ in range(8):
+        for cand in (
+            cur / "eda" / "data",
+            cur / "pcb" / "eda" / "data",
+            cur / "steps" / "pcb" / "eda" / "data",
+        ):
+            if cand.is_file():
+                return cand
+        nxt = cur.parent
+        if nxt == cur:
+            break
+        cur = nxt
+    if start.is_dir():
+        for child in start.rglob("data"):
+            if child.is_file() and child.parent.name.lower() == "eda":
+                return child
+    return None
+
+
+def parse_odb_eda_text(text: str) -> dict:
+    packages: list[str] = []
+    nets: list[str] = []
+    scale = 1.0
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        up = line.upper()
+        if up.startswith("UNITS"):
+            if "INCH" in up:
+                scale = 25.4
+            elif re.search(r"MILS?\b", up):
+                scale = 0.0254
+            else:
+                scale = 1.0
+            continue
+        if up.startswith("PKG "):
+            bits = line.split()
+            if len(bits) >= 2:
+                packages.append(bits[1])
+            continue
+        if up.startswith("NET "):
+            name = line.split(None, 1)[-1].split(";", 1)[0].strip()
+            if name:
+                nets.append(name)
+    return {"packages": packages, "nets": nets, "scale": scale}
+
+
+def parse_odb_eda(path: str | Path) -> dict:
+    hit = find_odb_eda(path)
+    if hit is None or not hit.is_file():
+        return {"packages": [], "nets": [], "scale": 1.0}
+    return parse_odb_eda_text(hit.read_text(encoding="latin-1", errors="replace"))
 
 
 def parse_odb_job(path: str | Path) -> list[Placement]:
     """Read an ODB++ job folder or a single components file."""
     path = Path(path)
+    eda = parse_odb_eda(path)
+    pkgs, nets = list(eda.get("packages") or []), list(eda.get("nets") or [])
     if path.is_file():
-        return parse_odb_components_text(path.read_text(encoding="latin-1", errors="replace"))
+        return parse_odb_components_text(
+            path.read_text(encoding="latin-1", errors="replace"),
+            packages=pkgs,
+            nets=nets,
+        )
     rows: list[Placement] = []
     names = ("components", "comp_+_top", "comp_+_bot", "comp_-_top", "comp_-_bot")
     for child in path.rglob("*"):
         if not child.is_file():
             continue
         low = child.name.lower()
+        if low == "data" and child.parent.name.lower() == "eda":
+            continue
         if low in names or low.startswith("comp_+") or low.startswith("comp_-"):
-            rows.extend(parse_odb_components_text(child.read_text(encoding="latin-1", errors="replace")))
+            rows.extend(
+                parse_odb_components_text(
+                    child.read_text(encoding="latin-1", errors="replace"),
+                    packages=pkgs,
+                    nets=nets,
+                )
+            )
     seen = set()
     out = []
     for p in rows:
@@ -334,7 +576,6 @@ def parse_odb_job(path: str | Path) -> list[Placement]:
         seen.add(key)
         out.append(p)
     return out
-
 
 def _odb_pin(line: str) -> tuple[str, str]:
     body = line.split(";", 1)[0].strip()
@@ -1693,3 +1934,329 @@ def parse_kicad_nets_text(text: str) -> list[dict]:
 
 def parse_kicad_nets(path: str | Path) -> list[dict]:
     return parse_kicad_nets_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_ipc2581_stackup_text(text: str) -> float | None:
+    """IPC-2581 Stackup overallThickness -> board thickness in mm."""
+    root = ET.fromstring(text)
+    scale = _ipc2581_scale(root)
+    for el in root.iter():
+        if _local(el.tag) != "Stackup":
+            continue
+        t = _attr(el, "overallThickness", "thickness", "overall_thickness")
+        if not t:
+            for ch in el:
+                if _local(ch.tag).lower() in {"overallthickness", "thickness"}:
+                    t = (ch.text or "").strip() or _attr(ch, "value")
+                    break
+        if t:
+            v = _float(t) * scale
+            if v > 0:
+                return round(v, 4)
+    return None
+
+
+def parse_ipc2581_stackup(path: str | Path) -> float | None:
+    return parse_ipc2581_stackup_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_altium_pnp_text(text: str, *, path: str = "") -> list[Placement]:
+    """Altium Designer / EasyEDA Pick and Place (Designator + Center-X units)."""
+    import csv
+    from io import StringIO
+
+    scale = 1.0
+    blob = text or ""
+    lowhead = blob[:4096].lower()
+    cad = "EASYEDA" if "easyeda" in lowhead else "ALTIUM"
+    if re.search(r"(?im)units?\s*[:=]\s*mils?\b", blob) or "center-x(mil)" in lowhead:
+        scale = 0.0254
+    elif re.search(r"(?im)units?\s*[:=]\s*inch", blob) or "center-x(in)" in lowhead:
+        scale = 25.4
+    buf = []
+    for raw in blob.splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        if s.startswith("#") and "designator" not in s.lower() and "mid x" not in s.lower():
+            continue
+        buf.append(raw)
+    rows: list[Placement] = []
+    if not buf:
+        return rows
+    reader = csv.reader(StringIO("\n".join(buf)))
+    header = None
+
+    def _num(by, *keys):
+        for k in keys:
+            v = by.get(k)
+            if v in (None, ""):
+                continue
+            raw = str(v).strip()
+            low = raw.lower().replace(" ", "")
+            try:
+                val = float(re.sub(r"[^0-9.+-]", "", raw) or 0)
+            except ValueError:
+                continue
+            if low.endswith("mil") or "(mil)" in k:
+                return val * 0.0254
+            if low.endswith("inch") or low.endswith("in") or "(in)" in k:
+                return val * 25.4
+            if low.endswith("mm") or "(mm)" in k:
+                return val
+            return val * scale
+        return 0.0
+
+    for rec in reader:
+        rec = [str(c or "").strip().strip('"') for c in rec]
+        if not rec or not rec[0]:
+            continue
+        low = [re.sub(r"\s+", "", c.lower()) for c in rec]
+        if header is None and any(h in {"designator", "refdes", "ref"} for h in low):
+            header = low
+            continue
+        if header is None or not re.match(r"^[A-Za-z]+", rec[0]):
+            continue
+        by = {header[i]: (rec[i] if i < len(rec) else "") for i in range(len(header))}
+        ref = by.get("designator") or by.get("refdes") or by.get("ref") or rec[0]
+        if ref.lower() in {"designator", "refdes", "ref"}:
+            continue
+        x = _num(by, "center-x(mm)", "center-x(mil)", "center-x(in)", "centerx", "midx", "midx(mil)", "midx(mm)", "x")
+        y = _num(by, "center-y(mm)", "center-y(mil)", "center-y(in)", "centery", "midy", "midy(mil)", "midy(mm)", "y")
+        rot = 0.0
+        for rk in ("rotation", "rot", "angle"):
+            rv = by.get(rk)
+            if rv in (None, ""):
+                continue
+            try:
+                rot = float(re.sub(r"[^0-9.+-]", "", str(rv)) or 0)
+                break
+            except ValueError:
+                continue
+        side = _pads_side(by.get("layer") or by.get("side") or "T")
+        pkg = by.get("footprint") or by.get("package") or ""
+        val = by.get("comment") or by.get("description") or by.get("value") or pkg
+        extra = {"cad": cad, "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(ref, x, y, rot, 0, 0.0, 0.0, 0.9, cad, part=str(val or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_altium_pnp(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_altium_pnp_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_easyeda_pnp(path: str | Path) -> list[Placement]:
+    rows = parse_altium_pnp(path)
+    for p in rows:
+        extra = dict(p.extra or {})
+        extra["cad"] = "EASYEDA"
+        p.extra = extra
+        p.match = "EASYEDA"
+    return rows
+
+
+def parse_expedition_text(text: str, *, path: str = "") -> list[Placement]:
+    """Mentor Expedition / Board Station component report (mils unless UNITS say otherwise)."""
+    scale = _cad_unit_scale(text, 0.0254)
+    rows: list[Placement] = []
+    header = None
+    keymap = {
+        "refdes": "refdes",
+        "ref": "refdes",
+        "designator": "refdes",
+        "comp_x": "x",
+        "compx": "x",
+        "x": "x",
+        "loc_x": "x",
+        "sym_x": "x",
+        "comp_y": "y",
+        "compy": "y",
+        "y": "y",
+        "loc_y": "y",
+        "comp_rotation": "rot",
+        "rotation": "rot",
+        "rot": "rot",
+        "comp_package": "pkg",
+        "package": "pkg",
+        "comp_device_type": "pkg",
+        "placement_layer": "side",
+        "layer": "side",
+        "placement_status": "status",
+    }
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line[0] in {";", "#", "!"}:
+            continue
+        bits = [tok for tok in line.replace(",", " ").replace("\t", " ").split() if tok]
+        if len(bits) < 4:
+            continue
+        low = [re.sub(r"[^a-z0-9_]+", "", b.lower()) for b in bits]
+        if header is None and any(h in {"refdes", "ref", "designator"} for h in low):
+            header = [keymap.get(h, h) for h in low]
+            continue
+        pkg = ""
+        side = "T"
+        rot = 0.0
+        if header:
+            by = {header[i]: (bits[i] if i < len(bits) else "") for i in range(len(header))}
+            ref = by.get("refdes") or bits[0]
+            if str(by.get("status") or by.get("side") or "").upper().startswith("UNPLACE"):
+                continue
+            if not re.match(r"^[A-Za-z]+", ref):
+                continue
+            try:
+                x = float(by.get("x") or 0)
+                y = float(by.get("y") or 0)
+                rot = float(by.get("rot") or 0)
+            except ValueError:
+                continue
+            pkg = by.get("pkg") or ""
+            side = _pads_side(by.get("side") or "T")
+        else:
+            if bits[0].upper() in {"REFDES", "REF"} or not re.match(r"^[A-Za-z]+", bits[0]):
+                continue
+            ref = bits[0]
+            eia = {"01005", "0201", "0402", "0603", "0805", "1206", "1210", "2010", "2512"}
+            tok1 = bits[1]
+            as_pkg = bool(re.search(r"[A-Za-z]", tok1)) or tok1.upper().replace("-", "") in eia
+            if as_pkg:
+                pkg = tok1
+                try:
+                    x, y = float(bits[2]), float(bits[3])
+                except (ValueError, IndexError):
+                    continue
+                rest = bits[4:]
+                if rest:
+                    try:
+                        rot = float(rest[0])
+                        rest = rest[1:]
+                    except ValueError:
+                        pass
+            else:
+                try:
+                    x, y, rot = float(bits[1]), float(bits[2]), float(bits[3])
+                    rest = bits[4:]
+                except ValueError:
+                    continue
+            skip = False
+            for tok in rest:
+                up = tok.upper()
+                if up.startswith("UNPLACE"):
+                    skip = True
+                    break
+                if up in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                    side = _pads_side(tok)
+                elif not pkg and re.match(r"^[A-Za-z]", tok) and up not in {"TOP", "BOTTOM"}:
+                    pkg = tok
+            if skip:
+                continue
+        extra = {"cad": "EXPEDITION", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(ref, x * scale, y * scale, rot, 0, 0.0, 0.0, 0.9, "EXPEDITION", part=str(pkg or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_expedition(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_expedition_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))
+
+
+def parse_proteus_pnp_text(text: str, *, path: str = "") -> list[Placement]:
+    """Labcenter Proteus ARES pick-and-place (default thou/mil)."""
+    scale = _cad_unit_scale(text, 0.0254)
+    if re.search(r"(?im)\b(thou|mil)\b", text or "") and scale == 1.0:
+        scale = 0.0254
+    rows: list[Placement] = []
+    header = None
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line[0] in {";", "#"}:
+            continue
+        bits = [tok for tok in line.replace("\t", ",").split(",") if tok != ""]
+        if len(bits) == 1:
+            bits = [tok for tok in line.split() if tok]
+        if len(bits) < 4:
+            continue
+        low = [re.sub(r"[^a-z0-9_]+", "", b.lower()) for b in bits]
+        if header is None and any(h in {"refdes", "ref", "designator"} for h in low):
+            header = low
+            continue
+        if bits[0].upper() in {"REFDES", "REF", "UNITS"}:
+            continue
+        if not re.match(r"^[A-Za-z]+", bits[0]):
+            continue
+        if header:
+            by = {header[i]: (bits[i] if i < len(bits) else "") for i in range(len(header))}
+            ref = by.get("refdes") or bits[0]
+            try:
+                x = float(by.get("x") or by.get("midx") or bits[2] if False else (by.get("x") or 0))
+            except ValueError:
+                continue
+            def gf(*keys):
+                for k in keys:
+                    v = by.get(k)
+                    if v not in (None, ""):
+                        try:
+                            return float(v)
+                        except ValueError:
+                            continue
+                return None
+            xv = gf("x", "midx", "locx")
+            yv = gf("y", "midy", "locy")
+            if xv is None or yv is None:
+                try:
+                    xv, yv = float(bits[2]), float(bits[3]) if len(bits) > 3 and not re.match(r"^[A-Za-z]", bits[1]) else (float(bits[1]), float(bits[2]))
+                except (ValueError, IndexError):
+                    continue
+            rot = gf("rot", "rotation", "angle") or 0.0
+            pkg = by.get("package") or by.get("footprint") or by.get("pkg") or ""
+            side = _pads_side(by.get("side") or by.get("layer") or "T")
+        else:
+            ref = bits[0]
+            try:
+                float(bits[1])
+                x, y = float(bits[1]), float(bits[2])
+                rot = float(bits[3]) if len(bits) > 3 else 0.0
+                pkg = bits[4] if len(bits) > 4 else ""
+                rest = bits[4:]
+            except ValueError:
+                pkg = bits[1]
+                try:
+                    x, y = float(bits[2]), float(bits[3])
+                except (ValueError, IndexError):
+                    continue
+                rot = 0.0
+                rest = bits[4:]
+                if rest:
+                    try:
+                        rot = float(rest[0])
+                        rest = rest[1:]
+                    except ValueError:
+                        pass
+            else:
+                rest = bits[5:] if len(bits) > 5 else []
+            side = "T"
+            for tok in rest:
+                if tok.upper() in {"TOP", "BOTTOM", "BOT", "FRONT", "BACK"}:
+                    side = _pads_side(tok)
+            xv, yv = x, y
+        extra = {"cad": "PROTEUS", "side": side}
+        if pkg:
+            extra["footprint"] = pkg
+        rows.append(
+            Placement(ref, xv * scale, yv * scale, rot, 0, 0.0, 0.0, 0.9, "PROTEUS", part=str(pkg or ""), extra=extra)
+        )
+    return rows
+
+
+def parse_proteus_pnp(path: str | Path) -> list[Placement]:
+    path = Path(path)
+    return parse_proteus_pnp_text(path.read_text(encoding="utf-8", errors="replace"), path=str(path))

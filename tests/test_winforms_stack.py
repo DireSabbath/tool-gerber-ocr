@@ -318,6 +318,22 @@ def test_winforms_project_is_gerview_stack():
     assert "assign-head" in src
     assert "ImportSkipList" in src
     assert "AssignHeads" in src
+    assert "altium-import" in src
+    assert "easyeda-import" in src
+    assert "expedition-import" in src
+    assert "proteus-import" in src
+    assert "changeover" in src
+    assert "assign-height" in src
+    assert "assign-feeder" in src
+    assert "europlacer-export" in src
+    assert "ImportAltiumPnp" in src
+    assert "ImportEasyeda" in src
+    assert "ImportExpedition" in src
+    assert "ImportProteus" in src
+    assert "ExportChangeover" in src
+    assert "AssignHeights" in src
+    assert "AssignFeeders" in src
+    assert "ExportEuroplacer" in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "SkipSelected" in src
     assert "LayerScale" in src

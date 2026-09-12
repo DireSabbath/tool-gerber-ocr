@@ -53,6 +53,9 @@ from .job_ops import (
     assign_nozzles,
     assign_heads,
     write_nozzle_setup,
+    write_changeover,
+    write_europlacer_csv,
+    assign_feeders,
     load_skip_list,
     apply_skip_list,
     assign_barcodes,
@@ -91,6 +94,12 @@ from .cad_cam import (
     parse_kicad_pos,
     parse_kicad_nets,
     parse_zuken_fte,
+    parse_altium_pnp,
+    parse_easyeda_pnp,
+    parse_expedition,
+    parse_proteus_pnp,
+    parse_ipc2581_stackup,
+    stamp_board_thickness,
     parse_ipc2581_panel,
     parse_odb_stephdr,
     find_odb_stephdr,
@@ -627,6 +636,14 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         names = add_feeder_type(kw.get("lib_value") or "", root)
         dest.write_text("\n".join(names) + "\n", encoding="utf-8")
         return {"action": action, "feeders": list(names), "out": str(dest)}
+
+    if action == "nozzle-list":
+        from .library import load_nozzle_types
+
+        root = kw.get("lib_root") or None
+        names = load_nozzle_types(root)
+        dest.write_text("\n".join(names) + "\n", encoding="utf-8")
+        return {"action": action, "nozzles": list(names), "out": str(dest)}
 
     if action == "feeder-remove":
         from .library import remove_feeder_type
@@ -1194,6 +1211,10 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
             stamp_board_box(placements, box)
             info["board_w"] = round(box[2] - box[0], 4)
             info["board_h"] = round(box[3] - box[1], 4)
+        thick = parse_ipc2581_stackup(srcp)
+        if thick:
+            stamp_board_thickness(placements, thick)
+            info["board_t"] = thick
         panel = parse_ipc2581_panel(srcp)
         if panel:
             placements, pan = apply_cad_panel(placements, panel)
@@ -1588,6 +1609,93 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dump_plc(placements, dest)
         dest.with_suffix(".notes").write_text("assigned={0}\n".format(n), encoding="utf-8")
         return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "altium-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_altium_pnp(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "easyeda-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_easyeda_pnp(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "expedition-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_expedition(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "proteus-import":
+        srcp = Path(kw.get("input") or plc)
+        imported = parse_proteus_pnp(srcp)
+        placements, info = apply_cad_placements(placements, imported)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text(
+            "matched={0} added={1}\n".format(info.get("matched"), info.get("added")),
+            encoding="utf-8",
+        )
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "changeover":
+        path = write_changeover(
+            placements,
+            dest.with_suffix(".xlsx"),
+            program=kw.get("stem") or "",
+            side=kw.get("side") or "T",
+            machine=kw.get("line") or "",
+        )
+        dump_plc(placements, dest.with_suffix(".plc"))
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path), "xlsx": str(path)}
+
+    if action == "assign-height":
+        info = apply_export_profile(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("height={0}\n".format(info.get("height")), encoding="utf-8")
+        info["action"] = action
+        info["out"] = str(dest)
+        return info
+
+    if action == "assign-feeder":
+        n = assign_feeders(placements)
+        dump_plc(placements, dest)
+        dest.with_suffix(".notes").write_text("assigned={0}\n".format(n), encoding="utf-8")
+        return {"action": action, "out": str(dest), "assigned": n}
+
+    if action == "europlacer-export":
+        path = write_europlacer_csv(
+            placements,
+            dest if dest.suffix else dest.with_suffix(".csv"),
+            side=kw.get("side") or "T",
+        )
+        dest.with_suffix(".notes").write_text(str(path) + "\n", encoding="utf-8")
+        return {"action": action, "out": str(path)}
 
     raise SystemExit("unknown job action %s" % action)
 
