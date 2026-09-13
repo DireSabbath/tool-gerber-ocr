@@ -10,49 +10,53 @@ using System.Windows.Forms;
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// GerView pcbImagePanel 1:1: Paint is Clear(Black) + DrawImage(_board).
-/// smt-mes redraw: Image.new(client W×H) at current px/mm, PhotoImage at (0,0).
-/// Wheel only changes scale; drag 33ms redraw(fast=True); idle 120ms full.
-/// Never ScrollWindow or upsample the preview PNG.
+/// YuHua GerView pcbImagePanel mouse names + SMT-MES camera/redraw.
+/// Camera is smt-mes S: Scale (px/mm), Vcx/Vcy (mm). w2s/s2w match gerber.py.
+/// redraw: Image.new(client W×H) at current scale, PhotoImage at (0,0).
+/// Wheel only changes Scale (anchor world under cursor); right-drag pans Vcx/Vcy
+/// and 33ms redraw(fast); idle 120ms full. Never ScrollWindow or upsample PNG.
+/// Hair is GerView DrawMouseCross in OnPaint (same Graphics as the board).
 /// </summary>
 sealed class BoardPanel : Panel
 {
     Bitmap? _board;
     Bitmap? _aa;
     Bitmap? _frame;
-    Bitmap? _scratch;
     Graphics? _frameG;
-    RectangleF _aaSrc;
-    Point _aaDest;
-    float _aaSx;
-    float _aaSy;
     Point _last;
     bool _crossOn;
-    bool _xorVisible;
-    Point _xorAt;
     bool _userZoom;
     bool _fitting;
     bool _panning;
     bool _marquee;
     bool _marqueeOn;
     Point _panMouse;
-    Point _panScroll;
-    int _panNx;
-    int _panNy;
+    double _panVcx;
+    double _panVcy;
     Point _marqueeA;
     Point _marqueeB;
     Size _lastClient;
-    Size _virt = new Size(1, 1);
-    Point _scroll;
     int _hudTick;
     bool _hidingBars;
     readonly Timer _findTimer = new() { Interval = 280 };
     bool _findPulse;
     int _findPulseLeft;
-    public float ScaleFactorX = 1f;
-    public float ScaleFactorY = 1f;
-    /// <summary>smt-mes scale: screen pixels per millimetre. 100% is 4.0 px/mm.</summary>
-    public double PxPerMm => ScaleFactorX * Math.Max(Ppm, 1e-9);
+    /// <summary>smt-mes S['scale']: screen pixels per millimetre. 100% is 4.0.</summary>
+    public double Scale = 4.0;
+    public double Vcx;
+    public double Vcy;
+    /// <summary>YuHua GerView zoom factor relative to the preview PNG (Scale/Ppm).</summary>
+    public float ScaleFactorX
+    {
+        get => (float)(Scale / Math.Max(Ppm, 1e-9));
+        set => Scale = value * Math.Max(Ppm, 1e-9);
+    }
+    public float ScaleFactorY
+    {
+        get => ScaleFactorX;
+        set => ScaleFactorX = value;
+    }
+    public double PxPerMm => Scale;
     public bool Panning => _panning;
     public Point CrossLocation => _last;
     public Point MouseMovePos => _last;
@@ -117,7 +121,6 @@ sealed class BoardPanel : Panel
     public event Action<string>? ToolFlash;
     public event Action<RectangleF>? MarqueeDone;
     public event Action? ViewIdle;
-    const int DstInvert = 0x00550009;
 
     public void CadWorld(BoardPart p, out double x, out double y)
     {
@@ -167,20 +170,8 @@ sealed class BoardPanel : Panel
         CadOffY = 0;
     }
 
-    [DllImport("gdi32.dll")]
-    static extern bool PatBlt(IntPtr hdc, int x, int y, int w, int h, int rop);
-
-    [DllImport("user32.dll")]
-    static extern int ScrollWindowEx(IntPtr hWnd, int dx, int dy, IntPtr prcScroll, IntPtr prcClip, IntPtr hrgnUpdate, IntPtr prcUpdate, uint flags);
-
     [DllImport("user32.dll")]
     static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
-
-    [DllImport("user32.dll")]
-    static extern IntPtr GetDC(IntPtr hWnd);
-
-    [DllImport("user32.dll")]
-    static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
     public BoardPanel()
     {
@@ -209,27 +200,13 @@ sealed class BoardPanel : Panel
         _findTimer.Tick += (_, _) => OnFindPulseTick();
     }
 
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var cp = base.CreateParams;
-            cp.ClassStyle |= 0x0020; // CS_OWNDC: stable hwnd DC for 1px XOR hair
-            return cp;
-        }
-    }
-
     public bool Negative;
     public Image? BoardImage => _board;
 
     bool UseFrameCache()
     {
-        // libgdiplus: downsample into a 24bpp Bitmap paints black; blit to the
-        // hwnd DC works. Upsample to the hwnd DC paints black; 24bpp frame +
-        // 1:1 PresentFrame works. Vector AA is copied with LockBits, never DrawImage.
-        // smt-mes PhotoImage is Image.new(W,H) pinned at (0,0) until the next
-        // redraw. Never pixel-scroll that canvas.
-        return ScaleFactorX > 1.02f || _aa != null;
+        // Client-sized 24bpp frame holds the last Image.new canvas 1:1.
+        return _aa != null;
     }
 
     void HideScrollBars()
@@ -297,18 +274,14 @@ sealed class BoardPanel : Panel
         _frameG?.Dispose();
         _frameG = null;
         var a = _frame;
-        var b = _scratch;
         _frame = null;
-        _scratch = null;
         a?.Dispose();
-        b?.Dispose();
     }
 
     void DropAa()
     {
         var old = _aa;
         _aa = null;
-        _aaDest = Point.Empty;
         old?.Dispose();
     }
 
@@ -338,26 +311,8 @@ sealed class BoardPanel : Panel
         var old = _aa;
         _aa = copy;
         old?.Dispose();
-        _aaSrc = srcBoard;
-        _aaSx = ScaleFactorX;
-        _aaSy = ScaleFactorY;
-        // smt-mes create_image(..., anchor='nw') always covers the canvas 1:1.
-        _aaDest = Point.Empty;
         if (IsHandleCreated)
-        {
             Invalidate();
-            Update();
-            try
-            {
-                using var g = CreateGraphics();
-                PaintBoard(g);
-                if (_crossOn)
-                    DrawGdiHair(g);
-            }
-            catch (Exception)
-            {
-            }
-        }
         return true;
     }
 
@@ -446,55 +401,78 @@ sealed class BoardPanel : Panel
         }
     }
 
+    public bool VisibleWorld(out double xmin, out double ymin, out double xmax, out double ymax, out Size dest)
+    {
+        xmin = ymin = xmax = ymax = 0;
+        dest = Size.Empty;
+        int cw = ClientSize.Width;
+        int ch = ClientSize.Height;
+        if (cw < 8 || ch < 8 || Scale < 1e-12)
+            return false;
+        ScreenToWorld(0, 0, out xmin, out ymax);
+        ScreenToWorld(cw, ch, out xmax, out ymin);
+        if (xmin > xmax)
+        {
+            double t = xmin;
+            xmin = xmax;
+            xmax = t;
+        }
+        if (ymin > ymax)
+        {
+            double t = ymin;
+            ymin = ymax;
+            ymax = t;
+        }
+        dest = new Size(cw, ch);
+        return xmax - xmin > 1e-9 && ymax - ymin > 1e-9;
+    }
+
     public bool VisibleBoard(out RectangleF src, out Size dest)
     {
         src = RectangleF.Empty;
         dest = Size.Empty;
-        if (_board == null || ClientSize.Width < 8 || ClientSize.Height < 8)
+        if (!VisibleWorld(out double xmin, out double ymin, out double xmax, out double ymax, out dest))
             return false;
-        int cw = ClientSize.Width;
-        int ch = ClientSize.Height;
-        // smt-mes Image.new(W,H): the tile is the whole canvas, not board∩viewport.
-        PointF a = ClientToBoard(Point.Empty);
-        PointF b = ClientToBoard(new Point(cw, ch));
-        float x = Math.Min(a.X, b.X);
-        float y = Math.Min(a.Y, b.Y);
-        src = new RectangleF(x, y, Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y));
-        dest = new Size(cw, ch);
+        double ppm = Math.Max(Ppm, 1e-9);
+        float x = (float)((xmin - Origin[0]) * ppm);
+        float y = (float)((Origin[3] - ymax) * ppm);
+        src = new RectangleF(x, y, (float)((xmax - xmin) * ppm), (float)((ymax - ymin) * ppm));
         return src.Width >= 1f && src.Height >= 1f;
     }
 
     public void SyncScrollSize()
     {
-        int w = 1;
-        int h = 1;
-        if (_board != null)
-        {
-            w = Math.Max(1, (int)Math.Ceiling(_board.Width * (double)ScaleFactorX));
-            h = Math.Max(1, (int)Math.Ceiling(_board.Height * (double)ScaleFactorY));
-        }
-        _virt = new Size(w, h);
-        ClampScroll();
         HideScrollBars();
     }
 
-    void ClampScroll()
+    /// <summary>smt-mes w2s: sx = W/2 + (x - vcx)*scale; sy = H/2 - (y - vcy)*scale.</summary>
+    public void WorldToScreen(double x, double y, out float sx, out float sy)
     {
-        int maxX = Math.Max(0, _virt.Width - Math.Max(ClientSize.Width, 1));
-        int maxY = Math.Max(0, _virt.Height - Math.Max(ClientSize.Height, 1));
-        _scroll = new Point(
-            Math.Max(0, Math.Min(_scroll.X, maxX)),
-            Math.Max(0, Math.Min(_scroll.Y, maxY)));
+        int w = Math.Max(ClientSize.Width, 1);
+        int h = Math.Max(ClientSize.Height, 1);
+        double sc = Math.Max(Scale, 1e-12);
+        sx = (float)(w / 2.0 + (x - Vcx) * sc);
+        sy = (float)(h / 2.0 - (y - Vcy) * sc);
+    }
+
+    /// <summary>smt-mes s2w: x = vcx + (sx - W/2)/scale; y = vcy + (H/2 - sy)/scale.</summary>
+    public void ScreenToWorld(double sx, double sy, out double x, out double y)
+    {
+        int w = Math.Max(ClientSize.Width, 1);
+        int h = Math.Max(ClientSize.Height, 1);
+        double sc = Math.Max(Scale, 1e-12);
+        x = Vcx + (sx - w / 2.0) / sc;
+        y = Vcy + (h / 2.0 - sy) / sc;
     }
 
     int ViewDx()
     {
-        return _panning ? -_panNx : -_scroll.X;
+        return (int)Math.Round(ClientSize.Width / 2.0 + (Origin[0] - Vcx) * Scale);
     }
 
     int ViewDy()
     {
-        return _panning ? -_panNy : -_scroll.Y;
+        return (int)Math.Round(ClientSize.Height / 2.0 + (Vcy - Origin[3]) * Scale);
     }
 
     public void FitView()
@@ -504,18 +482,36 @@ sealed class BoardPanel : Panel
         _fitting = true;
         try
         {
-            if (_board == null || ClientSize.Width < 8 || ClientSize.Height < 8)
+            int cw = ClientSize.Width;
+            int ch = ClientSize.Height;
+            if (cw < 8 || ch < 8)
             {
-                ScaleFactorX = ScaleFactorY = 1f;
-                SyncScrollSize();
+                Scale = 4.0;
                 return;
             }
-            float sx = (float)ClientSize.Width / _board.Width;
-            float sy = (float)ClientSize.Height / _board.Height;
-            float s = Math.Max(0.05f, Math.Min(sx, sy));
-            ScaleFactorX = ScaleFactorY = s;
-            SyncScrollSize();
-            _scroll = Point.Empty;
+            double spanX = Origin[2] - Origin[0];
+            double spanY = Origin[3] - Origin[1];
+            if (_board != null && Ppm > 1e-9)
+            {
+                double bx = _board.Width / Ppm;
+                double by = _board.Height / Ppm;
+                if (spanX < 0.5 || spanY < 0.5
+                    || Math.Abs(spanX - bx) / Math.Max(bx, 1e-9) > 0.35)
+                {
+                    spanX = Math.Max(bx, 1e-6);
+                    spanY = Math.Max(by, 1e-6);
+                }
+            }
+            else if (spanX < 0.5 || spanY < 0.5)
+            {
+                spanX = 4.0;
+                spanY = 4.0;
+            }
+            // smt-mes fit_view: 0.92 margin, center on bbox, scale = px/mm.
+            double pxMm = Math.Min(cw / Math.Max(spanX, 1e-9), ch / Math.Max(spanY, 1e-9)) * 0.92;
+            Scale = Math.Min(600.0, Math.Max(0.02, pxMm));
+            Vcx = Origin[0] + spanX / 2.0;
+            Vcy = Origin[1] + spanY / 2.0;
             DropFrame();
         }
         finally
@@ -528,16 +524,15 @@ sealed class BoardPanel : Panel
 
     public PointF ClientToBoard(Point client)
     {
-        float sx = Math.Max(ScaleFactorX, 1e-4f);
-        float sy = Math.Max(ScaleFactorY, 1e-4f);
-        return new PointF((client.X - ViewDx()) / sx, (client.Y - ViewDy()) / sy);
+        ScreenToWorld(client.X, client.Y, out double x, out double y);
+        return new PointF(
+            (float)((x - Origin[0]) * Math.Max(Ppm, 1e-9)),
+            (float)((Origin[3] - y) * Math.Max(Ppm, 1e-9)));
     }
 
     public void MmAtClient(Point client, out double x, out double y)
     {
-        PointF b = ClientToBoard(client);
-        x = Origin[0] + b.X / Ppm;
-        y = Origin[3] - b.Y / Ppm;
+        ScreenToWorld(client.X, client.Y, out x, out y);
     }
 
     public RectangleF ClientToMmRect(Point a, Point b)
@@ -549,12 +544,14 @@ sealed class BoardPanel : Panel
         return new RectangleF(l, t, (float)Math.Abs(x1 - x0), (float)Math.Abs(y1 - y0));
     }
 
-    void KeepBoardUnderClient(PointF board, Point client)
+    void KeepWorldUnderClient(double x, double y, Point client)
     {
-        int sx = (int)Math.Round(board.X * ScaleFactorX - client.X);
-        int sy = (int)Math.Round(board.Y * ScaleFactorY - client.Y);
-        _scroll = new Point(sx, sy);
-        ClampScroll();
+        // smt-mes on_wheel: vcx = tx - (e.x - W/2)/scale after scale change.
+        int w = Math.Max(ClientSize.Width, 1);
+        int h = Math.Max(ClientSize.Height, 1);
+        double sc = Math.Max(Scale, 1e-12);
+        Vcx = x - (client.X - w / 2.0) / sc;
+        Vcy = y + (client.Y - h / 2.0) / sc;
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -567,7 +564,6 @@ sealed class BoardPanel : Panel
     /// </summary>
     protected override void OnPaint(PaintEventArgs e)
     {
-        _xorVisible = false;
         base.OnPaint(e);
         DrawMarqueeGdi(e.Graphics);
         if (_crossOn)
@@ -587,7 +583,6 @@ sealed class BoardPanel : Panel
             return;
         DropFrame();
         _frame = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
-        _scratch = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
         _frameG = Graphics.FromImage(_frame);
         _frameG.Clear(Color.Black);
     }
@@ -639,10 +634,11 @@ sealed class BoardPanel : Panel
     {
         if (_board == null || vis.Width <= 0 || vis.Height <= 0)
             return;
-        // smt-mes never zooms a board bitmap. OverlayAa is Image.new(W,H)
-        // plus _pil_flash at the current px/mm. The preview PNG is only the
-        // 1:1 placeholder until that canvas lands.
-        if (_aa != null || ScaleFactorX > 1.02f)
+        // Preview PNG is GerView 1:1 placeholder only when no vector canvas
+        // and Scale matches the sidecar ppm. Zoomed PNG upsample is the stairs.
+        if (_aa != null)
+            return;
+        if (Math.Abs(Scale / Math.Max(Ppm, 1e-9) - 1.0) > 0.02)
             return;
         float srcX = (vis.X - dx) / sx;
         float srcY = (vis.Y - dy) / sy;
@@ -671,9 +667,6 @@ sealed class BoardPanel : Panel
     {
         if (_aa == null)
             return;
-        // smt-mes PhotoImage stays at (0,0) until the next redraw replaces it.
-        // Do not pan/zoom the last Image.new canvas in software.
-        _aaDest = Point.Empty;
         g.PixelOffsetMode = PixelOffsetMode.None;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.DrawImageUnscaled(_aa, 0, 0);
@@ -685,9 +678,6 @@ sealed class BoardPanel : Panel
             return;
         int dx = ViewDx();
         int dy = ViewDy();
-        float sx = Math.Max(ScaleFactorX, 1e-4f);
-        float sy = Math.Max(ScaleFactorY, 1e-4f);
-        _aaDest = Point.Empty;
         _frameG?.Dispose();
         _frameG = null;
         using (var g = Graphics.FromImage(_frame))
@@ -698,15 +688,6 @@ sealed class BoardPanel : Panel
             {
                 using var bg = new SolidBrush(Color.Black);
                 g.FillRectangle(bg, clip);
-            }
-            if (_board != null)
-            {
-                int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
-                int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
-                var dest = new Rectangle(dx, dy, dw, dh);
-                Rectangle vis = Rectangle.Intersect(dest, clip);
-                if (vis.Width > 0 && vis.Height > 0)
-                    DrawBoardVis(g, vis, dx, dy, sx, sy);
             }
         }
         BlitRgb24(_aa, _frame, 0, 0, clip);
@@ -742,20 +723,21 @@ sealed class BoardPanel : Panel
             using var bg = new SolidBrush(Color.Black);
             g.FillRectangle(bg, clip);
         }
-        if (_board == null)
-            return;
         var oldClip = g.Clip;
         g.SetClip(clip, CombineMode.Intersect);
         int dx = ViewDx();
         int dy = ViewDy();
-        int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
-        int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
-        var dest = new Rectangle(dx, dy, dw, dh);
-        Rectangle vis = Rectangle.Intersect(dest, clip);
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
-        if (vis.Width > 0 && vis.Height > 0)
-            DrawBoardVis(g, vis, dx, dy, sx, sy);
+        if (_board != null)
+        {
+            int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
+            int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
+            var dest = new Rectangle(dx, dy, dw, dh);
+            Rectangle vis = Rectangle.Intersect(dest, clip);
+            if (vis.Width > 0 && vis.Height > 0)
+                DrawBoardVis(g, vis, dx, dy, sx, sy);
+        }
         OverlayAa(g, dx, dy, sx, sy);
         if (ShouldDrawParts())
         {
@@ -789,30 +771,6 @@ sealed class BoardPanel : Panel
         g.SmoothingMode = oldSmooth;
         g.PixelOffsetMode = oldOffset;
         g.CompositingMode = oldComp;
-    }
-
-    /// <summary>
-    /// GerView 1px XOR: invert one client scanline + one column.
-    /// Skip the crossing pixel on the vertical so it is not inverted twice.
-    /// </summary>
-    bool XorHair(IntPtr hdc, Point p)
-    {
-        int w = ClientSize.Width;
-        int h = ClientSize.Height;
-        if (hdc == IntPtr.Zero || w < 2 || h < 2)
-            return false;
-        bool ok = true;
-        if (p.Y >= 0 && p.Y < h)
-            ok &= PatBlt(hdc, 0, p.Y, w, 1, DstInvert);
-        if (p.X >= 0 && p.X < w)
-        {
-            if (p.Y > 0)
-                ok &= PatBlt(hdc, p.X, 0, 1, p.Y, DstInvert);
-            int y1 = p.Y + 1;
-            if (y1 < h)
-                ok &= PatBlt(hdc, p.X, y1, 1, h - y1, DstInvert);
-        }
-        return ok;
     }
 
     void DrawParts(Graphics g)
@@ -892,22 +850,17 @@ sealed class BoardPanel : Panel
 
     void PcbImagePanel_MouseWheel(object? sender, MouseEventArgs e)
     {
-        if (_board == null || ClientSize.Width < 8)
+        if (ClientSize.Width < 8)
             return;
         Point client = e.Location;
-        PointF board = ClientToBoard(client);
+        ScreenToWorld(client.X, client.Y, out double wx, out double wy);
         // smt-mes on_wheel: factor = 1.1 ** (delta/120), scale clamp 0.02..600 px/mm.
         double factor = Math.Pow(1.1, e.Delta / 120.0);
-        double oldPxMm = ScaleFactorX * Math.Max(Ppm, 1e-9);
-        double nextPxMm = Math.Min(600.0, Math.Max(0.02, oldPxMm * factor));
-        float next = (float)(nextPxMm / Math.Max(Ppm, 1e-9));
+        double old = Scale;
+        Scale = Math.Min(600.0, Math.Max(0.02, old * factor));
         HideCross();
         _userZoom = true;
-        ScaleFactorX = ScaleFactorY = next;
-        SyncScrollSize();
-        KeepBoardUnderClient(board, client);
-        if (next <= 1.02f)
-            DropFrame();
+        KeepWorldUnderClient(wx, wy, client);
         Invalidate();
         ShowCrossAt(client);
         NotifyCross();
@@ -929,8 +882,6 @@ sealed class BoardPanel : Panel
         HideScrollBars();
         if (!_userZoom)
             FitView();
-        else
-            SyncScrollSize();
         Invalidate();
         ViewIdle?.Invoke();
         Point client = PointToClient(MousePosition);
@@ -963,9 +914,8 @@ sealed class BoardPanel : Panel
             _panning = true;
             Capture = true;
             _panMouse = e.Location;
-            _panScroll = new Point(-_scroll.X, -_scroll.Y);
-            _panNx = _scroll.X;
-            _panNy = _scroll.Y;
+            _panVcx = Vcx;
+            _panVcy = Vcy;
             HideCross();
             Cursor = Cursors.SizeAll;
             return;
@@ -989,8 +939,6 @@ sealed class BoardPanel : Panel
             _panning = false;
             Capture = false;
             Cursor = Cursors.Default;
-            _scroll = new Point(_panNx, _panNy);
-            ClampScroll();
             ShowCrossAt(e.Location);
             ViewIdle?.Invoke();
             return;
@@ -1020,14 +968,10 @@ sealed class BoardPanel : Panel
     {
         if (_panning)
         {
-            _panNx = -_panScroll.X - (e.X - _panMouse.X);
-            _panNy = -_panScroll.Y - (e.Y - _panMouse.Y);
-            int maxX = Math.Max(0, _virt.Width - Math.Max(ClientSize.Width, 1));
-            int maxY = Math.Max(0, _virt.Height - Math.Max(ClientSize.Height, 1));
-            _panNx = Math.Max(0, Math.Min(_panNx, maxX));
-            _panNy = Math.Max(0, Math.Min(_panNy, maxY));
-            // smt-mes on_drag_r: keep the last PhotoImage until redraw(fast).
-            // Do not ScrollWindow or restamp OverlayAa at a new dest.
+            // smt-mes on_drag_r: vcx = vx - dx/scale; vcy = vy + dy/scale.
+            double sc = Math.Max(Scale, 1e-12);
+            Vcx = _panVcx - (e.X - _panMouse.X) / sc;
+            Vcy = _panVcy + (e.Y - _panMouse.Y) / sc;
             ViewIdle?.Invoke();
             return;
         }
@@ -1066,16 +1010,13 @@ sealed class BoardPanel : Panel
     {
         if (!IsHandleCreated)
             return;
+        Invalidate();
         try
         {
-            using var g = CreateGraphics();
-            PaintBoard(g);
-            if (_crossOn)
-                DrawGdiHair(g);
+            Update();
         }
         catch (Exception)
         {
-            Invalidate();
         }
     }
 
@@ -1086,7 +1027,7 @@ sealed class BoardPanel : Panel
         return new Rectangle(x, y, Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y));
     }
 
-    /// <summary>Tk white dashed rectangle, client DC, under the hair.</summary>
+    /// <summary>smt-mes on_drag_l: yellow dashed create_rectangle, client DC, under the hair.</summary>
     void DrawMarqueeGdi(Graphics g)
     {
         if (!_marquee)
@@ -1096,7 +1037,7 @@ sealed class BoardPanel : Panel
             return;
         var oldSmooth = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.None;
-        using (var p = new Pen(Color.White, 1f))
+        using (var p = new Pen(Color.Yellow, 1f))
         {
             p.DashStyle = DashStyle.Dash;
             g.DrawRectangle(p, r);
@@ -1508,12 +1449,11 @@ sealed class BoardPanel : Panel
 
     public void CenterOnMm(double x, double y)
     {
-        if (_board == null || ClientSize.Width < 8)
+        if (ClientSize.Width < 8)
             return;
         _userZoom = true;
-        float bx = (float)((x - Origin[0]) * Ppm);
-        float by = (float)((Origin[3] - y) * Ppm);
-        KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        Vcx = x;
+        Vcy = y;
         DropFrame();
         Invalidate();
         ViewIdle?.Invoke();
@@ -1545,7 +1485,7 @@ sealed class BoardPanel : Panel
 
     public void ZoomToMm(double x0, double y0, double x1, double y1)
     {
-        if (_board == null || ClientSize.Width < 8 || Ppm <= 0)
+        if (ClientSize.Width < 8)
             return;
         double minX = Math.Min(x0, x1);
         double maxX = Math.Max(x0, x1);
@@ -1559,19 +1499,11 @@ sealed class BoardPanel : Panel
         maxY += h * 0.15;
         w = maxX - minX;
         h = maxY - minY;
-        float zx = (float)(ClientSize.Width / Math.Max(1.0, w * Ppm));
-        float zy = (float)(ClientSize.Height / Math.Max(1.0, h * Ppm));
-        double pxMm = Math.Min(zx, zy) * Math.Max(Ppm, 1e-9);
-        pxMm = Math.Min(600.0, Math.Max(0.02, pxMm));
-        float s = (float)(pxMm / Math.Max(Ppm, 1e-9));
+        double pxMm = Math.Min(ClientSize.Width / w, ClientSize.Height / h) * 0.92;
+        Scale = Math.Min(600.0, Math.Max(0.02, pxMm));
         _userZoom = true;
-        ScaleFactorX = ScaleFactorY = s;
-        SyncScrollSize();
-        float cx = (float)((minX + maxX) / 2.0);
-        float cy = (float)((minY + maxY) / 2.0);
-        float bx = (float)((cx - Origin[0]) * Ppm);
-        float by = (float)((Origin[3] - cy) * Ppm);
-        KeepBoardUnderClient(new PointF(bx, by), new Point(ClientSize.Width / 2, ClientSize.Height / 2));
+        Vcx = (minX + maxX) / 2.0;
+        Vcy = (minY + maxY) / 2.0;
         DropFrame();
         Invalidate();
         ViewIdle?.Invoke();
@@ -1779,21 +1711,13 @@ sealed class BoardPanel : Panel
         _crossOn = true;
         if (!IsHandleCreated)
             return;
-        try
-        {
-            using var g = CreateGraphics();
-            if (_marquee)
-            {
-                PaintBoard(g);
-                DrawMarqueeGdi(g);
-            }
-            else if (was)
-                RestoreHair(g, old);
-            DrawGdiHair(g);
-        }
-        catch (Exception)
-        {
+        if (_marquee)
             Invalidate();
+        else
+        {
+            if (was)
+                InvalidateHair(old);
+            InvalidateHair(client);
         }
     }
 
@@ -1801,69 +1725,18 @@ sealed class BoardPanel : Panel
     {
         if (!_crossOn)
             return;
+        Point old = _last;
         _crossOn = false;
-        if (!IsHandleCreated)
-            return;
-        try
-        {
-            using var g = CreateGraphics();
-            RestoreHair(g, _last);
-        }
-        catch (Exception)
-        {
-            Invalidate();
-        }
+        if (IsHandleCreated)
+            InvalidateHair(old);
     }
 
-    /// <summary>GerView EraseMouseCross: XOR the live hair off. No-op if not on the DC.</summary>
-    void EraseMouseCross()
-    {
-        if (!_xorVisible || !IsHandleCreated)
-            return;
-        IntPtr hdc = GetDC(Handle);
-        if (hdc == IntPtr.Zero)
-        {
-            _xorVisible = false;
-            return;
-        }
-        try
-        {
-            XorHair(hdc, _xorAt);
-        }
-        finally
-        {
-            ReleaseDC(Handle, hdc);
-        }
-        _xorVisible = false;
-    }
-
-    /// <summary>1px hair: restore board under the old line, then FillRectangle.</summary>
-    void PaintMouseCross(Point p)
-    {
-        if (!IsHandleCreated)
-            return;
-        using var g = CreateGraphics();
-        RestoreHair(g, _xorAt);
-        _last = p;
-        DrawGdiHair(g);
-        _xorAt = p;
-    }
-
-    /// <summary>Redraw board strips under the old 1px hair from the 24bpp frame.</summary>
-    void RestoreHair(Graphics g, Point p)
+    void InvalidateHair(Point p)
     {
         int w = Math.Max(ClientSize.Width, 1);
         int h = Math.Max(ClientSize.Height, 1);
-        var hz = new Rectangle(0, p.Y - 1, w, 3);
-        var vt = new Rectangle(p.X - 1, 0, 3, h);
-        if (_frame != null && UseFrameCache())
-        {
-            PresentFrame(g, hz);
-            PresentFrame(g, vt);
-            return;
-        }
-        PaintBoard(g, hz);
-        PaintBoard(g, vt);
+        Invalidate(new Rectangle(0, p.Y - 1, w, 3));
+        Invalidate(new Rectangle(p.X - 1, 0, 3, h));
     }
 
     /// <summary>GerView.dll DrawMouseCross: 1px full-span hair in client space.</summary>

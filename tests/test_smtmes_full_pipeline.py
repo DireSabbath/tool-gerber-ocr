@@ -16,13 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_cs_viewport_is_whole_canvas_not_board_intersection():
     board = (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     main = (ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
-    vis = board[board.find("public bool VisibleBoard") : board.find("public void SyncScrollSize")]
-    assert "ClientToBoard(Point.Empty)" in vis
+    vis = board[board.find("public bool VisibleWorld") : board.find("public void SyncScrollSize")]
+    assert "ScreenToWorld(0, 0" in vis
     assert "dest = new Size(cw, ch)" in vis
     assert "Rectangle.Intersect(new Rectangle(dx, dy, dw, dh), ClientRectangle)" not in vis
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
     assert "DrawImageUnscaled(_aa, 0, 0)" in overlay
-    assert "_aaDest = Point.Empty" in overlay
+    assert "_aaDest" not in overlay
     paint_aa = board[board.find("void PaintAaFrame") : board.find("void PaintBoardInto")]
     assert "BlitRgb24(_aa, _frame, 0, 0, clip)" in paint_aa
     panfn = board[board.find("bool PanByScrollWindow") : board.find("void DrawGdiHair")]

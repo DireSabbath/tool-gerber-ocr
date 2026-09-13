@@ -115,24 +115,26 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
 
 def cmd_tile(args: argparse.Namespace) -> int:
-
     from .winforms_preview import serve_aa_tiles, write_aa_tile
 
     if getattr(args, "serve", False):
         return serve_aa_tiles()
 
-    if not args.image or not args.out or not args.src or not args.size:
-        sys.stderr.write("tile 需要 --image -o --src --size\n")
+    if not args.image or not args.out or not args.size:
+        sys.stderr.write("tile 需要 --image -o --size，以及 --src 或 --bounds\n")
+        return 2
+    if not args.src and not getattr(args, "bounds", ""):
+        sys.stderr.write("tile 需要 --src 或 --bounds\n")
         return 2
 
-    src = [float(x) for x in args.src.split(",")]
+    src = [0.0, 0.0, 1.0, 1.0]
+    if args.src:
+        src = [float(x) for x in args.src.split(",")]
 
     size = [int(x) for x in args.size.split(",")]
 
     origin = None
-
     if getattr(args, "origin", None):
-
         origin = [float(x) for x in args.origin.split(",")]
 
     ppm = float(args.ppm) if getattr(args, "ppm", None) else None
@@ -142,29 +144,22 @@ def cmd_tile(args: argparse.Namespace) -> int:
         gerber = [g for g in gerber if g] or None
 
     cache = getattr(args, "cache", None) or None
+    bounds = None
+    if getattr(args, "bounds", None):
+        bounds = tuple(float(x) for x in args.bounds.split(","))
 
     write_aa_tile(
-
         Path(args.image),
-
         Path(args.out),
-
         (src[0], src[1], src[2], src[3]),
-
         (size[0], size[1]),
-
         gerber=gerber,
-
         origin=origin,
-
         ppm=ppm,
-
         cache=cache,
-
         fast=bool(getattr(args, "fast", False)),
-
+        bounds_mm=bounds,
     )
-
     return 0
 
 
@@ -474,7 +469,8 @@ def main(argv: list[str] | None = None) -> int:
 
     tile.add_argument("-o", "--out", default="", help="输出 PNG")
 
-    tile.add_argument("--src", default="", help="sx,sy,sw,sh 板图像素")
+    tile.add_argument("--src", default="", help="sx,sy,sw,sh 板图像素（无 --bounds 时）")
+    tile.add_argument("--bounds", default="", help="xmin,ymin,xmax,ymax 毫米视口（smt-mes s2w）")
 
     tile.add_argument("--size", default="", help="dw,dh 客户区像素")
 
