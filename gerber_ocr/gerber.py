@@ -254,6 +254,17 @@ def _rotate_xy(x: float, y: float, deg: float) -> tuple[float, float]:
     return x * c - y * s, x * s + y * c
 
 
+def _regular_polygon_outline(diameter: float, n: int, rot_deg: float = 0.0) -> tuple[tuple[float, float], ...]:
+    """GerberVS CreatePolygonPath: regular n-gon on the flash diameter (local coords)."""
+    n = max(3, int(n))
+    r = max(float(diameter), 0.05) / 2.0
+    rad0 = math.radians(float(rot_deg) or 0.0)
+    return tuple(
+        (r * math.cos(rad0 + 2.0 * math.pi * i / n), r * math.sin(rad0 + 2.0 * math.pi * i / n))
+        for i in range(n)
+    )
+
+
 def _bbox_of(xs: list[float], ys: list[float]) -> tuple[float, float]:
     if not xs or not ys:
         return 0.2, 0.2
@@ -464,8 +475,16 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
         dcode = int(m.group(1))
         kind = m.group(2).upper()
         a = float(m.group(3))
-        b = float(m.group(4) or m.group(3))
-        apertures[dcode] = Aperture(dcode, kind, a * to_mm, b * to_mm)
+        if kind == "P":
+            dia = a * to_mm
+            n_sides = max(3, int(round(float(m.group(4) or 6))))
+            rot = float(m.group(5) or 0.0)
+            apertures[dcode] = Aperture(
+                dcode, kind, dia, dia, _regular_polygon_outline(dia, n_sides, rot)
+            )
+        else:
+            b = float(m.group(4) or m.group(3))
+            apertures[dcode] = Aperture(dcode, kind, a * to_mm, b * to_mm)
     for m in ADD_MACRO_RE.finditer(text):
         dcode = int(m.group(1))
         name = m.group(2)

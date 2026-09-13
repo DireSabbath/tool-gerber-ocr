@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import math
-
 from PIL import Image, ImageDraw
 
 from .gerber import (
@@ -14,6 +12,7 @@ from .gerber import (
     query_geom_ids,
     union_bounds,
 )
+from .pad_geom import polygon_poly
 
 
 def mm_to_px(
@@ -162,34 +161,44 @@ def _fill_region(draw: ImageDraw.ImageDraw, r: Region, to_px, fill: int) -> None
     draw.polygon(pts, fill=fill)
 
 
-def _seg_count(r_px: float) -> int:
-    return max(16, min(96, int(math.tau * max(r_px, 0.75) / 1.6)))
-
-
 def _fill_flash(
     draw: ImageDraw.ImageDraw, f: Flash, to_px, ppm: float, fill: int
 ) -> None:
-    from .pad_geom import ellipse_poly, obround_poly
-
+    """smt-mes `_pil_flash`: R rectangle, O rounded_rectangle stadium, P n-gon, else circle."""
     cx, cy = to_px((f.x, f.y))
     rw = f.width * ppm / 2.0
     rh = f.height * ppm / 2.0
     box = [cx - rw, cy - rh, cx + rw, cy + rh]
-    kind = str(getattr(f, "kind", "C") or "C").upper()
+    kind = str(f.kind or "C").upper()
     outline = getattr(f, "outline", ()) or ()
-    if len(outline) >= 3 and kind not in ("C", "O"):
+    if kind == "R":
+        draw.rectangle(box, fill=fill)
+        return
+    if kind == "O":
+        draw.rounded_rectangle(box, radius=min(rw, rh), fill=fill)
+        return
+    if kind == "P":
+        if len(outline) >= 3:
+            pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
+        else:
+            dia = max(abs(f.width), abs(f.height), 0.05)
+            pts = [to_px(p) for p in polygon_poly(f.x, f.y, dia, 6)]
+        if len(pts) >= 3:
+            draw.polygon(pts, fill=fill)
+        return
+    if kind == "C":
+        r = max(rw, rh)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
+        return
+    if len(outline) >= 3:
         pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
         draw.polygon(pts, fill=fill)
         return
-    if kind in ("R", "M") and len(outline) < 3:
+    if kind in ("M",):
         draw.rectangle(box, fill=fill)
         return
-    n = _seg_count(max(rw, rh))
-    if kind == "O":
-        poly = obround_poly(f.x, f.y, f.width, f.height, n=n)
-    else:
-        poly = ellipse_poly(f.x, f.y, max(f.width, 0.05) / 2.0, max(f.height, 0.05) / 2.0, n=n)
-    draw.polygon([to_px(p) for p in poly], fill=fill)
+    r = max(rw, rh)
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
 
 
 def _stroke(

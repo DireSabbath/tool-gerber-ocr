@@ -13,6 +13,11 @@ Poly = tuple[tuple[float, float], ...]
 _SKIP_LAYER = ("cut", "outline", "profile", "board", "cutting", "gko", "border", "fiducial")
 
 MIN_PAD_EDGE = 0.15
+# Overlay AA must keep true aperture rings; 32 pts chopped thermals/macros into blobs.
+PAD_OVERLAY_OUTLINE_MAX = 256
+ELLIPSE_MIN_PTS = 12
+ELLIPSE_RADIAL_TOL = 0.08
+ELLIPSE_SPAN_FRAC = 0.75
 
 
 @dataclass(frozen=True)
@@ -23,6 +28,7 @@ class LayerPrim:
     w: float
     h: float
     poly: Poly
+    aper: str = ""
 
     @property
     def pad(self) -> Pad:
@@ -45,6 +51,18 @@ def ellipse_poly(cx: float, cy: float, hw: float, hh: float, n: int = 20) -> Pol
         )
         for i in range(n)
     )
+
+
+def polygon_poly(cx: float, cy: float, diameter: float, n: int = 6, rot_deg: float = 0.0) -> Poly:
+    """Regular n-gon on the flash diameter (smt-mes / Gerber P)."""
+    n = max(3, int(n))
+    r = max(float(diameter), 0.05) / 2.0
+    pts: list[tuple[float, float]] = []
+    rad0 = math.radians(float(rot_deg) or 0.0)
+    for i in range(n):
+        ang = rad0 + 2.0 * math.pi * i / n
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return tuple(pts)
 
 
 def obround_poly(cx: float, cy: float, w: float, h: float, n: int = 24) -> Poly:
@@ -76,6 +94,55 @@ def obround_poly(cx: float, cy: float, w: float, h: float, n: int = 24) -> Poly:
             pts.append((cx + r * math.cos(ang), cy - dy + r * math.sin(ang)))
     return _dedupe_ring(pts)
 
+
+def outline_is_ellipse(
+    pts: Sequence[tuple[float, float]] | None,
+    cx: float,
+    cy: float,
+    w: float,
+    h: float,
+    *,
+    min_pts: int = ELLIPSE_MIN_PTS,
+    tol: float = ELLIPSE_RADIAL_TOL,
+    span_frac: float = ELLIPSE_SPAN_FRAC,
+) -> bool:
+    """True only when vertices sample the AABB ellipse (C/oval flash), not 8+ custom rings."""
+    if pts is None or len(pts) < min_pts:
+        return False
+    hw = abs(float(w)) / 2.0
+    hh = abs(float(h)) / 2.0
+    if hw < 1e-9 or hh < 1e-9:
+        return False
+    xs = [float(p[0]) for p in pts]
+    ys = [float(p[1]) for p in pts]
+    if (max(xs) - min(xs)) < span_frac * abs(float(w)):
+        return False
+    if (max(ys) - min(ys)) < span_frac * abs(float(h)):
+        return False
+    for x, y in zip(xs, ys):
+        nx = (x - float(cx)) / hw
+        ny = (y - float(cy)) / hh
+        if abs(nx * nx + ny * ny - 1.0) > tol:
+            return False
+    return True
+
+
+def overlay_draw_kind(prim) -> str:
+    """Aperture class for .pads overlay: C/R/O/P/M/poly/path."""
+    k = str(getattr(prim, "kind", "") or "").lower()
+    if k == "path":
+        return "path"
+    if k == "poly":
+        return "poly"
+    aper = str(getattr(prim, "aper", "") or "").upper()
+    if aper in ("C", "R", "O", "P", "M"):
+        return aper
+    return "M"
+
+
+def should_aa_fill_prim(kind: str) -> bool:
+    """Fill flashes; D01 strokes stay round-capped pens."""
+    return str(kind or "").lower() not in ("path",)
 
 def rect_poly(cx: float, cy: float, w: float, h: float) -> Poly:
     hw, hh = max(w, 0.05) / 2.0, max(h, 0.05) / 2.0
@@ -115,6 +182,12 @@ def flash_poly(flash) -> Poly:
         return rect_poly(flash.x, flash.y, w, h)
     if kind == "O":
         return obround_poly(flash.x, flash.y, w, h)
+    if kind == "P":
+        n = 6
+        hv = abs(h)
+        if 3 <= hv <= 24 and abs(hv - round(hv)) < 1e-6:
+            n = int(round(hv))
+        return polygon_poly(flash.x, flash.y, max(abs(w), 0.05), n)
     return ellipse_poly(flash.x, flash.y, max(w, 0.05) / 2.0, max(h, 0.05) / 2.0)
 
 
@@ -435,8 +508,19 @@ def collect_layer_prims(layer, *, max_draw_mm: float = 8.0) -> list[LayerPrim]:
         pts = flash_poly(f)
         if len(pts) < 3:
             continue
+        aper = str(getattr(f, "kind", "C") or "C").upper()
+        if aper not in ("C", "R", "O", "P", "M"):
+            aper = "M"
         out.append(
-            LayerPrim("flash", float(f.x), float(f.y), float(f.width), float(f.height), pts)
+            LayerPrim(
+                "flash",
+                float(f.x),
+                float(f.y),
+                float(f.width),
+                float(f.height),
+                pts,
+                aper,
+            )
         )
     for r in getattr(layer, "regions", ()) or ():
         if str(getattr(r, "polarity", "D") or "D") != "D":

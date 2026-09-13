@@ -360,7 +360,7 @@ def save_preview_outputs(
     products=None,
 ) -> dict:
     from .job_ops import dump_plc
-    from .pad_geom import pad_overlay_prims
+    from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, overlay_draw_kind, pad_overlay_prims
     from .view_layers import compose_view, layer_display_name
 
     wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
@@ -419,7 +419,7 @@ def save_preview_outputs(
     if "plc" in wanted:
         dump_plc(placements, out_png.with_suffix(".plc"))
     if "pads" in wanted:
-        pad_lines = ["x\ty\tw\th\tlayer\tpts"]
+        pad_lines = ["x\ty\tw\th\tlayer\tpts\tkind"]
         n_pads = 0
         for layer in layers:
             parsed_layer = getattr(layer, "parsed", None)
@@ -429,10 +429,17 @@ def save_preview_outputs(
             if role in ("outline", "coord") or getattr(layer, "kind", "") == "coord":
                 continue
             for prim in pad_overlay_prims(parsed_layer):
-                pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in prim.poly[:32])
+                ring = prim.poly[:PAD_OVERLAY_OUTLINE_MAX]
+                pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in ring)
                 pad_lines.append(
-                    "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}".format(
-                        prim.x, prim.y, prim.w, prim.h, layer.name, pts
+                    "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}\t{6}".format(
+                        prim.x,
+                        prim.y,
+                        prim.w,
+                        prim.h,
+                        layer.name,
+                        pts,
+                        overlay_draw_kind(prim),
                     )
                 )
                 n_pads += 1
@@ -517,6 +524,19 @@ def _tile_lit(im) -> bool:
     return ext[1] > 16
 
 
+def _resize_aa(im, size: tuple[int, int]):
+    """Coverage downsample (BOX) or bilinear upsample. Lanczos rings CAD edges into ghost geometry."""
+    from PIL import Image
+
+    dw, dh = max(1, int(size[0])), max(1, int(size[1]))
+    sw, sh = im.size
+    if dw == sw and dh == sh:
+        return im
+    if dw <= sw and dh <= sh:
+        return im.resize((dw, dh), Image.Resampling.BOX)
+    return im.resize((dw, dh), Image.Resampling.BILINEAR)
+
+
 def write_aa_tile(
     src_png: Path,
     out_png: Path,
@@ -528,7 +548,7 @@ def write_aa_tile(
     ppm: float | None = None,
     cache=None,
 ) -> None:
-    """Visible window at client pixels. Prefer vector compose_window (2x + LANCZOS)."""
+    """smt-mes idle full redraw: vector at client W×H (1:1). Wheel stays NN blit."""
     import math
 
     from PIL import Image
@@ -546,7 +566,7 @@ def write_aa_tile(
     ix1 = int(math.ceil(sx + max(sw, 1.0)))
     iy1 = int(math.ceil(sy + max(sh, 1.0)))
 
-    def png_fallback(*, allow_lanczos_upscale: bool = True) -> None:
+    def png_fallback() -> None:
         x0 = max(0, ix0)
         y0 = max(0, iy0)
         x1 = min(im.width, max(ix1, x0 + 1))
@@ -554,13 +574,7 @@ def write_aa_tile(
         if x1 <= x0 or y1 <= y0:
             Image.new("RGB", (dw, dh), (0, 0, 0)).save(out_png)
             return
-        src_w = max(x1 - x0, 1)
-        src_h = max(y1 - y0, 1)
-        scale = max(dw / src_w, dh / src_h)
-        resample = Image.LANCZOS
-        if scale > 1.51 and not allow_lanczos_upscale:
-            resample = Image.NEAREST
-        im.crop((x0, y0, x1, y1)).resize((dw, dh), resample).save(out_png)
+        _resize_aa(im.crop((x0, y0, x1, y1)), (dw, dh)).save(out_png)
 
     layers = None
     if cache:
@@ -594,20 +608,19 @@ def write_aa_tile(
             bounds = (xmin, ymin, xmax, ymax)
             span_x = max(xmax - xmin, 1e-9)
             dpi = float(dw) / span_x * 25.4
-            hi = compose_window(
+            # smt-mes _pil_flash: Image.new(W,H) then ellipse/rectangle/rounded_rectangle.
+            tile = compose_window(
                 layers,
                 bounds,
-                dpi * 2.0,
+                dpi,
                 src_px=(ix0, iy0, ix1, iy1),
-                size=(dw * 2, dh * 2),
+                size=(dw, dh),
             )
-            if hi.size == (8, 8) and (dw > 8 or dh > 8):
+            if tile.size == (8, 8) and (dw > 8 or dh > 8):
                 raise RuntimeError("aa-vector-empty")
-            if hi.size[0] >= 8 and hi.size[1] >= 8:
-                tile = hi.resize((dw, dh), Image.LANCZOS)
-                if _tile_lit(tile):
-                    tile.save(out_png)
-                    return
+            if tile.size[0] >= 8 and tile.size[1] >= 8 and _tile_lit(tile):
+                tile.save(out_png)
+                return
         except Exception as exc:
             sys.stderr.write("aa-vector: {0}\n".format(exc))
-    png_fallback(allow_lanczos_upscale=not bool(layers and origin is not None and ppm))
+    png_fallback()

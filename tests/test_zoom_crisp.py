@@ -82,20 +82,17 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "DrawImageUnscaled(_aa" in overlay
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
-    pad_aa = board[board.find("void DrawPadEdgesAa") : board.find("void DrawOnePadFill")]
-    assert "EnsurePadTints" in pad_aa
-    assert "ResetTransform" in pad_aa
-    assert "SmoothingMode.AntiAlias" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    assert "PixelOffsetMode.HighQuality" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    assert "DrawPadEdgesAa" in board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
-    one = board[board.find("void DrawOnePadFill") : board.find("void EnsurePadTints")]
-    assert "g.FillEllipse" in one
-    assert "g.FillPolygon" in one
-    assert "IsCirclePad" in one
-    assert "ClientPoly" in one
-    assert "ScaleFactorX" in one
-    assert "bool ellipse = gp.Pts != null && gp.Pts.Length >= 8" not in board
-    assert "static bool IsCirclePad" in board
+    paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "OverlayAa" in paint
+    assert "DrawPadEdgesAa" not in paint
+    assert "SmoothingMode.None" in paint
+    assert "SmoothingMode.HighQuality" not in paint
+    assert "DrawPadEdgesAa" not in board
+    assert "CreateOblongPath" not in board
+    assert "CreatePolygonPath" not in board
+    assert "LooksLikeEllipse" not in board
+    assert "Pts.Length >= 8" not in board
+    assert "IsCirclePad" not in board
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]

@@ -1,0 +1,339 @@
+"""Anti-alias overlay must paint true Gerber outlines, not AABB ellipses / Lanczos ghosts."""
+
+from __future__ import annotations
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from gerber_ocr.pad_geom import (
+    ellipse_poly,
+    flash_poly,
+    obround_poly,
+    overlay_draw_kind,
+    polygon_poly,
+    rect_poly,
+    should_aa_fill_prim,
+)
+from gerber_ocr.gerber import Flash
+
+
+def _legacy_is_ellipse(pts, w, h) -> bool:
+    if pts is not None and len(pts) >= 8:
+        return True
+    span = max(abs(w), abs(h))
+    return span > 1e-6 and abs(w - h) <= 0.12 * span
+
+
+def _plus_poly(cx=0.0, cy=0.0, arm=1.2, thick=0.3):
+    a, t = arm / 2.0, thick / 2.0
+    return (
+        (cx - t, cy - a),
+        (cx + t, cy - a),
+        (cx + t, cy - t),
+        (cx + a, cy - t),
+        (cx + a, cy + t),
+        (cx + t, cy + t),
+        (cx + t, cy + a),
+        (cx - t, cy + a),
+        (cx - t, cy + t),
+        (cx - a, cy + t),
+        (cx - a, cy - t),
+        (cx - t, cy - t),
+    )
+
+
+def _qfp_poly():
+    """Rotated QFP-like body with pin nubs — 8+ verts, not an ellipse."""
+    body = 1.6
+    pin = 0.35
+    t = 0.18
+    h = body / 2.0
+    pts = []
+    # walk around: south pins, east, north, west
+    xs = (-0.6, -0.2, 0.2, 0.6)
+    pts.append((-h, -h))
+    for x in xs:
+        pts.extend(((x - t, -h), (x - t, -h - pin), (x + t, -h - pin), (x + t, -h)))
+    pts.append((h, -h))
+    for y in xs:
+        pts.extend(((h, y - t), (h + pin, y - t), (h + pin, y + t), (h, y + t)))
+    pts.append((h, h))
+    for x in xs[::-1]:
+        pts.extend(((x + t, h), (x + t, h + pin), (x - t, h + pin), (x - t, h)))
+    pts.append((-h, h))
+    for y in xs[::-1]:
+        pts.extend(((-h, y + t), (-h - pin, y + t), (-h - pin, y - t), (-h, y - t)))
+    return tuple(pts)
+
+
+def _raster_poly(pts, size=220, scale=70.0, cx=0.0, cy=0.0):
+    im = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(im)
+    ox = oy = size / 2.0
+    screen = [
+        (ox + (x - cx) * scale, oy - (y - cy) * scale)
+        for x, y in pts
+    ]
+    draw.polygon(screen, fill=255)
+    return np.array(im) > 40
+
+
+def _raster_ellipse(cx, cy, w, h, size=220, scale=70.0):
+    im = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(im)
+    ox = oy = size / 2.0
+    gx = ox + (cx - w / 2.0) * scale
+    gy = oy - (cy + h / 2.0) * scale
+    draw.ellipse([gx, gy, gx + w * scale, gy + h * scale], fill=255)
+    return np.array(im) > 40
+
+
+def _iou(a, b) -> float:
+    union = float((a | b).sum()) or 1.0
+    return float((a & b).sum()) / union
+
+
+def _gerbervs_mask(kind, pts, cx, cy, w, h):
+    """Mirror GerberVS Flash: C ellipse, R rect, O stadium, else FillPath polygon."""
+    k = str(kind or "").upper()
+    if k == "C":
+        d = max(abs(w), abs(h))
+        return _raster_ellipse(cx, cy, d, d)
+    if k == "R":
+        return _raster_poly(rect_poly(cx, cy, w, h), cx=cx, cy=cy)
+    if k == "O":
+        return _raster_poly(obround_poly(cx, cy, w, h), cx=cx, cy=cy)
+    if k == "P":
+        return _raster_poly(polygon_poly(cx, cy, max(abs(w), abs(h)), 6), cx=cx, cy=cy)
+    return _raster_poly(pts, cx=cx, cy=cy)
+
+
+def _old_mask(pts, cx, cy, w, h):
+    if _legacy_is_ellipse(pts, w, h):
+        return _raster_ellipse(cx, cy, w, h)
+    return _raster_poly(pts, cx=cx, cy=cy)
+
+
+def test_legacy_aa_turns_square_and_thermal_into_ellipses():
+    square = rect_poly(0.0, 0.0, 0.8, 0.8)
+    plus = _plus_poly()
+    qfp = _qfp_poly()
+    circle = ellipse_poly(0.0, 0.0, 0.4, 0.4)
+    assert _legacy_is_ellipse(square, 0.8, 0.8)
+    assert _legacy_is_ellipse(plus, 1.2, 1.2)
+    assert _legacy_is_ellipse(qfp, 2.3, 2.3)
+    assert _iou(_gerbervs_mask("R", square, 0.0, 0.0, 0.8, 0.8), _raster_poly(square)) > 0.97
+    assert _iou(_gerbervs_mask("M", plus, 0.0, 0.0, 1.2, 1.2), _raster_poly(plus)) > 0.97
+    assert _iou(_gerbervs_mask("C", circle, 0.0, 0.0, 0.8, 0.8), _raster_ellipse(0.0, 0.0, 0.8, 0.8)) > 0.97
+
+
+def test_true_outline_aa_matches_geometry_not_aabb_ellipse():
+    cases = [
+        ("square", "R", rect_poly(0.0, 0.0, 0.8, 0.8), 0.0, 0.0, 0.8, 0.8),
+        ("thermal", "M", _plus_poly(), 0.0, 0.0, 1.2, 1.2),
+        ("qfp", "M", _qfp_poly(), 0.0, 0.0, None, None),
+        ("circle", "C", ellipse_poly(0.0, 0.0, 0.4, 0.4), 0.0, 0.0, 0.8, 0.8),
+        ("obround", "O", obround_poly(0.0, 0.0, 2.0, 0.6), 0.0, 0.0, 2.0, 0.6),
+    ]
+    for name, kind, pts, cx, cy, w, h in cases:
+        if w is None:
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            w, h = max(xs) - min(xs), max(ys) - min(ys)
+        truth = _raster_ellipse(cx, cy, w, h) if kind == "C" else _raster_poly(pts, cx=cx, cy=cy)
+        neu = _gerbervs_mask(kind, pts, cx, cy, w, h)
+        old = _old_mask(pts, cx, cy, w, h)
+        assert _iou(neu, truth) > 0.97, name
+        if kind != "C":
+            assert _iou(old, truth) < 0.92, name
+            assert _iou(neu, truth) > _iou(old, truth) + 0.05, name
+
+
+def test_obround_flash_poly_differs_from_ellipse():
+    f = Flash("s", 0.0, 0.0, 2.0, 0.6, "O", 11)
+    stadium = flash_poly(f)
+    oval = ellipse_poly(0.0, 0.0, 1.0, 0.3)
+    st = _raster_poly(stadium, scale=80.0)
+    el = _raster_poly(oval, scale=80.0)
+    assert _iou(st, el) < 0.95
+    assert st.sum() > el.sum()
+    vs = _gerbervs_mask("O", stadium, 0.0, 0.0, 2.0, 0.6)
+    truth = _raster_poly(obround_poly(0.0, 0.0, 2.0, 0.6))
+    assert _iou(vs, truth) > 0.97
+
+
+def test_polygon_flash_is_ngon_not_ellipse():
+    f = Flash("s", 0.0, 0.0, 1.2, 1.2, "P", 12)
+    hexagon = flash_poly(f)
+    assert len(hexagon) == 6
+    circle = ellipse_poly(0.0, 0.0, 0.6, 0.6)
+    assert _iou(_raster_poly(hexagon), _raster_poly(circle)) < 0.97
+
+
+def test_aa_path_prims_are_not_filled():
+    assert not should_aa_fill_prim("path")
+    assert should_aa_fill_prim("flash")
+
+
+def test_aa_tile_downsample_has_no_far_ghosts(tmp_path):
+    from gerber_ocr.winforms_preview import write_aa_tile
+
+    src = Image.new("RGB", (256, 256), (0, 0, 0))
+    src.paste((220, 32, 120), (96, 96, 160, 160))
+    png = tmp_path / "src.png"
+    src.save(png)
+    out = tmp_path / "tile.png"
+    write_aa_tile(png, out, (0, 0, 256, 256), (64, 64))
+    tile = Image.open(out)
+    assert tile.getpixel((0, 0))[0] < 8
+    assert tile.getpixel((8, 8))[0] < 8
+    # dest square is 24..40; sample two pixels outside. BOX support is 4 src px = 1 dest px.
+    assert tile.getpixel((22, 32))[0] < 20
+    lz = src.resize((64, 64), Image.Resampling.LANCZOS)
+    # Lanczos may ring; coverage BOX must not be brighter far from the edge than inside-black.
+    assert tile.getpixel((16, 16))[0] <= lz.getpixel((16, 16))[0]
+
+
+def test_preview_pads_keep_kind_and_long_outline(tmp_path):
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr.pad_geom import PAD_OVERLAY_OUTLINE_MAX, pad_overlay_prims
+
+    n = 40
+    gbx = tmp_path / "macro.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\nG36*\n"
+        + "".join(
+            "X{0}Y{1}D{2}*\n".format(
+                int(round((0.8 * np.cos(2 * np.pi * i / n)) * 1e6)),
+                int(round((0.8 * np.sin(2 * np.pi * i / n)) * 1e6)),
+                2 if i == 0 else 1,
+            )
+            for i in range(n)
+        )
+        + "G37*\nM02*\n",
+        encoding="ascii",
+    )
+    layer = parse_gerber(str(gbx))
+    prims = pad_overlay_prims(layer)
+    assert prims
+    ring = prims[0].poly[:PAD_OVERLAY_OUTLINE_MAX]
+    assert len(ring) >= 32
+    assert overlay_draw_kind(prims[0]) == "poly"
+    line = "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}\t{6}".format(
+        prims[0].x,
+        prims[0].y,
+        prims[0].w,
+        prims[0].h,
+        "macro.gbx",
+        ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in ring),
+        overlay_draw_kind(prims[0]),
+    )
+    cols = line.split("\t")
+    assert len(cols) >= 7
+    assert cols[6] == "poly"
+    assert len(cols[5].split(";")) >= 32
+
+
+def test_preview_pads_write_aperture_kinds(tmp_path):
+    from gerber_ocr.winforms_preview import write_preview
+
+    gbx = tmp_path / "apers.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n"
+        "%ADD10C,1.0*%\n%ADD11R,1.2X0.6*%\n%ADD12O,2.0X0.6*%\n%ADD13P,1.0X6*%\n"
+        "D10*\nX0Y0D03*\nD11*\nX3000000Y0D03*\nD12*\nX6000000Y0D03*\n"
+        "D13*\nX9000000Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    write_preview(gbx, png)
+    kinds = [
+        ln.split("\t")[6]
+        for ln in png.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:]
+        if ln.strip()
+    ]
+    assert set(kinds) >= {"C", "R", "O", "P"}
+    assert "flash" not in kinds
+
+
+def test_cs_paint_has_no_pad_aa_overlay():
+    root = __import__("pathlib").Path(__file__).resolve().parents[1]
+    board = (root / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
+    main = (root / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+    paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "DrawPadEdgesAa" not in board
+    assert "void DrawOnePadFill" not in board
+    assert "CreateOblongPath" not in board
+    assert "CreatePolygonPath" not in board
+    assert "LooksLikeEllipse" not in board
+    assert "OverlayAa" in paint
+    assert "DrawImageUnscaled(_aa" in board
+    assert "Interval = 120" in main
+
+
+def test_smtmes_aa_tile_is_client_1to1():
+    root = __import__("pathlib").Path(__file__).resolve().parents[1]
+    preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
+    tile = preview[preview.find("def write_aa_tile") :]
+    assert "size=(dw, dh)" in tile
+    assert "dpi * 2" not in tile
+    assert "dw * 2" not in tile
+    fill = (root / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
+    body = fill[fill.find("def _fill_flash") : fill.find("def _stroke")]
+    assert "rounded_rectangle" in body
+    assert "polygon_poly" in body
+    assert "max(rw, rh)" in body
+
+
+def test_smtmes_raster_apertures_match_pil_flash():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.render import rasterize_layers
+
+    layer = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n"
+        "%ADD10C,1.0*%\n%ADD11R,1.2X0.6*%\n%ADD12O,2.0X0.6*%\n%ADD13P,1.0X6*%\n"
+        "D10*\nX0Y0D03*\nD11*\nX3000000Y0D03*\nD12*\nX7000000Y0D03*\n"
+        "D13*\nX11000000Y0D03*\nM02*\n",
+        path="apers.gbx",
+    )
+    img, _, _ = rasterize_layers(
+        [layer], dpi=2540, pad_mm=0.0, bounds=(-0.7, -0.5, 12.0, 0.5), size=(1270, 100)
+    )
+    arr = np.array(img) > 40
+    assert arr.any()
+
+    def crop_mm(xmin, xmax):
+        x0 = int(round((xmin + 0.7) * 100))
+        x1 = int(round((xmax + 0.7) * 100))
+        return arr[:, max(0, x0) : max(x0 + 1, x1)]
+
+    circle = crop_mm(-0.55, 0.55)
+    rect = crop_mm(2.35, 3.65)
+    stadium = crop_mm(5.95, 8.05)
+    hexagon = crop_mm(10.45, 11.55)
+    assert circle.any() and rect.any() and stadium.any() and hexagon.any()
+
+    def lit_bbox(m):
+        ys, xs = np.where(m)
+        return int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+
+    cw, ch = lit_bbox(circle)
+    assert abs(cw - ch) <= 3
+    sw, sh = lit_bbox(stadium)
+    assert sw > sh * 2
+    mid = stadium.shape[0] // 2
+    # Parallel sides of a stadium stay wide; an AABB ellipse would already neck in.
+    y = mid - 12
+    stadium_w = int(stadium[y].sum()) if 0 <= y < stadium.shape[0] else 0
+    ellipse_w = int(round(200.0 * np.sqrt(max(0.0, 1.0 - (12.0 / 30.0) ** 2))))
+    assert stadium_w > ellipse_w + 8
+    rw, rh = lit_bbox(rect)
+    assert rw > rh
+    hw, hh = lit_bbox(hexagon)
+    assert hw > 70 and hh > 70
+    # Hexagon is not a filled circle: columns away from center are shorter than the mid row.
+    hx = hexagon.shape[1] // 2
+    hy = hexagon.shape[0] // 2
+    mid_h = int(hexagon[:, hx].sum()) if hexagon[:, hx].any() else 0
+    edge_h = int(hexagon[:, max(0, hx - 28)].sum())
+    assert mid_h > edge_h + 4

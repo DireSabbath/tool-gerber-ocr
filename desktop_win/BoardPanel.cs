@@ -11,9 +11,8 @@ namespace GerberOcr.Desktop;
 
 /// <summary>
 /// GerView pcbImagePanel 1:1: Paint is Clear(Black) + DrawImage(_board).
-/// Fit downsamples onto the hwnd DC. Zoom upsamples into a 24bpp frame
-/// then PresentFrame 1:1. Vector AA tiles are LockBits-copied (libgdiplus
-/// DrawImage 32→24 paints black). Hair is 1px FillRectangle.
+/// smt-mes AA: wheel/drag nearest-neighbor blit; idle 120ms vector tile
+/// at client pixels (write_aa_tile / OverlayAa). Hair is 1px FillRectangle.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -594,8 +593,8 @@ sealed class BoardPanel : Panel
 
     /// <summary>
     /// GerView pcbImagePanel_Paint: fill black + DrawImage(_board) at scroll*scale.
-    /// NearestNeighbor keeps copper pixels sharp while zooming; vector AA
-    /// overlays after idle (smt-mes: fast blit during wheel, full redraw after).
+    /// smt-mes: wheel/drag is nearest-neighbor blit; idle 120ms full vector redraw
+    /// of the visible window at client pixels (write_aa_tile / OverlayAa).
     /// </summary>
     void PaintBoard(Graphics g)
     {
@@ -707,16 +706,13 @@ sealed class BoardPanel : Panel
         {
             var oldClip = _frameG.Clip;
             _frameG.SetClip(clip, CombineMode.Intersect);
-            _frameG.SmoothingMode = SmoothingMode.AntiAlias;
-            _frameG.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            _frameG.CompositingQuality = CompositingQuality.HighQuality;
+            _frameG.SmoothingMode = SmoothingMode.None;
+            _frameG.PixelOffsetMode = PixelOffsetMode.None;
+            _frameG.CompositingQuality = CompositingQuality.HighSpeed;
             _frameG.TranslateTransform(dx, dy);
             _frameG.ScaleTransform(ScaleFactorX, ScaleFactorY);
             DrawParts(_frameG);
             _frameG.ResetTransform();
-            _frameG.SmoothingMode = SmoothingMode.None;
-            _frameG.PixelOffsetMode = PixelOffsetMode.None;
-            _frameG.CompositingQuality = CompositingQuality.HighSpeed;
             _frameG.Clip = oldClip;
         }
     }
@@ -749,7 +745,6 @@ sealed class BoardPanel : Panel
         Rectangle vis = Rectangle.Intersect(dest, clip);
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
-        bool haveAa = _aa != null && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f;
         if (vis.Width > 0 && vis.Height > 0)
         {
             DrawBoardVis(g, vis, dx, dy, sx, sy);
@@ -757,18 +752,10 @@ sealed class BoardPanel : Panel
         }
         if (ShouldDrawParts())
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.CompositingQuality = CompositingQuality.HighQuality;
             g.TranslateTransform(dx, dy);
             g.ScaleTransform(ScaleFactorX, ScaleFactorY);
-            if (!haveAa && ScaleFactorX > 1.02f)
-                DrawPadEdgesAa(g);
             DrawParts(g);
             g.ResetTransform();
-            g.SmoothingMode = SmoothingMode.None;
-            g.PixelOffsetMode = PixelOffsetMode.None;
-            g.CompositingQuality = CompositingQuality.HighSpeed;
         }
         g.Clip = oldClip;
     }
@@ -877,7 +864,7 @@ sealed class BoardPanel : Panel
             var outline = ScreenPoly(gp);
             if (outline.Length >= 3)
             {
-                g.FillPolygon(glowPad, outline);
+                g.FillPolygon(glowPad, outline, FillMode.Winding);
                 g.DrawPolygon(sel, outline);
             }
             else
@@ -901,7 +888,7 @@ sealed class BoardPanel : Panel
             if (_findPulse && p.Selected)
             {
                 using var glow = new SolidBrush(Color.FromArgb(160, 242, 225, 74));
-                g.FillPolygon(glow, box);
+                g.FillPolygon(glow, box, FillMode.Winding);
             }
             g.DrawPolygon(p.Selected ? sel : pad, box);
             DrawPolarDot(g, p, px, py, pw, ph, deg, sel);
@@ -929,144 +916,6 @@ sealed class BoardPanel : Panel
                 g.DrawPolygon(ghost, box);
             }
         }
-    }
-
-    /// <summary>
-    /// Zoom-time pad fills in client pixels. A board-pixel FillEllipse under
-    /// ScaleTransform makes GDI+ AA look like flowers; only true circles use
-    /// FillEllipse, and only after mapping to screen pixels.
-    /// </summary>
-    void DrawPadEdgesAa(Graphics g)
-    {
-        if (GraphicPads.Count == 0)
-            return;
-        EnsurePadTints();
-        var state = g.Save();
-        g.ResetTransform();
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        g.CompositingQuality = CompositingQuality.HighQuality;
-        Color last = Color.Empty;
-        SolidBrush? fill = null;
-        try
-        {
-            foreach (var gp in GraphicPads)
-            {
-                Color tint = gp.Tint.IsEmpty ? Color.FromArgb(210, 32, 120) : gp.Tint;
-                if (tint.R < 8 && tint.G < 8 && tint.B < 8)
-                    continue;
-                if (fill == null || tint.ToArgb() != last.ToArgb())
-                {
-                    fill?.Dispose();
-                    fill = new SolidBrush(tint);
-                    last = tint;
-                }
-                DrawOnePadFill(g, gp, fill);
-            }
-        }
-        finally
-        {
-            fill?.Dispose();
-            g.Restore(state);
-        }
-    }
-
-    void DrawOnePadFill(Graphics g, GraphicPad gp, Brush fill)
-    {
-        float sx = Math.Max(ScaleFactorX, 1e-4f);
-        float sy = Math.Max(ScaleFactorY, 1e-4f);
-        int dx = ViewDx();
-        int dy = ViewDy();
-        float gw = (float)(Math.Abs(gp.W) * Ppm * sx);
-        float gh = (float)(Math.Abs(gp.H) * Ppm * sy);
-        if (gw < 0.8f && gh < 0.8f)
-            return;
-        float cx = dx + (float)((gp.X - Origin[0]) * Ppm * sx);
-        float cy = dy + (float)((Origin[3] - gp.Y) * Ppm * sy);
-        if (IsCirclePad(gp))
-        {
-            float d = Math.Max(Math.Max(gw, gh), 0.8f);
-            g.FillEllipse(fill, cx - d / 2f, cy - d / 2f, d, d);
-            return;
-        }
-        var outline = ClientPoly(gp, dx, dy, sx, sy);
-        if (outline.Length >= 3)
-        {
-            g.FillPolygon(fill, outline);
-            return;
-        }
-        g.FillRectangle(fill, cx - gw / 2f, cy - gh / 2f, Math.Max(gw, 0.8f), Math.Max(gh, 0.8f));
-    }
-
-    static bool IsCirclePad(GraphicPad gp)
-    {
-        double w = Math.Abs(gp.W), h = Math.Abs(gp.H);
-        double span = Math.Max(w, h);
-        if (span < 1e-9 || Math.Abs(w - h) > 0.08 * span)
-            return false;
-        if (gp.Pts == null || gp.Pts.Length < 8)
-            return false;
-        double rMin = double.MaxValue, rMax = 0;
-        for (int i = 0; i < gp.Pts.Length; i++)
-        {
-            double px = gp.Pts[i].X - gp.X;
-            double py = gp.Pts[i].Y - gp.Y;
-            double r = Math.Sqrt(px * px + py * py);
-            if (r < rMin) rMin = r;
-            if (r > rMax) rMax = r;
-        }
-        return rMax > 1e-9 && (rMax - rMin) / rMax <= 0.12;
-    }
-
-    PointF[] ClientPoly(GraphicPad gp, int dx, int dy, float sx, float sy)
-    {
-        var board = ScreenPoly(gp);
-        if (board.Length < 3)
-            return board;
-        var pts = new PointF[board.Length];
-        for (int i = 0; i < board.Length; i++)
-            pts[i] = new PointF(dx + board[i].X * sx, dy + board[i].Y * sy);
-        return pts;
-    }
-
-    void EnsurePadTints()
-    {
-        if (_board == null)
-            return;
-        foreach (var gp in GraphicPads)
-        {
-            if (!gp.Tint.IsEmpty)
-                continue;
-            Color tint = SamplePadTint(gp);
-            gp.Tint = tint.IsEmpty ? Color.FromArgb(1, 0, 0, 0) : tint;
-        }
-    }
-
-    Color SamplePadTint(GraphicPad gp)
-    {
-        if (_board == null)
-            return Color.Empty;
-        int cx = (int)Math.Round((gp.X - Origin[0]) * Ppm);
-        int cy = (int)Math.Round((Origin[3] - gp.Y) * Ppm);
-        int rad = Math.Max(1, (int)Math.Round(Math.Min(Math.Abs(gp.W), Math.Abs(gp.H)) * Ppm * 0.25));
-        int[] ox = { 0, rad, -rad, 0, 0, rad, -rad };
-        int[] oy = { 0, 0, 0, rad, -rad, rad, -rad };
-        for (int i = 0; i < ox.Length; i++)
-        {
-            Color c = SampleBoardPx(cx + ox[i], cy + oy[i]);
-            if (c.R >= 8 || c.G >= 8 || c.B >= 8)
-                return c;
-        }
-        return Color.Empty;
-    }
-
-    Color SampleBoardPx(int x, int y)
-    {
-        if (_board == null)
-            return Color.Empty;
-        if (x < 0 || y < 0 || x >= _board.Width || y >= _board.Height)
-            return Color.Empty;
-        return _board.GetPixel(x, y);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -2102,6 +1951,7 @@ sealed class GraphicPad
     public double H = 0.4;
     public bool Selected;
     public string Layer = "";
+    public string Kind = "";
     public PointD[] Pts = new PointD[0];
     public Color Tint;
 }
