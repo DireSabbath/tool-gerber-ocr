@@ -110,6 +110,7 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
     assert "_aaDest" in overlay
+    assert "_aaSrc" in overlay
     paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
     assert "OverlayAa" in paint
     assert "DrawPadEdgesAa" not in paint

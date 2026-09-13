@@ -270,6 +270,8 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "DrawImageUnscaled(_aa" in board
     assert "Interval = 120" in main
     assert "Interval = 16" in main
+    assert "Interval = 33" in main
+    assert "_board.Panning" in main
     assert "RequestAaTile(fast: true)" in main
     assert "--fast" in main
     req = main[main.find("void RequestAaTile") : main.find("string FacePng")]
@@ -286,7 +288,10 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
     assert "_aaDest" in overlay
+    assert "_aaSrc" in overlay
     assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
+    panfn = board[board.find("bool PanByScrollWindow") : board.find("void DrawGdiHair")]
+    assert "if (_aa != null)" in panfn
 
 
 def test_smtmes_aa_tile_is_client_1to1():

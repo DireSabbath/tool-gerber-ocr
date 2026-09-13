@@ -50,6 +50,7 @@ sealed class BoardPanel : Panel
     int _findPulseLeft;
     public float ScaleFactorX = 1f;
     public float ScaleFactorY = 1f;
+    public bool Panning => _panning;
     public Point CrossLocation => _last;
     public Point MouseMovePos => _last;
     public const double SelectCrossMm = 0.2;
@@ -223,7 +224,9 @@ sealed class BoardPanel : Panel
         // libgdiplus: downsample into a 24bpp Bitmap paints black; blit to the
         // hwnd DC works. Upsample to the hwnd DC paints black; 24bpp frame +
         // 1:1 PresentFrame works. Vector AA is copied with LockBits, never DrawImage.
-        return ScaleFactorX > 1.02f || (_aa != null && !_panning);
+        // Vector canvas is Image.new(W,H). Pixel-scrolling it AND restamping
+        // OverlayAa leaves C-shaped ghosts (smt-mes redraws the viewport).
+        return ScaleFactorX > 1.02f || _aa != null;
     }
 
     void HideScrollBars()
@@ -621,7 +624,7 @@ sealed class BoardPanel : Panel
             return;
         }
         EnsureFrame();
-        bool aa = !_panning && _aa != null;
+        bool aa = _aa != null;
         if (aa)
             PaintAaFrame(clip);
         else
@@ -670,8 +673,14 @@ sealed class BoardPanel : Panel
     {
         if (_aa == null)
             return;
-        // smt-mes PhotoImage stays at the last canvas origin until the next
-        // redraw(fast/full). Do not NN-stretch it (that was the 24× stairs).
+        // smt-mes PhotoImage follows w2s(vcx/vcy) until the next
+        // redraw(fast/full). Live dest from the current view origin; never
+        // keep a frozen _aaDest while also pixel-scrolling the frame.
+        float tsx = Math.Max(_aaSx, 1e-4f);
+        float tsy = Math.Max(_aaSy, 1e-4f);
+        _aaDest = new Point(
+            dx + (int)Math.Round(_aaSrc.X * tsx),
+            dy + (int)Math.Round(_aaSrc.Y * tsy));
         g.PixelOffsetMode = PixelOffsetMode.None;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.DrawImageUnscaled(_aa, _aaDest.X, _aaDest.Y);
@@ -685,8 +694,11 @@ sealed class BoardPanel : Panel
         int dy = ViewDy();
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
-        int ax = _aaDest.X;
-        int ay = _aaDest.Y;
+        float tsx = Math.Max(_aaSx, 1e-4f);
+        float tsy = Math.Max(_aaSy, 1e-4f);
+        int ax = dx + (int)Math.Round(_aaSrc.X * tsx);
+        int ay = dy + (int)Math.Round(_aaSrc.Y * tsy);
+        _aaDest = new Point(ax, ay);
         _frameG?.Dispose();
         _frameG = null;
         using (var g = Graphics.FromImage(_frame))
@@ -772,6 +784,10 @@ sealed class BoardPanel : Panel
     {
         if (sdx == 0 && sdy == 0)
             return true;
+        // smt-mes on_drag_r: redraw(fast=True) the whole viewport. Do not
+        // ScrollWindow the last Image.new canvas — that plus OverlayAa is the ghost.
+        if (_aa != null)
+            return false;
         if (!UseFrameCache() || ScaleFactorX <= 1.02f)
             return false;
         int w = ClientSize.Width;

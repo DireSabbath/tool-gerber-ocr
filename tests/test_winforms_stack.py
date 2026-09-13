@@ -151,6 +151,7 @@ def test_winforms_project_is_gerview_stack():
     assert "SW_INVALIDATE" not in panfn
     assert "PaintBoard" in panfn
     assert "_scratch" in panfn
+    assert "if (_aa != null)" in panfn
     assert "OnMono" not in panfn
     assert "Format24bppRgb" in src[src.find("void EnsureFrame") : src.find("void PresentFrame")]
     assert "HorizontalScroll.Visible" in src
@@ -174,6 +175,8 @@ def test_winforms_project_is_gerview_stack():
     assert "ScheduleAaTile" in src
     assert "Interval = 120" in src
     assert "Interval = 16" in src
+    assert "Interval = 33" in src
+    assert "_board.Panning" in src
     assert "--fast" in src
     assert "RequestAaTile(fast: true)" in src
     assert "--gerber" in src

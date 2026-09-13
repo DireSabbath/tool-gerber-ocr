@@ -216,6 +216,14 @@ sealed class MainForm : Form
         {
             _aaFastTimer.Stop();
             RequestAaTile(fast: true);
+            // smt-mes on_drag_r: keep fast-redrawing every 33ms while dragging.
+            if (_board.Panning)
+            {
+                _aaFastTimer.Interval = 33;
+                _aaFastTimer.Start();
+            }
+            else
+                _aaFastTimer.Interval = 16;
         };
         _aaTimer.Tick += (_, _) =>
         {
@@ -5116,7 +5124,20 @@ sealed class MainForm : Form
 
     void ScheduleAaTile()
     {
-        // smt-mes _request_fast_redraw(16) then _request_full_redraw(120).
+        // smt-mes on_wheel: _request_fast_redraw(16) then _request_full_redraw(120).
+        // smt-mes on_drag_r: redraw(fast=True) every 33ms while moving; full after idle.
+        if (_board.Panning)
+        {
+            if (!_aaFastTimer.Enabled)
+            {
+                _aaFastTimer.Interval = 33;
+                _aaFastTimer.Start();
+            }
+            _aaTimer.Stop();
+            _aaTimer.Start();
+            return;
+        }
+        _aaFastTimer.Interval = 16;
         _aaFastTimer.Stop();
         _aaFastTimer.Start();
         _aaTimer.Stop();
