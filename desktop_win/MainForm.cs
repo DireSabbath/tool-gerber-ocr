@@ -35,6 +35,7 @@ sealed class MainForm : Form
     bool _previewLive;
     bool _tileBusy;
     bool _aaPending;
+    Process? _tileServer;
     string? _source;
     string? _previewPng;
     string[] _files = Array.Empty<string>();
@@ -216,6 +217,11 @@ sealed class MainForm : Form
             RequestAaTile();
         };
         _board.ViewIdle += ScheduleAaTile;
+        FormClosed += (_, _) =>
+        {
+            _aaTimer.Stop();
+            StopTileServer();
+        };
         AllowDrop = true;
         DragEnter += pcbImagePanel_DragEnter;
         DragDrop += pcbImagePanel_DragDrop;
@@ -4144,6 +4150,7 @@ sealed class MainForm : Form
                 LoadBitmap(png, keepMarks: _previewLive);
             }
             ApplySidecar(Path.ChangeExtension(png, ".meta"), files[0]);
+            try { EnsureTileServer(); } catch { }
             ScheduleAaTile();
             after?.Invoke();
         }, live: msg => ApplyPreviewStage(png, files[0], msg));
@@ -4263,6 +4270,7 @@ sealed class MainForm : Form
         psi.WorkingDirectory = root;
         psi.EnvironmentVariables["PYTHONUTF8"] = "1";
         psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+        psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
         string pyPath = psi.EnvironmentVariables["PYTHONPATH"] ?? "";
         if (pyPath.Length == 0)
             psi.EnvironmentVariables["PYTHONPATH"] = root;
@@ -4288,13 +4296,142 @@ sealed class MainForm : Form
         proc.Start();
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
-        proc.WaitForExit(600_000);
+        if (!proc.WaitForExit(600_000))
+        {
+            try { proc.Kill(); } catch { }
+        }
+        try { proc.WaitForExit(); } catch { }
         return new PyResult
         {
             Code = proc.HasExited ? proc.ExitCode : 1,
             Error = err.ToString().Trim(),
             Output = output.ToString(),
         };
+    }
+
+    ProcessStartInfo PythonStart(string arguments, bool stdin)
+    {
+        string python = _args.Python ?? "python";
+        var psi = new ProcessStartInfo
+        {
+            FileName = python,
+            Arguments = arguments,
+            UseShellExecute = false,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+            RedirectStandardInput = stdin,
+            CreateNoWindow = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        string root = AppRoot();
+        psi.WorkingDirectory = root;
+        psi.EnvironmentVariables["PYTHONUTF8"] = "1";
+        psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+        psi.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
+        string pyPath = psi.EnvironmentVariables["PYTHONPATH"] ?? "";
+        if (pyPath.Length == 0)
+            psi.EnvironmentVariables["PYTHONPATH"] = root;
+        else if (pyPath.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0)
+            psi.EnvironmentVariables["PYTHONPATH"] = root + Path.PathSeparator + pyPath;
+        return psi;
+    }
+
+    void StopTileServer()
+    {
+        var p = _tileServer;
+        _tileServer = null;
+        if (p == null)
+            return;
+        try
+        {
+            if (!p.HasExited)
+            {
+                try
+                {
+                    p.StandardInput.WriteLine("quit");
+                    p.StandardInput.Flush();
+                }
+                catch { }
+                if (!p.WaitForExit(800))
+                {
+                    try { p.Kill(); } catch { }
+                    try { p.WaitForExit(); } catch { }
+                }
+            }
+        }
+        catch { }
+        try { p.Dispose(); } catch { }
+    }
+
+    bool EnsureTileServer()
+    {
+        if (_tileServer != null && !_tileServer.HasExited)
+            return true;
+        StopTileServer();
+        var p = new Process { StartInfo = PythonStart("-u -m gerber_ocr tile --serve", stdin: true) };
+        p.ErrorDataReceived += (_, ev) => { };
+        p.Start();
+        p.BeginErrorReadLine();
+        _tileServer = p;
+        return true;
+    }
+
+    PyResult RunTile(string tileArgs)
+    {
+        try
+        {
+            if (EnsureTileServer() && _tileServer != null)
+            {
+                var output = new StringBuilder();
+                _tileServer.StandardInput.WriteLine(tileArgs);
+                _tileServer.StandardInput.Flush();
+                while (true)
+                {
+                    var read = _tileServer.StandardOutput.ReadLineAsync();
+                    if (!read.Wait(120000))
+                        break;
+                    string? line = read.Result;
+                    if (line == null)
+                        break;
+                    output.AppendLine(line);
+                    if (line.StartsWith("stage=aa-", StringComparison.Ordinal))
+                        return new PyResult { Code = 0, Output = output.ToString() };
+                }
+            }
+        }
+        catch
+        {
+        }
+        StopTileServer();
+        return RunPython("-u -m gerber_ocr tile " + tileArgs, _ => { });
+    }
+
+    static bool AaTileIsVector(PyResult? rc, string outp)
+    {
+        try
+        {
+            string stagePath = Path.ChangeExtension(outp, ".stage");
+            if (File.Exists(stagePath))
+            {
+                string s = File.ReadAllText(stagePath, Encoding.UTF8).Trim();
+                if (s == "stage=aa-vector")
+                    return true;
+                if (s.StartsWith("stage=aa-", StringComparison.Ordinal))
+                    return false;
+            }
+        }
+        catch
+        {
+        }
+        if (rc == null || string.IsNullOrEmpty(rc.Output))
+            return false;
+        foreach (var line in rc.Output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (line == "stage=aa-vector")
+                return true;
+        }
+        return false;
     }
 
     static string Q(string s)
@@ -4979,7 +5116,7 @@ sealed class MainForm : Form
         var sb = new StringBuilder();
         sb.AppendFormat(
             CultureInfo.InvariantCulture,
-            "-m gerber_ocr tile --image={0} -o={1} --src={2},{3},{4},{5} --size={6},{7} --origin={8},{9},{10},{11} --ppm={12}",
+            "--image={0} -o={1} --src={2},{3},{4},{5} --size={6},{7} --origin={8},{9},{10},{11} --ppm={12}",
             Q(_previewPng!),
             Q(outp),
             src.X,
@@ -5002,14 +5139,14 @@ sealed class MainForm : Form
         string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
         if (File.Exists(cache))
             sb.Append(" --cache=").Append(Q(cache));
-        string arguments = sb.ToString();
+        string tileArgs = sb.ToString();
         _tileBusy = true;
         _aaPending = false;
         _meta.Text = "抗锯齿中";
         var worker = new BackgroundWorker();
         worker.DoWork += (_, e) =>
         {
-            e.Result = RunPython(arguments, _ => { });
+            e.Result = RunTile(tileArgs);
         };
         worker.RunWorkerCompleted += (_, e) =>
         {
@@ -5035,17 +5172,7 @@ sealed class MainForm : Form
                     _meta.Text = "抗锯齿失败 " + (rc == null ? "" : (rc.Code + " " + rc.Error));
                     return;
                 }
-                bool vector = false;
-                string stdout = rc.Output ?? "";
-                foreach (var line in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (line == "stage=aa-vector")
-                    {
-                        vector = true;
-                        break;
-                    }
-                }
-                if (!vector)
+                if (!AaTileIsVector(rc, outp))
                 {
                     _meta.Text = "抗锯齿跳过";
                     return;

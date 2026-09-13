@@ -281,11 +281,12 @@ def test_smtmes_aa_tile_is_client_1to1():
     assert "dw * 2" not in tile
     assert "stage=aa-" in tile or "_emit_aa_stage" in tile
     assert "png-fallback" in tile
-    assert "load_job_cache(cache)" in tile
+    assert "load_job_cache(cache)" in tile or "_load_job_cache_mem" in tile
     assert "if origin is None" not in tile
     assert "assemble_loaded_job" not in parse
     assert "run_pipeline" not in parse
     assert "full_masks=False" in parse
+    assert "with_suffix(\".stage\")" in preview or 'with_suffix(".stage")' in preview
     fill = (root / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     body = fill[fill.find("def _fill_flash") : fill.find("def _stroke")]
     assert "rounded_rectangle" in body
