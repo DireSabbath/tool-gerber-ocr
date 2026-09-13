@@ -279,6 +279,10 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
             _emit_stage("layers", "", stage)
     except Exception:
         pass
+    try:
+        write_job_cache(out_png.with_suffix(".job.pkl"), layers, origin, ppm)
+    except Exception as exc:
+        sys.stderr.write("job-cache: {0}\n".format(exc))
     gerber_files = [path for path, _g in gerbers]
     if gerber_files:
         result = run_pipeline(
@@ -497,7 +501,9 @@ def load_job_cache(path):
 
 
 def _parse_job(gerber):
-    from .load_job import assemble_loaded_job, parse_import_path
+    """Parse Gerber/DXF for a 1:1 idle tile. Skip OCR and the import pipeline."""
+    from .load_job import parse_import_path, preview_dpi
+    from .view_layers import build_view_layers
 
     files, _ = _files_for(gerber)
     parsed: dict = {}
@@ -509,10 +515,19 @@ def _parse_job(gerber):
         elif kind == "dxf":
             drawing, _note = value
             dxf_parsed[path] = drawing
-    _result, layers, origin, ppm, _note = assemble_loaded_job(
-        files, parsed, dxf_parsed, do_ocr=False
+    layers, origin, ppm = build_view_layers(
+        files,
+        dpi=preview_dpi(max(len(files), 1)),
+        parsed=parsed,
+        drawings=dxf_parsed,
+        full_masks=False,
     )
     return layers, origin, float(ppm)
+
+
+def _emit_aa_stage(kind: str) -> None:
+    sys.stdout.write("stage=aa-{0}\n".format(kind))
+    sys.stdout.flush()
 
 
 def _tile_lit(im) -> bool:
@@ -547,8 +562,12 @@ def write_aa_tile(
     origin=None,
     ppm: float | None = None,
     cache=None,
-) -> None:
-    """smt-mes idle full redraw: vector at client W×H (1:1). Wheel stays NN blit."""
+) -> str:
+    """smt-mes idle full redraw: vector at client W×H (1:1). Wheel stays NN blit.
+
+    Returns 'vector', 'vector-error', or 'png'. Cache origin/ppm always win over CLI
+    (WinForms always passes --origin/--ppm, which may be the BoardPanel default).
+    """
     import math
 
     from PIL import Image
@@ -566,34 +585,32 @@ def write_aa_tile(
     ix1 = int(math.ceil(sx + max(sw, 1.0)))
     iy1 = int(math.ceil(sy + max(sh, 1.0)))
 
-    def png_fallback() -> None:
+    def png_fallback() -> str:
         x0 = max(0, ix0)
         y0 = max(0, iy0)
         x1 = min(im.width, max(ix1, x0 + 1))
         y1 = min(im.height, max(iy1, y0 + 1))
         if x1 <= x0 or y1 <= y0:
             Image.new("RGB", (dw, dh), (0, 0, 0)).save(out_png)
-            return
-        _resize_aa(im.crop((x0, y0, x1, y1)), (dw, dh)).save(out_png)
+        else:
+            _resize_aa(im.crop((x0, y0, x1, y1)), (dw, dh)).save(out_png)
+        _emit_aa_stage("png-fallback")
+        return "png"
 
+    cli_origin, cli_ppm = origin, ppm
     layers = None
     if cache:
         try:
-            layers, origin_c, ppm_c = load_job_cache(cache)
-            if origin is None:
-                origin = origin_c
-            if ppm is None:
-                ppm = ppm_c
+            layers, origin, ppm = load_job_cache(cache)
         except Exception as exc:
             sys.stderr.write("aa-cache: {0}\n".format(exc))
             layers = None
     if layers is None and gerber:
         try:
             layers, origin0, ppm0 = _parse_job(gerber)
-            if origin is None:
-                origin = origin0
-            if ppm is None:
-                ppm = ppm0
+            # PNG pixels live in the sidecar frame. CLI origin/ppm come from .meta.
+            origin = cli_origin if cli_origin is not None else origin0
+            ppm = cli_ppm if cli_ppm is not None else ppm0
         except Exception as exc:
             sys.stderr.write("aa-gerber: {0}\n".format(exc))
             layers = None
@@ -618,9 +635,11 @@ def write_aa_tile(
             )
             if tile.size == (8, 8) and (dw > 8 or dh > 8):
                 raise RuntimeError("aa-vector-empty")
-            if tile.size[0] >= 8 and tile.size[1] >= 8 and _tile_lit(tile):
-                tile.save(out_png)
-                return
+            tile.save(out_png)
+            _emit_aa_stage("vector")
+            return "vector"
         except Exception as exc:
             sys.stderr.write("aa-vector: {0}\n".format(exc))
-    png_fallback()
+            _emit_aa_stage("vector-error")
+            return "vector-error"
+    return png_fallback()

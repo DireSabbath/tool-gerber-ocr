@@ -275,14 +275,25 @@ def test_smtmes_aa_tile_is_client_1to1():
     root = __import__("pathlib").Path(__file__).resolve().parents[1]
     preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
     tile = preview[preview.find("def write_aa_tile") :]
+    parse = preview[preview.find("def _parse_job") : preview.find("def _emit_aa_stage")]
     assert "size=(dw, dh)" in tile
     assert "dpi * 2" not in tile
     assert "dw * 2" not in tile
+    assert "stage=aa-" in tile or "_emit_aa_stage" in tile
+    assert "png-fallback" in tile
+    assert "load_job_cache(cache)" in tile
+    assert "if origin is None" not in tile
+    assert "assemble_loaded_job" not in parse
+    assert "run_pipeline" not in parse
+    assert "full_masks=False" in parse
     fill = (root / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     body = fill[fill.find("def _fill_flash") : fill.find("def _stroke")]
     assert "rounded_rectangle" in body
     assert "polygon_poly" in body
     assert "max(rw, rh)" in body
+    idx = fill[fill.find("def _index_window") : fill.find("def rasterize_layers")]
+    assert "0.40" not in idx
+    assert "qarea" not in idx
 
 
 def test_smtmes_raster_apertures_match_pil_flash():

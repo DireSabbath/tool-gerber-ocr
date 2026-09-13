@@ -553,17 +553,44 @@ def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Im
 
 
 def layer_vector_window(layer: ViewLayer) -> bool:
-    """True when this gerber can be re-rasterized in a zoom window (no F9/overlay transform)."""
+    """True when this gerber can be re-rasterized in a zoom window (no flip/rot/angle)."""
     if layer.kind != "gerber" or not layer.visible:
         return False
     if layer.parsed is None:
         return False
     if layer.flip_x or getattr(layer, "flip_y", False) or layer.rot180:
         return False
+    ang = float(getattr(layer, "angle", 0.0) or 0.0)
+    return abs(ang) < 1e-6
+
+
+def _preview_ppm(
+    bounds_mm: tuple[float, float, float, float],
+    src_px: tuple[int, int, int, int] | None,
+    dpi: float,
+) -> float:
+    if src_px is not None:
+        ix0, _iy0, ix1, _iy1 = (int(v) for v in src_px)
+        span_x = max(float(bounds_mm[2]) - float(bounds_mm[0]), 1e-9)
+        return float(max(ix1 - ix0, 1)) / span_x
+    return float(dpi) / 25.4
+
+
+def _vector_bounds(
+    layer: ViewLayer,
+    bounds_mm: tuple[float, float, float, float],
+    ppm_preview: float,
+) -> tuple[float, float, float, float]:
+    """offset_x/y are preview-bitmap pixels (display_mask np.roll). Shift the mm window."""
     ox = float(getattr(layer, "offset_x", 0.0) or 0.0)
     oy = float(getattr(layer, "offset_y", 0.0) or 0.0)
-    ang = float(getattr(layer, "angle", 0.0) or 0.0)
-    return abs(ox) < 0.5 and abs(oy) < 0.5 and abs(ang) < 1e-6
+    if abs(ox) < 1e-9 and abs(oy) < 1e-9:
+        return bounds_mm
+    ppm = max(float(ppm_preview), 1e-9)
+    ox_mm = ox / ppm
+    oy_mm = oy / ppm
+    xmin, ymin, xmax, ymax = bounds_mm
+    return (xmin - ox_mm, ymin + oy_mm, xmax - ox_mm, ymax + oy_mm)
 
 
 def _mask_window(
@@ -611,6 +638,7 @@ def compose_window(
         return Image.new("RGB", (8, 8), BG)
     ppm = float(dpi) / 25.4
     xmin, ymin, xmax, ymax = bounds_mm
+    ppm_preview = _preview_ppm(bounds_mm, src_px, dpi)
     if size is not None:
         w = max(1, int(size[0]))
         h = max(1, int(size[1]))
@@ -626,7 +654,7 @@ def compose_window(
                 [layer.parsed],
                 dpi=float(dpi),
                 pad_mm=0.0,
-                bounds=bounds_mm,
+                bounds=_vector_bounds(layer, bounds_mm, ppm_preview),
                 bg=0,
                 fg=255,
                 size=(w, h),

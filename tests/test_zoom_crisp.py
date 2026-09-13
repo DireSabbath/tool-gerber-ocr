@@ -65,6 +65,30 @@ def test_negative_polarity_still_vectors():
     assert layer_vector_window(vl)
 
 
+def test_nudge_offset_still_vectors():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.view_layers import ViewLayer, compose_window
+
+    g = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        path="nudge.gbx",
+    )
+    vl = ViewLayer(
+        "n",
+        "nudge.gbx",
+        "gerber",
+        (210, 32, 120),
+        parsed=g,
+        view_kind="copper",
+        offset_x=6.0,
+        offset_y=0.0,
+    )
+    assert layer_vector_window(vl)
+    img = compose_window([vl], (-1.0, -1.0, 1.0, 1.0), 254.0, size=(40, 40))
+    arr = np.array(img)
+    assert arr.max() > 40
+
+
 def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     root = Path(__file__).resolve().parents[1]
     cs = "\n".join(p.read_text(encoding="utf-8") for p in (root / "desktop_win").glob("*.cs"))

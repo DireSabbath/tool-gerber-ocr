@@ -173,6 +173,13 @@ def test_winforms_project_is_gerview_stack():
     assert "--gerber" in src
     assert "--cache=" in src
     assert "--origin=" in src
+    assert "stage=aa-vector" in src
+    assert "public string Output" in src
+    start_py = src[src.find("void StartPython") : src.find("sealed class PyResult")]
+    assert "if (_aaPending)" in start_py
+    req = src[src.find("void RequestAaTile") : src.find("string FacePng")]
+    assert "foreach (var gpath in gerbers)" in req
+    assert "stage=aa-vector" in req
     preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
     assert "write_aa_tile" in preview
     assert "_resize_aa" in preview
@@ -180,9 +187,14 @@ def test_winforms_project_is_gerview_stack():
     assert "LANCZOS" not in preview
     assert "compose_window" in preview
     tile_fn = preview[preview.find("def write_aa_tile") :]
+    parse_fn = preview[preview.find("def _parse_job") : preview.find("def _emit_aa_stage")]
     assert "size=(dw, dh)" in tile_fn
     assert "dpi * 2" not in tile_fn
     assert "dw * 2" not in tile_fn
+    assert "_emit_aa_stage" in preview
+    assert "png-fallback" in tile_fn
+    assert "assemble_loaded_job" not in parse_fn
+    assert "full_masks=False" in parse_fn
     assert "rounded_rectangle" in (ROOT / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     assert "write_job_cache" in preview
     assert "save_preview_outputs" in preview
@@ -192,6 +204,7 @@ def test_winforms_project_is_gerview_stack():
     assert "im.height - 1 - iy1" in preview
     main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "--gerber" in main_py
+    assert 'action="append"' in main_py or "action='append'" in main_py
     assert "--cache" in main_py
     assert "--boxes" in main_py
     assert "--png" in main_py
@@ -770,7 +783,9 @@ def test_winforms_aa_tile_vector_window(tmp_path):
     assert vec_unique >= 40
 
 
-def test_aa_tile_wrong_origin_falls_back_to_png(tmp_path):
+def test_aa_tile_cache_ignores_wrong_cli_origin(tmp_path):
+    """WinForms always sends --origin/--ppm. A stale default must not PNG-upsample."""
+    import numpy as np
     from PIL import Image
 
     gbx = tmp_path / "pad.gbx"
@@ -792,19 +807,59 @@ def test_aa_tile_wrong_origin_falls_back_to_png(tmp_path):
     ys = [p[1] for p in hits]
     src = (float(min(xs)), float(min(ys)), float(max(xs) - min(xs) + 1), float(max(ys) - min(ys) + 1))
     dest = (120, 120)
-    bad_origin = [v + 5000.0 for v in meta["origin"]]
-    out = tmp_path / "fallback.png"
-    winforms_preview.write_aa_tile(
-        png,
-        out,
-        src,
-        dest,
-        gerber=gbx,
-        origin=bad_origin,
-        ppm=meta["ppm"],
-        cache=png.with_suffix(".job.pkl"),
+    png_only = tmp_path / "png.png"
+    truth = tmp_path / "truth.png"
+    bad = tmp_path / "bad-origin.png"
+    cs_default = tmp_path / "cs-default.png"
+    assert winforms_preview.write_aa_tile(png, png_only, src, dest) == "png"
+    assert (
+        winforms_preview.write_aa_tile(
+            png,
+            truth,
+            src,
+            dest,
+            gerber=gbx,
+            origin=meta["origin"],
+            ppm=meta["ppm"],
+            cache=png.with_suffix(".job.pkl"),
+        )
+        == "vector"
     )
-    tile = Image.open(out)
+    bad_origin = [v + 5000.0 for v in meta["origin"]]
+    assert (
+        winforms_preview.write_aa_tile(
+            png,
+            bad,
+            src,
+            dest,
+            gerber=gbx,
+            origin=bad_origin,
+            ppm=meta["ppm"],
+            cache=png.with_suffix(".job.pkl"),
+        )
+        == "vector"
+    )
+    assert (
+        winforms_preview.write_aa_tile(
+            png,
+            cs_default,
+            src,
+            dest,
+            gerber=gbx,
+            origin=[0.0, 0.0, 1.0, 1.0],
+            ppm=7.086614173228346,
+            cache=png.with_suffix(".job.pkl"),
+        )
+        == "vector"
+    )
+    a_png = np.array(Image.open(png_only).convert("RGB"), dtype=np.int16)
+    a_truth = np.array(Image.open(truth).convert("RGB"), dtype=np.int16)
+    a_bad = np.array(Image.open(bad).convert("RGB"), dtype=np.int16)
+    a_cs = np.array(Image.open(cs_default).convert("RGB"), dtype=np.int16)
+    assert float(np.abs(a_truth - a_png).mean()) > 8.0
+    assert float(np.abs(a_bad - a_truth).mean()) < 1.0
+    assert float(np.abs(a_cs - a_truth).mean()) < 1.0
+    tile = Image.open(bad)
     assert tile.size == dest
     reds = {tile.getpixel((x, dest[1] // 2))[0] for x in range(tile.size[0])}
     assert max(reds) > 80
@@ -838,6 +893,7 @@ def test_tile_cli_accepts_negative_origin(tmp_path):
     )
     assert rc.returncode == 0, rc.stderr + rc.stdout
     assert out.is_file() and out.stat().st_size > 50
+    assert "stage=aa-png-fallback" in (rc.stdout or "")
 
 
 def test_winforms_preview_111_and_lamp(tmp_path):
