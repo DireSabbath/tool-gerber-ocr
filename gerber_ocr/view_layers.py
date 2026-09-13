@@ -671,8 +671,10 @@ def compose_window(
             )
             gray = np.array(img)
             if gray.shape != (h, w):
-                img = img.resize((w, h), Image.NEAREST)
-                gray = np.array(img)
+                # smt-mes Image.new(W,H) is exact. Never NN-upsample a vector raster.
+                canvas = Image.new("L", (w, h), 0)
+                canvas.paste(img, (0, 0))
+                gray = np.array(canvas)
             m = gray > 20
             if not getattr(layer, "positive", True):
                 m = np.logical_not(m)
