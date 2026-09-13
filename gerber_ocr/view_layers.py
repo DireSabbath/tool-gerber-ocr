@@ -650,6 +650,10 @@ def compose_window(
         if layer.kind != "gerber" or not layer.visible:
             continue
         if layer_vector_window(layer):
+            kw = dict(raster_kwargs_for(layer.view_kind))
+            kw["skip_large_outlines"] = False
+            kw["draw_strokes"] = True
+            kw["max_stroke_mm"] = 1e9
             img, _, _ = rasterize_layers(
                 [layer.parsed],
                 dpi=float(dpi),
@@ -658,7 +662,7 @@ def compose_window(
                 bg=0,
                 fg=255,
                 size=(w, h),
-                **raster_kwargs_for(layer.view_kind),
+                **kw,
             )
             gray = np.array(img)
             if gray.shape != (h, w):

@@ -295,6 +295,10 @@ def test_smtmes_aa_tile_is_client_1to1():
     idx = fill[fill.find("def _index_window") : fill.find("def rasterize_layers")]
     assert "0.40" not in idx
     assert "qarea" not in idx
+    layers = (root / "gerber_ocr" / "view_layers.py").read_text(encoding="utf-8")
+    win = layers[layers.find("def compose_window") :]
+    assert 'kw["skip_large_outlines"] = False' in win
+    assert 'kw["draw_strokes"] = True' in win
 
 
 def test_smtmes_raster_apertures_match_pil_flash():
@@ -349,3 +353,90 @@ def test_smtmes_raster_apertures_match_pil_flash():
     mid_h = int(hexagon[:, hx].sum()) if hexagon[:, hx].any() else 0
     edge_h = int(hexagon[:, max(0, hx - 28)].sum())
     assert mid_h > edge_h + 4
+
+
+def test_notched_pour_zoom_is_vector_not_png_upsample(tmp_path):
+    """User screenshot: magenta G36 pour NN-zoomed into giant stairs. Idle tile must redraw."""
+    from gerber_ocr.winforms_preview import write_aa_tile, write_preview
+
+    gbx = tmp_path / "notch.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\nG36*\n"
+        "X0Y0D02*\nX12000000Y0D01*\nX12000000Y8000000D01*\n"
+        "X9000000Y8000000D01*\nX9000000Y5500000D01*\n"
+        "X3000000Y5500000D01*\nX3000000Y8000000D01*\n"
+        "X0Y8000000D01*\nX0Y0D01*\nG37*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = write_preview(gbx, png)
+    img = Image.open(png)
+    pix = img.load()
+    hits = [
+        (x, y)
+        for y in range(img.height)
+        for x in range(img.width)
+        if pix[x, y][0] > 40
+    ]
+    assert hits
+    xs = [p[0] for p in hits]
+    ys = [p[1] for p in hits]
+    src = (
+        float(min(xs)),
+        float(min(ys)),
+        float(max(xs) - min(xs) + 1),
+        float(max(ys) - min(ys) + 1),
+    )
+    dest = (360, 240)
+    vector = tmp_path / "vec.png"
+    assert (
+        write_aa_tile(
+            png,
+            vector,
+            src,
+            dest,
+            origin=meta["origin"],
+            ppm=meta["ppm"],
+            cache=png.with_suffix(".job.pkl"),
+        )
+        == "vector"
+    )
+    crop = img.crop(
+        (
+            int(src[0]),
+            int(src[1]),
+            int(src[0] + src[2]),
+            int(src[1] + src[3]),
+        )
+    )
+    nn = crop.resize(dest, Image.Resampling.NEAREST)
+    vec_im = Image.open(vector).convert("RGB")
+    nn_a = np.array(nn.convert("RGB"))
+    vec_a = np.array(vec_im)
+    assert vec_a.shape == nn_a.shape
+    assert float(np.abs(vec_a.astype(np.int16) - nn_a.astype(np.int16)).mean()) > 4.0
+
+
+def test_compose_window_keeps_large_copper_pour():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.view_layers import ViewLayer, compose_window, layer_vector_window
+
+    g = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\nG36*\n"
+        "X0Y0D02*\nX12000000Y0D01*\nX12000000Y8000000D01*\n"
+        "X0Y8000000D01*\nX0Y0D01*\nG37*\nM02*\n",
+        path="pour.gtl",
+    )
+    vl = ViewLayer(
+        "pour.gtl",
+        "pour.gtl",
+        "gerber",
+        (210, 32, 120),
+        parsed=g,
+        view_kind="copper",
+    )
+    assert layer_vector_window(vl)
+    img = compose_window([vl], (-0.5, -0.5, 12.5, 8.5), 254.0, size=(200, 120))
+    arr = np.array(img)
+    assert arr.max() > 80
+    assert (arr[:, :, 0] > 80).sum() > 8000

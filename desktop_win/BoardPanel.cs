@@ -629,6 +629,10 @@ sealed class BoardPanel : Panel
     {
         if (_board == null || vis.Width <= 0 || vis.Height <= 0)
             return;
+        // Zoomed gerber is OverlayAa 1:1 vector only. NN blit of the preview PNG
+        // is the magenta stair-step fill (user screenshot). Fit view still uses PNG.
+        if (ScaleFactorX > 1.02f)
+            return;
         float srcX = (vis.X - dx) / sx;
         float srcY = (vis.Y - dy) / sy;
         float srcW = vis.Width / sx;
