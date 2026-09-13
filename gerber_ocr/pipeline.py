@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
@@ -502,6 +502,93 @@ def run_pipeline(
         all_files=all_files,
         side=work_side,
     )
+
+
+def silk_layers_from_view(layers) -> list[GerberLayer]:
+    """Pick silkscreen Gerber layers from a preview job cache."""
+    silk: list[GerberLayer] = []
+    fallback: list[GerberLayer] = []
+    for vl in layers or []:
+        parsed = getattr(vl, "parsed", None)
+        if parsed is None:
+            continue
+        vk = str(getattr(vl, "view_kind", "") or "").lower()
+        if vk == "silk":
+            silk.append(parsed)
+        elif vk not in ("coord", "outline") and has_stroke_silk(parsed):
+            fallback.append(parsed)
+    return silk or fallback
+
+
+def placements_to_components(placements: list[Placement]) -> list[Component]:
+    comps: list[Component] = []
+    for p in placements:
+        pads = list(p.pads or ())
+        comps.append(
+            Component(
+                x=float(p.x),
+                y=float(p.y),
+                rotation=float(p.rotation),
+                pad_count=int(p.pad_count or len(pads) or 0),
+                width=float(p.width or 0.4),
+                height=float(p.height or 0.4),
+                pads=pads,
+                source=str(p.source or "paste"),
+                refdes=str(p.refdes or ""),
+                part=str(p.part or ""),
+            )
+        )
+    return comps
+
+
+def ocr_existing_placements(
+    placements: list[Placement],
+    silk: list[GerberLayer],
+    *,
+    roi_ocr: bool = True,
+) -> tuple[list[Placement], list[str]]:
+    """Append silkscreen OCR onto existing coords. Does not recluster pads."""
+    notes: list[str] = []
+    if not placements:
+        notes.append("没有零件，无法追加丝印识别")
+        return list(placements), notes
+    comps = placements_to_components(placements)
+    hits = []
+    readable = [sl for sl in (silk or []) if has_stroke_silk(sl)]
+    if silk and not readable:
+        notes.append("未检测到笔画丝印，跳过整板 OCR")
+    for sl in readable:
+        hits.extend(ocr_silk_layer(sl))
+    if roi_ocr and comps and readable:
+        hits.extend(ocr_component_rois(readable[0], comps, radius_mm=10.5, dpi=520))
+    matched = match_hits_to_components(comps, hits, fill=False)
+    by_xy = {(round(m.x, 3), round(m.y, 3)): m for m in matched}
+    out: list[Placement] = []
+    named = 0
+    for p in placements:
+        m = by_xy.get((round(p.x, 3), round(p.y, 3)))
+        if m is None:
+            out.append(p)
+            if p.refdes:
+                named += 1
+            continue
+        refdes = m.refdes or p.refdes
+        if refdes:
+            named += 1
+        new_match = p.match
+        if m.ocr_text and (not p.match or p.match == "坐标未匹配"):
+            new_match = m.match
+        out.append(
+            replace(
+                p,
+                refdes=refdes,
+                ocr_text=m.ocr_text or p.ocr_text,
+                score=max(float(p.score or 0), float(m.score or 0)),
+                match=new_match,
+            )
+        )
+    notes.append("丝印识别 {0}/{1}".format(named, len(out)))
+    return out, notes
 
 
 def export_all(result: PipelineResult, out_dir: str | Path, stem: str = "export") -> dict[str, str]:

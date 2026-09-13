@@ -2336,6 +2336,33 @@ def run_job(*, action: str, plc: str = "", out: str = "", **kw) -> dict:
         dest.with_suffix(".notes").write_text("mark=MARK{0}\n".format(max(1, min(n, 4))), encoding="utf-8")
         return {"action": action, "out": str(dest), "count": len(placements)}
 
+    if action == "silk-ocr":
+        from .gerber import guess_roles, parse_gerber
+        from .pipeline import collect_job_gerbers, ocr_existing_placements, silk_layers_from_view
+
+        silk = []
+        if kw.get("cache"):
+            try:
+                layers, _, _ = _load_cache(kw)
+                silk = silk_layers_from_view(layers)
+            except Exception:
+                silk = []
+        if not silk:
+            gerber = str(kw.get("gerber") or "").strip()
+            if gerber and Path(gerber).exists():
+                files = collect_job_gerbers(gerber)
+                if not files and Path(gerber).is_file():
+                    files = [gerber]
+                if files:
+                    roles = guess_roles(files)
+                    silk_files = roles.get("silk") or []
+                    silk = [parse_gerber(p) for p in silk_files]
+        rows, notes = ocr_existing_placements(placements, silk)
+        dump_plc(rows, dest)
+        dest.with_suffix(".notes").write_text("\n".join(notes) + "\n", encoding="utf-8")
+        named = sum(1 for p in rows if p.refdes)
+        return {"action": action, "count": len(rows), "named": named, "out": str(dest), "notes": notes}
+
     if action in ("crb-import", "ygx-import", "opt-import", "smt-import"):
         from .smt_prog import parse_crb, parse_samsung_opt, parse_smt_program, parse_ygx, write_program_sidecars
 

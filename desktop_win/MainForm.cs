@@ -3640,7 +3640,7 @@ sealed class MainForm : Form
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        StartPreview(files, ocr: true, after: AfterGerberImport);
+        StartPreview(files, ocr: false, after: AfterGerberImport);
     }
 
     OpenFileDialog ExplorerOpen(string title, string filter, bool multi = false)
@@ -3659,7 +3659,7 @@ sealed class MainForm : Form
             return;
         if (dlg.FileNames == null || dlg.FileNames.Length == 0)
             return;
-        StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport);
+        StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport);
     }
 
     void MergeGerber()
@@ -3685,7 +3685,7 @@ sealed class MainForm : Form
                 files.Add(name);
         }
         if (files.Count == 0) { Flash(Gv.DwgNeedDxf); return; }
-        StartPreview(files.ToArray(), ocr: true, after: AfterGerberImport);
+        StartPreview(files.ToArray(), ocr: false, after: AfterGerberImport);
     }
 
     string? PrepDwg(string dwg)
@@ -3752,7 +3752,7 @@ sealed class MainForm : Form
         string? sample = GuessSampleGerber();
         if (!string.IsNullOrEmpty(sample))
         {
-            StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport);
+            StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport);
         }
     }
 
@@ -3809,7 +3809,7 @@ sealed class MainForm : Form
                 _board.SelectAll();
                 RefreshCoordList();
                 _meta.Text = "已抓取元件 " + _board.Parts.Count;
-            });
+            }, extract: true);
             return;
         }
         _board.ShowMarkers = true;
@@ -3890,7 +3890,7 @@ sealed class MainForm : Form
             OpenGerber();
             return;
         }
-        StartPreview(new[] { _source! }, ocr: true, after: () =>
+        void afterOcr()
         {
             _board.ShowMarkers = true;
             _board.ShowLabels = true;
@@ -3904,6 +3904,24 @@ sealed class MainForm : Form
             using var ocr = new OcrForm(_board);
             ocr.ShowDialog(this);
             RefreshCoordList();
+        }
+        if (_board.Parts.Count == 0)
+        {
+            StartPreview(new[] { _source! }, ocr: true, after: afterOcr, extract: true);
+            return;
+        }
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-extract.plc");
+        var sb = new StringBuilder("-m gerber_ocr job --action silk-ocr --plc ");
+        sb.Append(Q(plc)).Append(" -o ").Append(Q(outp)).Append(PreviewCacheArg());
+        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
+            sb.Append(" --gerber ").Append(Q(_source!));
+        StartPython(sb.ToString(), "识别丝印", () =>
+        {
+            if (File.Exists(outp))
+                LoadParts(outp);
+            afterOcr();
         });
     }
 
@@ -3945,7 +3963,7 @@ sealed class MainForm : Form
         StartPython(
             sb.ToString(),
             busyText: "导出中",
-            after: () => { _meta.Text = pdfOnly ? "已写出位号图 PDF" : "已导出 CSV / Excel / 位号图 PDF"; });
+            after: () => { _meta.Text = pdfOnly ? "已写出位号图 PDF" : "已导出 SMT 四表 / CSV / 位号图 PDF"; });
     }
 
     string ExportStem()
@@ -4120,18 +4138,15 @@ sealed class MainForm : Form
         if (_board.Parts.Count > 0)
             _board.ShowLabels = true;
         RefreshCoordList();
-        int named = 0;
-        foreach (var p in _board.Parts)
-        {
-            if (!string.IsNullOrEmpty(p.Refdes)) named++;
-        }
         if (_board.Parts.Count > 0)
-            _meta.Text = "\u8bc6\u522b\u5b8c\u6210 " + named + "/" + _board.Parts.Count;
+            _meta.Text = Gv.OverlayImported + " " + _board.Parts.Count;
         else if (_board.GraphicPads.Count > 0)
             _meta.Text = Gv.GraphicMarquee;
+        else
+            _meta.Text = Gv.OverlayImported;
     }
 
-    void StartPreview(string[] files, bool ocr, Action? after = null, int dpi = 0)
+    void StartPreview(string[] files, bool ocr, Action? after = null, int dpi = 0, bool extract = false)
     {
         if (files.Length == 0)
             return;
@@ -4141,6 +4156,8 @@ sealed class MainForm : Form
         string png = Path.Combine(Path.GetTempPath(), "gerber-ocr-preview.png");
         var sb = new StringBuilder("-m gerber_ocr preview -o ");
         sb.Append(Q(png));
+        if (extract)
+            sb.Append(" --extract");
         if (ocr)
             sb.Append(" --ocr");
         if (dpi > 0)
@@ -4149,7 +4166,8 @@ sealed class MainForm : Form
             sb.Append(" --side=").Append(_side);
         foreach (var f in files)
             sb.Append(' ').Append(Q(f));
-        StartPython(sb.ToString(), busyText: ocr ? "识别中" : "数据准备中", after: () =>
+        string busy = ocr ? "识别中" : (extract ? "抓取坐标中" : "数据准备中");
+        StartPython(sb.ToString(), busyText: busy, after: () =>
         {
             if (File.Exists(png))
             {
