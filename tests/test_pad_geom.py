@@ -29,6 +29,51 @@ def test_circle_flash_has_poly():
     assert min(xs) < 1.0 < max(xs)
 
 
+def test_obround_poly_has_flat_sides_not_ellipse():
+    from gerber_ocr.pad_geom import obround_poly
+
+    pts = obround_poly(0.0, 0.0, 2.0, 0.8, n=24)
+    f = Flash("s", 0.0, 0.0, 2.0, 0.8, "O", 11)
+    assert flash_poly(f)[0] == pts[0]
+    top = max(p[1] for p in pts)
+    on_top = [p[0] for p in pts if abs(p[1] - top) < 1e-9]
+    assert max(on_top) - min(on_top) > 0.9
+    ellipse = Flash("s", 0.0, 0.0, 2.0, 0.8, "C", 10)
+    epts = flash_poly(ellipse)
+    e_top = max(p[1] for p in epts)
+    e_on_top = [p[0] for p in epts if abs(p[1] - e_top) < 1e-6]
+    assert max(e_on_top) - min(e_on_top) < 0.25
+
+
+def test_circle_flash_raster_is_round():
+    import numpy as np
+
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.render import rasterize_layers
+
+    g = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.6*%\nD10*\nX0Y0D03*\nM02*\n",
+        path="round.gbx",
+    )
+    img, _origin, _ppm = rasterize_layers(
+        [g], dpi=1000, pad_mm=0.2, bounds=(-0.5, -0.5, 0.5, 0.5)
+    )
+    mask = np.array(img) > 20
+    ys, xs = np.where(mask)
+    cx, cy = float(xs.mean()), float(ys.mean())
+    interior = (
+        np.roll(mask, 1, 0)
+        & np.roll(mask, -1, 0)
+        & np.roll(mask, 1, 1)
+        & np.roll(mask, -1, 1)
+    )
+    edge = mask & ~interior
+    ey, ex = np.where(edge)
+    r = np.hypot(ex - cx, ey - cy)
+    assert r.size > 20
+    assert r.std() / r.mean() < 0.06
+
+
 def test_obb_center_not_skewed_like_centroid():
     pads = [
         (0.0, 0.0, 1.0, 1.0),

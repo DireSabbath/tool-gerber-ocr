@@ -92,6 +92,7 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "CreatePolygonPath" not in board
     assert "LooksLikeEllipse" not in board
     assert "Pts.Length >= 8" not in board
+    assert "IsCirclePad" not in board
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]

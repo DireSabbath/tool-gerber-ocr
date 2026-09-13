@@ -54,7 +54,7 @@ def ellipse_poly(cx: float, cy: float, hw: float, hh: float, n: int = 20) -> Pol
 
 
 def polygon_poly(cx: float, cy: float, diameter: float, n: int = 6, rot_deg: float = 0.0) -> Poly:
-    """GerberVS CreatePolygonPath: regular n-gon on the flash diameter."""
+    """Regular n-gon on the flash diameter (smt-mes / Gerber P)."""
     n = max(3, int(n))
     r = max(float(diameter), 0.05) / 2.0
     pts: list[tuple[float, float]] = []
@@ -65,32 +65,33 @@ def polygon_poly(cx: float, cy: float, diameter: float, n: int = 6, rot_deg: flo
     return tuple(pts)
 
 
-def obround_poly(cx: float, cy: float, w: float, h: float, n: int = 16) -> Poly:
-    """Gerber O: stadium (two caps + parallel sides), not a bounding ellipse."""
+def obround_poly(cx: float, cy: float, w: float, h: float, n: int = 24) -> Poly:
+    """Gerber O aperture: rectangle with semicircle caps (stadium), not an ellipse."""
     w, h = abs(float(w)), abs(float(h))
-    w = max(w, 0.05)
-    h = max(h, 0.05)
-    if abs(w - h) <= 1e-9 * max(w, h):
-        return ellipse_poly(cx, cy, w / 2.0, h / 2.0, n)
+    if min(w, h) < 1e-9:
+        return rect_poly(cx, cy, max(w, 0.05), max(h, 0.05))
+    if abs(w - h) < 1e-6:
+        return ellipse_poly(cx, cy, w / 2.0, h / 2.0, n=max(n, 16))
+    n_cap = max(8, n // 2)
     pts: list[tuple[float, float]] = []
     if w >= h:
         r = h / 2.0
-        dx = (w - h) / 2.0
-        for i in range(n + 1):
-            ang = -math.pi / 2.0 + math.pi * i / n
+        dx = w / 2.0 - r
+        for i in range(n_cap + 1):
+            ang = -math.pi / 2.0 + math.pi * i / n_cap
             pts.append((cx + dx + r * math.cos(ang), cy + r * math.sin(ang)))
-        for i in range(n + 1):
-            ang = math.pi / 2.0 + math.pi * i / n
+        for i in range(n_cap + 1):
+            ang = math.pi / 2.0 + math.pi * i / n_cap
             pts.append((cx - dx + r * math.cos(ang), cy + r * math.sin(ang)))
     else:
         r = w / 2.0
-        dy = (h - w) / 2.0
-        for i in range(n + 1):
-            ang = math.pi + math.pi * i / n
-            pts.append((cx + r * math.cos(ang), cy - dy + r * math.sin(ang)))
-        for i in range(n + 1):
-            ang = math.pi * i / n
+        dy = h / 2.0 - r
+        for i in range(n_cap + 1):
+            ang = math.pi * i / n_cap
             pts.append((cx + r * math.cos(ang), cy + dy + r * math.sin(ang)))
+        for i in range(n_cap + 1):
+            ang = math.pi + math.pi * i / n_cap
+            pts.append((cx + r * math.cos(ang), cy - dy + r * math.sin(ang)))
     return _dedupe_ring(pts)
 
 
@@ -127,7 +128,7 @@ def outline_is_ellipse(
 
 
 def overlay_draw_kind(prim) -> str:
-    """GerberVS aperture class for overlay AA: C/R/O/P/M/poly/path."""
+    """Aperture class for .pads overlay: C/R/O/P/M/poly/path."""
     k = str(getattr(prim, "kind", "") or "").lower()
     if k == "path":
         return "path"
@@ -140,9 +141,8 @@ def overlay_draw_kind(prim) -> str:
 
 
 def should_aa_fill_prim(kind: str) -> bool:
-    """GerberVS only FillPath flashes; D01 strokes stay round-capped pens."""
+    """Fill flashes; D01 strokes stay round-capped pens."""
     return str(kind or "").lower() not in ("path",)
-
 
 def rect_poly(cx: float, cy: float, w: float, h: float) -> Poly:
     hw, hh = max(w, 0.05) / 2.0, max(h, 0.05) / 2.0
