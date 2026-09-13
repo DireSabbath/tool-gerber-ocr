@@ -89,7 +89,7 @@ sealed class MainForm : Form
         _scale.AutoSize = false;
         _scale.Width = 100;
         _scale.ForeColor = UiChrome.Green;
-        _scale.Text = "缩放 1.00x";
+        _scale.Text = "缩放 0.00 px/mm";
         _layerName.Name = "LayerNameToolStripStatusLabel";
         _layerName.AutoSize = false;
         _layerName.Width = 160;
@@ -253,7 +253,7 @@ sealed class MainForm : Form
             BeginInvoke(new Action(() =>
             {
                 _board.FitView();
-                _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", _board.ScaleFactorX);
+                _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", _board.PxPerMm);
                 if (!_split.Panel2Collapsed && ClientSize.Height > 280)
                     _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
             }));
@@ -3585,7 +3585,7 @@ sealed class MainForm : Form
             x, y, panel.Origin[0], panel.Origin[1]);
         if (_rel.Text != rel)
             _rel.Text = rel;
-        string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00}x", panel.ScaleFactorX);
+        string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", panel.PxPerMm);
         if (_scale.Text != scale)
             _scale.Text = scale;
         var hit = SelectedOrNearest(x, y);

@@ -620,13 +620,15 @@ def write_aa_tile(
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     im = Image.open(src_png).convert("RGB")
-    sx, sy, sw, sh = src
+    sx, sy, sw, sh = (float(v) for v in src)
     ix0 = int(math.floor(sx))
     iy0 = int(math.floor(sy))
     ix1 = int(math.ceil(sx + max(sw, 1.0)))
     iy1 = int(math.ceil(sy + max(sh, 1.0)))
 
     def png_fallback() -> str:
+        # Only for jobs with no parsed gerber (overlay/DXF). Parsed copper
+        # must never nearest-neighbor upsample the preview PNG.
         x0 = max(0, ix0)
         y0 = max(0, iy0)
         x1 = min(im.width, max(ix1, x0 + 1))
@@ -658,11 +660,14 @@ def write_aa_tile(
     if layers and origin is not None and ppm and any(layer_vector_window(L) for L in layers):
         try:
             ppm = float(ppm)
-            # Match desktop._raster_viewport: origin ymin + bitmap Y-down.
-            xmin = float(origin[0]) + float(ix0) / ppm
-            ymin = float(origin[1]) + (im.height - 1 - iy1) / ppm
-            xmax = float(origin[0]) + float(ix1) / ppm
-            ymax = float(origin[1]) + (im.height - 1 - iy0) / ppm
+            ox0, _oy0, _ox1, oy1 = (float(v) for v in origin[:4])
+            # Match BoardPanel.MmAtClient: x = Origin[0] + bx/ppm, y = Origin[3] - by/ppm.
+            xmin = ox0 + sx / ppm
+            xmax = ox0 + (sx + max(sw, 1e-9)) / ppm
+            ymax = oy1 - sy / ppm
+            ymin = oy1 - (sy + max(sh, 1e-9)) / ppm
+            if ymin > ymax:
+                ymin, ymax = ymax, ymin
             bounds = (xmin, ymin, xmax, ymax)
             span_x = max(xmax - xmin, 1e-9)
             dpi = float(dw) / span_x * 25.4
