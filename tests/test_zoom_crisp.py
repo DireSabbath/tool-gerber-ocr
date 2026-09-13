@@ -102,11 +102,10 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     vis = board[board.find("void DrawBoardVis") : board.find("void OverlayAa")]
     assert "InterpolationMode.NearestNeighbor" in vis
     assert "HighQualityBicubic" not in vis
-    assert "HasCurrentAa()" in vis
-    assert "ScaleFactorX > 1.02f" not in vis
-    assert vis.find("HasCurrentAa()") < vis.find("g.DrawImage(_board")
+    assert "ScaleFactorX > 1.02f" in vis
+    assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
-    assert "Math.Abs(_aaSx - ScaleFactorX)" in overlay
+    assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
     assert "DrawImageUnscaled(_aa" in overlay
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
@@ -134,44 +133,26 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "GraphicPads.Count > 0" in board[board.find("bool ShouldDrawParts") : board.find("void DrawBoardVis")]
 
 
-def test_zoom_without_matching_tile_still_draws_preview_png(tmp_path):
-    """FitView / wheel can set ScaleFactorX >> 1 before the idle vector tile lands.
-
-    The old DrawBoardVis gate skipped the Gerber PNG whenever zoomed, so the
-    hwnd stayed black. Keep a nearest-neighbor PNG placeholder until HasCurrentAa.
-    """
+def test_smtmes_zoom_redraws_primitives_not_png_stairs(tmp_path):
+    """24× screenshot stairs: NN-upsampled preview PNG. smt-mes Image.new + strokes."""
     from PIL import Image
 
     from gerber_ocr.winforms_preview import write_aa_tile, write_preview
 
-    gbx = tmp_path / "pad.gbx"
+    gbx = tmp_path / "arc.gbx"
     gbx.write_text(
-        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,1.200*%\nD10*\nX0Y0D03*\nM02*\n",
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.800*%\nG75*\nD10*\n"
+        "X4000000Y0D02*\nG02*\nX4000000Y0I-4000000J0D01*\nM02*\n",
         encoding="ascii",
     )
     png = tmp_path / "board.png"
     meta = write_preview(gbx, png)
     board = Image.open(png).convert("RGB")
     assert np.array(board).max() > 40
-
-    # Small preview into a typical client: 86×64 in 1280×720 is ~11× (> 1.02).
-    scale = 11.0
-    assert scale > 1.02
-    dest = (
-        max(8, int(round(board.width * scale))),
-        max(8, int(round(board.height * scale))),
-    )
-    dest = (min(dest[0], 320), min(dest[1], 240))
-
-    old_skip_png = True  # ScaleFactorX > 1.02f or leftover _aa
-    old_view = Image.new("RGB", dest, (0, 0, 0))
-    assert old_skip_png and np.array(old_view).max() == 0
-
-    placeholder = board.resize(dest, Image.Resampling.NEAREST)
-    assert np.array(placeholder).max() > 40
-
-    vector = tmp_path / "tile.png"
     src = (0.0, 0.0, float(board.width), float(board.height))
+    dest = (320, 240)
+    nn = board.resize(dest, Image.Resampling.NEAREST)
+    vector = tmp_path / "tile.png"
     assert (
         write_aa_tile(
             png,
@@ -184,4 +165,23 @@ def test_zoom_without_matching_tile_still_draws_preview_png(tmp_path):
         )
         == "vector"
     )
-    assert np.array(Image.open(vector).convert("RGB")).max() > 40
+    vec = np.array(Image.open(vector).convert("RGB"))
+    nn_a = np.array(nn.convert("RGB"))
+    assert vec.max() > 40
+    assert float(np.abs(vec.astype(np.int16) - nn_a.astype(np.int16)).mean()) > 4.0
+    # Blocky NN edges share long runs of the same x; vector strokes do not.
+    def run_score(arr):
+        m = arr.max(axis=2) > 40
+        best = 0
+        for y in range(0, m.shape[0], 4):
+            row = m[y]
+            run = 0
+            for v in row:
+                if v:
+                    run += 1
+                    best = max(best, run)
+                else:
+                    run = 0
+        return best
+
+    assert run_score(vec) < run_score(nn_a)

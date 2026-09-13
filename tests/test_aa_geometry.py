@@ -282,11 +282,11 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "1.25f" not in wheel
     vis = board[board.find("void DrawBoardVis") : board.find("void OverlayAa")]
     assert "_aa != null" in vis
-    assert "HasCurrentAa()" in vis
-    assert "ScaleFactorX > 1.02f" not in vis
+    assert "ScaleFactorX > 1.02f" in vis
+    assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
     assert "_aaDest" in overlay
-    assert "Math.Abs(_aaSx - ScaleFactorX)" in overlay
+    assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
 
 
 def test_smtmes_aa_tile_is_client_1to1():
@@ -318,6 +318,10 @@ def test_smtmes_aa_tile_is_client_1to1():
     assert 'kw["skip_large_outlines"] = False' in win
     assert 'kw["draw_strokes"] = True' in win
     assert 'kw["fast"]' in win
+    vec_start = win.find("if layer_vector_window")
+    vec = win[vec_start : win.find("else:", vec_start)]
+    assert "Image.NEAREST" not in vec
+    assert "canvas.paste" in vec
     assert "fast=bool(fast)" in tile or "fast=bool(fast)" in preview
     assert '"--fast"' in preview or "'--fast'" in preview
     assert "FAST_FLASH_PX" in fill

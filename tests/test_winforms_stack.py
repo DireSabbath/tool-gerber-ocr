@@ -46,9 +46,8 @@ def test_winforms_project_is_gerview_stack():
     assert "DstInvert" in src
     assert "XorHair" in src
     vis = src[src.find("void DrawBoardVis") : src.find("void OverlayAa")]
-    assert "HasCurrentAa()" in vis
-    assert "ScaleFactorX > 1.02f" not in vis
-    assert vis.find("HasCurrentAa()") < vis.find("g.DrawImage(_board")
+    assert "ScaleFactorX > 1.02f" in vis
+    assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "PaintBoard" in paint
     assert "DrawImage" in paint
