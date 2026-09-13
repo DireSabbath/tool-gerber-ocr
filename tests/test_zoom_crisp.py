@@ -102,20 +102,21 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     vis = board[board.find("void DrawBoardVis") : board.find("void OverlayAa")]
     assert "InterpolationMode.NearestNeighbor" in vis
     assert "HighQualityBicubic" not in vis
-    assert "ScaleFactorX > 1.02f" in vis
-    assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
+    assert "Scale / Math.Max(Ppm" in vis
+    assert "ScaleFactorX > 1.02f" not in vis
+    assert vis.find("_aa != null") < vis.find("g.DrawImage(_board")
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
     assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
     assert "DrawImageUnscaled(_aa, 0, 0)" in overlay
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
-    assert "_aaDest = Point.Empty" in overlay
+    assert "_aaDest" not in overlay
     assert "ViewDx()" not in overlay
     paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
     assert "OverlayAa" in paint
-    visb = board[board.find("public bool VisibleBoard") : board.find("public void SyncScrollSize")]
+    visb = board[board.find("public bool VisibleWorld") : board.find("public void SyncScrollSize")]
     assert "ClientSize" in visb
-    assert "ClientToBoard(Point.Empty)" in visb
+    assert "ScreenToWorld(0, 0" in visb
     assert "dest = vis.Size" not in visb
     panfn = board[board.find("bool PanByScrollWindow") : board.find("void DrawGdiHair")]
     assert "return sdx == 0 && sdy == 0" in panfn

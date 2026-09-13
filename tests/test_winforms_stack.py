@@ -19,8 +19,7 @@ def test_winforms_project_is_gerview_stack():
     src = _cs()
     assert "DrawMouseCross" in src
     assert "DrawGdiHair" in src
-    assert "RestoreHair" in src
-    assert "CreateGraphics" in src
+    assert "InvalidateHair" in src
     assert "_lastClient" in src
     assert "NotifyCross" in src
     assert "TickCount" in src
@@ -42,12 +41,12 @@ def test_winforms_project_is_gerview_stack():
     assert "EnsureView" not in src
     assert "PaintVisible" not in src
     assert "Format32bppPArgb" not in src
-    assert "PatBlt" in src
-    assert "DstInvert" in src
-    assert "XorHair" in src
+    assert "XorHair" not in src
+    assert "PatBlt" not in src
     vis = src[src.find("void DrawBoardVis") : src.find("void OverlayAa")]
-    assert "ScaleFactorX > 1.02f" in vis
-    assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
+    assert "_aa != null" in vis
+    assert "Scale / Math.Max(Ppm" in vis
+    assert vis.find("_aa != null") < vis.find("g.DrawImage(_board")
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "PaintBoard" in paint
     assert "DrawImage" in paint
@@ -72,16 +71,16 @@ def test_winforms_project_is_gerview_stack():
     assert "ControlPaint.DrawReversibleLine" not in src
     onpaint = src[src.find("void OnPaint(PaintEventArgs") : src.find("void PcbImagePanel_Paint")]
     assert "DrawGdiHair" in onpaint
-    hair = src[src.find("void DrawGdiHair") : src.find("bool XorHair(")]
+    hair = src[src.find("void DrawGdiHair") : src.find("void DrawParts")]
     assert "FillRectangle" in hair
     assert "SmoothingMode.None" in hair
     assert "DrawLine" not in hair
     assert "PcbImagePanel_MouseMove" in src
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
-    assert "Invalidate()" not in move
     assert "ShowCrossAt" in move
     pan_move = move[move.find("if (_panning)") : move.find("if (_marquee)")]
     assert "ViewIdle" in pan_move
+    assert "Vcx" in pan_move
     assert "PaintBoard" not in pan_move
     assert "PanByScrollWindow" not in pan_move
     mq = move[move.find("if (_marquee)") :]
@@ -89,8 +88,8 @@ def test_winforms_project_is_gerview_stack():
     assert "NotifyCross" in mq
     assert "DrawReversibleFrame" not in mq
     show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
-    assert "DrawMarqueeGdi" in show
-    assert "DrawGdiHair" in show
+    assert "InvalidateHair" in show
+    assert "CreateGraphics" not in show
     down = src[src.find("void PcbImagePanel_MouseDown") : src.find("void PcbImagePanel_MouseUp")]
     assert down.count("Capture = true") >= 2
     sel = src[src.find("void SelectInMm") : src.find("void SelectAll")]
@@ -99,26 +98,13 @@ def test_winforms_project_is_gerview_stack():
     assert "PresentBoardAndHair" in src
     up = src[src.find("void PcbImagePanel_MouseUp") : src.find("void PcbImagePanel_MouseMove")]
     assert "PresentBoardAndHair" in up
-    show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
-    assert "CreateGraphics" in show
-    assert "RestoreHair" in show
-    assert "DrawGdiHair" in show
-    assert "RestoreHairHdc" not in show
-    assert "PresentViewHdc" not in show
-    hide = src[src.find("void HideCross") : src.find("void EraseMouseCross")]
-    assert "RestoreHair" in hide
-    assert "XorHairHwnd" not in hide
-    assert "PresentViewHdc" not in hide
-    restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
-    assert "PaintBoard" in restore
-    assert "RestoreHairHdc" not in restore
-    assert "DrawParts" not in restore
+    hide = src[src.find("void HideCross") : src.find("void InvalidateHair")]
+    assert "InvalidateHair" in hide
+    assert "CreateGraphics" not in hide
     assert "GdiFlush" not in src
-    assert "0x0020" in src
-    assert "CS_OWNDC" in src
-    assert "_xorVisible" in src
-    assert "EraseMouseCross" in src
-    assert "PaintMouseCross" in src
+    assert "EraseMouseCross" not in src
+    assert "PaintMouseCross" not in src
+    assert "_xorVisible" not in src
     manifest = (ROOT / "desktop_win" / "app.manifest").read_text(encoding="utf-8")
     assert "dpiAware" in manifest
     assert "true/pm" not in manifest
@@ -128,11 +114,9 @@ def test_winforms_project_is_gerview_stack():
     assert "System" in cfg
     assert "SetProcessDPIAware" in src
     assert "ApplicationManifest" in (ROOT / "desktop_win" / "GerberOcr.Desktop.csproj").read_text(encoding="utf-8")
-    hide = src[src.find("void HideCross") : src.find("void RestoreHair")]
-    assert "RestoreHair" in hide
-    restore = src[src.find("void RestoreHair") : src.find("public void DrawMouseCross")]
-    assert "PaintBoard" in restore
-    assert "DrawParts" not in restore
+    hide = src[src.find("void HideCross") : src.find("void InvalidateHair")]
+    assert "InvalidateHair" in hide
+    assert "CreateGraphics" not in hide
     assert "_rel.AutoSize = false" in src
     assert "_scale.AutoSize = false" in src
     assert "_meta.AutoSize = false" in src
@@ -149,7 +133,7 @@ def test_winforms_project_is_gerview_stack():
     load = src[src.find("void LoadBitmap") :]
     assert "Format24bppRgb" in load
     assert "SetBoard" in load
-    assert "ScrollWindowEx" in src
+    assert "ScrollWindowEx" not in src
     panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
     assert "SW_INVALIDATE" not in panfn
     assert "DrawImageUnscaled(_frame" not in panfn
@@ -202,7 +186,20 @@ def test_winforms_project_is_gerview_stack():
     assert "RunTile" in req
     assert "AaTileIsVector" in req
     assert "--fast" in req
+    assert "--bounds=" in req
+    assert "VisibleWorld" in req
+    assert "--src=" not in req
     assert "ScaleFactorX <= 1.02f" not in req
+    assert "public double Scale" in src
+    assert "public double Vcx" in src
+    assert "WorldToScreen" in src
+    assert "ScreenToWorld" in src
+    assert "KeepWorldUnderClient" in src
+    assert "RestoreHair" not in src
+    assert "_aaDest" not in src
+    assert "_aaSx" not in src
+    assert "0x0020" not in src
+    assert "Color.Yellow" in src
     assert "if (_tileBusy)" in req
     assert "_tileBusy || _busy" not in req
     preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
@@ -219,6 +216,7 @@ def test_winforms_project_is_gerview_stack():
     assert "fast=bool(fast)" in tile_fn
     assert "_emit_aa_stage" in preview
     assert "png-fallback" in tile_fn
+    assert "bounds_mm" in tile_fn
     assert "assemble_loaded_job" not in parse_fn
     assert "full_masks=False" in parse_fn
     assert "serve_aa_tiles" in preview

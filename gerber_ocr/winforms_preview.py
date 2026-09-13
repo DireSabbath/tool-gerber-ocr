@@ -600,6 +600,7 @@ def write_aa_tile(
     ppm: float | None = None,
     cache=None,
     fast: bool = False,
+    bounds_mm: tuple[float, float, float, float] | None = None,
 ) -> str:
     """smt-mes redraw: Image.new(client W×H) then _pil_flash at current scale.
 
@@ -621,14 +622,18 @@ def write_aa_tile(
     out_png.parent.mkdir(parents=True, exist_ok=True)
     im = Image.open(src_png).convert("RGB")
     sx, sy, sw, sh = (float(v) for v in src)
-    ix0 = int(math.floor(sx))
-    iy0 = int(math.floor(sy))
-    ix1 = int(math.ceil(sx + max(sw, 1.0)))
-    iy1 = int(math.ceil(sy + max(sh, 1.0)))
+
+    def crop_px():
+        ix0 = int(math.floor(sx))
+        iy0 = int(math.floor(sy))
+        ix1 = int(math.ceil(sx + max(sw, 1.0)))
+        iy1 = int(math.ceil(sy + max(sh, 1.0)))
+        return ix0, iy0, ix1, iy1
 
     def png_fallback() -> str:
         # Only for jobs with no parsed gerber (overlay/DXF). Parsed copper
         # must never nearest-neighbor upsample the preview PNG.
+        ix0, iy0, ix1, iy1 = crop_px()
         x0 = max(0, ix0)
         y0 = max(0, iy0)
         x1 = min(im.width, max(ix1, x0 + 1))
@@ -657,18 +662,35 @@ def write_aa_tile(
         except Exception as exc:
             sys.stderr.write("aa-gerber: {0}\n".format(exc))
             layers = None
+    if bounds_mm is not None and origin is not None and ppm:
+        ppm_f = float(ppm)
+        ox0, _oy0, _ox1, oy1 = (float(v) for v in origin[:4])
+        xmin_b, ymin_b, xmax_b, ymax_b = (float(v) for v in bounds_mm[:4])
+        if ymin_b > ymax_b:
+            ymin_b, ymax_b = ymax_b, ymin_b
+        # Inverse of BoardPanel.MmAtClient / s2w → PNG pixels, for mask LOD + png_fallback.
+        sx = (xmin_b - ox0) * ppm_f
+        sy = (oy1 - ymax_b) * ppm_f
+        sw = (xmax_b - xmin_b) * ppm_f
+        sh = (ymax_b - ymin_b) * ppm_f
     if layers and origin is not None and ppm and any(layer_vector_window(L) for L in layers):
         try:
             ppm = float(ppm)
-            ox0, _oy0, _ox1, oy1 = (float(v) for v in origin[:4])
-            # Match BoardPanel.MmAtClient: x = Origin[0] + bx/ppm, y = Origin[3] - by/ppm.
-            xmin = ox0 + sx / ppm
-            xmax = ox0 + (sx + max(sw, 1e-9)) / ppm
-            ymax = oy1 - sy / ppm
-            ymin = oy1 - (sy + max(sh, 1e-9)) / ppm
-            if ymin > ymax:
-                ymin, ymax = ymax, ymin
+            if bounds_mm is not None:
+                xmin, ymin, xmax, ymax = (float(v) for v in bounds_mm[:4])
+                if ymin > ymax:
+                    ymin, ymax = ymax, ymin
+            else:
+                ox0, _oy0, _ox1, oy1 = (float(v) for v in origin[:4])
+                # Match BoardPanel.MmAtClient when src is PNG pixels.
+                xmin = ox0 + sx / ppm
+                xmax = ox0 + (sx + max(sw, 1e-9)) / ppm
+                ymax = oy1 - sy / ppm
+                ymin = oy1 - (sy + max(sh, 1e-9)) / ppm
+                if ymin > ymax:
+                    ymin, ymax = ymax, ymin
             bounds = (xmin, ymin, xmax, ymax)
+            ix0, iy0, ix1, iy1 = crop_px()
             span_x = max(xmax - xmin, 1e-9)
             dpi = float(dw) / span_x * 25.4
             # smt-mes _pil_flash: Image.new(W,H) then ellipse/rectangle/rounded_rectangle.
@@ -701,6 +723,7 @@ def _parse_tile_line(raw: str):
     p.add_argument("--image", default="")
     p.add_argument("-o", "--out", default="")
     p.add_argument("--src", default="")
+    p.add_argument("--bounds", default="")
     p.add_argument("--size", default="")
     p.add_argument("--gerber", action="append", default=[])
     p.add_argument("--origin", default="")
@@ -723,13 +746,18 @@ def serve_aa_tiles(stdin=None) -> int:
             return 0
         try:
             args = _parse_tile_line(line)
-            src = [float(x) for x in args.src.split(",")]
+            src = [0.0, 0.0, 1.0, 1.0]
+            if args.src:
+                src = [float(x) for x in args.src.split(",")]
             size = [int(x) for x in args.size.split(",")]
             origin = None
             if args.origin:
                 origin = [float(x) for x in args.origin.split(",")]
             ppm = float(args.ppm) if args.ppm else None
             gerber = [g for g in (args.gerber or []) if g] or None
+            bounds = None
+            if getattr(args, "bounds", ""):
+                bounds = tuple(float(x) for x in args.bounds.split(","))
             write_aa_tile(
                 Path(args.image),
                 Path(args.out),
@@ -740,6 +768,7 @@ def serve_aa_tiles(stdin=None) -> int:
                 ppm=ppm,
                 cache=args.cache or None,
                 fast=bool(getattr(args, "fast", False)),
+                bounds_mm=bounds,
             )
         except Exception as exc:
             sys.stderr.write("aa-serve: {0}\n".format(exc))

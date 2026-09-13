@@ -5153,20 +5153,22 @@ sealed class MainForm : Form
         }
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng))
             return;
-        if (!_board.VisibleBoard(out RectangleF src, out Size dest))
+        if (!_board.VisibleWorld(out double xmin, out double ymin, out double xmax, out double ymax, out Size dest))
             return;
-        float z = _board.ScaleFactorX;
+        double z = _board.Scale;
+        double vcx = _board.Vcx;
+        double vcy = _board.Vcy;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-aa.png");
         var sb = new StringBuilder();
         sb.AppendFormat(
             CultureInfo.InvariantCulture,
-            "--image={0} -o={1} --src={2},{3},{4},{5} --size={6},{7} --origin={8},{9},{10},{11} --ppm={12}",
+            "--image={0} -o={1} --bounds={2},{3},{4},{5} --size={6},{7} --origin={8},{9},{10},{11} --ppm={12}",
             Q(_previewPng!),
             Q(outp),
-            src.X,
-            src.Y,
-            src.Width,
-            src.Height,
+            xmin,
+            ymin,
+            xmax,
+            ymax,
             dest.Width,
             dest.Height,
             _board.Origin[0],
@@ -5200,13 +5202,9 @@ sealed class MainForm : Form
             {
                 _tileBusy = false;
                 var rc = e.Result as PyResult;
-                bool stale = Math.Abs(_board.ScaleFactorX - z) > 1e-4f;
-                Size destNow;
-                if (!stale && _board.VisibleBoard(out RectangleF now, out destNow))
-                    stale = Math.Abs(now.X - src.X) > 0.6f
-                        || Math.Abs(now.Y - src.Y) > 0.6f
-                        || Math.Abs(now.Width - src.Width) > 0.6f
-                        || Math.Abs(now.Height - src.Height) > 0.6f;
+                bool stale = Math.Abs(_board.Scale - z) > 1e-4
+                    || Math.Abs(_board.Vcx - vcx) > 1e-4
+                    || Math.Abs(_board.Vcy - vcy) > 1e-4;
                 bool pending = _aaPending;
                 _aaPending = false;
                 if (stale)
@@ -5232,7 +5230,7 @@ sealed class MainForm : Form
                 {
                     using var fs = File.OpenRead(outp);
                     using var tmp = new Bitmap(fs);
-                    if (_board.SetAaTile(tmp, src))
+                    if (_board.SetAaTile(tmp, RectangleF.Empty))
                         _meta.Text = (fast ? "快绘 " : "抗锯齿 ") + dest.Width + "x" + dest.Height;
                     else
                         _meta.Text = "抗锯齿跳过";
