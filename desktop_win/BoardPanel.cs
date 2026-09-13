@@ -218,12 +218,21 @@ sealed class BoardPanel : Panel
     public bool Negative;
     public Image? BoardImage => _board;
 
+    bool HasCurrentAa()
+    {
+        return _aa != null
+            && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f
+            && Math.Abs(_aaSy - ScaleFactorY) < 1e-4f;
+    }
+
     bool UseFrameCache()
     {
         // libgdiplus: downsample into a 24bpp Bitmap paints black; blit to the
         // hwnd DC works. Upsample to the hwnd DC paints black; 24bpp frame +
         // 1:1 PresentFrame works. Vector AA is copied with LockBits, never DrawImage.
-        return ScaleFactorX > 1.02f || (_aa != null && !_panning);
+        // A leftover tile from another px/mm must not force this path: zooming
+        // out would downsample the PNG into the frame and paint black.
+        return ScaleFactorX > 1.02f || (HasCurrentAa() && !_panning);
     }
 
     void HideScrollBars()
@@ -602,7 +611,8 @@ sealed class BoardPanel : Panel
 
     /// <summary>
     /// smt-mes redraw: fill black then the current vector canvas (OverlayAa).
-    /// Preview PNG is only the fit-view placeholder before the first tile.
+    /// Until a tile exists at the current px/mm, DrawBoardVis still paints the
+    /// Gerber PNG so FitView / wheel zoom is not a black screen.
     /// </summary>
     void PaintBoard(Graphics g)
     {
@@ -620,7 +630,7 @@ sealed class BoardPanel : Panel
             return;
         }
         EnsureFrame();
-        bool aa = !_panning && _aa != null && Math.Abs(_aaSx - ScaleFactorX) < 1e-4f;
+        bool aa = !_panning && HasCurrentAa();
         if (aa)
             PaintAaFrame(clip);
         else
@@ -637,9 +647,10 @@ sealed class BoardPanel : Panel
     {
         if (_board == null || vis.Width <= 0 || vis.Height <= 0)
             return;
-        // smt-mes never zooms a board bitmap. The preview PNG is only the
-        // fit-view placeholder until OverlayAa (Image.new W×H) lands.
-        if (_aa != null || ScaleFactorX > 1.02f)
+        // Vector tile at the current px/mm replaces the PNG. Skip the PNG
+        // only when that matching tile is in hand. FitView on a small preview
+        // sets ScaleFactorX >> 1; skipping here used to clear the board.
+        if (_aa != null && HasCurrentAa())
             return;
         float srcX = (vis.X - dx) / sx;
         float srcY = (vis.Y - dy) / sy;
@@ -668,9 +679,11 @@ sealed class BoardPanel : Panel
     {
         if (_aa == null)
             return;
-        // smt-mes PhotoImage stays at the last canvas origin until the next
-        // redraw(fast/full). Do not NN-stretch it, and do not hide it on scale
-        // change (that was the black/PNG-stair gap).
+        // Last canvas is 1:1 at _aaSx/_aaSy. After the wheel, _aaDest is the
+        // old origin; blit it on the new scale and the board jumps/vanishes.
+        // PNG placeholder covers the gap until RequestAaTile matches.
+        if (Math.Abs(_aaSx - ScaleFactorX) > 1e-4f || Math.Abs(_aaSy - ScaleFactorY) > 1e-4f)
+            return;
         g.PixelOffsetMode = PixelOffsetMode.None;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.DrawImageUnscaled(_aa, _aaDest.X, _aaDest.Y);

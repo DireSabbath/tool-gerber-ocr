@@ -5125,7 +5125,7 @@ sealed class MainForm : Form
 
     void RequestAaTile(bool fast = false)
     {
-        if (_tileBusy || _busy)
+        if (_tileBusy)
         {
             _aaPending = true;
             return;

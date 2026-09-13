@@ -272,16 +272,21 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "Interval = 16" in main
     assert "RequestAaTile(fast: true)" in main
     assert "--fast" in main
-    assert "ScaleFactorX <= 1.02f" not in main[main.find("void RequestAaTile") : main.find("string FacePng")]
+    req = main[main.find("void RequestAaTile") : main.find("string FacePng")]
+    assert "ScaleFactorX <= 1.02f" not in req
+    assert "if (_tileBusy)" in req
+    assert "_tileBusy || _busy" not in req
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "Math.Pow(1.1" in wheel
     assert "600.0" in wheel
     assert "1.25f" not in wheel
     vis = board[board.find("void DrawBoardVis") : board.find("void OverlayAa")]
     assert "_aa != null" in vis
+    assert "HasCurrentAa()" in vis
+    assert "ScaleFactorX > 1.02f" not in vis
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
     assert "_aaDest" in overlay
-    assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
+    assert "Math.Abs(_aaSx - ScaleFactorX)" in overlay
 
 
 def test_smtmes_aa_tile_is_client_1to1():
