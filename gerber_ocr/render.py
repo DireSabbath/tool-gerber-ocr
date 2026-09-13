@@ -116,7 +116,12 @@ def rasterize_layers(
         flashes = [layer.flashes[i] for i in flash_ids] if flash_ids is not None else list(layer.flashes)
         regions = [layer.regions[i] for i in region_ids] if region_ids is not None else list(layer.regions)
         raw_draws = getattr(layer, "draws", ()) or ()
-        draws = [raw_draws[i] for i in draw_ids] if draw_ids is not None else list(raw_draws)
+        # Keep gerber order so consecutive D01 segments chain like smt-mes paths.
+        draws = (
+            [raw_draws[i] for i in sorted(draw_ids)]
+            if draw_ids is not None
+            else list(raw_draws)
+        )
         dense = (len(flashes) + len(draws) + len(regions)) > DENSE_PRIMS
         if not skip_filled_regions:
             dark_regions = []
@@ -155,20 +160,34 @@ def rasterize_layers(
                 _fill_flash(draw, f, to_px, ppm, fg)
                 drawn += 1
         if draw_strokes:
-            for s in draws:
+            i = 0
+            n = len(draws)
+            while i < n:
                 if drawn >= MAX_DRAW_ITEMS:
                     break
-                if skip_large_outlines and s.length > max_stroke_mm:
+                s0 = draws[i]
+                chain = [s0]
+                j = i + 1
+                while j < n and _join_draw(chain[-1], draws[j]):
+                    chain.append(draws[j])
+                    j += 1
+                i = j
+                if skip_large_outlines and any(s.length > max_stroke_mm for s in chain):
                     continue
-                rad = max(s.width, 0.5)
-                if not _aabb_hit(s.x0, s.y0, s.x1, s.y1, rad, xmin, ymin, xmax, ymax):
+                rad = max(s0.width, 0.5)
+                if not any(
+                    _aabb_hit(s.x0, s.y0, s.x1, s.y1, rad, xmin, ymin, xmax, ymax)
+                    for s in chain
+                ):
                     continue
-                stroke_px = abs(s.width) * ppm
+                stroke_px = abs(s0.width) * ppm
                 if dense and stroke_px < DENSE_STROKE_PX:
                     continue
                 if fast and stroke_px < FAST_STROKE_PX:
                     continue
-                _stroke(draw, s, to_px, ppm, fg if s.polarity != "C" else bg)
+                _stroke_path(
+                    draw, chain, to_px, ppm, fg if s0.polarity != "C" else bg
+                )
                 drawn += 1
     return img, origin, ppm
 
@@ -230,14 +249,35 @@ def _fill_flash(
     draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
 
 
+def _join_draw(a: Draw, b: Draw, eps: float = 1e-6) -> bool:
+    return (
+        a.polarity == b.polarity
+        and abs(a.width - b.width) < 1e-9
+        and abs(a.x1 - b.x0) < eps
+        and abs(a.y1 - b.y0) < eps
+    )
+
+
 def _stroke(
     draw: ImageDraw.ImageDraw, s: Draw, to_px, ppm: float, fill: int
 ) -> None:
-    p0 = to_px((s.x0, s.y0))
-    p1 = to_px((s.x1, s.y1))
-    width = max(1, int(round(s.width * ppm)))
-    draw.line([p0, p1], fill=fill, width=width)
-    if width >= 2:
-        r = width / 2
-        draw.ellipse([p0[0] - r, p0[1] - r, p0[0] + r, p0[1] + r], fill=fill)
-        draw.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=fill)
+    _stroke_path(draw, [s], to_px, ppm, fill)
+
+
+def _stroke_path(
+    draw: ImageDraw.ImageDraw, chain: list[Draw], to_px, ppm: float, fill: int
+) -> None:
+    """smt-mes path: one PIL line(..., joint='curve'); 1px has joint=None."""
+    if not chain:
+        return
+    pts = [to_px((chain[0].x0, chain[0].y0))]
+    pts.extend(to_px((s.x1, s.y1)) for s in chain)
+    width = max(1, int(round(abs(chain[0].width) * ppm)))
+    if width <= 1:
+        draw.line(pts, fill=fill, width=1, joint=None)
+        return
+    draw.line(pts, fill=fill, width=width, joint="curve")
+    r = width / 2.0
+    p0, p1 = pts[0], pts[-1]
+    draw.ellipse([p0[0] - r, p0[1] - r, p0[0] + r, p0[1] + r], fill=fill)
+    draw.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=fill)

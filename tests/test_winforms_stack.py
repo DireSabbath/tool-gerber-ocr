@@ -80,8 +80,10 @@ def test_winforms_project_is_gerview_stack():
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
     assert "Invalidate()" not in move
     assert "ShowCrossAt" in move
-    assert "PaintBoard" in move
-    assert "PanByScrollWindow" in move
+    pan_move = move[move.find("if (_panning)") : move.find("if (_marquee)")]
+    assert "ViewIdle" in pan_move
+    assert "PaintBoard" not in pan_move
+    assert "PanByScrollWindow" not in pan_move
     mq = move[move.find("if (_marquee)") :]
     assert "ShowCrossAt" in mq
     assert "NotifyCross" in mq
@@ -139,6 +141,7 @@ def test_winforms_project_is_gerview_stack():
     resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]
     assert "_lastClient" in resize
     assert "FitView" in resize
+    assert "ViewIdle" in resize
     scroll = src[src.find("void PcbImagePanel_Scroll") : src.find("void pcbImagePanel_MouseEnter")]
     assert "_panning" in scroll
     assert "Invalidate()" not in scroll
@@ -149,9 +152,9 @@ def test_winforms_project_is_gerview_stack():
     assert "ScrollWindowEx" in src
     panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
     assert "SW_INVALIDATE" not in panfn
-    assert "PaintBoard" in panfn
-    assert "_scratch" in panfn
-    assert "if (_aa != null)" in panfn
+    assert "DrawImageUnscaled(_frame" not in panfn
+    assert "_scratch" not in panfn
+    assert "return sdx == 0 && sdy == 0" in panfn
     assert "OnMono" not in panfn
     assert "Format24bppRgb" in src[src.find("void EnsureFrame") : src.find("void PresentFrame")]
     assert "HorizontalScroll.Visible" in src
@@ -162,6 +165,8 @@ def test_winforms_project_is_gerview_stack():
     assert "FlatStyle.Flat" in src
     assert "OnRenderButtonBackground" in src
     assert "ViewIdle" in src
+    assert "PxPerMm" in src
+    assert "px/mm" in src
     assert "SetAaTile" in src
     assert "LockBits" in src
     assert "CopyRgb24" in src
@@ -224,7 +229,9 @@ def test_winforms_project_is_gerview_stack():
     assert "write_face_pngs" in preview
     assert "layer_vector_window" in preview
     assert "_tile_lit" in preview
-    assert "im.height - 1 - iy1" in preview
+    assert "oy1 - sy / ppm" in preview
+    assert "ox0 + sx / ppm" in preview
+    assert "im.height - 1 - iy1" not in tile_fn
     main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "--gerber" in main_py
     assert 'action="append"' in main_py or "action='append'" in main_py

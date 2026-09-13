@@ -106,12 +106,26 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
     assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
-    assert "DrawImageUnscaled(_aa" in overlay
+    assert "DrawImageUnscaled(_aa, 0, 0)" in overlay
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
-    assert "_aaDest" in overlay
-    assert "_aaSrc" in overlay
+    assert "_aaDest = Point.Empty" in overlay
+    assert "ViewDx()" not in overlay
     paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
+    assert "OverlayAa" in paint
+    visb = board[board.find("public bool VisibleBoard") : board.find("public void SyncScrollSize")]
+    assert "ClientSize" in visb
+    assert "ClientToBoard(Point.Empty)" in visb
+    assert "dest = vis.Size" not in visb
+    panfn = board[board.find("bool PanByScrollWindow") : board.find("void DrawGdiHair")]
+    assert "return sdx == 0 && sdy == 0" in panfn
+    assert "DrawImageUnscaled(_frame" not in panfn
+    assert "_scratch" not in panfn
+    move = board[board.find("void PcbImagePanel_MouseMove") : board.find("void pcbImagePanel_MouseLeave")]
+    pan_move = move[move.find("if (_panning)") : move.find("if (_marquee)")]
+    assert "ViewIdle" in pan_move
+    assert "PaintBoard" not in pan_move
+    assert "PanByScrollWindow" not in pan_move
     assert "OverlayAa" in paint
     assert "DrawPadEdgesAa" not in paint
     assert "SmoothingMode.None" in paint

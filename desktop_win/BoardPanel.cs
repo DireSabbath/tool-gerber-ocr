@@ -11,8 +11,9 @@ namespace GerberOcr.Desktop;
 
 /// <summary>
 /// GerView pcbImagePanel 1:1: Paint is Clear(Black) + DrawImage(_board).
-/// smt-mes vector zoom: scale is px/mm; wheel/drag 16ms redraw(fast=True),
-/// idle 120ms full redraw into Image.new(W,H). OverlayAa is that canvas.
+/// smt-mes redraw: Image.new(client W×H) at current px/mm, PhotoImage at (0,0).
+/// Wheel only changes scale; drag 33ms redraw(fast=True); idle 120ms full.
+/// Never ScrollWindow or upsample the preview PNG.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -50,6 +51,8 @@ sealed class BoardPanel : Panel
     int _findPulseLeft;
     public float ScaleFactorX = 1f;
     public float ScaleFactorY = 1f;
+    /// <summary>smt-mes scale: screen pixels per millimetre. 100% is 4.0 px/mm.</summary>
+    public double PxPerMm => ScaleFactorX * Math.Max(Ppm, 1e-9);
     public bool Panning => _panning;
     public Point CrossLocation => _last;
     public Point MouseMovePos => _last;
@@ -224,8 +227,8 @@ sealed class BoardPanel : Panel
         // libgdiplus: downsample into a 24bpp Bitmap paints black; blit to the
         // hwnd DC works. Upsample to the hwnd DC paints black; 24bpp frame +
         // 1:1 PresentFrame works. Vector AA is copied with LockBits, never DrawImage.
-        // Vector canvas is Image.new(W,H). Pixel-scrolling it AND restamping
-        // OverlayAa leaves C-shaped ghosts (smt-mes redraws the viewport).
+        // smt-mes PhotoImage is Image.new(W,H) pinned at (0,0) until the next
+        // redraw. Never pixel-scroll that canvas.
         return ScaleFactorX > 1.02f || _aa != null;
     }
 
@@ -338,11 +341,8 @@ sealed class BoardPanel : Panel
         _aaSrc = srcBoard;
         _aaSx = ScaleFactorX;
         _aaSy = ScaleFactorY;
-        int dx = ViewDx();
-        int dy = ViewDy();
-        _aaDest = new Point(
-            dx + (int)Math.Round(srcBoard.X * ScaleFactorX),
-            dy + (int)Math.Round(srcBoard.Y * ScaleFactorY));
+        // smt-mes create_image(..., anchor='nw') always covers the canvas 1:1.
+        _aaDest = Point.Empty;
         if (IsHandleCreated)
         {
             Invalidate();
@@ -452,18 +452,16 @@ sealed class BoardPanel : Panel
         dest = Size.Empty;
         if (_board == null || ClientSize.Width < 8 || ClientSize.Height < 8)
             return false;
-        int dx = ViewDx();
-        int dy = ViewDy();
-        int dw = Math.Max(1, (int)Math.Round(_board.Width * (double)ScaleFactorX));
-        int dh = Math.Max(1, (int)Math.Round(_board.Height * (double)ScaleFactorY));
-        var vis = Rectangle.Intersect(new Rectangle(dx, dy, dw, dh), ClientRectangle);
-        if (vis.Width < 8 || vis.Height < 8)
-            return false;
-        float sx = Math.Max(ScaleFactorX, 1e-4f);
-        float sy = Math.Max(ScaleFactorY, 1e-4f);
-        src = new RectangleF((vis.X - dx) / sx, (vis.Y - dy) / sy, vis.Width / sx, vis.Height / sy);
-        dest = vis.Size;
-        return true;
+        int cw = ClientSize.Width;
+        int ch = ClientSize.Height;
+        // smt-mes Image.new(W,H): the tile is the whole canvas, not board∩viewport.
+        PointF a = ClientToBoard(Point.Empty);
+        PointF b = ClientToBoard(new Point(cw, ch));
+        float x = Math.Min(a.X, b.X);
+        float y = Math.Min(a.Y, b.Y);
+        src = new RectangleF(x, y, Math.Abs(b.X - a.X), Math.Abs(b.Y - a.Y));
+        dest = new Size(cw, ch);
+        return src.Width >= 1f && src.Height >= 1f;
     }
 
     public void SyncScrollSize()
@@ -673,17 +671,12 @@ sealed class BoardPanel : Panel
     {
         if (_aa == null)
             return;
-        // smt-mes PhotoImage follows w2s(vcx/vcy) until the next
-        // redraw(fast/full). Live dest from the current view origin; never
-        // keep a frozen _aaDest while also pixel-scrolling the frame.
-        float tsx = Math.Max(_aaSx, 1e-4f);
-        float tsy = Math.Max(_aaSy, 1e-4f);
-        _aaDest = new Point(
-            dx + (int)Math.Round(_aaSrc.X * tsx),
-            dy + (int)Math.Round(_aaSrc.Y * tsy));
+        // smt-mes PhotoImage stays at (0,0) until the next redraw replaces it.
+        // Do not pan/zoom the last Image.new canvas in software.
+        _aaDest = Point.Empty;
         g.PixelOffsetMode = PixelOffsetMode.None;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.DrawImageUnscaled(_aa, _aaDest.X, _aaDest.Y);
+        g.DrawImageUnscaled(_aa, 0, 0);
     }
 
     void PaintAaFrame(Rectangle clip)
@@ -694,11 +687,7 @@ sealed class BoardPanel : Panel
         int dy = ViewDy();
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
-        float tsx = Math.Max(_aaSx, 1e-4f);
-        float tsy = Math.Max(_aaSy, 1e-4f);
-        int ax = dx + (int)Math.Round(_aaSrc.X * tsx);
-        int ay = dy + (int)Math.Round(_aaSrc.Y * tsy);
-        _aaDest = new Point(ax, ay);
+        _aaDest = Point.Empty;
         _frameG?.Dispose();
         _frameG = null;
         using (var g = Graphics.FromImage(_frame))
@@ -720,7 +709,7 @@ sealed class BoardPanel : Panel
                     DrawBoardVis(g, vis, dx, dy, sx, sy);
             }
         }
-        BlitRgb24(_aa, _frame, ax, ay, clip);
+        BlitRgb24(_aa, _frame, 0, 0, clip);
         _frameG = Graphics.FromImage(_frame);
         if (ShouldDrawParts())
         {
@@ -766,10 +755,8 @@ sealed class BoardPanel : Panel
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
         if (vis.Width > 0 && vis.Height > 0)
-        {
             DrawBoardVis(g, vis, dx, dy, sx, sy);
-            OverlayAa(g, dx, dy, sx, sy);
-        }
+        OverlayAa(g, dx, dy, sx, sy);
         if (ShouldDrawParts())
         {
             g.TranslateTransform(dx, dy);
@@ -782,53 +769,9 @@ sealed class BoardPanel : Panel
 
     bool PanByScrollWindow(int sdx, int sdy)
     {
-        if (sdx == 0 && sdy == 0)
-            return true;
-        // smt-mes on_drag_r: redraw(fast=True) the whole viewport. Do not
-        // ScrollWindow the last Image.new canvas — that plus OverlayAa is the ghost.
-        if (_aa != null)
-            return false;
-        if (!UseFrameCache() || ScaleFactorX <= 1.02f)
-            return false;
-        int w = ClientSize.Width;
-        int h = ClientSize.Height;
-        if (Math.Abs(sdx) >= w || Math.Abs(sdy) >= h)
-            return false;
-        try
-        {
-            EnsureFrame();
-            if (_frame == null || _scratch == null)
-                return false;
-            _frameG?.Dispose();
-            _frameG = null;
-            using (var g = Graphics.FromImage(_scratch))
-            {
-                g.Clear(Color.Black);
-                g.CompositingMode = CompositingMode.SourceCopy;
-                g.PixelOffsetMode = PixelOffsetMode.None;
-                g.DrawImageUnscaled(_frame, sdx, sdy);
-            }
-            var swap = _frame;
-            _frame = _scratch;
-            _scratch = swap;
-            _frameG = Graphics.FromImage(_frame);
-            if (sdx > 0)
-                PaintBoardInto(_frameG, new Rectangle(0, 0, sdx, h));
-            else if (sdx < 0)
-                PaintBoardInto(_frameG, new Rectangle(w + sdx, 0, -sdx, h));
-            if (sdy > 0)
-                PaintBoardInto(_frameG, new Rectangle(0, 0, w, sdy));
-            else if (sdy < 0)
-                PaintBoardInto(_frameG, new Rectangle(0, h + sdy, w, -sdy));
-            using var hwnd = CreateGraphics();
-            PresentFrame(hwnd, ClientRectangle);
-            return true;
-        }
-        catch (Exception)
-        {
-            DropFrame();
-            return false;
-        }
+        // smt-mes on_drag_r: never pixel-shift the last PhotoImage. The next
+        // redraw(fast=True) replaces Image.new(W,H) in place.
+        return sdx == 0 && sdy == 0;
     }
 
     void DrawGdiHair(Graphics g)
@@ -989,6 +932,7 @@ sealed class BoardPanel : Panel
         else
             SyncScrollSize();
         Invalidate();
+        ViewIdle?.Invoke();
         Point client = PointToClient(MousePosition);
         if (ClientRectangle.Contains(client))
             ShowCrossAt(client);
@@ -1076,33 +1020,14 @@ sealed class BoardPanel : Panel
     {
         if (_panning)
         {
-            int odx = ViewDx();
-            int ody = ViewDy();
             _panNx = -_panScroll.X - (e.X - _panMouse.X);
             _panNy = -_panScroll.Y - (e.Y - _panMouse.Y);
             int maxX = Math.Max(0, _virt.Width - Math.Max(ClientSize.Width, 1));
             int maxY = Math.Max(0, _virt.Height - Math.Max(ClientSize.Height, 1));
             _panNx = Math.Max(0, Math.Min(_panNx, maxX));
             _panNy = Math.Max(0, Math.Min(_panNy, maxY));
-            if (IsHandleCreated)
-            {
-                int sdx = ViewDx() - odx;
-                int sdy = ViewDy() - ody;
-                try
-                {
-                    if (!PanByScrollWindow(sdx, sdy))
-                    {
-                        using var g = CreateGraphics();
-                        PaintBoard(g);
-                    }
-                }
-                catch (Exception)
-                {
-                    _scroll = new Point(_panNx, _panNy);
-                    ClampScroll();
-                }
-            }
-            // smt-mes on_drag_r: redraw(fast=True) while panning.
+            // smt-mes on_drag_r: keep the last PhotoImage until redraw(fast).
+            // Do not ScrollWindow or restamp OverlayAa at a new dest.
             ViewIdle?.Invoke();
             return;
         }
