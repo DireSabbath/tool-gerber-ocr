@@ -49,9 +49,6 @@ def _index_window(
     if (n_f + n_d + n_r) < 400:
         return None, None, None
     idx = layer.ensure_geom_index()
-    qarea = max((xmax - xmin) * (ymax - ymin), 0.0)
-    if idx.area > 1e-6 and qarea > 0.40 * idx.area:
-        return None, None, None
     pad = 1.25
     qx0, qy0, qx1, qy1 = xmin - pad, ymin - pad, xmax + pad, ymax + pad
     flashes = query_geom_ids(idx.flashes, n_f, qx0, qy0, qx1, qy1, idx.cell)

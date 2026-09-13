@@ -4232,6 +4232,8 @@ sealed class MainForm : Form
             {
                 _meta.Text = "失败: " + ex.Message;
             }
+            if (_aaPending)
+                ScheduleAaTile();
         };
         worker.RunWorkerAsync();
     }
@@ -4240,6 +4242,7 @@ sealed class MainForm : Form
     {
         public int Code;
         public string Error = "";
+        public string Output = "";
     }
 
     PyResult RunPython(string arguments, Action<string> progress)
@@ -4266,11 +4269,13 @@ sealed class MainForm : Form
         else if (pyPath.IndexOf(root, StringComparison.OrdinalIgnoreCase) < 0)
             psi.EnvironmentVariables["PYTHONPATH"] = root + Path.PathSeparator + pyPath;
         var err = new StringBuilder();
+        var output = new StringBuilder();
         using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
         proc.OutputDataReceived += (_, ev) =>
         {
             if (string.IsNullOrEmpty(ev.Data))
                 return;
+            output.AppendLine(ev.Data);
             if (ev.Data.StartsWith("progress=", StringComparison.Ordinal)
                 || ev.Data.StartsWith("stage=", StringComparison.Ordinal))
                 progress(ev.Data);
@@ -4284,7 +4289,12 @@ sealed class MainForm : Form
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
         proc.WaitForExit(600_000);
-        return new PyResult { Code = proc.HasExited ? proc.ExitCode : 1, Error = err.ToString().Trim() };
+        return new PyResult
+        {
+            Code = proc.HasExited ? proc.ExitCode : 1,
+            Error = err.ToString().Trim(),
+            Output = output.ToString(),
+        };
     }
 
     static string Q(string s)
@@ -4983,8 +4993,12 @@ sealed class MainForm : Form
             _board.Origin[2],
             _board.Origin[3],
             _board.Ppm);
-        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
-            sb.Append(" --gerber=").Append(Q(_source!));
+        string[] gerbers = _files.Length > 0 ? _files : (!string.IsNullOrEmpty(_source) ? new[] { _source! } : Array.Empty<string>());
+        foreach (var gpath in gerbers)
+        {
+            if (!string.IsNullOrEmpty(gpath) && (File.Exists(gpath) || Directory.Exists(gpath)))
+                sb.Append(" --gerber=").Append(Q(gpath));
+        }
         string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
         if (File.Exists(cache))
             sb.Append(" --cache=").Append(Q(cache));
@@ -5019,6 +5033,21 @@ sealed class MainForm : Form
                 if (rc == null || rc.Code != 0 || !File.Exists(outp))
                 {
                     _meta.Text = "抗锯齿失败 " + (rc == null ? "" : (rc.Code + " " + rc.Error));
+                    return;
+                }
+                bool vector = false;
+                string stdout = rc.Output ?? "";
+                foreach (var line in stdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    if (line == "stage=aa-vector")
+                    {
+                        vector = true;
+                        break;
+                    }
+                }
+                if (!vector)
+                {
+                    _meta.Text = "抗锯齿跳过";
                     return;
                 }
                 try

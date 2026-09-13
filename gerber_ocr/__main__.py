@@ -126,6 +126,8 @@ def cmd_tile(args: argparse.Namespace) -> int:
     ppm = float(args.ppm) if getattr(args, "ppm", None) else None
 
     gerber = getattr(args, "gerber", None) or None
+    if isinstance(gerber, (list, tuple)):
+        gerber = [g for g in gerber if g] or None
 
     cache = getattr(args, "cache", None) or None
 
@@ -460,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
 
     tile.add_argument("--size", required=True, help="dw,dh 客户区像素")
 
-    tile.add_argument("--gerber", default="", help="Gerber 文件夹或文件（矢量重栅）")
+    tile.add_argument("--gerber", action="append", default=[], help="Gerber 文件夹或文件（矢量重栅，可重复）")
 
     tile.add_argument("--origin", default="", help="xmin,ymin,xmax,ymax")
 
