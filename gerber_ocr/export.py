@@ -40,6 +40,26 @@ CSV_FIELDS = [
     "基板固定",
 ]
 
+MES_PLACE_FIELDS = ("位号", "X坐标", "Y坐标", "旋转", "面", "元件名", "元件描述")
+MES_BOARD_FIELDS = (
+    "PCB长",
+    "PCB宽",
+    "PCB厚",
+    "拼板NX",
+    "拼板NY",
+    "拼板间距X",
+    "拼板间距Y",
+    "180度原点",
+    "MARK1X",
+    "MARK1Y",
+    "MARK2X",
+    "MARK2Y",
+    "坏板标记",
+)
+MES_PART_FIELDS = ("料号", "规格", "位置", "用量")
+MES_XLSX_SHEETS = ("贴片坐标", "基板数据", "元件数据", "站位数据")
+MES_STATION_HINT = "请在 SMT 防错扫码系统导出，或使用本程序追加导出的站位表。"
+
 
 def write_csv(placements: list[Placement], path: str | Path) -> Path:
     path = Path(path)
@@ -52,28 +72,157 @@ def write_csv(placements: list[Placement], path: str | Path) -> Path:
     return path
 
 
-def write_xlsx(placements: list[Placement], path: str | Path) -> Path:
-    from openpyxl import Workbook
+def _xlsx_header(ws, fields) -> None:
     from openpyxl.styles import Font, PatternFill
+
+    ws.append(list(fields))
+    fill = PatternFill("solid", fgColor="1F4E79")
+    font = Font(color="FFFFFF", bold=True)
+    for col, _ in enumerate(fields, 1):
+        cell = ws.cell(1, col)
+        cell.fill = fill
+        cell.font = font
+
+
+def _xlsx_widths(ws, cap: int = 28) -> None:
+    for col in ws.columns:
+        maxlen = max(len(str(c.value or "")) for c in col)
+        ws.column_dimensions[col[0].column_letter].width = min(cap, max(10, maxlen + 2))
+
+
+def _placement_side(p: Placement, default: str = "T") -> str:
+    extra = getattr(p, "extra", None) or {}
+    raw = str(extra.get("side") or extra.get("面") or extra.get("layer") or "").strip()
+    up = raw.upper()
+    if up.startswith("B") or raw.lower() in ("bot", "bottom", "back"):
+        return "B"
+    if up.startswith("T") or raw.lower() in ("top", "front"):
+        return "T"
+    return default or "T"
+
+
+def _extra_val(placements: list[Placement], *keys: str, default=""):
+    for p in placements or []:
+        extra = getattr(p, "extra", None) or {}
+        for key in keys:
+            val = extra.get(key)
+            if val not in (None, ""):
+                return val
+    return default
+
+
+def _board_row(placements: list[Placement]) -> list:
+    from .gerview import extra_get, panel_count
+
+    w = _extra_val(placements, "board_w", "pcb_len", "pcb_wid")
+    h = _extra_val(placements, "board_h", "pcb_wid")
+    if w in ("", None) or h in ("", None):
+        xs = [float(p.x) for p in placements] or [0.0]
+        ys = [float(p.y) for p in placements] or [0.0]
+        if w in ("", None):
+            w = round(max(xs) - min(xs) + 4.0, 3)
+        if h in ("", None):
+            h = round(max(ys) - min(ys) + 4.0, 3)
+    nx = _extra_val(placements, "nx", "panel_nx") or 1
+    ny = _extra_val(placements, "ny", "panel_ny") or panel_count(placements)
+    skip = []
+    for p in placements or []:
+        mark = extra_get(p, "bad", "skip")
+        if mark:
+            skip.append(p.refdes or mark)
+    return [
+        w,
+        h,
+        _extra_val(placements, "board_t", "pcb_thk", "thickness"),
+        nx,
+        ny,
+        _extra_val(placements, "dx", "panel_dx") or 0,
+        _extra_val(placements, "dy", "panel_dy") or 0,
+        _extra_val(placements, "origin_180") or "否",
+        _extra_val(placements, "mark1_x", "fid1_x") or "",
+        _extra_val(placements, "mark1_y", "fid1_y") or "",
+        _extra_val(placements, "mark2_x", "fid2_x") or "",
+        _extra_val(placements, "mark2_y", "fid2_y") or "",
+        ",".join(skip),
+    ]
+
+
+def write_xlsx(placements: list[Placement], path: str | Path, *, side: str = "T") -> Path:
+    """SMT-MES export_filtered workbook: 贴片坐标 / 基板数据 / 元件数据 / 站位数据."""
+    from collections import defaultdict
+
+    from openpyxl import Workbook
+
+    from .gerview import extra_get, is_skipped
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
     ws = wb.active
-    ws.title = "坐标"
-    ws.append(CSV_FIELDS)
-    header_fill = PatternFill("solid", fgColor="1F4E79")
-    header_font = Font(color="FFFFFF", bold=True)
-    for col, _ in enumerate(CSV_FIELDS, 1):
-        cell = ws.cell(1, col)
-        cell.fill = header_fill
-        cell.font = header_font
+    ws.title = MES_XLSX_SHEETS[0]
+    _xlsx_header(ws, MES_PLACE_FIELDS)
+    face = (side or "T").upper()[:1] or "T"
     for p in placements:
-        row = p.to_row()
-        ws.append([row[k] for k in CSV_FIELDS])
-    for col in ws.columns:
-        maxlen = max(len(str(c.value or "")) for c in col)
-        ws.column_dimensions[col[0].column_letter].width = min(22, max(10, maxlen + 2))
+        if is_skipped(p):
+            continue
+        ws.append(
+            [
+                p.refdes,
+                round(float(p.x), 4),
+                round(float(p.y), 4),
+                int(round(float(p.rotation))),
+                _placement_side(p, face),
+                p.part or p.library or "",
+                p.material or "",
+            ]
+        )
+    _xlsx_widths(ws)
+
+    board = wb.create_sheet(MES_XLSX_SHEETS[1])
+    _xlsx_header(board, MES_BOARD_FIELDS)
+    board.append(_board_row(placements))
+    _xlsx_widths(board)
+
+    parts = wb.create_sheet(MES_XLSX_SHEETS[2])
+    _xlsx_header(parts, MES_PART_FIELDS)
+    groups: dict[tuple[str, str], list[Placement]] = {}
+    order: list[tuple[str, str]] = []
+    for p in placements:
+        if is_skipped(p):
+            continue
+        code = p.material or p.library or p.part or p.refdes
+        spec = p.part or p.library or ""
+        key = (str(code), str(spec))
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(p)
+    for key in order:
+        items = groups[key]
+        code, spec = key
+        refs = ",".join(p.refdes for p in items if p.refdes)
+        parts.append([code, spec, refs, len(items)])
+    _xlsx_widths(parts, cap=40)
+
+    st = wb.create_sheet(MES_XLSX_SHEETS[3])
+    station_rows: dict[str, list[Placement]] = defaultdict(list)
+    for p in placements:
+        if is_skipped(p):
+            continue
+        sid = extra_get(p, "station")
+        if sid:
+            station_rows[sid].append(p)
+    if station_rows:
+        _xlsx_header(st, ("站位", "位号", "料号", "用量"))
+        for sid, items in station_rows.items():
+            refs = ",".join(p.refdes for p in items if p.refdes)
+            mat = items[0].material or items[0].part or ""
+            st.append([sid, refs, mat, len(items)])
+    else:
+        st.append(["说明"])
+        st.append([MES_STATION_HINT])
+    _xlsx_widths(st, cap=48)
+
     wb.save(path)
     return path
 
@@ -321,7 +470,7 @@ def export_from_plc(
     if not pdf_only:
         written["csv"] = str(write_csv(placements, out / f"{stem}.csv"))
         try:
-            written["xlsx"] = str(write_xlsx(placements, out / f"{stem}.xlsx"))
+            written["xlsx"] = str(write_xlsx(placements, out / f"{stem}.xlsx", side=side))
         except Exception as exc:
             written["xlsx_error"] = str(exc)
         try:

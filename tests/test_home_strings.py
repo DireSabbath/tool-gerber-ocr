@@ -689,19 +689,25 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     assert "void SilkOcr()" in src
     assert "StartPreview(new[] { _source! }, ocr: false, after: runPadRecog)" in src
-    assert "StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport)" in src
+    assert "StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport)" in src
     assert "item(job, Gv.AutoMark, SilkOcr)" in src
     assert "void AfterGerberImport()" in src
     assert "_board.GraphicMode = true" in src[src.find("void AfterGerberImport") : src.find("void StartPreview")]
-    assert "StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport)" in src
+    assert "StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport)" in src
     assert "ApplyPreviewStage" in src
     assert "live: msg => ApplyPreviewStage" in src
     assert "ExplorerOpen(" in src
     assert "ExplorerDlg.Open" in src
     assert "new OpenFileDialog" not in src
-    assert "StartPreview(new[] { _source! }, ocr: true, after: () =>" in src
-    assert src.count("ocr: true") >= 4
+    silk = src[src.find("void SilkOcr()") : src.find("void ExportAll()")]
+    assert "silk-ocr" in silk
+    assert "extract: true" in silk
+    assert "ocr: true" in silk
+    grab = src[src.find("void GrabCoords()") : src.find("bool HasCadOverlay()")]
+    assert "extract: true" in grab
+    assert src.count("ocr: true") == 1
     assert "ocr: false, after: runPadRecog" in src
+    assert "--extract" in src[src.find("void StartPreview") : src.find("void ApplyPreviewStage")]
     assert "extract-pad-recog" in src
     assert "HasCadOverlay" in src
     assert "extract-pad-recog" in job_src

@@ -198,7 +198,16 @@ def _rebuild_view_layers(gerbers, dxf_parsed, bounds, dpi):
     return out, origin, ppm
 
 
-def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None = None, dpi: int | None = None, stage=None) -> dict:
+def write_preview(
+    src,
+    out_png: Path,
+    *,
+    do_ocr: bool = False,
+    extract: bool = False,
+    side: str | None = None,
+    dpi: int | None = None,
+    stage=None,
+) -> dict:
     from concurrent.futures import ThreadPoolExecutor
 
     from .load_job import parse_import_path
@@ -284,7 +293,9 @@ def write_preview(src, out_png: Path, *, do_ocr: bool = False, side: str | None 
     except Exception as exc:
         sys.stderr.write("job-cache: {0}\n".format(exc))
     gerber_files = [path for path, _g in gerbers]
-    if gerber_files:
+    # SMT-MES 导入只上图层；提坐标 / 丝印 OCR 是后续步骤。
+    do_extract = bool(extract or do_ocr)
+    if do_extract and gerber_files:
         result = run_pipeline(
             gerber_files, do_ocr=False, roi_ocr=False, parsed=parsed, side=side
         )

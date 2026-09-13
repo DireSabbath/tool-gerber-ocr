@@ -36,12 +36,12 @@ def test_winforms_import_uses_explorer_dialog() -> None:
     assert "Gv.FileImport" in open_g
     assert "Gv.Rs274" in open_g
     assert "dlg.FileNames" in open_g
-    assert "ocr: true, after: AfterGerberImport" in open_g
+    assert "ocr: false, after: AfterGerberImport" in open_g
     merge = main[main.find("void MergeGerber") : main.find("string? PrepDwg")]
     assert "ExplorerOpen(" in merge
     assert "true);" in open_g
     assert "true);" in merge
-    assert "StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport)" in main
+    assert "StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport)" in main
 
     assert "void ExtractOdbPads()" in main
     odb = main[main.find("void ExtractOdbPads") : main.find("void ApplyIpc2581Panel")]
@@ -62,5 +62,7 @@ def test_winforms_import_uses_explorer_dialog() -> None:
     assert "ExplorerOpen(Gv.PickBom" in home
     assert "ExplorerDlg.Open(Gv.ImportLib" in lib
 
-    assert "--ocr" in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
-    assert 'add_argument("--dpi"' in Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    main_py = Path(ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
+    assert "--ocr" in main_py
+    assert "--extract" in main_py
+    assert 'add_argument("--dpi"' in main_py

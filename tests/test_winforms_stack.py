@@ -639,7 +639,9 @@ def test_winforms_preview_writes_bitmap(tmp_path):
     assert "DrawPolarDot" in _cs()
     plc = png.with_suffix(".plc").read_text(encoding="utf-8")
     assert plc.splitlines()[0].startswith("refdes")
-    assert meta["placements"] >= 1
+    assert meta["placements"] == 0
+    extracted = winforms_preview.write_preview(gbx, tmp_path / "extracted.png", extract=True)
+    assert extracted["placements"] >= 1
 
 
 def test_winforms_aa_tile_lanczos(tmp_path):
@@ -999,12 +1001,15 @@ def test_winforms_preview_111_and_lamp(tmp_path):
     names = [row["name"] for row in meta["layers"]]
     assert COORD_NAME in names
     assert any("gtl" in n.lower() for n in names)
-    assert meta["placements"] >= 300
-    plc = png.with_suffix(".plc").read_text(encoding="utf-8")
+    assert meta["placements"] == 0
+    png_ex = tmp_path / "111-extract.png"
+    meta_ex = winforms_preview.write_preview(lv, png_ex, extract=True)
+    assert meta_ex["placements"] >= 300
+    plc = png_ex.with_suffix(".plc").read_text(encoding="utf-8")
     assert len(plc.splitlines()) >= 300
     if lamp.is_file():
         png2 = tmp_path / "lamp.png"
-        meta2 = winforms_preview.write_preview(lamp, png2)
+        meta2 = winforms_preview.write_preview(lamp, png2, extract=True)
         assert png2.is_file() and png2.stat().st_size > 1000
         assert meta2["placements"] >= 100
 
@@ -1054,7 +1059,7 @@ def test_export_cli_from_preview_plc(tmp_path):
         encoding="ascii",
     )
     png = tmp_path / "board.png"
-    winforms_preview.write_preview(gbx, png)
+    winforms_preview.write_preview(gbx, png, extract=True)
     plc = png.with_suffix(".plc")
     assert plc.is_file()
     rows = load_plc(plc)
@@ -1092,6 +1097,15 @@ def test_export_cli_from_preview_plc(tmp_path):
     assert "R99" in csv_text
     assert (out / "pad_T.csv").is_file()
     assert (out / "pad_T.xlsx").is_file()
+    from openpyxl import load_workbook
+    from gerber_ocr.export import MES_XLSX_SHEETS
+
+    wb = load_workbook(out / "pad_T.xlsx")
+    assert tuple(wb.sheetnames[:4]) == MES_XLSX_SHEETS
+    place = wb[MES_XLSX_SHEETS[0]]
+    headers = [c.value for c in next(place.iter_rows(min_row=1, max_row=1))]
+    assert headers[:7] == ["位号", "X坐标", "Y坐标", "旋转", "面", "元件名", "元件描述"]
+    assert place.cell(2, 1).value == "R99"
     pdf = out / "pad_T_位号图.pdf"
     assert pdf.is_file() and pdf.stat().st_size > 100
     assert "pdf" in written
