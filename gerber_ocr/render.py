@@ -57,6 +57,15 @@ def _index_window(
     return flashes, draws, regions
 
 
+# smt-mes redraw(fast=True): skip pads with outer*scale < 2.5px, paths < 1.3px.
+# Dense layer (>3000 prims) also drops paths < 0.5px. Cap matches MAX_DRAW_ITEMS.
+FAST_FLASH_PX = 2.5
+FAST_STROKE_PX = 1.3
+DENSE_STROKE_PX = 0.5
+DENSE_PRIMS = 3000
+MAX_DRAW_ITEMS = 20000
+
+
 def rasterize_layers(
     layers: list[GerberLayer],
     *,
@@ -70,6 +79,7 @@ def rasterize_layers(
     max_stroke_mm: float = 22.0,
     skip_filled_regions: bool = False,
     size: tuple[int, int] | None = None,
+    fast: bool = False,
 ) -> tuple[Image.Image, tuple[float, float, float, float], float]:
     if not layers:
         img = Image.new("L", (8, 8), bg)
@@ -98,14 +108,16 @@ def rasterize_layers(
     def visible(x: float, y: float, rad: float = 0.0) -> bool:
         return (xmin - rad <= x <= xmax + rad) and (ymin - rad <= y <= ymax + rad)
 
+    drawn = 0
     for layer in layers:
+        if drawn >= MAX_DRAW_ITEMS:
+            break
         flash_ids, draw_ids, region_ids = _index_window(layer, xmin, ymin, xmax, ymax)
-        flashes = (layer.flashes[i] for i in flash_ids) if flash_ids is not None else layer.flashes
-        regions = (layer.regions[i] for i in region_ids) if region_ids is not None else layer.regions
-        draws = (
-            (getattr(layer, "draws", ()) or ())[i]
-            for i in draw_ids
-        ) if draw_ids is not None else (getattr(layer, "draws", ()) or ())
+        flashes = [layer.flashes[i] for i in flash_ids] if flash_ids is not None else list(layer.flashes)
+        regions = [layer.regions[i] for i in region_ids] if region_ids is not None else list(layer.regions)
+        raw_draws = getattr(layer, "draws", ()) or ()
+        draws = [raw_draws[i] for i in draw_ids] if draw_ids is not None else list(raw_draws)
+        dense = (len(flashes) + len(draws) + len(regions)) > DENSE_PRIMS
         if not skip_filled_regions:
             dark_regions = []
             clear_regions = []
@@ -115,29 +127,49 @@ def rasterize_layers(
                 elif r.polarity == "C":
                     clear_regions.append(r)
             for r in dark_regions:
+                if drawn >= MAX_DRAW_ITEMS:
+                    break
                 if skip_large_outlines and _is_large_outline(r):
                     continue
                 cx, cy = r.center
                 if not visible(cx, cy, max(r.width, r.height)):
                     continue
                 _fill_region(draw, r, to_px, fg)
+                drawn += 1
             for r in clear_regions:
+                if drawn >= MAX_DRAW_ITEMS:
+                    break
                 cx, cy = r.center
                 if not visible(cx, cy, max(r.width, r.height)):
                     continue
                 _fill_region(draw, r, to_px, bg)
+                drawn += 1
             for f in flashes:
-                if not visible(f.x, f.y, max(f.width, f.height)):
+                if drawn >= MAX_DRAW_ITEMS:
+                    break
+                outer = max(abs(f.width), abs(f.height))
+                if not visible(f.x, f.y, outer):
+                    continue
+                if fast and outer * ppm < FAST_FLASH_PX:
                     continue
                 _fill_flash(draw, f, to_px, ppm, fg)
+                drawn += 1
         if draw_strokes:
             for s in draws:
+                if drawn >= MAX_DRAW_ITEMS:
+                    break
                 if skip_large_outlines and s.length > max_stroke_mm:
                     continue
                 rad = max(s.width, 0.5)
                 if not _aabb_hit(s.x0, s.y0, s.x1, s.y1, rad, xmin, ymin, xmax, ymax):
                     continue
+                stroke_px = abs(s.width) * ppm
+                if dense and stroke_px < DENSE_STROKE_PX:
+                    continue
+                if fast and stroke_px < FAST_STROKE_PX:
+                    continue
                 _stroke(draw, s, to_px, ppm, fg if s.polarity != "C" else bg)
+                drawn += 1
     return img, origin, ppm
 
 

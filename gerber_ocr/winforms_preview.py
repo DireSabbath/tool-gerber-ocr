@@ -588,8 +588,12 @@ def write_aa_tile(
     origin=None,
     ppm: float | None = None,
     cache=None,
+    fast: bool = False,
 ) -> str:
-    """smt-mes idle full redraw: vector at client W×H (1:1). Wheel stays NN blit.
+    """smt-mes redraw: Image.new(client W×H) then _pil_flash at current scale.
+
+    fast=True is _request_fast_redraw (16ms LOD). Full idle is 120ms.
+    Never upsample the preview PNG as the zoomed image.
 
     Returns 'vector', 'vector-error', or 'png'. Cache origin/ppm always win over CLI
     (WinForms always passes --origin/--ppm, which may be the BoardPanel default).
@@ -658,6 +662,7 @@ def write_aa_tile(
                 dpi,
                 src_px=(ix0, iy0, ix1, iy1),
                 size=(dw, dh),
+                fast=bool(fast),
             )
             if tile.size == (8, 8) and (dw > 8 or dh > 8):
                 raise RuntimeError("aa-vector-empty")
@@ -685,6 +690,7 @@ def _parse_tile_line(raw: str):
     p.add_argument("--origin", default="")
     p.add_argument("--ppm", default="")
     p.add_argument("--cache", default="")
+    p.add_argument("--fast", action="store_true")
     posix = os.name != "nt"
     return p.parse_args(shlex.split(raw, posix=posix))
 
@@ -717,6 +723,7 @@ def serve_aa_tiles(stdin=None) -> int:
                 origin=origin,
                 ppm=ppm,
                 cache=args.cache or None,
+                fast=bool(getattr(args, "fast", False)),
             )
         except Exception as exc:
             sys.stderr.write("aa-serve: {0}\n".format(exc))

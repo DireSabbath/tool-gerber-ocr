@@ -108,6 +108,7 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "DrawImageUnscaled(_aa" in overlay
     assert "new RectangleF" not in overlay
     assert "HighQualityBicubic" not in overlay
+    assert "_aaDest" in overlay
     paint = board[board.find("void PaintBoardInto") : board.find("void PanByScrollWindow")]
     assert "OverlayAa" in paint
     assert "DrawPadEdgesAa" not in paint
@@ -121,6 +122,8 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "IsCirclePad" not in board
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "DropAa()" not in wheel
+    assert "Math.Pow(1.1" in wheel
+    assert "1.25f" not in wheel
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]
     assert "DropAa()" not in mouseup
     zoom = board[board.find("void ZoomToMm") : board.find("void ClearArrayGhosts")]

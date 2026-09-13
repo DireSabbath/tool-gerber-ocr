@@ -154,6 +154,8 @@ def cmd_tile(args: argparse.Namespace) -> int:
 
         cache=cache,
 
+        fast=bool(getattr(args, "fast", False)),
+
     )
 
     return 0
@@ -474,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     tile.add_argument("--ppm", default="", help="板图像素/毫米")
 
     tile.add_argument("--cache", default="", help="preview 写出的 job.pkl")
+
+    tile.add_argument("--fast", action="store_true", help="smt-mes 16ms LOD：跳过小于 2.5px 的焊盘和细线")
 
     tile.add_argument("--serve", action="store_true", help="stdin 一行一请求，保持进程与 cache")
 

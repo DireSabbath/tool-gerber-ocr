@@ -30,6 +30,7 @@ sealed class MainForm : Form
     readonly ListView _layers = new();
     readonly ListView _coords = new();
     readonly Label _moveHint = new();
+    readonly Timer _aaFastTimer = new() { Interval = 16 };
     readonly Timer _aaTimer = new() { Interval = 120 };
     bool _busy;
     bool _previewLive;
@@ -211,14 +212,20 @@ sealed class MainForm : Form
         _board.ToolFlash += OnToolFlash;
         _board.MarqueeDone += _ => RefreshCoordList();
         _sub.CrossMoved += p => OnCross(_sub, p);
+        _aaFastTimer.Tick += (_, _) =>
+        {
+            _aaFastTimer.Stop();
+            RequestAaTile(fast: true);
+        };
         _aaTimer.Tick += (_, _) =>
         {
             _aaTimer.Stop();
-            RequestAaTile();
+            RequestAaTile(fast: false);
         };
         _board.ViewIdle += ScheduleAaTile;
         FormClosed += (_, _) =>
         {
+            _aaFastTimer.Stop();
             _aaTimer.Stop();
             StopTileServer();
         };
@@ -5091,11 +5098,14 @@ sealed class MainForm : Form
 
     void ScheduleAaTile()
     {
+        // smt-mes _request_fast_redraw(16) then _request_full_redraw(120).
+        _aaFastTimer.Stop();
+        _aaFastTimer.Start();
         _aaTimer.Stop();
         _aaTimer.Start();
     }
 
-    void RequestAaTile()
+    void RequestAaTile(bool fast = false)
     {
         if (_tileBusy || _busy)
         {
@@ -5104,11 +5114,6 @@ sealed class MainForm : Form
         }
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng))
             return;
-        if (_board.ScaleFactorX <= 1.02f)
-        {
-            _board.SetAaTile(null, RectangleF.Empty);
-            return;
-        }
         if (!_board.VisibleBoard(out RectangleF src, out Size dest))
             return;
         float z = _board.ScaleFactorX;
@@ -5139,10 +5144,12 @@ sealed class MainForm : Form
         string cache = Path.ChangeExtension(_previewPng!, ".job.pkl");
         if (File.Exists(cache))
             sb.Append(" --cache=").Append(Q(cache));
+        if (fast)
+            sb.Append(" --fast");
         string tileArgs = sb.ToString();
         _tileBusy = true;
         _aaPending = false;
-        _meta.Text = "抗锯齿中";
+        _meta.Text = fast ? "抗锯齿快绘" : "抗锯齿中";
         var worker = new BackgroundWorker();
         worker.DoWork += (_, e) =>
         {
@@ -5161,20 +5168,25 @@ sealed class MainForm : Form
                         || Math.Abs(now.Y - src.Y) > 0.6f
                         || Math.Abs(now.Width - src.Width) > 0.6f
                         || Math.Abs(now.Height - src.Height) > 0.6f;
-                if (stale || _aaPending)
+                bool pending = _aaPending;
+                _aaPending = false;
+                if (stale)
                 {
-                    _aaPending = false;
                     ScheduleAaTile();
                     return;
                 }
                 if (rc == null || rc.Code != 0 || !File.Exists(outp))
                 {
                     _meta.Text = "抗锯齿失败 " + (rc == null ? "" : (rc.Code + " " + rc.Error));
+                    if (pending)
+                        ScheduleAaTile();
                     return;
                 }
                 if (!AaTileIsVector(rc, outp))
                 {
                     _meta.Text = "抗锯齿跳过";
+                    if (pending)
+                        ScheduleAaTile();
                     return;
                 }
                 try
@@ -5182,13 +5194,15 @@ sealed class MainForm : Form
                     using var fs = File.OpenRead(outp);
                     using var tmp = new Bitmap(fs);
                     if (_board.SetAaTile(tmp, src))
-                        _meta.Text = "抗锯齿 " + dest.Width + "x" + dest.Height;
+                        _meta.Text = (fast ? "快绘 " : "抗锯齿 ") + dest.Width + "x" + dest.Height;
                     else
                         _meta.Text = "抗锯齿跳过";
                 }
                 catch (Exception)
                 {
                 }
+                if (pending)
+                    ScheduleAaTile();
             }
             if (IsHandleCreated && InvokeRequired)
                 BeginInvoke(new Action(apply));
