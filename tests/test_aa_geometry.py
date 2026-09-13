@@ -269,6 +269,19 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "OverlayAa" in paint
     assert "DrawImageUnscaled(_aa" in board
     assert "Interval = 120" in main
+    assert "Interval = 16" in main
+    assert "RequestAaTile(fast: true)" in main
+    assert "--fast" in main
+    assert "ScaleFactorX <= 1.02f" not in main[main.find("void RequestAaTile") : main.find("string FacePng")]
+    wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
+    assert "Math.Pow(1.1" in wheel
+    assert "600.0" in wheel
+    assert "1.25f" not in wheel
+    vis = board[board.find("void DrawBoardVis") : board.find("void OverlayAa")]
+    assert "_aa != null" in vis
+    overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
+    assert "_aaDest" in overlay
+    assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
 
 
 def test_smtmes_aa_tile_is_client_1to1():
@@ -299,6 +312,12 @@ def test_smtmes_aa_tile_is_client_1to1():
     win = layers[layers.find("def compose_window") :]
     assert 'kw["skip_large_outlines"] = False' in win
     assert 'kw["draw_strokes"] = True' in win
+    assert 'kw["fast"]' in win
+    assert "fast=bool(fast)" in tile or "fast=bool(fast)" in preview
+    assert '"--fast"' in preview or "'--fast'" in preview
+    assert "FAST_FLASH_PX" in fill
+    assert "FAST_STROKE_PX" in fill
+    assert "MAX_DRAW_ITEMS" in fill
 
 
 def test_smtmes_raster_apertures_match_pil_flash():
@@ -440,3 +459,34 @@ def test_compose_window_keeps_large_copper_pour():
     arr = np.array(img)
     assert arr.max() > 80
     assert (arr[:, :, 0] > 80).sum() > 8000
+
+
+def test_smtmes_fast_redraw_skips_subpixel_flashes():
+    """smt-mes redraw(fast=True): skip pads with outer*scale < 2.5px."""
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.render import FAST_FLASH_PX, rasterize_layers
+
+    layer = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n"
+        "%ADD10C,1.0*%\n%ADD11C,0.05*%\n"
+        "D10*\nX0Y0D03*\nD11*\nX3000000Y0D03*\nM02*\n",
+        path="fast.gbx",
+    )
+    # 254 dpi → 10 px/mm. 1.0mm pad = 10px (kept), 0.05mm pad = 0.5px (skipped).
+    full, _, ppm = rasterize_layers(
+        [layer], dpi=254.0, pad_mm=0.0, bounds=(-1.0, -1.0, 4.0, 1.0), size=(50, 20), fast=False
+    )
+    fast, _, _ = rasterize_layers(
+        [layer], dpi=254.0, pad_mm=0.0, bounds=(-1.0, -1.0, 4.0, 1.0), size=(50, 20), fast=True
+    )
+    assert abs(ppm - 10.0) < 1e-6
+    assert FAST_FLASH_PX == 2.5
+    full_a = np.array(full) > 20
+    fast_a = np.array(fast) > 20
+    assert full_a.any() and fast_a.any()
+    assert int(full_a.sum()) > int(fast_a.sum())
+    # Tiny pad around x=3mm should vanish in fast, remain in full.
+    tiny_x = int(round((3.0 - (-1.0)) * ppm))
+    assert full_a[:, max(0, tiny_x - 2) : tiny_x + 3].any()
+    assert not fast_a[:, max(0, tiny_x - 2) : tiny_x + 3].any()
+

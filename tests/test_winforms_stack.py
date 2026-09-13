@@ -173,6 +173,9 @@ def test_winforms_project_is_gerview_stack():
     assert "抗锯齿跳过" in src
     assert "ScheduleAaTile" in src
     assert "Interval = 120" in src
+    assert "Interval = 16" in src
+    assert "--fast" in src
+    assert "RequestAaTile(fast: true)" in src
     assert "--gerber" in src
     assert "--cache=" in src
     assert "--origin=" in src
@@ -190,6 +193,8 @@ def test_winforms_project_is_gerview_stack():
     assert "foreach (var gpath in gerbers)" in req
     assert "RunTile" in req
     assert "AaTileIsVector" in req
+    assert "--fast" in req
+    assert "ScaleFactorX <= 1.02f" not in req
     preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
     assert "write_aa_tile" in preview
     assert "_resize_aa" in preview
@@ -201,6 +206,7 @@ def test_winforms_project_is_gerview_stack():
     assert "size=(dw, dh)" in tile_fn
     assert "dpi * 2" not in tile_fn
     assert "dw * 2" not in tile_fn
+    assert "fast=bool(fast)" in tile_fn
     assert "_emit_aa_stage" in preview
     assert "png-fallback" in tile_fn
     assert "assemble_loaded_job" not in parse_fn
@@ -219,6 +225,7 @@ def test_winforms_project_is_gerview_stack():
     assert 'action="append"' in main_py or "action='append'" in main_py
     assert "--serve" in main_py
     assert "--cache" in main_py
+    assert "--fast" in main_py
     assert "--boxes" in main_py
     assert "--png" in main_py
     assert 'add_parser("export"' in main_py or "add_parser('export'" in main_py

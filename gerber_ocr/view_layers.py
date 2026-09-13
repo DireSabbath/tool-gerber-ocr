@@ -625,8 +625,12 @@ def compose_window(
     negative: bool = False,
     src_px: tuple[int, int, int, int] | None = None,
     size: tuple[int, int] | None = None,
+    fast: bool = False,
 ) -> Image.Image:
-    """按可视毫米窗口从矢量重绘，放大时避免整板位图被拉成马赛克。F9/叠加层从 display_mask 采样以保留对齐。"""
+    """smt-mes redraw: Image.new(W,H) then primitives at current px/mm.
+
+    fast=True is the 16ms wheel/drag LOD (skip tiny flashes/strokes).
+    """
     visible = [L for L in layers if L.kind == "gerber" and L.visible]
     if not visible:
         if size is not None:
@@ -654,6 +658,7 @@ def compose_window(
             kw["skip_large_outlines"] = False
             kw["draw_strokes"] = True
             kw["max_stroke_mm"] = 1e9
+            kw["fast"] = bool(fast)
             img, _, _ = rasterize_layers(
                 [layer.parsed],
                 dpi=float(dpi),

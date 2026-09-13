@@ -11,8 +11,8 @@ namespace GerberOcr.Desktop;
 
 /// <summary>
 /// GerView pcbImagePanel 1:1: Paint is Clear(Black) + DrawImage(_board).
-/// smt-mes AA: wheel/drag nearest-neighbor blit; idle 120ms vector tile
-/// at client pixels (write_aa_tile / OverlayAa). Hair is 1px FillRectangle.
+/// smt-mes vector zoom: scale is px/mm; wheel/drag 16ms redraw(fast=True),
+/// idle 120ms full redraw into Image.new(W,H). OverlayAa is that canvas.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -22,6 +22,7 @@ sealed class BoardPanel : Panel
     Bitmap? _scratch;
     Graphics? _frameG;
     RectangleF _aaSrc;
+    Point _aaDest;
     float _aaSx;
     float _aaSy;
     Point _last;
@@ -301,6 +302,7 @@ sealed class BoardPanel : Panel
     {
         var old = _aa;
         _aa = null;
+        _aaDest = Point.Empty;
         old?.Dispose();
     }
 
@@ -333,6 +335,11 @@ sealed class BoardPanel : Panel
         _aaSrc = srcBoard;
         _aaSx = ScaleFactorX;
         _aaSy = ScaleFactorY;
+        int dx = ViewDx();
+        int dy = ViewDy();
+        _aaDest = new Point(
+            dx + (int)Math.Round(srcBoard.X * ScaleFactorX),
+            dy + (int)Math.Round(srcBoard.Y * ScaleFactorY));
         if (IsHandleCreated)
         {
             Invalidate();
@@ -514,6 +521,8 @@ sealed class BoardPanel : Panel
         {
             _fitting = false;
         }
+        if (IsHandleCreated)
+            ViewIdle?.Invoke();
     }
 
     public PointF ClientToBoard(Point client)
@@ -592,9 +601,8 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// GerView pcbImagePanel_Paint: fill black + DrawImage(_board) at scroll*scale.
-    /// smt-mes: wheel/drag is nearest-neighbor blit; idle 120ms full vector redraw
-    /// of the visible window at client pixels (write_aa_tile / OverlayAa).
+    /// smt-mes redraw: fill black then the current vector canvas (OverlayAa).
+    /// Preview PNG is only the fit-view placeholder before the first tile.
     /// </summary>
     void PaintBoard(Graphics g)
     {
@@ -629,9 +637,9 @@ sealed class BoardPanel : Panel
     {
         if (_board == null || vis.Width <= 0 || vis.Height <= 0)
             return;
-        // Zoomed gerber is OverlayAa 1:1 vector only. NN blit of the preview PNG
-        // is the magenta stair-step fill (user screenshot). Fit view still uses PNG.
-        if (ScaleFactorX > 1.02f)
+        // smt-mes never zooms a board bitmap. The preview PNG is only the
+        // fit-view placeholder until OverlayAa (Image.new W×H) lands.
+        if (_aa != null || ScaleFactorX > 1.02f)
             return;
         float srcX = (vis.X - dx) / sx;
         float srcY = (vis.Y - dy) / sy;
@@ -660,17 +668,12 @@ sealed class BoardPanel : Panel
     {
         if (_aa == null)
             return;
-        if (Math.Abs(_aaSx - ScaleFactorX) < 1e-4f)
-        {
-            int ax = dx + (int)Math.Round(_aaSrc.X * sx);
-            int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
-            g.PixelOffsetMode = PixelOffsetMode.None;
-            g.InterpolationMode = InterpolationMode.NearestNeighbor;
-            g.DrawImageUnscaled(_aa, ax, ay);
-            return;
-        }
-        // Scale changed: skip stale AA. Bicubic-stretching it is the
-        // "zoom then instantly blur" path. Idle tile replaces it.
+        // smt-mes PhotoImage stays at the last canvas origin until the next
+        // redraw(fast/full). Do not NN-stretch it, and do not hide it on scale
+        // change (that was the black/PNG-stair gap).
+        g.PixelOffsetMode = PixelOffsetMode.None;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.DrawImageUnscaled(_aa, _aaDest.X, _aaDest.Y);
     }
 
     void PaintAaFrame(Rectangle clip)
@@ -681,8 +684,8 @@ sealed class BoardPanel : Panel
         int dy = ViewDy();
         float sx = Math.Max(ScaleFactorX, 1e-4f);
         float sy = Math.Max(ScaleFactorY, 1e-4f);
-        int ax = dx + (int)Math.Round(_aaSrc.X * sx);
-        int ay = dy + (int)Math.Round(_aaSrc.Y * sy);
+        int ax = _aaDest.X;
+        int ay = _aaDest.Y;
         _frameG?.Dispose();
         _frameG = null;
         using (var g = Graphics.FromImage(_frame))
@@ -933,8 +936,11 @@ sealed class BoardPanel : Panel
             return;
         Point client = e.Location;
         PointF board = ClientToBoard(client);
-        float next = ScaleFactorX * (e.Delta > 0 ? 1.25f : 0.8f);
-        next = Math.Max(0.05f, Math.Min(64f, next));
+        // smt-mes on_wheel: factor = 1.1 ** (delta/120), scale clamp 0.02..600 px/mm.
+        double factor = Math.Pow(1.1, e.Delta / 120.0);
+        double oldPxMm = ScaleFactorX * Math.Max(Ppm, 1e-9);
+        double nextPxMm = Math.Min(600.0, Math.Max(0.02, oldPxMm * factor));
+        float next = (float)(nextPxMm / Math.Max(Ppm, 1e-9));
         HideCross();
         _userZoom = true;
         ScaleFactorX = ScaleFactorY = next;
@@ -1079,6 +1085,8 @@ sealed class BoardPanel : Panel
                     ClampScroll();
                 }
             }
+            // smt-mes on_drag_r: redraw(fast=True) while panning.
+            ViewIdle?.Invoke();
             return;
         }
         if (_marquee)
@@ -1611,7 +1619,9 @@ sealed class BoardPanel : Panel
         h = maxY - minY;
         float zx = (float)(ClientSize.Width / Math.Max(1.0, w * Ppm));
         float zy = (float)(ClientSize.Height / Math.Max(1.0, h * Ppm));
-        float s = Math.Max(0.05f, Math.Min(64f, Math.Min(zx, zy)));
+        double pxMm = Math.Min(zx, zy) * Math.Max(Ppm, 1e-9);
+        pxMm = Math.Min(600.0, Math.Max(0.02, pxMm));
+        float s = (float)(pxMm / Math.Max(Ppm, 1e-9));
         _userZoom = true;
         ScaleFactorX = ScaleFactorY = s;
         SyncScrollSize();
