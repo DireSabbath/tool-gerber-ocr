@@ -46,8 +46,9 @@ def test_winforms_project_is_gerview_stack():
     assert "DstInvert" in src
     assert "XorHair" in src
     vis = src[src.find("void DrawBoardVis") : src.find("void OverlayAa")]
-    assert "ScaleFactorX > 1.02f" in vis
-    assert vis.find("ScaleFactorX > 1.02f") < vis.find("g.DrawImage(_board")
+    assert "HasCurrentAa()" in vis
+    assert "ScaleFactorX > 1.02f" not in vis
+    assert vis.find("HasCurrentAa()") < vis.find("g.DrawImage(_board")
     paint = src[src.find("void PcbImagePanel_Paint") : src.find("void DrawGdiHair")]
     assert "PaintBoard" in paint
     assert "DrawImage" in paint
@@ -195,6 +196,8 @@ def test_winforms_project_is_gerview_stack():
     assert "AaTileIsVector" in req
     assert "--fast" in req
     assert "ScaleFactorX <= 1.02f" not in req
+    assert "if (_tileBusy)" in req
+    assert "_tileBusy || _busy" not in req
     preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
     assert "write_aa_tile" in preview
     assert "_resize_aa" in preview
