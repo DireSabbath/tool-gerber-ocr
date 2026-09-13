@@ -269,8 +269,14 @@ def _rapidocr():
             from rapidocr_onnxruntime import RapidOCR
 
             cv2.setNumThreads(1)
-            _tls.eng = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
-        except Exception:
+            try:
+                _tls.eng = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+            except TypeError:
+                _tls.eng = RapidOCR()
+        except Exception as exc:
+            import sys
+
+            sys.stderr.write("rapidocr unavailable: {0}\n".format(exc))
             _tls.eng = False
             return None
     return _tls.eng

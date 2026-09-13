@@ -115,6 +115,7 @@ def test_desktop_window_strings():
 @pytest.mark.slow
 @pytest.mark.gerber_data
 def test_ds2_stroke_ocr_extracts_real_refdes():
+    pytest.importorskip("rapidocr_onnxruntime")
     from gerber_ocr.ocr import ocr_silk_layer
 
     files = collect_gerbers(SAMPLES)
@@ -130,6 +131,7 @@ def test_ds2_stroke_ocr_extracts_real_refdes():
 @pytest.mark.slow
 @pytest.mark.gerber_data
 def test_ds2_ocr_names_components():
+    pytest.importorskip("rapidocr_onnxruntime")
     result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=True)
     stats = result.stats()
     named = stats["named"]
@@ -176,6 +178,7 @@ def test_ds2_ocr_names_components():
 @pytest.mark.slow
 @pytest.mark.gerber_data
 def test_lv46260_full_cover():
+    pytest.importorskip("rapidocr_onnxruntime")
     result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False)
     assert result.components
     assert all(p.refdes for p in result.placements if p.pad_count > 0)

@@ -441,6 +441,11 @@ def run_pipeline(
             notes.append("未检测到笔画丝印，跳过整板 OCR（按焊盘几何补号）")
         for sl in readable:
             hits.extend(ocr_silk_layer(sl))
+        if readable and not hits:
+            from .ocr import _rapidocr
+
+            if _rapidocr() is None:
+                notes.append("未加载 RapidOCR，丝印识别为空（请安装 rapidocr-onnxruntime）")
         if roi_ocr and components and readable:
             if _is_radial_array(components):
                 notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖无丝印灯珠")
@@ -559,6 +564,11 @@ def ocr_existing_placements(
         notes.append("未检测到笔画丝印，跳过整板 OCR")
     for sl in readable:
         hits.extend(ocr_silk_layer(sl))
+    if readable and not hits:
+        from .ocr import _rapidocr
+
+        if _rapidocr() is None:
+            notes.append("未加载 RapidOCR，丝印识别为空（请安装 rapidocr-onnxruntime）")
     if roi_ocr and comps and readable:
         hits.extend(ocr_component_rois(readable[0], comps, radius_mm=10.5, dpi=520))
     matched = match_hits_to_components(comps, hits, fill=False)

@@ -193,6 +193,25 @@ def test_mes_xlsx_has_four_sheets(tmp_path: Path) -> None:
     write_xlsx([], empty)
     hint = load_workbook(empty)["站位数据"]
     assert MES_STATION_HINT in str(hint.cell(2, 1).value)
+    silk_only = tmp_path / "silk.xlsx"
+    write_xlsx(
+        [
+            Placement(
+                refdes="R9",
+                x=1.0,
+                y=2.0,
+                rotation=0,
+                pad_count=0,
+                width=1.0,
+                height=0.5,
+                score=0.9,
+                match="仅丝印",
+            )
+        ],
+        silk_only,
+    )
+    silk_wb = load_workbook(silk_only)
+    assert silk_wb["贴片坐标"].max_row == 1
 
 
 def test_desktop_chain_matches_smtmes_steps() -> None:
