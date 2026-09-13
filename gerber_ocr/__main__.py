@@ -109,9 +109,14 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
 def cmd_tile(args: argparse.Namespace) -> int:
 
-    from .winforms_preview import write_aa_tile
+    from .winforms_preview import serve_aa_tiles, write_aa_tile
 
+    if getattr(args, "serve", False):
+        return serve_aa_tiles()
 
+    if not args.image or not args.out or not args.src or not args.size:
+        sys.stderr.write("tile 需要 --image -o --src --size\n")
+        return 2
 
     src = [float(x) for x in args.src.split(",")]
 
@@ -454,13 +459,13 @@ def main(argv: list[str] | None = None) -> int:
 
     tile = sub.add_parser("tile", help="矢量覆盖抗锯齿可见窗口")
 
-    tile.add_argument("--image", required=True, help="全板 PNG")
+    tile.add_argument("--image", default="", help="全板 PNG")
 
-    tile.add_argument("-o", "--out", required=True, help="输出 PNG")
+    tile.add_argument("-o", "--out", default="", help="输出 PNG")
 
-    tile.add_argument("--src", required=True, help="sx,sy,sw,sh 板图像素")
+    tile.add_argument("--src", default="", help="sx,sy,sw,sh 板图像素")
 
-    tile.add_argument("--size", required=True, help="dw,dh 客户区像素")
+    tile.add_argument("--size", default="", help="dw,dh 客户区像素")
 
     tile.add_argument("--gerber", action="append", default=[], help="Gerber 文件夹或文件（矢量重栅，可重复）")
 
@@ -469,6 +474,8 @@ def main(argv: list[str] | None = None) -> int:
     tile.add_argument("--ppm", default="", help="板图像素/毫米")
 
     tile.add_argument("--cache", default="", help="preview 写出的 job.pkl")
+
+    tile.add_argument("--serve", action="store_true", help="stdin 一行一请求，保持进程与 cache")
 
     tile.set_defaults(func=cmd_tile)
 

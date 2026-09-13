@@ -493,11 +493,30 @@ def write_job_cache(path, layers, origin, ppm) -> None:
     )
 
 
+_JOB_MEM: dict = {}
+
+
 def load_job_cache(path):
     import pickle
 
     data = pickle.loads(Path(path).read_bytes())
     return data["layers"], data["origin"], float(data["ppm"])
+
+
+def _load_job_cache_mem(path):
+    """Keep parsed job layers in-process so idle tiles are not pickle-bound."""
+    p = Path(path)
+    key = str(p)
+    try:
+        mtime = p.stat().st_mtime
+    except OSError:
+        return load_job_cache(path)
+    hit = _JOB_MEM.get(key)
+    if hit is not None and hit[0] == mtime:
+        return hit[1], hit[2], hit[3]
+    layers, origin, ppm = load_job_cache(path)
+    _JOB_MEM[key] = (mtime, layers, origin, ppm)
+    return layers, origin, ppm
 
 
 def _parse_job(gerber):
@@ -525,9 +544,16 @@ def _parse_job(gerber):
     return layers, origin, float(ppm)
 
 
-def _emit_aa_stage(kind: str) -> None:
-    sys.stdout.write("stage=aa-{0}\n".format(kind))
+def _emit_aa_stage(kind: str, out_png: Path | None = None) -> None:
+    line = "stage=aa-{0}".format(kind)
+    sys.stdout.write(line + "\n")
     sys.stdout.flush()
+    if out_png is None:
+        return
+    try:
+        _atomic_text(Path(out_png).with_suffix(".stage"), line + "\n")
+    except OSError:
+        pass
 
 
 def _tile_lit(im) -> bool:
@@ -594,14 +620,14 @@ def write_aa_tile(
             Image.new("RGB", (dw, dh), (0, 0, 0)).save(out_png)
         else:
             _resize_aa(im.crop((x0, y0, x1, y1)), (dw, dh)).save(out_png)
-        _emit_aa_stage("png-fallback")
+        _emit_aa_stage("png-fallback", out_png)
         return "png"
 
     cli_origin, cli_ppm = origin, ppm
     layers = None
     if cache:
         try:
-            layers, origin, ppm = load_job_cache(cache)
+            layers, origin, ppm = _load_job_cache_mem(cache)
         except Exception as exc:
             sys.stderr.write("aa-cache: {0}\n".format(exc))
             layers = None
@@ -636,10 +662,64 @@ def write_aa_tile(
             if tile.size == (8, 8) and (dw > 8 or dh > 8):
                 raise RuntimeError("aa-vector-empty")
             tile.save(out_png)
-            _emit_aa_stage("vector")
+            _emit_aa_stage("vector", out_png)
             return "vector"
         except Exception as exc:
             sys.stderr.write("aa-vector: {0}\n".format(exc))
-            _emit_aa_stage("vector-error")
+            _emit_aa_stage("vector-error", out_png)
             return "vector-error"
     return png_fallback()
+
+
+def _parse_tile_line(raw: str):
+    import argparse
+    import os
+    import shlex
+
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--image", default="")
+    p.add_argument("-o", "--out", default="")
+    p.add_argument("--src", default="")
+    p.add_argument("--size", default="")
+    p.add_argument("--gerber", action="append", default=[])
+    p.add_argument("--origin", default="")
+    p.add_argument("--ppm", default="")
+    p.add_argument("--cache", default="")
+    posix = os.name != "nt"
+    return p.parse_args(shlex.split(raw, posix=posix))
+
+
+def serve_aa_tiles(stdin=None) -> int:
+    """Keep one interpreter + job.pkl in memory (smt-mes idle redraw)."""
+    inf = stdin if stdin is not None else sys.stdin
+    for raw in inf:
+        line = (raw or "").strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low in ("quit", "exit"):
+            return 0
+        try:
+            args = _parse_tile_line(line)
+            src = [float(x) for x in args.src.split(",")]
+            size = [int(x) for x in args.size.split(",")]
+            origin = None
+            if args.origin:
+                origin = [float(x) for x in args.origin.split(",")]
+            ppm = float(args.ppm) if args.ppm else None
+            gerber = [g for g in (args.gerber or []) if g] or None
+            write_aa_tile(
+                Path(args.image),
+                Path(args.out),
+                (src[0], src[1], src[2], src[3]),
+                (size[0], size[1]),
+                gerber=gerber,
+                origin=origin,
+                ppm=ppm,
+                cache=args.cache or None,
+            )
+        except Exception as exc:
+            sys.stderr.write("aa-serve: {0}\n".format(exc))
+            sys.stderr.flush()
+            _emit_aa_stage("vector-error")
+    return 0

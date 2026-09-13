@@ -175,11 +175,18 @@ def test_winforms_project_is_gerview_stack():
     assert "--origin=" in src
     assert "stage=aa-vector" in src
     assert "public string Output" in src
+    assert "tile --serve" in src
+    assert "AaTileIsVector" in src
+    assert ".stage" in src
+    assert "WaitForExit()" in src
+    assert "PYTHONUNBUFFERED" in src
+    assert "EnsureTileServer" in src
     start_py = src[src.find("void StartPython") : src.find("sealed class PyResult")]
     assert "if (_aaPending)" in start_py
     req = src[src.find("void RequestAaTile") : src.find("string FacePng")]
     assert "foreach (var gpath in gerbers)" in req
-    assert "stage=aa-vector" in req
+    assert "RunTile" in req
+    assert "AaTileIsVector" in req
     preview = Path(winforms_preview.__file__).read_text(encoding="utf-8")
     assert "write_aa_tile" in preview
     assert "_resize_aa" in preview
@@ -195,6 +202,8 @@ def test_winforms_project_is_gerview_stack():
     assert "png-fallback" in tile_fn
     assert "assemble_loaded_job" not in parse_fn
     assert "full_masks=False" in parse_fn
+    assert "serve_aa_tiles" in preview
+    assert 'with_suffix(".stage")' in preview or "with_suffix('.stage')" in preview
     assert "rounded_rectangle" in (ROOT / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     assert "write_job_cache" in preview
     assert "save_preview_outputs" in preview
@@ -205,6 +214,7 @@ def test_winforms_project_is_gerview_stack():
     main_py = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "--gerber" in main_py
     assert 'action="append"' in main_py or "action='append'" in main_py
+    assert "--serve" in main_py
     assert "--cache" in main_py
     assert "--boxes" in main_py
     assert "--png" in main_py
@@ -825,6 +835,7 @@ def test_aa_tile_cache_ignores_wrong_cli_origin(tmp_path):
         )
         == "vector"
     )
+    assert truth.with_suffix(".stage").read_text(encoding="utf-8").strip() == "stage=aa-vector"
     bad_origin = [v + 5000.0 for v in meta["origin"]]
     assert (
         winforms_preview.write_aa_tile(
@@ -894,6 +905,76 @@ def test_tile_cli_accepts_negative_origin(tmp_path):
     assert rc.returncode == 0, rc.stderr + rc.stdout
     assert out.is_file() and out.stat().st_size > 50
     assert "stage=aa-png-fallback" in (rc.stdout or "")
+    assert (out.with_suffix(".stage")).read_text(encoding="utf-8").strip() == "stage=aa-png-fallback"
+
+
+def test_tile_serve_reuses_process_and_writes_vector(tmp_path):
+    import subprocess
+    import sys
+
+    from PIL import Image
+
+    gbx = tmp_path / "pad.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = winforms_preview.write_preview(gbx, png)
+    img = Image.open(png)
+    pix = img.load()
+    hits = [
+        (x, y)
+        for y in range(img.height)
+        for x in range(img.width)
+        if pix[x, y][0] > 40
+    ]
+    xs = [p[0] for p in hits]
+    ys = [p[1] for p in hits]
+    src = "{0},{1},{2},{3}".format(
+        float(min(xs)), float(min(ys)), float(max(xs) - min(xs) + 1), float(max(ys) - min(ys) + 1)
+    )
+    out1 = tmp_path / "t1.png"
+    out2 = tmp_path / "t2.png"
+    cache = png.with_suffix(".job.pkl")
+    origin = ",".join(str(v) for v in meta["origin"])
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-m", "gerber_ocr", "tile", "--serve"],
+        cwd=str(ROOT),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env={**__import__("os").environ, "PYTHONUNBUFFERED": "1", "PYTHONPATH": str(ROOT)},
+    )
+    try:
+        def ask(outp):
+            line = (
+                "--image={0} -o={1} --src={2} --size=120,120 --origin={3} --ppm={4} --cache={5}\n".format(
+                    png, outp, src, origin, meta["ppm"], cache
+                )
+            )
+            proc.stdin.write(line)
+            proc.stdin.flush()
+            got = proc.stdout.readline()
+            return got
+
+        first = ask(out1)
+        second = ask(out2)
+        proc.stdin.write("quit\n")
+        proc.stdin.flush()
+        proc.wait(timeout=15)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert "stage=aa-vector" in first
+    assert "stage=aa-vector" in second
+    assert out1.is_file() and out2.is_file()
+    assert out1.with_suffix(".stage").read_text(encoding="utf-8").strip() == "stage=aa-vector"
+    a = Image.open(out1)
+    b = Image.open(out2)
+    assert a.size == (120, 120) and b.size == (120, 120)
+    assert a.getpixel((60, 60))[0] > 80
 
 
 def test_winforms_preview_111_and_lamp(tmp_path):
