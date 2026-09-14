@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from gerber_ocr.export import MES_XLSX_SHEETS, write_xlsx
+from gerber_ocr.export import write_xlsx
 from gerber_ocr.pipeline import run_pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,8 +36,8 @@ def test_ds2_panel_silk_covers_connectors_and_export():
     path = Path("/tmp/ds2-mes-export.xlsx")
     write_xlsx(result.placements, path, side="T")
     wb = load_workbook(path)
-    assert tuple(wb.sheetnames) == MES_XLSX_SHEETS
-    place = wb[MES_XLSX_SHEETS[0]]
+    assert wb.sheetnames == ["坐标"]
+    place = wb["坐标"]
     refs = [row[0].value for row in place.iter_rows(min_row=2) if row[0].value]
     assert "J1B" in refs
     assert refs.count("J1B") >= 6
@@ -64,7 +64,7 @@ def test_lv46260_and_lamp_export_cover():
 
     path = Path("/tmp/lamp-mes-export.xlsx")
     write_xlsx(lamp.placements, path)
-    place = load_workbook(path)[MES_XLSX_SHEETS[0]]
+    place = load_workbook(path)["坐标"]
     refs = [row[0].value for row in place.iter_rows(min_row=2)]
     assert sum(1 for r in refs if str(r).startswith("LED")) >= 300
     assert all(r for r in refs)

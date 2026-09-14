@@ -35,7 +35,7 @@ def test_ds2_components_cover_board():
     result = run_pipeline(SAMPLES, do_ocr=False)
     assert result.components, "应聚类出元件"
     assert 50 < len(result.components) < 800
-    assert 400 <= len(result.components) <= 520
+    assert 80 <= len(result.components) <= 280
 
 
 @pytest.mark.gerber_data
@@ -97,18 +97,20 @@ def test_desktop_window_strings():
     assert "def pick_char_at" in ocr_src
     root = Path(__file__).resolve().parents[1]
     cs = "\n".join(p.read_text(encoding="utf-8") for p in (root / "desktop_win").glob("*.cs"))
-    assert "位号OCR实时校正" in cs
-    assert "上一个(F1)" in cs
-    assert "下一个(F2)" in cs
+    assert "位号OCR实时校正" not in cs
+    assert "上一个(F1)" not in cs
+    assert "下一个(F2)" not in cs
     assert "请选择坐标所属面别" in cs
-    assert "抓坐标" in cs
-    assert "自动标注" in cs
+    assert 'Btn("抓坐标"' not in cs
+    assert "自动标注" not in cs
     assert "文件导入" in cs
-    assert "RS274X 或 DXF 文件" in cs
+    assert "RS274X 或 DXF 文件" not in cs
+    assert "RS-274X Gerber" in cs
     assert "导入 Gerber" in cs
+    assert "识别丝印" in cs
     assert "坐标层" in cs
     assert "正片" in cs and "负片" in cs
-    assert "选择颜色" in cs
+    assert "选择颜色" not in cs
     assert "OcrForm" not in cs
 
 
@@ -310,7 +312,11 @@ def test_lamp_board_adapts_without_ocr():
 @pytest.mark.gerber_data
 def test_ds2_and_111_still_separate_roles():
     ds2 = guess_roles(collect_gerbers(SAMPLES))
-    assert ds2["silk"] and (ds2["pads"] or ds2["paste"])
+    assert ds2["silk"] and ds2["paste"] and ds2["pads"]
+    assert any("SY" in Path(p).name for p in ds2["silk"])
+    assert any("TP" in Path(p).name for p in ds2["paste"])
+    assert not any("TP" in Path(p).name for p in ds2["pads"])
+    assert any("钢网-" in Path(p).name and "TP" not in Path(p).name and "SY" not in Path(p).name for p in ds2["pads"])
     lv = guess_roles(collect_gerbers(SAMPLES_111))
     assert lv["silk"] and lv["pads"]
     assert Path(lv["silk"][0]).name.lower().find("gts") >= 0

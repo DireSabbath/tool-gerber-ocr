@@ -54,7 +54,6 @@ WHEEL_MARKERS = (
     "scipy",
     "PIL",
     "openpyxl",
-    "xlrd",
     "reportlab",
     "rapidocr_onnxruntime",
     "onnxruntime",
@@ -108,7 +107,7 @@ def write_launchers(folder: Path) -> None:
     bat = (
         _launcher_env(pythonpath=True)
         + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
-        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\" --home\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\"\r\n"
         ") else (\r\n"
         "  echo Missing GerberOcr.Desktop.exe\r\n"
         "  exit /b 1\r\n"
@@ -117,7 +116,7 @@ def write_launchers(folder: Path) -> None:
     console = (
         _launcher_env(pythonpath=True)
         + "if exist \"%~dp0GerberOcr.Desktop.exe\" (\r\n"
-        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\" --home\r\n"
+        "  \"%~dp0GerberOcr.Desktop.exe\" --python \"%~dp0runtime\\python.exe\" --samples \"%~dp0.\" --root \"%~dp0.\"\r\n"
         ") else (\r\n"
         "  echo Missing GerberOcr.Desktop.exe\r\n"
         "  exit /b 1\r\n"
@@ -162,7 +161,6 @@ def write_launchers(folder: Path) -> None:
         "    import scipy\n"
         "    import PIL\n"
         "    import openpyxl\n"
-        "    import xlrd\n"
         "    import reportlab\n"
         "    import rapidocr_onnxruntime\n"
         "    import gerber_ocr\n"
@@ -216,13 +214,12 @@ def write_launchers(folder: Path) -> None:
         "\u81ea\u68c0\uff1a\u53cc\u51fb GerberOCR-smoke.cmd\uff08\u7528\u6587\u4ef6\u5939\u5185\u7f6e python.exe\uff0c\u4e0d\u8bfb\u7cfb\u7edf Python\uff09\u3002\r\n"
         "\r\n"
         "\u6f14\u793a\uff1a\r\n"
-        "  1. \u542f\u52a8\u540e\u82e5\u6587\u4ef6\u5939\u5185\u6709 DS2L02196A \u4f1a\u81ea\u52a8\u52a0\u8f7d\uff08\u9ed1\u8272\u753b\u5e03\u3001\u54c1\u7ea2\u710a\u76d8\u3001\u767d\u4e1d\u5370\uff09\uff1b\u5426\u5219\u70b9\u300c\u6253\u5f00\u300d\u9009 Gerber\u3002\r\n"
+        "  1. \u542f\u52a8\u540e\u82e5\u6587\u4ef6\u5939\u5185\u6709 DS2L02196A \u4f1a\u81ea\u52a8\u52a0\u8f7d\uff08\u9ed1\u8272\u753b\u5e03\u3001\u54c1\u7ea2\u710a\u76d8\u3001\u767d\u4e1d\u5370\uff09\uff1b\u5426\u5219\u70b9\u300c\u6253\u5f00\u6587\u4ef6\u300d\u9009 Gerber\u3002\r\n"
         "  2. \u79fb\u52a8\u9f20\u6807\u67e5\u770b\u5341\u5b57\u5149\u6807\u4e0e\u5de6\u4e0a\u89d2\u5750\u6807\u3002\r\n"
-        "  3. \u70b9\u300c\u6293\u5750\u6807\u300d\uff0c\u518d\u70b9\u300c\u8bc6\u522b\u300d\uff08\u7ea6 1\u20133 \u5206\u949f\uff09\u3002\r\n"
-        "  4. \u5728\u300c\u4f4d\u53f7OCR\u5b9e\u65f6\u6821\u6b63\u300d\u91cc\u7528 F1/F2 \u5207\u6362\uff0c\u6539\u4f4d\u53f7\u540e\u56de\u8f66\u3002\r\n"
-        "  5. \u70b9\u300c\u5bfc\u51fa\u300d\uff0c\u9762\u522b\u9009 T\uff0c\u9009\u4e00\u4e2a\u6587\u4ef6\u5939\uff0c\u5f97\u5230 CSV / Excel / \u4f4d\u53f7\u56fe PDF\u3002\r\n"
+        "  3. \u5bfc\u5165\u540e\u4f1a\u81ea\u52a8\u6293\u5750\u6807\u5e76 OCR \u4e1d\u5370\uff1b\u4e5f\u53ef\u518d\u70b9\u300c\u8bc6\u522b\u4e1d\u5370\u300d\u3002\r\n"
+        "  4. \u70b9\u300c\u5bfc\u51fa\u300d\uff0c\u9762\u522b\u9009 T\uff0c\u9009\u4e00\u4e2a\u6587\u4ef6\u5939\uff0c\u5f97\u5230 CSV / Excel / \u4f4d\u53f7\u56fe PDF\u3002\r\n"
         "\r\n"
-        "\u6362\u677f\uff1a\u70b9\u300c\u6253\u5f00\u300d\u6216\u300c\u6587\u4ef6 \u2192 \u793a\u4f8b\u5de5\u7a0b \u2192 111\u300d\u3002\r\n"
+        "\u6362\u677f\uff1a\u70b9\u300c\u6253\u5f00\u6587\u4ef6\u300d\u9009\u53e6\u4e00\u5957 Gerber\u3002\r\n"
         "\u547d\u4ee4\u884c\uff08\u5728\u672c\u6587\u4ef6\u5939\u6253\u5f00 cmd\uff09\uff1a\r\n"
         "  runtime\\python.exe -m gerber_ocr run DS2L02196A -o out\r\n"
     )

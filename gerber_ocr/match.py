@@ -49,16 +49,6 @@ class Placement:
             "置信度": round(self.score, 3),
             "匹配": self.match,
             "OCR原文": self.ocr_text,
-            "规格型号": self.part,
-            "库号": self.library,
-            "物料编码": self.material,
-            "供料器": str((getattr(self, "extra", None) or {}).get("feeder") or ""),
-            "吸嘴": str((getattr(self, "extra", None) or {}).get("nozzle") or ""),
-            "工作台": str((getattr(self, "extra", None) or {}).get("work_table") or (getattr(self, "extra", None) or {}).get("工作台") or ""),
-            "TYPE": str((getattr(self, "extra", None) or {}).get("nozzle_type") or (getattr(self, "extra", None) or {}).get("TYPE") or ""),
-            "元件高度": float((getattr(self, "extra", None) or {}).get("comp_height") or 0) or "",
-            "极性": str((getattr(self, "extra", None) or {}).get("polarity") or ""),
-            "基板固定": str((getattr(self, "extra", None) or {}).get("board_fix") or ""),
         }
 
 
@@ -562,6 +552,9 @@ def _is_radial_array(comps: list[Component]) -> bool:
         return False
     # 拼板+QFP 的板（DS2）两脚很多，但不是环形灯珠阵列
     if any(c.pad_count >= 10 for c in comps):
+        return False
+    # 焊盘层（钢网-TP）上 SOT/三脚件很多，也不是灯珠圆阵
+    if sum(1 for c in comps if c.pad_count == 3) >= 8:
         return False
     two = sum(1 for c in comps if c.pad_count == 2)
     four_led = sum(

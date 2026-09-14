@@ -67,15 +67,9 @@ GERBER_EXTS = {
     ".gm1",
     ".gd1",
     ".gml",
-    ".drl",
-    ".xln",
-    ".exc",
-    ".plt",
-    ".hpgl",
-    ".hpg",
 }
 
-IMPORT_EXTS = GERBER_EXTS | {".dxf", ".dwg", ".kcjson", ".kc", ".gbrjob", ".asc"}
+IMPORT_EXTS = GERBER_EXTS
 SKIP_DIR_NAMES = {
     ".git",
     "__pycache__",
@@ -99,9 +93,6 @@ _NOEXT_GERBER_NAMES = {
     "gm1",
     "pho",
     "art",
-    "features",
-    "features2",
-    "matrix",
 }
 _NOEXT_NAME_TOKENS = (
     "silk",
@@ -226,18 +217,8 @@ def collect_gerbers(folder: str | Path) -> list[str]:
         path = Path(ent.path)
         if is_gerber_suffix(suf):
             files.append(str(path))
-        elif name.lower() in {"features", "features2"}:
-            files.append(str(path))
         elif suf == "" and _sniff_gerber_header(path):
             files.append(str(path))
-    try:
-        from .odb import looks_like_odb_job, odb_feature_files
-
-        if looks_like_odb_job(folder):
-            for feat in odb_feature_files(folder):
-                files.append(str(feat))
-    except Exception:
-        pass
     seen: set[str] = set()
     uniq: list[str] = []
     for item in files:
@@ -268,26 +249,9 @@ def job_key(name: str) -> str:
 
 
 def collect_job_gerbers(path: str | Path) -> list[str]:
-    """打开单个文件时带上同工程其它层；合并导出的单 .gbx 只开它自己。Ucamco .gbrjob 按 FilesAttributes 选层。"""
+    """打开单个文件时带上同工程其它层；合并导出的单 .gbx 只开它自己。"""
     path = Path(path)
-    if path.suffix.lower() == ".gbrjob":
-        from .cad_cam import files_from_gbrjob
-
-        found = files_from_gbrjob(path)
-        if found:
-            return found
-        return collect_gerbers(path.parent)
     if path.is_dir():
-        try:
-            from .cad_cam import find_gbrjob, files_from_gbrjob
-
-            job = find_gbrjob(path)
-        except Exception:
-            job = None
-        if job is not None:
-            found = files_from_gbrjob(job)
-            if found:
-                return found
         return collect_gerbers(path)
     files = collect_gerbers(path.parent)
     resolved = path.resolve()
@@ -403,7 +367,7 @@ def run_pipeline(
         pads = [_parsed_layer(p) for p in roles.get("pads", [])]
         notes = []
         if dedicated_back and dedicated_front and work_side == "front":
-            notes.append("已按正面层抓取坐标（反面留给正反拼板独立识别）")
+            notes.append("已按正面层抓取坐标")
         coord_layers = paste or pads
         if not coord_layers and silk:
             coord_layers = silk
@@ -412,18 +376,8 @@ def run_pipeline(
             silk = paste or pads
             notes.append("未单独找到丝印层，OCR 将使用坐标层图形")
 
+        # YuHua: grab from 焊盘层 (paste/TP). Copper pours are not mixed in.
         components = components_from_layers(coord_layers, source="paste" if paste else "pads")
-        if pads and paste:
-            # 补充仅出现在 TP 层、且远离已有簇的焊盘
-            extra = components_from_layers(pads, source="pads")
-            seen = {(round(c.x, 2), round(c.y, 2)) for c in components}
-            for c in extra:
-                key = (round(c.x, 2), round(c.y, 2))
-                if any(abs(c.x - x) < 0.8 and abs(c.y - y) < 0.8 for x, y in seen):
-                    continue
-                components.append(c)
-                seen.add(key)
-            components.sort(key=lambda c: (-c.y, c.x))
         components = merge_single_pad_pairs(components)
         components = merge_lamp_quads(components)
         components = drop_nested_components(components)

@@ -16,6 +16,10 @@ def test_winforms_pad_select_source() -> None:
     assert "HitsPad" not in hit
     main = Path("desktop_win/MainForm.cs").read_text(encoding="utf-8")
     assert "void SyncGraphicLayer" in main
+    assert "IsPasteGrabName" in main
+    assert "token == \"tp\"" in main
+    assert "vk == \"paste\"" in main
+    assert "_layerViewKind" in main
     assert "boxed-pads:" in main
     assert "MarqueeMissPads" in main
     assert "pick-layer" in src

@@ -78,3 +78,30 @@ def test_winforms_reloads_each_preview_stage() -> None:
     assert "LoadBitmap(png, keepMarks: _previewLive)" in main
     assert "reloadParts: parts" in main
     assert "Gv.FileLoading" in main[main.find("void ApplyPreviewStage") : main.find("void StartPython")]
+
+
+def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
+    gtl = tmp_path / "top.gtl"
+    gto = tmp_path / "silk.gto"
+    gtp = tmp_path / "paste.gtp"
+    body = "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX0Y0D03*\nX2000000Y0D03*%\n"
+    for p in (gtl, gto, gtp):
+        p.write_text(body, encoding="ascii")
+    out = tmp_path / "preview.png"
+    write_preview([str(gtl), str(gto), str(gtp)], out, dpi=40)
+    rows = {}
+    for raw in out.with_suffix(".layers").read_text(encoding="utf-8").splitlines():
+        cols = raw.split("\t")
+        rows[cols[0]] = cols
+    assert rows["paste.gtp"][5] == "paste"
+    assert rows["top.gtl"][5] == "copper"
+    assert rows["silk.gto"][5] == "silk"
+    pad_layers = {
+        ln.split("\t")[4]
+        for ln in out.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:]
+        if ln.strip()
+    }
+    assert "paste.gtp" in pad_layers
+    assert "top.gtl" in pad_layers
+    assert "silk.gto" not in pad_layers
+

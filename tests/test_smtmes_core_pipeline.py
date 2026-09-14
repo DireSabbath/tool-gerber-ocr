@@ -1,11 +1,11 @@
-"""SMT-MES core chain: import layers → extract coords → silk OCR → 4-sheet export."""
+"""Core chain: import layers -> extract coords -> silk OCR -> coordinate export."""
 
+from argparse import Namespace
 from pathlib import Path
 
-from gerber_ocr.export import MES_STATION_HINT, MES_XLSX_SHEETS, write_xlsx
+from gerber_ocr.__main__ import cmd_silk_ocr
+from gerber_ocr.export import CSV_FIELDS, dump_plc, load_plc, write_xlsx
 from gerber_ocr.gerber import GerberLayer
-from gerber_ocr.job_cli import run_job
-from gerber_ocr.job_ops import dump_plc, load_plc_ex
 from gerber_ocr.match import Placement
 from gerber_ocr.ocr import OcrHit
 from gerber_ocr.pipeline import ocr_existing_placements
@@ -92,7 +92,7 @@ def test_silk_ocr_appends_refdes_without_moving_xy(monkeypatch) -> None:
     assert any("丝印识别" in n for n in notes)
 
 
-def test_silk_ocr_job_preserves_plc_coords(tmp_path: Path, monkeypatch) -> None:
+def test_silk_ocr_cli_preserves_plc_coords(tmp_path: Path, monkeypatch) -> None:
     rows = [
         Placement(
             refdes="",
@@ -130,15 +130,15 @@ def test_silk_ocr_job_preserves_plc_coords(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr("gerber_ocr.pipeline.ocr_existing_placements", fake_ocr)
     dest = tmp_path / "out.plc"
-    info = run_job(action="silk-ocr", plc=str(plc), out=str(dest))
-    assert info["named"] == 1
-    got = load_plc_ex(dest)
+    rc = cmd_silk_ocr(Namespace(plc=str(plc), out=str(dest), cache="", gerber=""))
+    assert rc == 0
+    got = load_plc(dest)
     assert len(got) == 1
     assert got[0].refdes == "C7"
     assert got[0].x == 3.5 and got[0].y == 4.5
 
 
-def test_mes_xlsx_has_four_sheets(tmp_path: Path) -> None:
+def test_xlsx_has_one_coordinate_sheet(tmp_path: Path) -> None:
     from openpyxl import load_workbook
 
     rows = [
@@ -152,9 +152,6 @@ def test_mes_xlsx_has_four_sheets(tmp_path: Path) -> None:
             height=0.8,
             score=1.0,
             match="extract",
-            part="0603",
-            material="10k",
-            extra={"side": "T", "board_w": "100", "board_h": "50", "station": "1"},
         ),
         Placement(
             refdes="R2",
@@ -166,40 +163,16 @@ def test_mes_xlsx_has_four_sheets(tmp_path: Path) -> None:
             height=0.8,
             score=1.0,
             match="extract",
-            part="0603",
-            material="10k",
-            extra={"side": "T", "station": "1"},
         ),
     ]
-    path = tmp_path / "mes.xlsx"
+    path = tmp_path / "coords.xlsx"
     write_xlsx(rows, path, side="T")
     wb = load_workbook(path)
-    assert tuple(wb.sheetnames) == MES_XLSX_SHEETS
-    place = wb["贴片坐标"]
-    assert [c.value for c in next(place.iter_rows(min_row=1, max_row=1))] == [
-        "位号",
-        "X坐标",
-        "Y坐标",
-        "旋转",
-        "面",
-        "元件名",
-        "元件描述",
-    ]
+    assert wb.sheetnames == ["坐标"]
+    place = wb["坐标"]
+    assert [c.value for c in next(place.iter_rows(min_row=1, max_row=1))] == list(CSV_FIELDS)
     assert place.cell(2, 1).value == "R1"
     assert place.cell(2, 2).value == 1.25
-    assert place.cell(2, 5).value == "T"
-    board = wb["基板数据"]
-    assert board.cell(2, 1).value == "100"
-    assert board.cell(2, 2).value == "50"
-    parts = wb["元件数据"]
-    assert parts.cell(2, 1).value == "10k"
-    assert parts.cell(2, 4).value == 2
-    st = wb["站位数据"]
-    assert st.cell(2, 1).value == "1"
-    empty = tmp_path / "empty.xlsx"
-    write_xlsx([], empty)
-    hint = load_workbook(empty)["站位数据"]
-    assert MES_STATION_HINT in str(hint.cell(2, 1).value)
     silk_only = tmp_path / "silk.xlsx"
     write_xlsx(
         [
@@ -218,26 +191,23 @@ def test_mes_xlsx_has_four_sheets(tmp_path: Path) -> None:
         silk_only,
     )
     silk_wb = load_workbook(silk_only)
-    assert silk_wb["贴片坐标"].max_row == 1
+    assert silk_wb["坐标"].max_row == 1
 
 
-def test_desktop_chain_matches_smtmes_steps() -> None:
+def test_desktop_chain_is_import_ocr_export() -> None:
     root = Path(__file__).resolve().parents[1]
     main = (root / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
-    job = (root / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
-    open_g = main[main.find("void OpenGerber") : main.find("void MergeGerber")]
+    open_g = main[main.find("void OpenGerber") : main.find("void ClearBoard")]
     assert "ocr: true, after: AfterGerberImport" in open_g
-    grab = main[main.find("void GrabCoords()") : main.find("bool HasCadOverlay()")]
-    assert "extract: true" in grab
+    assert "extract: true" in open_g
     silk = main[main.find("void SilkOcr()") : main.find("void ExportAll()")]
     assert "silk-ocr" in silk
     assert "StartPreview(" in silk and "ocr: true" in silk
     assert "do_extract = bool(extract or do_ocr)" in preview
-    assert 'action == "silk-ocr"' in job
+    assert not (root / "gerber_ocr" / "job_cli.py").exists()
     exp = (root / "gerber_ocr" / "export.py").read_text(encoding="utf-8")
-    assert 'ws.title = MES_XLSX_SHEETS[0]' in exp or "贴片坐标" in exp
-    reload = main[main.find("void ReloadPreviewCore") : main.find("bool IsCoordLayerName")]
-    assert "keepMarks: true" in reload
-    assert "n_parts if is_coord" in preview or "n_parts if is_coord" in preview
+    assert 'ws.title = "坐标"' in exp
+    assert "贴片坐标" not in exp
     assert "ApplyCoordLayerVisible" in main
+    assert "n_parts if is_coord" in preview

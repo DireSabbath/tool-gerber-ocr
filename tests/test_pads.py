@@ -180,17 +180,17 @@ def test_merge_large_resistor_singles():
 
 
 @pytest.mark.gerber_data
-def test_ds2_soic_and_ec_bodies():
+def test_ds2_pad_layer_and_ec_bodies():
     from pathlib import Path
     from gerber_ocr.pipeline import run_pipeline
 
     ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
-    eights = [c for c in ds2.components if c.pad_count == 8]
-    assert len(eights) >= 6, [c.pad_count for c in ds2.components]
-    assert sum(1 for c in ds2.components if c.pad_count == 14) >= 6
+    assert all(c.source in ("paste", "silk-body") for c in ds2.components)
+    assert sum(1 for c in ds2.components if c.pad_count == 2) >= 80
+    assert sum(1 for c in ds2.components if c.pad_count == 3) >= 8
     bodies = [c for c in ds2.components if c.source == "silk-body" and c.pad_count == 2]
     assert len(bodies) >= 6
-    assert any(abs(c.x - 26.67) < 0.2 and abs(c.y + 16.23) < 0.3 for c in bodies)
+    assert any(abs(c.x - 26.67) < 0.2 and abs(c.y - 30.07) < 0.3 for c in bodies)
 
 
 def test_split_l_shaped_and_grid_quads():

@@ -41,33 +41,6 @@ def test_step_repeat_expands_flashes():
     assert pts == {(0.0, 0.0), (1.0, 0.0), (0.0, 2.0), (1.0, 2.0)}
 
 
-def test_excellon_holes_become_flashes(tmp_path: Path):
-    from gerber_ocr.excellon import parse_excellon_text
-    from gerber_ocr.gerber import parse_gerber
-
-    text = "\n".join(
-        [
-            "M48",
-            "METRIC,TZ",
-            "T01C0.800",
-            "%",
-            "T01",
-            "X1.0Y2.0",
-            "X3.0Y2.0",
-            "M30",
-            "",
-        ]
-    )
-    g = parse_excellon_text(text, path="holes.drl")
-    assert len(g.flashes) == 2
-    assert abs(g.flashes[0].width - 0.8) < 1e-6
-    drl = tmp_path / "board.drl"
-    drl.write_text(text, encoding="ascii")
-    parsed = parse_gerber(drl)
-    assert len(parsed.flashes) == 2
-    assert parsed.source_names[-1] == "drill" or "drill" in parsed.source_names
-
-
 def test_load_scale_mirror_rotate_and_file_function(tmp_path: Path):
     from gerber_ocr.gerber import guess_roles, parse_gerber_text
 
@@ -198,3 +171,20 @@ def test_x2_to_p_pins_on_component():
     hit = next(p for p in rows if p.refdes == "R12")
     assert hit.extra.get("pins") == "1,2"
     assert hit.extra.get("pin") == "1"
+
+
+def test_guess_roles_gangwang_tp_is_paste_not_copper(tmp_path: Path):
+    from gerber_ocr.gerber import guess_roles
+
+    body = "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.4*%\nD10*\nX0Y0D03*\nX1000000Y0D03*%\n"
+    copper = tmp_path / "job\u94a2\u7f51-.GBR"
+    sy = tmp_path / "job\u94a2\u7f51-SY.GBR"
+    tp = tmp_path / "job\u94a2\u7f51-TP.GBR"
+    copper.write_text(body, encoding="ascii")
+    sy.write_text(body, encoding="ascii")
+    tp.write_text(body, encoding="ascii")
+    roles = guess_roles([str(copper), str(sy), str(tp)])
+    assert roles["paste"] == [str(tp)]
+    assert roles["silk"] == [str(sy)]
+    assert roles["pads"] == [str(copper)]
+
