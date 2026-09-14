@@ -293,7 +293,7 @@ def write_preview(
     except Exception as exc:
         sys.stderr.write("job-cache: {0}\n".format(exc))
     gerber_files = [path for path, _g in gerbers]
-    # SMT-MES 导入只上图层；提坐标 / 丝印 OCR 是后续步骤。
+    # 导入后自动提坐标；--ocr 时继续跑丝印位号识别。
     do_extract = bool(extract or do_ocr)
     if do_extract and gerber_files:
         result = run_pipeline(

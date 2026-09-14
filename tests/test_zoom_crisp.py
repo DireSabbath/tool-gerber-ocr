@@ -141,6 +141,9 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "DropAa()" not in wheel
     assert "Math.Pow(1.1" in wheel
     assert "1.25f" not in wheel
+    assert "CaptureFrameCamera" in wheel
+    assert "void PresentAffineFrame" in board
+    assert "InterpolationMode.Bilinear" in board[board.find("void PresentAffineFrame") : board.find("void PaintBoard(Graphics g)")]
     mouseup = board[board.find("void PcbImagePanel_MouseUp") : board.find("void PcbImagePanel_MouseMove")]
     assert "DropAa()" not in mouseup
     zoom = board[board.find("void ZoomToMm") : board.find("void ClearArrayGhosts")]

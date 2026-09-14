@@ -453,8 +453,6 @@ sealed class MainForm : Form
         menu.Items.Add(comp);
 
         var job = top("作业");
-        item(job, Gv.Grab, GrabCoords);
-        item(job, Gv.Recognize, SilkOcr);
         item(job, Gv.FrontBack, ApplyFrontBack);
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
@@ -3449,8 +3447,6 @@ sealed class MainForm : Form
         bar.Items.Add(Btn("PDF", Color.FromArgb(138, 74, 138), ExportPdf));
         bar.Items.Add(Btn("存档", Color.FromArgb(42, 106, 154), SaveArchive));
         bar.Items.Add(Btn("读档", Color.FromArgb(42, 106, 106), LoadArchive));
-        bar.Items.Add(Btn("抓坐标", Color.FromArgb(106, 74, 42), GrabCoords));
-        bar.Items.Add(Btn("识别", Color.FromArgb(74, 106, 42), SilkOcr));
         bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll));
         return bar;
     }
@@ -3643,7 +3639,7 @@ sealed class MainForm : Form
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        StartPreview(files, ocr: false, after: AfterGerberImport);
+        StartPreview(files, ocr: true, after: AfterGerberImport);
     }
 
     OpenFileDialog ExplorerOpen(string title, string filter, bool multi = false)
@@ -3662,7 +3658,7 @@ sealed class MainForm : Form
             return;
         if (dlg.FileNames == null || dlg.FileNames.Length == 0)
             return;
-        StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport);
+        StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport);
     }
 
     void MergeGerber()
@@ -3688,7 +3684,7 @@ sealed class MainForm : Form
                 files.Add(name);
         }
         if (files.Count == 0) { Flash(Gv.DwgNeedDxf); return; }
-        StartPreview(files.ToArray(), ocr: false, after: AfterGerberImport);
+        StartPreview(files.ToArray(), ocr: true, after: AfterGerberImport);
     }
 
     string? PrepDwg(string dwg)
@@ -3755,7 +3751,7 @@ sealed class MainForm : Form
         string? sample = GuessSampleGerber();
         if (!string.IsNullOrEmpty(sample))
         {
-            StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport);
+            StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport);
         }
     }
 
@@ -4138,8 +4134,13 @@ sealed class MainForm : Form
         if (_board.Parts.Count > 0)
             _board.ShowLabels = true;
         RefreshCoordList();
+        int named = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!string.IsNullOrEmpty(p.Refdes)) named++;
+        }
         if (_board.Parts.Count > 0)
-            _meta.Text = Gv.OverlayImported + " " + _board.Parts.Count;
+            _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count;
         else if (_board.GraphicPads.Count > 0)
             _meta.Text = Gv.GraphicMarquee;
         else

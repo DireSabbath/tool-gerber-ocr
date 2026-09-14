@@ -220,7 +220,7 @@ def test_desktop_chain_matches_smtmes_steps() -> None:
     preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
     job = (root / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
     open_g = main[main.find("void OpenGerber") : main.find("void MergeGerber")]
-    assert "ocr: false, after: AfterGerberImport" in open_g
+    assert "ocr: true, after: AfterGerberImport" in open_g
     grab = main[main.find("void GrabCoords()") : main.find("bool HasCadOverlay()")]
     assert "extract: true" in grab
     silk = main[main.find("void SilkOcr()") : main.find("void ExportAll()")]

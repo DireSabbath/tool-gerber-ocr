@@ -497,8 +497,8 @@ def test_winforms_project_is_gerview_stack():
     assert "ygx-import" in src
     assert "opt-import" in src
     assert "item(file, Gv.ImportOrcad" not in src
-    assert "item(job, Gv.Grab" in src
-    assert "item(job, Gv.Recognize" in src
+    assert "item(job, Gv.Grab" not in src
+    assert "item(job, Gv.Recognize" not in src
     assert "void SilkOcr()" in src
     assert "ocr: false, after: runPadRecog" in src
     assert "gencad-pads" in src
