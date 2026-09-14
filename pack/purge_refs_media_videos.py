@@ -17,7 +17,7 @@ from pack.move_yuhua_ref import (
     REMOVED_MEDIA_ASSETS,
     REPO,
     _load_old_manifest,
-    strip_removed_media_from_manifest,
+    prepare_purged_manifest,
 )
 from pack.publish_github_release import (
     delete_asset,
@@ -42,12 +42,37 @@ def _token() -> str:
     return ""
 
 
+def replace_manifest(
+    *,
+    repo: str,
+    token: str,
+    release_id: int,
+    assets: list,
+    text: str,
+) -> None:
+    tmp = Path("/tmp") / ("refs-media-purged-" + MANIFEST_NAME)
+    tmp.write_text(text, encoding="utf-8")
+    man = find_named_asset(assets, MANIFEST_NAME)
+    if man:
+        delete_asset(repo, token, int(man["id"]))
+    upload_asset(
+        repo,
+        token,
+        release_id,
+        tmp,
+        MANIFEST_NAME,
+        content_type="text/plain; charset=utf-8",
+        min_size=200,
+    )
+
+
 def purge(*, token: str, repo: str = REPO) -> list[str]:
     refs = get_release_by_tag(repo, token, REFS_TAG)
     if refs is None:
         raise RuntimeError("missing refs-media release")
     rid = int(refs["id"])
     assets = refs.get("assets") or []
+    new_man = prepare_purged_manifest(_load_old_manifest(assets, token, repo=repo))
     deleted: list[str] = []
     for asset in removed_media_assets(assets):
         name = str(asset.get("name") or "")
@@ -61,20 +86,12 @@ def purge(*, token: str, repo: str = REPO) -> list[str]:
     if leftover:
         names = [str(item.get("name")) for item in leftover]
         raise RuntimeError(f"still present after delete: {names}")
-    new_man = strip_removed_media_from_manifest(_load_old_manifest(assets, token))
-    tmp = Path("/tmp") / ("refs-media-purged-" + MANIFEST_NAME)
-    tmp.write_text(new_man, encoding="utf-8")
-    man = find_named_asset(assets, MANIFEST_NAME)
-    if man:
-        delete_asset(repo, token, int(man["id"]))
-    upload_asset(
-        repo,
-        token,
-        rid,
-        tmp,
-        MANIFEST_NAME,
-        content_type="text/plain; charset=utf-8",
-        min_size=20,
+    replace_manifest(
+        repo=repo,
+        token=token,
+        release_id=rid,
+        assets=assets,
+        text=new_man,
     )
     update_release(repo, token, rid, name=REFS_NAME, body=REFS_BODY)
     print(f"updated {REFS_TAG} body and {MANIFEST_NAME}; removed {deleted or 'nothing pending'}")

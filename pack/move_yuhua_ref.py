@@ -30,8 +30,13 @@ REFS_NAME = "\u53c2\u8003\u8d44\u6599 / \u5927\u6587\u4ef6\uff08\u975e\u4ea7\u54
 YUHUA_SHA256 = "9d7c65ec3a6a286a9fdf0a9c9eef1c87a026d470cc8bd09e685bbcbaa2edce4c"
 YUHUA_SIZE = 33118048
 REMOVED_MEDIA_ASSETS = frozenset({"demo.mp4", "video.zip"})
+KEEP_ASSETS = (
+    "smt-mes.zip",
+    "yuhua-smt-install.zip",
+    "business-gerber-data.zip",
+)
 
-REFS_BODY = """\u53c2\u8003\u8d44\u6599\u4e0e\u6f14\u793a\u5927\u6587\u4ef6\uff08\u4e0d\u662f\u4ea7\u54c1\uff09\u3002\u79c1\u6709\u9884\u53d1\u5e03\uff0c**\u4e0d\u8981\u8986\u76d6** `windows-portable`\u3002\u539f\u72ec\u7acb\u6807\u7b7e `yuhua-ref` \u5df2\u5e76\u5165\u672c Release\uff08`yuhua-smt-install.zip`\uff09\u3002
+REFS_BODY = """\u53c2\u8003\u8d44\u6599\u4e0e\u5927\u6587\u4ef6\uff08\u4e0d\u662f\u4ea7\u54c1\uff09\u3002\u79c1\u6709\u9884\u53d1\u5e03\uff0c**\u4e0d\u8981\u8986\u76d6** `windows-portable`\u3002\u539f\u72ec\u7acb\u6807\u7b7e `yuhua-ref` \u5df2\u5e76\u5165\u672c Release\uff08`yuhua-smt-install.zip`\uff09\u3002
 
 ## \u8d44\u6e90
 
@@ -73,6 +78,16 @@ def is_removed_media_manifest_line(line: str) -> bool:
 def strip_removed_media_from_manifest(text: str) -> str:
     lines = text.replace("\r\n", "\n").split("\n")
     return "\n".join(line for line in lines if not is_removed_media_manifest_line(line))
+
+
+def prepare_purged_manifest(text: str) -> str:
+    new_man = strip_removed_media_from_manifest(text)
+    missing = [name for name in KEEP_ASSETS if name not in new_man]
+    if missing:
+        raise RuntimeError("manifest missing remaining assets: " + ", ".join(missing))
+    if any(name in new_man for name in REMOVED_MEDIA_ASSETS):
+        raise RuntimeError("manifest still lists removed media")
+    return new_man
 
 
 def sha256_file(path: Path) -> str:
@@ -130,15 +145,41 @@ def patch_manifest(old: str, *, size: int, digest: str) -> str:
     return strip_removed_media_from_manifest(text)
 
 
-def _load_old_manifest(assets: list, token: str) -> str:
-    man = find_named_asset(assets, MANIFEST_NAME)
-    if man and man.get("browser_download_url"):
-        status, raw = _request("GET", str(man["browser_download_url"]), token)
+def _download_manifest_asset(repo: str, token: str, asset: dict) -> str | None:
+    aid = asset.get("id")
+    urls = []
+    if aid:
+        urls.append(f"{API}/repos/{repo}/releases/assets/{aid}")
+    if asset.get("url"):
+        urls.append(str(asset["url"]))
+    if asset.get("browser_download_url"):
+        urls.append(str(asset["browser_download_url"]))
+    seen: set[str] = set()
+    for url in urls:
+        if url in seen:
+            continue
+        seen.add(url)
+        status, raw = _request(
+            "GET",
+            url,
+            token,
+            extra_headers={"Accept": "application/octet-stream"},
+        )
         if status == 200 and len(raw) > 200:
             return raw.decode("utf-8", "replace")
+    return None
+
+
+def _load_old_manifest(assets: list, token: str, *, repo: str = REPO) -> str:
+    man = find_named_asset(assets, MANIFEST_NAME)
+    if man:
+        text = _download_manifest_asset(repo, token, man)
+        if text:
+            return text
     for fallback in (
         Path("/tmp/refs-move/MANIFEST.txt"),
         Path("/tmp/refs-media-dl/MANIFEST.txt"),
+        Path("/tmp/MANIFEST.txt"),
     ):
         if fallback.is_file():
             text = fallback.read_text(encoding="utf-8")

@@ -1,7 +1,10 @@
+import pytest
+
 from pack.move_yuhua_ref import (
     REFS_BODY,
     REMOVED_MEDIA_ASSETS,
     patch_manifest,
+    prepare_purged_manifest,
     strip_removed_media_from_manifest,
 )
 from pack.purge_refs_media_videos import removed_media_assets
@@ -62,3 +65,25 @@ def test_refs_body_does_not_list_removed_media_as_assets():
     assert "| `demo.mp4`" not in REFS_BODY
     assert "| `video.zip`" not in REFS_BODY
     assert "已从本 Release 删除" in REFS_BODY
+
+
+def test_prepare_purged_manifest_rejects_stub():
+    with pytest.raises(RuntimeError, match="missing remaining assets"):
+        prepare_purged_manifest("Release assets:\n")
+
+
+def test_prepare_purged_manifest_keeps_zips_and_drops_videos():
+    old = (
+        "Release assets:\n"
+        "  smt-mes.zip\t10\tsha256:abc\n"
+        "  yuhua-smt-install.zip\t11\tsha256:def\n"
+        "  demo.mp4\t12\tsha256:ghi\n"
+        "  video.zip\t13\tsha256:jkl\n"
+        "  business-gerber-data.zip\t14\tsha256:mno\n"
+    )
+    text = prepare_purged_manifest(old)
+    assert "smt-mes.zip" in text
+    assert "yuhua-smt-install.zip" in text
+    assert "business-gerber-data.zip" in text
+    assert "demo.mp4" not in text
+    assert "video.zip" not in text
