@@ -24,6 +24,10 @@ def test_winforms_pad_select_source() -> None:
     assert "MarqueeMissPads" in main
     assert "pick-layer" in src
     assert 'if (string.IsNullOrEmpty(GraphicLayer)) return false;' in src
+    sel = src[src.find("void SelectAtClient") : src.find("void SelectInMm")]
+    assert "ShowMarkers && Parts.Count > 0 && SelectPartAt" in sel
+    assert "bool HitsPartLabel" in sel
+    assert "ToolFlash?.Invoke(\"picked\")" in sel
     hit_pt = src[src.find("static bool HitsGraphicPoint") : src.find("static bool HitsRotated")]
     assert "Math.Max(gp.W, 0.4)" not in hit_pt
     assert "PtInPoly" in hit_pt

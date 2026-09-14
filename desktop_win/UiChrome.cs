@@ -98,6 +98,43 @@ sealed class DarkColorTable : ProfessionalColorTable
     public override Color OverflowButtonGradientEnd => UiChrome.Bar;
 }
 
+/// <summary>
+/// WinForms ToolStrip/MenuStrip swallows the first click while another
+/// control (pcbImagePanel) has focus: WM_MOUSEACTIVATE returns
+/// MA_ACTIVATEANDEAT. Restore MA_ACTIVATE so 识别丝印 / 导出 fire on the
+/// first press.
+/// </summary>
+static class ClickThrough
+{
+    public const int WmMouseActivate = 0x0021;
+    public const int MaActivate = 1;
+    public const int MaActivateAndEat = 2;
+
+    public static void AfterWndProc(ref Message m)
+    {
+        if (m.Msg == WmMouseActivate && unchecked((int)(long)m.Result) == MaActivateAndEat)
+            m.Result = (IntPtr)MaActivate;
+    }
+}
+
+sealed class ClickThroughMenuStrip : MenuStrip
+{
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        ClickThrough.AfterWndProc(ref m);
+    }
+}
+
+sealed class ClickThroughToolStrip : ToolStrip
+{
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        ClickThrough.AfterWndProc(ref m);
+    }
+}
+
 sealed class DarkToolStripRenderer : ToolStripProfessionalRenderer
 {
     public DarkToolStripRenderer()

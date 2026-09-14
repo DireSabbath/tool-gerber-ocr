@@ -334,12 +334,26 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "识别完成" not in after
     assert "已抓取" in after
     assert "识别丝印" in after
+    assert "GraphicMode = _board.Parts.Count == 0" in after
     silk = MAIN[MAIN.find("void SilkOcr()") : MAIN.find("void ExportAll()")]
     assert "silk-ocr" in silk
     assert "AfterSilkOcr" in silk
     assert "ShowCoordTab" in silk
     assert "导出 CSV 第一列" in silk
     assert "OcrForm" not in silk
+    assert "_queuedJob = SilkOcr" in silk
+    assert "结束后识别丝印" in silk
+    assert "GraphicMode = false" in silk
+    assert "_crossX" not in MAIN
+    assert "ClickThroughToolStrip" in MAIN
+    assert "ClickThroughMenuStrip" in MAIN
+    assert "MainMenuStrip = menu" in MAIN
+    chrome = (ROOT / "desktop_win" / "UiChrome.cs").read_text(encoding="utf-8")
+    assert "WmMouseActivate = 0x0021" in chrome
+    assert "MaActivateAndEat" in chrome
+    start_py = MAIN[MAIN.find("void StartPython") : MAIN.find("sealed class PyResult")]
+    assert "请稍候" in start_py
+    assert "_queuedJob" in start_py
     assert "do_extract = bool(extract or do_ocr)" in PREVIEW
     assert "void MergeGerber" not in MAIN
     auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
@@ -349,6 +363,7 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "ShowMarkers = false" in stage
     assert "ShowLabels = false" in stage
     assert "ApplyCoordLayerVisible" in stage
+    assert "GraphicMode = !parts" in stage
     assert "keepMarks: true" in MAIN
     tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void RunExport")]
     assert "IsCoordLayerName" in tog
