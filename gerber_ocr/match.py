@@ -698,10 +698,22 @@ def reconcile_panel_refdes(placements: list[Placement]) -> None:
             if prev is None or p.score > prev.score:
                 sources[p.refdes] = p
         if not votes:
+            parts = [p for p in members if p.pad_count >= 2 and str(p.match).startswith("自动")]
+            if len(parts) == len(members) and len(parts) >= 2:
+                name = sorted(p.refdes for p in parts if p.refdes)[0]
+                for p in members:
+                    if p.refdes == name:
+                        continue
+                    p.refdes = name
+                    p.match = "panel-ocr"
+                    p.ocr_text = p.ocr_text or name
+                    p.score = max(0.3, p.score)
             continue
         name, n_win = votes.most_common(1)[0]
         n_second = votes.most_common(2)[1][1] if len(votes) > 1 else 0
-        if n_win < 2 or n_win <= n_second:
+        # SMT-MES 拼板：槽位里唯一丝印名即可步进到各联。要求两次命中会把
+        # 只识出 1/6 的 J1B 这类连接器整组丢掉。
+        if n_win <= n_second:
             continue
         src = sources[name]
         for p in members:

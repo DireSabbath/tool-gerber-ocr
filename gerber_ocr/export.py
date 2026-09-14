@@ -68,6 +68,8 @@ def write_csv(placements: list[Placement], path: str | Path) -> Path:
         w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()
         for p in placements:
+            if int(getattr(p, "pad_count", 0) or 0) <= 0:
+                continue
             w.writerow(p.to_row())
     return path
 
@@ -165,6 +167,8 @@ def write_xlsx(placements: list[Placement], path: str | Path, *, side: str = "T"
     for p in placements:
         if is_skipped(p):
             continue
+        if int(getattr(p, "pad_count", 0) or 0) <= 0:
+            continue
         ws.append(
             [
                 p.refdes,
@@ -189,6 +193,8 @@ def write_xlsx(placements: list[Placement], path: str | Path, *, side: str = "T"
     order: list[tuple[str, str]] = []
     for p in placements:
         if is_skipped(p):
+            continue
+        if int(getattr(p, "pad_count", 0) or 0) <= 0:
             continue
         code = p.material or p.library or p.part or p.refdes
         spec = p.part or p.library or ""

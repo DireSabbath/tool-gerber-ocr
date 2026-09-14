@@ -647,3 +647,84 @@ def test_panel_reconcile_copies_majority_silk_name():
     ec1 = [p for p in rows if p.refdes == "EC1" and p.pad_count == 2]
     assert len(ec1) >= 4, [(p.refdes, p.match, p.width, p.x) for p in rows if p.pad_count == 2]
 
+
+def test_panel_reconcile_copies_unique_silk_once():
+    from gerber_ocr.match import Placement, reconcile_panel_refdes
+
+    def pl(name, x, y, match, n=4, w=5.05, h=0.8, score=0.9):
+        return Placement(
+            refdes=name,
+            x=x,
+            y=y,
+            rotation=0,
+            pad_count=n,
+            width=w,
+            height=h,
+            score=score,
+            match=match,
+            ocr_text=name,
+        )
+
+    rows = []
+    for i, name in enumerate(("U8S", "Q1", "J1A", "C18S")):
+        for col in (0.0, 97.5):
+            for row in (0.0, -46.3, -92.6):
+                rows.append(pl(name, col + i, row, "silk-ocr", n=8, w=5.2, h=5.2))
+    rows.append(pl("J1B", 99.6, 25.3, "silk-ocr"))
+    rows.append(pl("J5", 2.1, 25.3, "自动-几何"))
+    rows.append(pl("J13", 99.6, -21.0, "自动-几何"))
+    rows.append(pl("J18", 2.1, -21.0, "自动-几何"))
+    rows.append(pl("J22", 99.6, -67.3, "自动-几何"))
+    rows.append(pl("J9", 2.1, -67.3, "自动-几何"))
+    reconcile_panel_refdes(rows)
+    j1b = [p for p in rows if p.refdes == "J1B" and abs(p.width - 5.05) < 0.01]
+    assert len(j1b) >= 6, [(p.refdes, p.match, p.x, p.y) for p in rows if abs(p.width - 5.05) < 0.01]
+
+
+def test_panel_geom_unifies_same_slot():
+    from gerber_ocr.match import Placement, reconcile_panel_refdes
+
+    def pl(name, x, y, match="自动-几何", n=4, w=4.48, h=1.4):
+        return Placement(
+            refdes=name,
+            x=x,
+            y=y,
+            rotation=0,
+            pad_count=n,
+            width=w,
+            height=h,
+            score=0.3,
+            match=match,
+            ocr_text="",
+        )
+
+    rows = []
+    for i, name in enumerate(("U8S", "Q1", "C18S", "R20S")):
+        for col in (0.0, 97.5):
+            for row in (0.0, -46.3, -92.6):
+                rows.append(
+                    Placement(
+                        refdes=name,
+                        x=col + i,
+                        y=row,
+                        rotation=0,
+                        pad_count=8,
+                        width=5.2,
+                        height=5.2,
+                        score=0.9,
+                        match="silk-ocr",
+                        ocr_text=name,
+                    )
+                )
+    rows.append(pl("J12", 10.0, 25.3))
+    rows.append(pl("J13", 107.5, 25.3))
+    rows.append(pl("J20", 10.0, -21.0))
+    rows.append(pl("J21", 107.5, -21.0))
+    rows.append(pl("J4", 10.0, -67.3))
+    rows.append(pl("J5", 107.5, -67.3))
+    reconcile_panel_refdes(rows)
+    names = [p.refdes for p in rows if abs(p.width - 4.48) < 0.01]
+    assert len(set(names)) == 1, names
+    assert names[0] == "J12"
+    assert len(names) == 6
+
