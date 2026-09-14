@@ -1,3 +1,4 @@
-# video/*.mp4 used to be Git LFS. Those files, demo.mp4,
-# SMT生产管理系统/, 111/, DS2L02196A/, and 灯板.gbx now live on
-# the prerelease tag refs-media. Do not re-add LFS tracking for them.
+# video/*.mp4 and demo.mp4 used to be Git LFS, then refs-media assets.
+# They have been deleted from that release. Do not re-add LFS tracking
+# or upload them again. SMT生产管理系统/, 111/, DS2L02196A/, and
+# 灯板.gbx still live on the prerelease tag refs-media.

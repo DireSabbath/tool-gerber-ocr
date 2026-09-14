@@ -96,8 +96,6 @@ python -m pytest tests -q
 |--------|----------------|------|
 | `SMT生产管理系统/` | `smt-mes.zip` | 参考用 MES 安装包（约 41MB exe + 卸载器）。**仅现场对照，不是产品。** 不要把破解/第三方安装包打进便携包或其它产品 Release。 |
 | 原 `yuhua-ref` | `yuhua-smt-install.zip` | 羽华 SMT 快速编程系统 / GerView 安装包（布局与 Gerber 管线对照）。**不是产品，不要打进便携包。** 含 SQL 配置，勿把 ini 提交进 Git。 |
-| `demo.mp4` | `demo.mp4` | 演示录像（约 12.5MB） |
-| `video/`（28 个 `.mp4`，原 Git LFS） | `video.zip` | 参考演示视频合集（约 550MB） |
 | `111/`、`DS2L02196A/`、`灯板.gbx` | `business-gerber-data.zip` | 业务 Gerber 数据（一个 zip，解压回仓库根目录即可） |
 
 下载（需能读本私有仓）：
@@ -109,12 +107,10 @@ gh release download refs-media --dir refs-media
 # 或按文件名
 gh release download refs-media --pattern 'smt-mes.zip' --dir .
 gh release download refs-media --pattern 'yuhua-smt-install.zip' --dir .
-gh release download refs-media --pattern 'demo.mp4' --dir .
-gh release download refs-media --pattern 'video.zip' --dir .
 gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 ```
 
-`smt-mes.zip` 解压后得到 `SMT生产管理系统/`；`video.zip` 解压后得到 `video/*.mp4`；`business-gerber-data.zip` 解压后得到 `111/`、`DS2L02196A/`、`灯板.gbx`。这些路径已写入 `.gitignore`，请勿再提交。清单与 SHA256 见同 Release 的 `MANIFEST.txt`。
+`smt-mes.zip` 解压后得到 `SMT生产管理系统/`；`business-gerber-data.zip` 解压后得到 `111/`、`DS2L02196A/`、`灯板.gbx`。这些路径已写入 `.gitignore`，请勿再提交。清单与 SHA256 见同 Release 的 `MANIFEST.txt`。`demo.mp4` 与 `video.zip` 已从本 Release 删除，请勿再上传。
 
 本次**没有改写 Git 历史**：旧提交里仍有 LFS 指针和对象。克隆当前 `main` 不再下载这些 blob；若要回收 GitHub LFS 配额，需要另做历史清理。
 

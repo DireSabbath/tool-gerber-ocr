@@ -29,3 +29,11 @@ def test_readme_documents_business_gerber_release():
     assert "gh release download refs-media" in text
     assert "yuhua-smt-install.zip" in text
     assert "windows-portable" in text
+
+
+def test_readme_does_not_offer_removed_media_downloads():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "--pattern 'demo.mp4'" not in text
+    assert "--pattern 'video.zip'" not in text
+    assert "| `demo.mp4`" not in text
+    assert "| `video.zip`" not in text

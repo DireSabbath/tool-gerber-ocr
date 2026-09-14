@@ -13,8 +13,10 @@ date/log/
 date/账号密码.txt
 date/config/*.ini
 
-# bulky reference / media — stored on GitHub Release tag refs-media
+# bulky reference — stored on GitHub Release tag refs-media
 # (do not re-commit; see README 「参考资料 / 大文件」)
+# demo.mp4 / video.zip were deleted from that release; keep ignoring
+# leftover local copies so they are not re-committed.
 SMT生产管理系统/
 demo.mp4
 video/
