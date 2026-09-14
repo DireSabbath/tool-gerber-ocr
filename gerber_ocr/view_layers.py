@@ -20,12 +20,13 @@ COORD_NAME = "坐标层"
 COORD_COLOR = (255, 0, 0)
 BG = (0, 0, 0)
 
-# GerView pcbImagePanel defaults (DS2 screenshot: salmon copper/silk, purple paste).
+# GerView pcbImagePanel defaults, sampled from the YuHua DS2L02196A screenshot
+# (left pane: brick-red copper/silk, blue-purple paste; not peach/magenta).
 GERVIEW_OUTLINE = (186, 176, 230)
-GERVIEW_COPPER = (224, 128, 112)
-GERVIEW_PASTE = (168, 72, 186)
-GERVIEW_SILK = (224, 128, 112)
-GERVIEW_MASK = (168, 72, 186)
+GERVIEW_COPPER = (176, 87, 80)
+GERVIEW_PASTE = (121, 80, 200)
+GERVIEW_SILK = (176, 87, 80)
+GERVIEW_MASK = (121, 80, 200)
 
 _PALETTE = [
     GERVIEW_OUTLINE,
@@ -203,9 +204,8 @@ def compose_side(layers: list[ViewLayer], side: str, *, negative: bool = False) 
     return compose_view(picked, negative=negative)
 
 
-def raster_kwargs_for(kind: str) -> dict:
-    if kind in ("copper", "paste", "mask"):
-        return {"skip_large_outlines": True, "draw_strokes": False}
+def raster_kwargs_for(_kind: str) -> dict:
+    # GerView draws flashes, regions, and traces on every copper/paste/silk layer.
     return {"skip_large_outlines": False, "draw_strokes": True, "max_stroke_mm": 1e9}
 
 

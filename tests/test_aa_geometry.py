@@ -278,6 +278,8 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "ScaleFactorX <= 1.02f" not in req
     assert "if (_tileBusy)" in req
     assert "_tileBusy || _busy" not in req
+    assert "AaCameraLive" in board
+    assert "if (!fast && _board.AaCameraLive(dest))" in req
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "Math.Pow(1.1" in wheel
     assert "600.0" in wheel
@@ -347,6 +349,9 @@ def test_smtmes_aa_tile_is_client_1to1():
     assert "FAST_FLASH_PX" in fill
     assert "FAST_STROKE_PX" in fill
     assert "MAX_DRAW_ITEMS" in fill
+    rast = fill[fill.find("def rasterize_layers") : fill.find("def _is_large_outline")]
+    assert "cap = MAX_DRAW_ITEMS if fast else None" in rast
+    assert "dense = fast and" in rast
 
 
 def test_smtmes_raster_apertures_match_pil_flash():

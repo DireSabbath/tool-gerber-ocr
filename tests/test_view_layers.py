@@ -228,7 +228,70 @@ def test_ds2_compose_uses_gerview_palette_not_magenta():
     assert salmon > mag
     assert purple > 100
     assert arr.max() > 40
+    assert GERVIEW_COPPER == (176, 87, 80)
+    assert GERVIEW_PASTE == (121, 80, 200)
+    peach = int(np.all(arr == (224, 128, 112), axis=2).sum())
+    assert salmon > peach
 
+
+def test_gerview_raster_kwargs_draw_all_geometry():
+    from gerber_ocr.view_layers import raster_kwargs_for
+
+    for kind in ("copper", "paste", "mask", "silk", "outline", "unknown"):
+        kw = raster_kwargs_for(kind)
+        assert kw["draw_strokes"] is True
+        assert kw["skip_large_outlines"] is False
+        assert kw["max_stroke_mm"] >= 1e9
+
+
+def test_ds2_window_matches_yuhua_brick_red_and_blue_purple():
+    from gerber_ocr.view_layers import (
+        GERVIEW_COPPER,
+        GERVIEW_PASTE,
+        build_view_layers,
+        compose_window,
+    )
+
+    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    layers, origin, _ = build_view_layers(files, dpi=80, full_masks=True)
+    cx = (origin[0] + origin[2]) / 2.0
+    cy = (origin[1] + origin[3]) / 2.0
+    img = compose_window(
+        layers,
+        (cx - 20.0, cy - 24.0, cx + 20.0, cy + 24.0),
+        41.85 * 25.4,
+        size=(800, 1000),
+    )
+    arr = np.array(img)
+    brick = int(np.all(arr == GERVIEW_COPPER, axis=2).sum())
+    purple = int(np.all(arr == GERVIEW_PASTE, axis=2).sum())
+    mag = int(np.all(arr == (210, 32, 120), axis=2).sum())
+    peach = int(np.all(arr == (224, 128, 112), axis=2).sum())
+    assert brick > mag
+    assert brick > peach
+    assert purple > 1000
+
+
+def test_ds2_silk_quality_raster_is_not_capped():
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr.render import MAX_DRAW_ITEMS, rasterize_layers
+
+    sy = next((SAMPLES / "DS2L02196A").glob("*SY*"))
+    g = parse_gerber(str(sy))
+    assert len(g.draws) > MAX_DRAW_ITEMS
+    kw = dict(
+        bounds=g.bounds,
+        dpi=40,
+        pad_mm=0.0,
+        draw_strokes=True,
+        skip_large_outlines=False,
+        max_stroke_mm=1e9,
+    )
+    full, _, _ = rasterize_layers([g], fast=False, **kw)
+    lod, _, _ = rasterize_layers([g], fast=True, **kw)
+    n_full = int((np.array(full) > 20).sum())
+    n_lod = int((np.array(lod) > 20).sum())
+    assert n_full > n_lod
 
 
 def test_layer_display_name_roles():

@@ -189,6 +189,8 @@ def test_winforms_project_is_gerview_stack():
     assert "--fast" in req
     assert "--bounds=" in req
     assert "VisibleWorld" in req
+    assert "AaCameraLive" in src
+    assert "if (!fast && _board.AaCameraLive(dest))" in req
     assert "--src=" not in req
     assert "ScaleFactorX <= 1.02f" not in req
     assert "SetAaTile(tmp, z, vcx, vcy)" in req

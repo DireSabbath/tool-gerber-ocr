@@ -342,6 +342,21 @@ sealed class BoardPanel : Panel
         return true;
     }
 
+    /// <summary>
+    /// True when the live 1:1 vector tile already matches this camera.
+    /// YuHua does not re-parse Gerber until Scale/Vcx/Vcy or the client size change.
+    /// </summary>
+    public bool AaCameraLive(Size dest)
+    {
+        if (_aa == null || dest.Width < 8 || dest.Height < 8)
+            return false;
+        if (_aa.Width != dest.Width || _aa.Height != dest.Height)
+            return false;
+        return Math.Abs(Scale - _aaScale) <= 1e-4
+            && Math.Abs(Vcx - _aaVcx) <= 1e-4
+            && Math.Abs(Vcy - _aaVcy) <= 1e-4;
+    }
+
     static Bitmap CopyRgb24(Bitmap src)
     {
         var dst = new Bitmap(src.Width, src.Height, PixelFormat.Format24bppRgb);

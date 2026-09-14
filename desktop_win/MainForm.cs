@@ -5137,6 +5137,8 @@ sealed class MainForm : Form
             return;
         if (!_board.VisibleWorld(out double xmin, out double ymin, out double xmax, out double ymax, out Size dest))
             return;
+        if (!fast && _board.AaCameraLive(dest))
+            return;
         double z = _board.Scale;
         double vcx = _board.Vcx;
         double vcy = _board.Vcy;
