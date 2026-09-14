@@ -355,7 +355,7 @@ def test_yuhua_wheel_affine_follows_last_vector_frame():
     paint = BOARD[BOARD.find("void PaintBoard(Graphics g, Rectangle clip)") : BOARD.find("void DrawOverlays")]
     assert "PresentAffineFrame" in paint
     assert "FrameZoomFollow" in paint
-    assert paint.find("PresentAffineFrame") < paint.find("DrawOverlays")
+    assert paint.rfind("PresentAffineFrame") < paint.rfind("DrawOverlays")
     vis_png = BOARD[BOARD.find("void DrawBoardVis") : BOARD.find("void OverlayAa")]
     assert vis_png.find("InterpolationMode.Bilinear") < 0
     w, h, scale, vcx, vcy = 800.0, 600.0, 4.0, 12.5, -3.0
