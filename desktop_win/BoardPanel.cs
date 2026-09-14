@@ -12,25 +12,31 @@ namespace GerberOcr.Desktop;
 /// <summary>
 /// YuHua GerView pcbImagePanel mouse names + SMT-MES camera/redraw.
 /// Camera is smt-mes S: Scale (px/mm), Vcx/Vcy (mm). w2s/s2w match gerber.py.
-/// redraw: Image.new(client W×H) at current scale, PhotoImage at (0,0).
-/// Wheel only changes Scale (anchor world under cursor); right-drag pans Vcx/Vcy
-/// and 33ms redraw(fast); idle 120ms full. Never ScrollWindow or upsample PNG.
-/// Hair is GerView DrawMouseCross in OnPaint (same Graphics as the board).
+/// Idle redraw: Image.new(client W×H) at current px/mm (Python tile).
+/// Right-drag is YuHua isPanning: shift the last 1:1 client frame with the
+/// mouse (black at newly exposed edges). Never user32 scroll, never upsample
+/// the preview PNG. Hair is GerView DrawMouseCross in OnPaint.
 /// </summary>
 sealed class BoardPanel : Panel
 {
     Bitmap? _board;
     Bitmap? _aa;
     Bitmap? _frame;
+    Bitmap? _scratch;
     Graphics? _frameG;
+    double _aaScale;
+    double _aaVcx;
+    double _aaVcy;
     Point _last;
     bool _crossOn;
     bool _userZoom;
     bool _fitting;
     bool _panning;
+    bool _panShifted;
     bool _marquee;
     bool _marqueeOn;
     Point _panMouse;
+    Point _panLast;
     double _panVcx;
     double _panVcy;
     Point _marqueeA;
@@ -205,8 +211,8 @@ sealed class BoardPanel : Panel
 
     bool UseFrameCache()
     {
-        // Client-sized 24bpp frame holds the last Image.new canvas 1:1.
-        return _aa != null;
+        // YuHua pcbImagePanel: present the last client-sized 1:1 canvas.
+        return _aa != null || _panning || _panShifted;
     }
 
     void HideScrollBars()
@@ -274,8 +280,12 @@ sealed class BoardPanel : Panel
         _frameG?.Dispose();
         _frameG = null;
         var a = _frame;
+        var b = _scratch;
         _frame = null;
+        _scratch = null;
         a?.Dispose();
+        b?.Dispose();
+        _panShifted = false;
     }
 
     void DropAa()
@@ -286,6 +296,11 @@ sealed class BoardPanel : Panel
     }
 
     public bool SetAaTile(Bitmap? bmp, RectangleF srcBoard)
+    {
+        return SetAaTile(bmp, Scale, Vcx, Vcy);
+    }
+
+    public bool SetAaTile(Bitmap? bmp, double scale, double vcx, double vcy)
     {
         if (bmp == null)
         {
@@ -310,7 +325,11 @@ sealed class BoardPanel : Panel
         }
         var old = _aa;
         _aa = copy;
+        _aaScale = scale;
+        _aaVcx = vcx;
+        _aaVcy = vcy;
         old?.Dispose();
+        _panShifted = false;
         if (IsHandleCreated)
             Invalidate();
         return true;
@@ -579,10 +598,14 @@ sealed class BoardPanel : Panel
     {
         int cw = Math.Max(ClientSize.Width, 1);
         int ch = Math.Max(ClientSize.Height, 1);
-        if (_frame != null && _frame.Width == cw && _frame.Height == ch && _frameG != null)
+        if (_frame != null && _scratch != null
+            && _frame.Width == cw && _frame.Height == ch
+            && _scratch.Width == cw && _scratch.Height == ch
+            && _frameG != null)
             return;
         DropFrame();
         _frame = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
+        _scratch = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
         _frameG = Graphics.FromImage(_frame);
         _frameG.Clear(Color.Black);
     }
@@ -617,8 +640,12 @@ sealed class BoardPanel : Panel
             return;
         }
         EnsureFrame();
-        bool aa = _aa != null;
-        if (aa)
+        if (_panShifted && _frame != null)
+        {
+            PresentFrame(g, clip);
+            return;
+        }
+        if (_aa != null)
             PaintAaFrame(clip);
         else
             PaintBoardInto(_frameG!, clip);
@@ -667,9 +694,24 @@ sealed class BoardPanel : Panel
     {
         if (_aa == null)
             return;
+        AaTileOffset(out int ax, out int ay);
         g.PixelOffsetMode = PixelOffsetMode.None;
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
-        g.DrawImageUnscaled(_aa, 0, 0);
+        g.DrawImageUnscaled(_aa, ax, ay);
+    }
+
+    void AaTileOffset(out int ax, out int ay)
+    {
+        // YuHua: pan the last 1:1 PhotoImage. Same-scale tile follows Vcx/Vcy.
+        // A different Scale must not stretch the tile (that is PNG upsample).
+        ax = 0;
+        ay = 0;
+        if (_aa == null)
+            return;
+        if (Math.Abs(Scale - _aaScale) > 1e-4)
+            return;
+        ax = (int)Math.Round((_aaVcx - Vcx) * Scale);
+        ay = (int)Math.Round((Vcy - _aaVcy) * Scale);
     }
 
     void PaintAaFrame(Rectangle clip)
@@ -690,7 +732,8 @@ sealed class BoardPanel : Panel
                 g.FillRectangle(bg, clip);
             }
         }
-        BlitRgb24(_aa, _frame, 0, 0, clip);
+        AaTileOffset(out int ax, out int ay);
+        BlitRgb24(_aa, _frame, ax, ay, clip);
         _frameG = Graphics.FromImage(_frame);
         if (ShouldDrawParts())
         {
@@ -751,9 +794,50 @@ sealed class BoardPanel : Panel
 
     bool PanByScrollWindow(int sdx, int sdy)
     {
-        // smt-mes on_drag_r: never pixel-shift the last PhotoImage. The next
-        // redraw(fast=True) replaces Image.new(W,H) in place.
-        return sdx == 0 && sdy == 0;
+        // YuHua isPanning: blit the last client 1:1 frame by the mouse delta.
+        // Newly exposed edges stay black until the idle vector tile arrives.
+        // Never fill those edges from the preview PNG (zoomed NN stairs).
+        if (sdx == 0 && sdy == 0)
+            return true;
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (w < 2 || h < 2)
+            return false;
+        try
+        {
+            EnsureFrame();
+            if (_frame == null || _scratch == null)
+                return false;
+            _frameG?.Dispose();
+            _frameG = null;
+            if (Math.Abs(sdx) >= w || Math.Abs(sdy) >= h)
+            {
+                using (var g = Graphics.FromImage(_frame))
+                    g.Clear(Color.Black);
+                _frameG = Graphics.FromImage(_frame);
+                _panShifted = true;
+                return true;
+            }
+            using (var g = Graphics.FromImage(_scratch))
+            {
+                g.Clear(Color.Black);
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.PixelOffsetMode = PixelOffsetMode.None;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.DrawImageUnscaled(_frame, sdx, sdy);
+            }
+            var swap = _frame;
+            _frame = _scratch;
+            _scratch = swap;
+            _frameG = Graphics.FromImage(_frame);
+            _panShifted = true;
+            return true;
+        }
+        catch (Exception)
+        {
+            DropFrame();
+            return false;
+        }
     }
 
     void DrawGdiHair(Graphics g)
@@ -860,6 +944,7 @@ sealed class BoardPanel : Panel
         Scale = Math.Min(600.0, Math.Max(0.02, old * factor));
         HideCross();
         _userZoom = true;
+        _panShifted = false;
         KeepWorldUnderClient(wx, wy, client);
         Invalidate();
         ShowCrossAt(client);
@@ -914,10 +999,20 @@ sealed class BoardPanel : Panel
             _panning = true;
             Capture = true;
             _panMouse = e.Location;
+            _panLast = e.Location;
             _panVcx = Vcx;
             _panVcy = Vcy;
+            _panShifted = false;
             HideCross();
             Cursor = Cursors.SizeAll;
+            EnsureFrame();
+            if (_frame != null)
+            {
+                if (_aa != null)
+                    PaintAaFrame(ClientRectangle);
+                else if (_frameG != null)
+                    PaintBoardInto(_frameG, ClientRectangle);
+            }
             return;
         }
         if (e.Button == MouseButtons.Left)
@@ -969,9 +1064,33 @@ sealed class BoardPanel : Panel
         if (_panning)
         {
             // smt-mes on_drag_r: vcx = vx - dx/scale; vcy = vy + dy/scale.
+            // YuHua isPanning: shift the last 1:1 frame by the same pixel delta.
             double sc = Math.Max(Scale, 1e-12);
             Vcx = _panVcx - (e.X - _panMouse.X) / sc;
             Vcy = _panVcy + (e.Y - _panMouse.Y) / sc;
+            int sdx = e.X - _panLast.X;
+            int sdy = e.Y - _panLast.Y;
+            _panLast = e.Location;
+            if (IsHandleCreated && (sdx != 0 || sdy != 0))
+            {
+                try
+                {
+                    if (!PanByScrollWindow(sdx, sdy))
+                        _panShifted = false;
+                    Invalidate();
+                    try
+                    {
+                        Update();
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+                catch (Exception)
+                {
+                    Invalidate();
+                }
+            }
             ViewIdle?.Invoke();
             return;
         }

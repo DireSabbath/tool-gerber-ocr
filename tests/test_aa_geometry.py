@@ -289,13 +289,12 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert vis.find("_aa != null") < vis.find("g.DrawImage(_board")
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
     assert "_aaDest" not in overlay
-    assert "DrawImageUnscaled(_aa, 0, 0)" in overlay
+    assert "DrawImageUnscaled(_aa, ax, ay)" in overlay
     assert "Math.Abs(_aaSx - ScaleFactorX)" not in overlay
     assert "ViewDx()" not in overlay
     panfn = board[board.find("bool PanByScrollWindow") : board.find("void DrawGdiHair")]
-    assert "return sdx == 0 && sdy == 0" in panfn
-    assert "DrawImageUnscaled(_frame" not in panfn
-    assert "_scratch" not in panfn
+    assert "DrawImageUnscaled(_frame, sdx, sdy)" in panfn
+    assert "_scratch" in panfn
     visb = board[board.find("public bool VisibleWorld") : board.find("public void SyncScrollSize")]
     assert "ScreenToWorld(0, 0" in visb
     assert "dest = new Size(cw, ch)" in visb
@@ -330,6 +329,7 @@ def test_smtmes_aa_tile_is_client_1to1():
     assert "rounded_rectangle" in body
     assert "polygon_poly" in body
     assert "max(rw, rh)" in body
+    assert body.find("len(outline) >= 3") < body.find('kind == "R"')
     idx = fill[fill.find("def _index_window") : fill.find("def rasterize_layers")]
     assert "0.40" not in idx
     assert "qarea" not in idx

@@ -212,13 +212,18 @@ def _fill_region(draw: ImageDraw.ImageDraw, r: Region, to_px, fill: int) -> None
 def _fill_flash(
     draw: ImageDraw.ImageDraw, f: Flash, to_px, ppm: float, fill: int
 ) -> None:
-    """smt-mes `_pil_flash`: R rectangle, O rounded_rectangle stadium, P n-gon, else circle."""
+    """smt-mes `_pil_flash`: outline polygon first, else R/O/P/C primitives."""
+    outline = getattr(f, "outline", ()) or ()
+    if len(outline) >= 3:
+        pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
+        if len(pts) >= 3:
+            draw.polygon(pts, fill=fill)
+            return
     cx, cy = to_px((f.x, f.y))
     rw = f.width * ppm / 2.0
     rh = f.height * ppm / 2.0
     box = [cx - rw, cy - rh, cx + rw, cy + rh]
     kind = str(f.kind or "C").upper()
-    outline = getattr(f, "outline", ()) or ()
     if kind == "R":
         draw.rectangle(box, fill=fill)
         return
@@ -226,21 +231,14 @@ def _fill_flash(
         draw.rounded_rectangle(box, radius=min(rw, rh), fill=fill)
         return
     if kind == "P":
-        if len(outline) >= 3:
-            pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
-        else:
-            dia = max(abs(f.width), abs(f.height), 0.05)
-            pts = [to_px(p) for p in polygon_poly(f.x, f.y, dia, 6)]
+        dia = max(abs(f.width), abs(f.height), 0.05)
+        pts = [to_px(p) for p in polygon_poly(f.x, f.y, dia, 6)]
         if len(pts) >= 3:
             draw.polygon(pts, fill=fill)
         return
     if kind == "C":
         r = max(rw, rh)
         draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
-        return
-    if len(outline) >= 3:
-        pts = [to_px((f.x + dx, f.y + dy)) for dx, dy in outline]
-        draw.polygon(pts, fill=fill)
         return
     if kind in ("M",):
         draw.rectangle(box, fill=fill)

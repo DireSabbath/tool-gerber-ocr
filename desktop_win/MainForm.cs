@@ -215,15 +215,11 @@ sealed class MainForm : Form
         _aaFastTimer.Tick += (_, _) =>
         {
             _aaFastTimer.Stop();
-            RequestAaTile(fast: true);
-            // smt-mes on_drag_r: keep fast-redrawing every 33ms while dragging.
+            // YuHua isPanning: do not replace the shifted 1:1 frame with a LOD tile.
             if (_board.Panning)
-            {
-                _aaFastTimer.Interval = 33;
-                _aaFastTimer.Start();
-            }
-            else
-                _aaFastTimer.Interval = 16;
+                return;
+            RequestAaTile(fast: true);
+            _aaFastTimer.Interval = 16;
         };
         _aaTimer.Tick += (_, _) =>
         {
@@ -5125,14 +5121,11 @@ sealed class MainForm : Form
     void ScheduleAaTile()
     {
         // smt-mes on_wheel: _request_fast_redraw(16) then _request_full_redraw(120).
-        // smt-mes on_drag_r: redraw(fast=True) every 33ms while moving; full after idle.
+        // YuHua isPanning: local bitmap only; idle 120ms full vector after the last move.
         if (_board.Panning)
         {
-            if (!_aaFastTimer.Enabled)
-            {
-                _aaFastTimer.Interval = 33;
-                _aaFastTimer.Start();
-            }
+            _aaFastTimer.Interval = 33;
+            _aaFastTimer.Stop();
             _aaTimer.Stop();
             _aaTimer.Start();
             return;
@@ -5202,12 +5195,12 @@ sealed class MainForm : Form
             {
                 _tileBusy = false;
                 var rc = e.Result as PyResult;
-                bool stale = Math.Abs(_board.Scale - z) > 1e-4
-                    || Math.Abs(_board.Vcx - vcx) > 1e-4
+                bool scaleStale = Math.Abs(_board.Scale - z) > 1e-4;
+                bool panStale = Math.Abs(_board.Vcx - vcx) > 1e-4
                     || Math.Abs(_board.Vcy - vcy) > 1e-4;
                 bool pending = _aaPending;
                 _aaPending = false;
-                if (stale)
+                if (scaleStale)
                 {
                     ScheduleAaTile();
                     return;
@@ -5230,7 +5223,7 @@ sealed class MainForm : Form
                 {
                     using var fs = File.OpenRead(outp);
                     using var tmp = new Bitmap(fs);
-                    if (_board.SetAaTile(tmp, RectangleF.Empty))
+                    if (_board.SetAaTile(tmp, z, vcx, vcy))
                         _meta.Text = (fast ? "快绘 " : "抗锯齿 ") + dest.Width + "x" + dest.Height;
                     else
                         _meta.Text = "抗锯齿跳过";
@@ -5238,7 +5231,7 @@ sealed class MainForm : Form
                 catch (Exception)
                 {
                 }
-                if (pending)
+                if (pending || panStale)
                     ScheduleAaTile();
             }
             if (IsHandleCreated && InvokeRequired)
