@@ -13,9 +13,11 @@ namespace GerberOcr.Desktop;
 /// YuHua GerView pcbImagePanel mouse names + SMT-MES camera/redraw.
 /// Camera is smt-mes S: Scale (px/mm), Vcx/Vcy (mm). w2s/s2w match gerber.py.
 /// Idle redraw: Image.new(client W×H) at current px/mm (Python tile).
-/// Right-drag is YuHua isPanning: shift the last 1:1 client frame with the
-/// mouse (black at newly exposed edges). Never user32 scroll, never upsample
-/// the preview PNG. Hair is GerView DrawMouseCross in OnPaint.
+/// Wheel is GerView: immediately DrawImage the last 1:1 vector frame around
+/// the cursor (bilinear). Right-drag is YuHua isPanning: shift that frame
+/// with the mouse (black at newly exposed edges). Pads/refdes overlay is
+/// painted in the same client DC via w2s — never baked into the frame.
+/// Never user32 scroll, never upsample the preview PNG.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -27,6 +29,10 @@ sealed class BoardPanel : Panel
     double _aaScale;
     double _aaVcx;
     double _aaVcy;
+    double _frameScale;
+    double _frameVcx;
+    double _frameVcy;
+    bool _frameCamValid;
     Point _last;
     bool _crossOn;
     bool _userZoom;
@@ -211,8 +217,8 @@ sealed class BoardPanel : Panel
 
     bool UseFrameCache()
     {
-        // YuHua pcbImagePanel: present the last client-sized 1:1 canvas.
-        return _aa != null || _panning || _panShifted;
+        // YuHua pcbImagePanel: present the last client-sized vector canvas.
+        return _aa != null || _panning || _panShifted || _frameCamValid;
     }
 
     void HideScrollBars()
@@ -286,6 +292,7 @@ sealed class BoardPanel : Panel
         a?.Dispose();
         b?.Dispose();
         _panShifted = false;
+        _frameCamValid = false;
     }
 
     void DropAa()
@@ -619,6 +626,51 @@ sealed class BoardPanel : Panel
         dest.DrawImage(_frame, clip, clip.X, clip.Y, clip.Width, clip.Height, GraphicsUnit.Pixel);
     }
 
+    void CaptureFrameCamera()
+    {
+        _frameScale = Scale;
+        _frameVcx = Vcx;
+        _frameVcy = Vcy;
+        _frameCamValid = _frame != null;
+    }
+
+    bool FrameZoomFollow()
+    {
+        return _frame != null && _frameCamValid && Math.Abs(Scale - _frameScale) > 1e-4;
+    }
+
+    /// <summary>
+    /// GerView DrawImage of the last 1:1 canvas at the new Scale/Vcx/Vcy.
+    /// Maps frame pixel (px,py) by w2s of the world under the old camera.
+    /// Bilinear of the vector snapshot — never nearest-neighbor the PNG.
+    /// </summary>
+    void PresentAffineFrame(Graphics dest, Rectangle clip)
+    {
+        if (_frame == null || !_frameCamValid)
+            return;
+        int w = Math.Max(ClientSize.Width, 1);
+        int h = Math.Max(ClientSize.Height, 1);
+        double fs = Math.Max(_frameScale, 1e-12);
+        double k = Scale / fs;
+        float left = (float)(w / 2.0 * (1.0 - k) + (_frameVcx - Vcx) * Scale);
+        float top = (float)(h / 2.0 * (1.0 - k) - (_frameVcy - Vcy) * Scale);
+        var oldClip = dest.Clip;
+        var oldComp = dest.CompositingMode;
+        var oldInterp = dest.InterpolationMode;
+        var oldOffset = dest.PixelOffsetMode;
+        dest.SetClip(clip, CombineMode.Intersect);
+        dest.CompositingMode = CompositingMode.SourceCopy;
+        dest.PixelOffsetMode = PixelOffsetMode.Half;
+        dest.InterpolationMode = InterpolationMode.Bilinear;
+        using (var bg = new SolidBrush(Color.Black))
+            dest.FillRectangle(bg, clip);
+        dest.DrawImage(_frame, new RectangleF(left, top, (float)(w * k), (float)(h * k)));
+        dest.Clip = oldClip;
+        dest.CompositingMode = oldComp;
+        dest.InterpolationMode = oldInterp;
+        dest.PixelOffsetMode = oldOffset;
+    }
+
     /// <summary>
     /// smt-mes redraw: fill black then Image.new(client W×H) via OverlayAa.
     /// Never nearest-neighbor upsample the preview PNG; that is the staircased
@@ -637,19 +689,45 @@ sealed class BoardPanel : Panel
         if (!UseFrameCache())
         {
             PaintBoardInto(g, clip);
+            DrawOverlays(g);
             return;
         }
         EnsureFrame();
-        if (_panShifted && _frame != null)
-        {
+        bool tileLive = _aa != null && Math.Abs(Scale - _aaScale) <= 1e-4;
+        if (_panShifted && _frame != null && !FrameZoomFollow())
             PresentFrame(g, clip);
-            return;
-        }
-        if (_aa != null)
-            PaintAaFrame(clip);
+        else if (FrameZoomFollow() && !tileLive)
+            PresentAffineFrame(g, clip);
         else
-            PaintBoardInto(_frameG!, clip);
-        PresentFrame(g, clip);
+        {
+            if (_aa != null)
+                PaintAaFrame(clip);
+            else
+                PaintBoardInto(_frameG!, clip);
+            CaptureFrameCamera();
+            PresentFrame(g, clip);
+        }
+        DrawOverlays(g);
+    }
+
+    /// <summary>
+    /// YuHua: CAD/焊盘/位号 overlay is painted in the same client DC as the
+    /// board, via w2s. Never bake it into the panned 1:1 Gerber frame.
+    /// </summary>
+    void DrawOverlays(Graphics g)
+    {
+        if (!ShouldDrawParts())
+            return;
+        var oldT = g.Transform;
+        var oldSmooth = g.SmoothingMode;
+        var oldOffset = g.PixelOffsetMode;
+        g.ResetTransform();
+        g.SmoothingMode = SmoothingMode.None;
+        g.PixelOffsetMode = PixelOffsetMode.None;
+        DrawParts(g);
+        g.Transform = oldT;
+        g.SmoothingMode = oldSmooth;
+        g.PixelOffsetMode = oldOffset;
     }
 
     bool ShouldDrawParts()
@@ -703,7 +781,7 @@ sealed class BoardPanel : Panel
     void AaTileOffset(out int ax, out int ay)
     {
         // YuHua: pan the last 1:1 PhotoImage. Same-scale tile follows Vcx/Vcy.
-        // A different Scale must not stretch the tile (that is PNG upsample).
+        // A different Scale is PresentAffineFrame of the last vector frame.
         ax = 0;
         ay = 0;
         if (_aa == null)
@@ -718,8 +796,6 @@ sealed class BoardPanel : Panel
     {
         if (_frame == null || _aa == null)
             return;
-        int dx = ViewDx();
-        int dy = ViewDy();
         _frameG?.Dispose();
         _frameG = null;
         using (var g = Graphics.FromImage(_frame))
@@ -735,19 +811,6 @@ sealed class BoardPanel : Panel
         AaTileOffset(out int ax, out int ay);
         BlitRgb24(_aa, _frame, ax, ay, clip);
         _frameG = Graphics.FromImage(_frame);
-        if (ShouldDrawParts())
-        {
-            var oldClip = _frameG.Clip;
-            _frameG.SetClip(clip, CombineMode.Intersect);
-            _frameG.SmoothingMode = SmoothingMode.None;
-            _frameG.PixelOffsetMode = PixelOffsetMode.None;
-            _frameG.CompositingQuality = CompositingQuality.HighSpeed;
-            _frameG.TranslateTransform(dx, dy);
-            _frameG.ScaleTransform(ScaleFactorX, ScaleFactorY);
-            DrawParts(_frameG);
-            _frameG.ResetTransform();
-            _frameG.Clip = oldClip;
-        }
     }
 
     void PaintBoardInto(Graphics g, Rectangle clip)
@@ -782,13 +845,6 @@ sealed class BoardPanel : Panel
                 DrawBoardVis(g, vis, dx, dy, sx, sy);
         }
         OverlayAa(g, dx, dy, sx, sy);
-        if (ShouldDrawParts())
-        {
-            g.TranslateTransform(dx, dy);
-            g.ScaleTransform(ScaleFactorX, ScaleFactorY);
-            DrawParts(g);
-            g.ResetTransform();
-        }
         g.Clip = oldClip;
     }
 
@@ -816,6 +872,7 @@ sealed class BoardPanel : Panel
                     g.Clear(Color.Black);
                 _frameG = Graphics.FromImage(_frame);
                 _panShifted = true;
+                CaptureFrameCamera();
                 return true;
             }
             using (var g = Graphics.FromImage(_scratch))
@@ -831,6 +888,7 @@ sealed class BoardPanel : Panel
             _scratch = swap;
             _frameG = Graphics.FromImage(_frame);
             _panShifted = true;
+            CaptureFrameCamera();
             return true;
         }
         catch (Exception)
@@ -859,12 +917,10 @@ sealed class BoardPanel : Panel
 
     void DrawParts(Graphics g)
     {
-        using var pad = new Pen(Color.FromArgb(210, 32, 120), 0f);
-        using var sel = new Pen(Color.FromArgb(242, 225, 74), 0f);
+        using var pad = new Pen(Color.FromArgb(210, 32, 120), 1f);
+        using var sel = new Pen(Color.FromArgb(242, 225, 74), 1f);
         using var txt = new SolidBrush(Color.FromArgb(242, 225, 74));
-        pad.Width = 1f / Math.Max(ScaleFactorX, 0.01f);
-        sel.Width = pad.Width;
-        DrawPcbFrame(g, pad.Width);
+        DrawPcbFrame(g, 1f);
         using var glowPad = new SolidBrush(Color.FromArgb(90, 255, 255, 255));
         foreach (var gp in GraphicPads)
         {
@@ -878,12 +934,9 @@ sealed class BoardPanel : Panel
             }
             else
             {
-                float gw = (float)(Math.Max(gp.W, 0.2) * Ppm);
-                float gh = (float)(Math.Max(gp.H, 0.2) * Ppm);
-                float gx = (float)((gp.X - Origin[0]) * Ppm) - gw / 2f;
-                float gy = (float)((Origin[3] - gp.Y) * Ppm) - gh / 2f;
-                g.FillRectangle(glowPad, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
-                g.DrawRectangle(sel, gx, gy, Math.Max(gw, 1f), Math.Max(gh, 1f));
+                PointF[] box = WorldBoxScreen(gp.X, gp.Y, Math.Max(gp.W, 0.2), Math.Max(gp.H, 0.2), 0);
+                g.FillPolygon(glowPad, box, FillMode.Winding);
+                g.DrawPolygon(sel, box);
             }
         }
         foreach (var p in Parts)
@@ -903,9 +956,8 @@ sealed class BoardPanel : Panel
             DrawPolarDot(g, p, px, py, pw, ph, deg, sel);
             if (p.Selected)
             {
-                float half = (float)(SelectCrossMm * Ppm);
-                float cx = (float)((px - Origin[0]) * Ppm);
-                float cy = (float)((Origin[3] - py) * Ppm);
+                WorldToScreen(px, py, out float cx, out float cy);
+                float half = (float)(SelectCrossMm * Scale);
                 g.DrawLine(sel, cx - half, cy, cx + half, cy);
                 g.DrawLine(sel, cx, cy - half, cx, cy + half);
             }
@@ -938,6 +990,9 @@ sealed class BoardPanel : Panel
             return;
         Point client = e.Location;
         ScreenToWorld(client.X, client.Y, out double wx, out double wy);
+        // GerView: snapshot the last 1:1 canvas camera, then scale around the cursor.
+        if (_frame != null && (!_frameCamValid || Math.Abs(Scale - _frameScale) <= 1e-4))
+            CaptureFrameCamera();
         // smt-mes on_wheel: factor = 1.1 ** (delta/120), scale clamp 0.02..600 px/mm.
         double factor = Math.Pow(1.1, e.Delta / 120.0);
         double old = Scale;
@@ -1006,12 +1061,13 @@ sealed class BoardPanel : Panel
             HideCross();
             Cursor = Cursors.SizeAll;
             EnsureFrame();
-            if (_frame != null)
+            if (_frame != null && !FrameZoomFollow())
             {
-                if (_aa != null)
+                if (_aa != null && Math.Abs(Scale - _aaScale) <= 1e-4)
                     PaintAaFrame(ClientRectangle);
                 else if (_frameG != null)
                     PaintBoardInto(_frameG, ClientRectangle);
+                CaptureFrameCamera();
             }
             return;
         }
@@ -1075,7 +1131,9 @@ sealed class BoardPanel : Panel
             {
                 try
                 {
-                    if (!PanByScrollWindow(sdx, sdy))
+                    if (FrameZoomFollow())
+                        _panShifted = false;
+                    else if (!PanByScrollWindow(sdx, sdy))
                         _panShifted = false;
                     Invalidate();
                     try
@@ -1261,9 +1319,8 @@ sealed class BoardPanel : Panel
         var pts = new PointF[gp.Pts.Length];
         for (int i = 0; i < gp.Pts.Length; i++)
         {
-            pts[i] = new PointF(
-                (float)((gp.Pts[i].X - Origin[0]) * Ppm),
-                (float)((Origin[3] - gp.Pts[i].Y) * Ppm));
+            WorldToScreen(gp.Pts[i].X, gp.Pts[i].Y, out float sx, out float sy);
+            pts[i] = new PointF(sx, sy);
         }
         return pts;
     }
@@ -1281,9 +1338,8 @@ sealed class BoardPanel : Panel
         {
             double wx = cx + lx[i] * c - ly[i] * s;
             double wy = cy + lx[i] * s + ly[i] * c;
-            pts[i] = new PointF(
-                (float)((wx - Origin[0]) * Ppm),
-                (float)((Origin[3] - wy) * Ppm));
+            WorldToScreen(wx, wy, out float sx, out float sy);
+            pts[i] = new PointF(sx, sy);
         }
         return pts;
     }
@@ -1354,9 +1410,8 @@ sealed class BoardPanel : Panel
             dx = lx * c - ly * s;
             dy = lx * s + ly * c;
         }
-        float zx = (float)((px + dx - Origin[0]) * Ppm);
-        float zy = (float)((Origin[3] - (py + dy)) * Ppm);
-        float rr = Math.Max(2f, (float)(0.25 * Ppm));
+        WorldToScreen(px + dx, py + dy, out float zx, out float zy);
+        float rr = Math.Max(2f, (float)(0.25 * Scale));
         using var fill = new SolidBrush(Color.FromArgb(220, 242, 225, 74));
         g.FillEllipse(fill, zx - rr, zy - rr, rr * 2f, rr * 2f);
         g.DrawEllipse(sel, zx - rr, zy - rr, rr * 2f, rr * 2f);
@@ -1742,9 +1797,8 @@ sealed class BoardPanel : Panel
             dummy.X = xs[i];
             dummy.Y = ys[i];
             CadWorld(dummy, out double wx, out double wy);
-            pts[i] = new PointF(
-                (float)((wx - Origin[0]) * Ppm),
-                (float)((Origin[3] - wy) * Ppm));
+            WorldToScreen(wx, wy, out float sx, out float sy);
+            pts[i] = new PointF(sx, sy);
         }
         g.DrawPolygon(pen, pts);
     }

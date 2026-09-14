@@ -131,12 +131,10 @@ def test_home_and_gerview_commands_live_in_winforms():
         "F9两点对齐",
         "方法1 确认扩展",
         "方法2 块复制",
-        "位号OCR实时校正",
         "下一个(F2)",
         "上一个(F1)",
         "OpenMachineControl",
         "HomeForm",
-        "OcrForm",
         "--home",
         "PreviewSide",
         "RunJob",
@@ -634,8 +632,10 @@ def test_excel_table_hooks_in_yamaha():
 def test_menu_keeps_ocr_and_smt_mes_only():
     src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     job_src = Path(ROOT / "gerber_ocr" / "job_cli.py").read_text(encoding="utf-8")
-    assert "item(job, Gv.Grab" in src
-    assert "item(job, Gv.Recognize" in src
+    assert "item(job, Gv.Grab" not in src
+    assert "item(job, Gv.Recognize" not in src
+    assert 'Btn("抓坐标"' not in src
+    assert 'Btn("识别"' not in src
     assert "item(graphic, Gv.ExtractPadCenter" in src
     assert "item(file, Gv.ImportCrb" in src
     assert "item(file, Gv.ImportYgx" in src
@@ -689,11 +689,15 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     src = Path(ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     assert "void SilkOcr()" in src
     assert "StartPreview(new[] { _source! }, ocr: false, after: runPadRecog)" in src
-    assert "StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport)" in src
-    assert "item(job, Gv.AutoMark, SilkOcr)" in src
+    assert "StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport)" in src
+    assert "item(job, Gv.Recognize, SilkOcr)" not in src
+    assert "item(job, Gv.AutoMark, SilkOcr)" not in src
+    assert "OcrForm" not in src
     assert "void AfterGerberImport()" in src
     assert "_board.GraphicMode = true" in src[src.find("void AfterGerberImport") : src.find("void StartPreview")]
-    assert "StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport)" in src
+    assert "StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport)" in src
+    assert 'Btn("抓坐标"' not in src
+    assert 'Btn("识别"' not in src
     assert "ApplyPreviewStage" in src
     assert "live: msg => ApplyPreviewStage" in src
     assert "ExplorerOpen(" in src
@@ -705,7 +709,7 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "ocr: true" in silk
     grab = src[src.find("void GrabCoords()") : src.find("bool HasCadOverlay()")]
     assert "extract: true" in grab
-    assert src.count("ocr: true") == 1
+    assert src.count("ocr: true") >= 4
     assert "ocr: false, after: runPadRecog" in src
     assert "--extract" in src[src.find("void StartPreview") : src.find("void ApplyPreviewStage")]
     assert "extract-pad-recog" in src

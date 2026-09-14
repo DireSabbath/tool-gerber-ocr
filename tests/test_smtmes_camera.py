@@ -46,12 +46,14 @@ def test_cs_camera_is_smtmes_scale_vcx_vcy():
     assert "Math.Pow(1.1" in wheel
     assert "KeepWorldUnderClient" in wheel
     assert "Math.Min(600.0, Math.Max(0.02" in wheel
+    assert wheel.find("CaptureFrameCamera") < wheel.find("Scale = Math.Min")
     pan = BOARD[BOARD.find("void PcbImagePanel_MouseMove") : BOARD.find("void pcbImagePanel_MouseLeave")]
     pan_move = pan[pan.find("if (_panning)") : pan.find("if (_marquee)")]
     assert "ViewIdle" in pan_move
     assert "_panVcx - (e.X - _panMouse.X) / sc" in pan_move
     assert "_panVcy + (e.Y - _panMouse.Y) / sc" in pan_move
     assert "PanByScrollWindow" in pan_move
+    assert "FrameZoomFollow" in pan_move
     assert "Invalidate" in pan_move
     assert "PaintBoard" not in pan_move
     assert "ScrollWindowEx" not in BOARD
@@ -275,3 +277,156 @@ def test_lr45_rect_flash_uses_rotated_outline_not_aabb():
     fill = (ROOT / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     body = fill[fill.find("def _fill_flash") : fill.find("def _join_draw")]
     assert body.find("len(outline) >= 3") < body.find('kind == "R"')
+
+
+def test_yuhua_overlays_are_client_w2s_not_baked_into_pan_frame():
+    """Processed pads/refdes must pan with Gerber: same w2s, never PNG-space bake."""
+    paint_aa = BOARD[BOARD.find("void PaintAaFrame") : BOARD.find("void PaintBoardInto")]
+    assert "DrawParts" not in paint_aa
+    into = BOARD[BOARD.find("void PaintBoardInto") : BOARD.find("bool PanByScrollWindow")]
+    assert "DrawParts" not in into
+    paint = BOARD[BOARD.find("void PaintBoard(Graphics g, Rectangle clip)") : BOARD.find("void DrawOverlays")]
+    assert "DrawOverlays(g)" in paint
+    assert paint.rfind("PresentFrame") < paint.rfind("DrawOverlays")
+    ov = BOARD[BOARD.find("void DrawOverlays") : BOARD.find("bool ShouldDrawParts")]
+    assert "ResetTransform" in ov
+    assert "DrawParts" in ov
+    box = BOARD[BOARD.find("PointF[] WorldBoxScreen") : BOARD.find("static bool HitsGraphicPoint")]
+    assert "WorldToScreen" in box
+    assert "* Ppm)" not in box
+    poly = BOARD[BOARD.find("PointF[] ScreenPoly") : BOARD.find("PointF[] WorldBoxScreen")]
+    assert "WorldToScreen" in poly
+    parts = BOARD[BOARD.find("void DrawParts") : BOARD.find("protected override void OnMouseWheel")]
+    assert "SelectCrossMm * Scale" in parts
+    assert "(px - Origin[0]) * Ppm" not in parts
+    # Overlay at world (vcx,vcy) stays on the same pixel as the shifted tile.
+    w, h, scale, vcx, vcy = 800.0, 600.0, 4.0, 12.5, -3.0
+    sdx, sdy = 36, -18
+    sx0, sy0 = _w2s(vcx, vcy, w, h, scale, vcx, vcy)
+    vcx2 = vcx - sdx / scale
+    vcy2 = vcy + sdy / scale
+    sx1, sy1 = _w2s(vcx, vcy, w, h, scale, vcx2, vcy2)
+    assert abs(sx1 - (sx0 + sdx)) < 1e-9
+    assert abs(sy1 - (sy0 + sdy)) < 1e-9
+
+
+def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
+    assert "OcrForm" not in MAIN
+    assert "OcrForm" not in BOARD
+    bar = MAIN[MAIN.find("ToolStrip BuildToolbar") : MAIN.find("static ToolStripButton Btn")]
+    assert 'Btn("抓坐标"' not in bar
+    assert 'Btn("识别"' not in bar
+    assert 'Btn("导出"' in bar
+    assert "item(job, Gv.Grab" not in MAIN
+    assert "item(job, Gv.Recognize, SilkOcr)" not in MAIN
+    assert "item(job, Gv.AutoMark, SilkOcr)" not in MAIN
+    open_g = MAIN[MAIN.find("void OpenGerber") : MAIN.find("void MergeGerber")]
+    assert "ocr: true, after: AfterGerberImport" in open_g
+    drop = MAIN[MAIN.find("void pcbImagePanel_DragDrop") : MAIN.find("OpenFileDialog ExplorerOpen")]
+    assert "ocr: true, after: AfterGerberImport" in drop
+    after = MAIN[MAIN.find("void AfterGerberImport") : MAIN.find("void StartPreview")]
+    assert "ShowLabels = true" in after
+    assert "识别完成" in after
+    silk = MAIN[MAIN.find("void SilkOcr()") : MAIN.find("void ExportAll()")]
+    assert "silk-ocr" in silk
+    assert "ShowDialog" not in silk
+    assert "do_extract = bool(extract or do_ocr)" in PREVIEW
+    merge = MAIN[MAIN.find("void MergeGerber") : MAIN.find("string? PrepDwg")]
+    assert "ocr: true, after: AfterGerberImport" in merge
+    auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
+    assert "ocr: true, after: AfterGerberImport" in auto
+
+
+def _affine_frame_px(px, py, w, h, fscale, fvcx, fvcy, scale, vcx, vcy):
+    k = scale / fscale
+    sx = k * px + w / 2.0 * (1.0 - k) + (fvcx - vcx) * scale
+    sy = k * py + h / 2.0 * (1.0 - k) - (fvcy - vcy) * scale
+    return sx, sy
+
+
+def test_yuhua_wheel_affine_follows_last_vector_frame():
+    """GerView: last 1:1 canvas DrawImage-scales around the cursor; overlay stays w2s."""
+    affine = BOARD[BOARD.find("void PresentAffineFrame") : BOARD.find("void PaintBoard(Graphics g)")]
+    assert "InterpolationMode.Bilinear" in affine
+    assert "HighQualityBicubic" not in affine
+    assert "w / 2.0 * (1.0 - k)" in affine
+    assert "(_frameVcx - Vcx) * Scale" in affine
+    assert "(_frameVcy - Vcy) * Scale" in affine
+    paint = BOARD[BOARD.find("void PaintBoard(Graphics g, Rectangle clip)") : BOARD.find("void DrawOverlays")]
+    assert "PresentAffineFrame" in paint
+    assert "FrameZoomFollow" in paint
+    assert paint.rfind("PresentAffineFrame") < paint.rfind("DrawOverlays")
+    vis_png = BOARD[BOARD.find("void DrawBoardVis") : BOARD.find("void OverlayAa")]
+    assert vis_png.find("InterpolationMode.Bilinear") < 0
+    w, h, scale, vcx, vcy = 800.0, 600.0, 4.0, 12.5, -3.0
+    cx, cy = 100.0, 80.0
+    wx, wy = _s2w(cx, cy, w, h, scale, vcx, vcy)
+    scale2 = scale * 1.1
+    vcx2 = wx - (cx - w / 2.0) / scale2
+    vcy2 = wy + (cy - h / 2.0) / scale2
+    sx, sy = _affine_frame_px(cx, cy, w, h, scale, vcx, vcy, scale2, vcx2, vcy2)
+    assert abs(sx - cx) < 1e-9
+    assert abs(sy - cy) < 1e-9
+    ox, oy = _w2s(wx, wy, w, h, scale2, vcx2, vcy2)
+    assert abs(ox - cx) < 1e-9
+    assert abs(oy - cy) < 1e-9
+
+
+def test_affine_zoom_of_vector_tile_is_not_png_upsample(tmp_path):
+    """Interactive zoom must scale the last vector canvas, not nearest-neighbor the preview PNG."""
+    from PIL import Image
+
+    gbx = tmp_path / "arc.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.800*%\nG75*\nD10*\n"
+        "X4000000Y0D02*\nG02*\nX4000000Y0I-4000000J0D01*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = write_preview(gbx, png)
+    ox0, oy0, ox1, oy1 = (float(v) for v in meta["origin"][:4])
+    bounds = (ox0, oy0, ox1, oy1)
+    lo = (80, 60)
+    hi = (160, 120)
+    vector_lo = tmp_path / "tile_lo.png"
+    vector_hi = tmp_path / "tile_hi.png"
+    for path, dest in ((vector_lo, lo), (vector_hi, hi)):
+        assert (
+            write_aa_tile(
+                png,
+                path,
+                tuple(meta["origin"]),
+                dest,
+                gerber=gbx,
+                origin=meta["origin"],
+                ppm=meta["ppm"],
+                cache=png.with_suffix(".job.pkl"),
+                bounds_mm=bounds,
+            )
+            == "vector"
+        )
+    follow = Image.open(vector_lo).convert("RGB").resize(hi, Image.Resampling.BILINEAR)
+    stairs = Image.open(png).convert("RGB").resize(hi, Image.Resampling.NEAREST)
+    sharp = Image.open(vector_hi).convert("RGB")
+    a = np.array(follow, dtype=np.int16)
+    b = np.array(sharp, dtype=np.int16)
+    p = np.array(stairs, dtype=np.int16)
+    follow_err = float(np.mean(np.abs(a - b)))
+    png_err = float(np.mean(np.abs(p - b)))
+    assert follow_err < png_err
+    assert png_err > 4.0
+
+    def run_score(arr):
+        m = arr.max(axis=2) > 40
+        best = 0
+        for y in range(0, m.shape[0], 4):
+            run = 0
+            for v in m[y]:
+                if v:
+                    run += 1
+                    best = max(best, run)
+                else:
+                    run = 0
+        return best
+
+    assert run_score(p) > run_score(a)
