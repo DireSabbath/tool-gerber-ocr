@@ -454,8 +454,7 @@ sealed class MainForm : Form
 
         var job = top("作业");
         item(job, Gv.Grab, GrabCoords);
-        item(job, Gv.Recognize, Recognize);
-        item(job, Gv.AutoMark, SilkOcr);
+        item(job, Gv.Recognize, SilkOcr);
         item(job, Gv.FrontBack, ApplyFrontBack);
         item(job, Gv.Independent, IndependentRecog);
         item(job, Gv.F9Align, BeginF9);
@@ -3451,7 +3450,7 @@ sealed class MainForm : Form
         bar.Items.Add(Btn("存档", Color.FromArgb(42, 106, 154), SaveArchive));
         bar.Items.Add(Btn("读档", Color.FromArgb(42, 106, 106), LoadArchive));
         bar.Items.Add(Btn("抓坐标", Color.FromArgb(106, 74, 42), GrabCoords));
-        bar.Items.Add(Btn("识别", Color.FromArgb(74, 106, 42), Recognize));
+        bar.Items.Add(Btn("识别", Color.FromArgb(74, 106, 42), SilkOcr));
         bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll));
         return bar;
     }
@@ -3905,9 +3904,6 @@ sealed class MainForm : Form
                 if (!string.IsNullOrEmpty(p.Refdes)) named++;
             }
             _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count;
-            using var ocr = new OcrForm(_board);
-            ocr.ShowDialog(this);
-            RefreshCoordList();
         }
         if (_board.Parts.Count == 0)
         {

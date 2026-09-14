@@ -131,12 +131,10 @@ def test_home_and_gerview_commands_live_in_winforms():
         "F9两点对齐",
         "方法1 确认扩展",
         "方法2 块复制",
-        "位号OCR实时校正",
         "下一个(F2)",
         "上一个(F1)",
         "OpenMachineControl",
         "HomeForm",
-        "OcrForm",
         "--home",
         "PreviewSide",
         "RunJob",
@@ -690,7 +688,9 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "void SilkOcr()" in src
     assert "StartPreview(new[] { _source! }, ocr: false, after: runPadRecog)" in src
     assert "StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport)" in src
-    assert "item(job, Gv.AutoMark, SilkOcr)" in src
+    assert "item(job, Gv.Recognize, SilkOcr)" in src
+    assert "item(job, Gv.AutoMark, SilkOcr)" not in src
+    assert "OcrForm" not in src
     assert "void AfterGerberImport()" in src
     assert "_board.GraphicMode = true" in src[src.find("void AfterGerberImport") : src.find("void StartPreview")]
     assert "StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport)" in src

@@ -109,7 +109,7 @@ def test_desktop_window_strings():
     assert "坐标层" in cs
     assert "正片" in cs and "负片" in cs
     assert "选择颜色" in cs
-    assert "OcrForm" in cs
+    assert "OcrForm" not in cs
 
 
 @pytest.mark.slow

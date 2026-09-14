@@ -275,3 +275,47 @@ def test_lr45_rect_flash_uses_rotated_outline_not_aabb():
     fill = (ROOT / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     body = fill[fill.find("def _fill_flash") : fill.find("def _join_draw")]
     assert body.find("len(outline) >= 3") < body.find('kind == "R"')
+
+
+def test_yuhua_overlays_are_client_w2s_not_baked_into_pan_frame():
+    """Processed pads/refdes must pan with Gerber: same w2s, never PNG-space bake."""
+    paint_aa = BOARD[BOARD.find("void PaintAaFrame") : BOARD.find("void PaintBoardInto")]
+    assert "DrawParts" not in paint_aa
+    into = BOARD[BOARD.find("void PaintBoardInto") : BOARD.find("bool PanByScrollWindow")]
+    assert "DrawParts" not in into
+    paint = BOARD[BOARD.find("void PaintBoard(Graphics g, Rectangle clip)") : BOARD.find("void DrawOverlays")]
+    assert "DrawOverlays(g)" in paint
+    assert paint.rfind("PresentFrame") < paint.rfind("DrawOverlays")
+    ov = BOARD[BOARD.find("void DrawOverlays") : BOARD.find("bool ShouldDrawParts")]
+    assert "ResetTransform" in ov
+    assert "DrawParts" in ov
+    box = BOARD[BOARD.find("PointF[] WorldBoxScreen") : BOARD.find("static bool HitsGraphicPoint")]
+    assert "WorldToScreen" in box
+    assert "* Ppm)" not in box
+    poly = BOARD[BOARD.find("PointF[] ScreenPoly") : BOARD.find("PointF[] WorldBoxScreen")]
+    assert "WorldToScreen" in poly
+    parts = BOARD[BOARD.find("void DrawParts") : BOARD.find("protected override void OnMouseWheel")]
+    assert "SelectCrossMm * Scale" in parts
+    assert "(px - Origin[0]) * Ppm" not in parts
+    # Overlay at world (vcx,vcy) stays on the same pixel as the shifted tile.
+    w, h, scale, vcx, vcy = 800.0, 600.0, 4.0, 12.5, -3.0
+    sdx, sdy = 36, -18
+    sx0, sy0 = _w2s(vcx, vcy, w, h, scale, vcx, vcy)
+    vcx2 = vcx - sdx / scale
+    vcy2 = vcy + sdy / scale
+    sx1, sy1 = _w2s(vcx, vcy, w, h, scale, vcx2, vcy2)
+    assert abs(sx1 - (sx0 + sdx)) < 1e-9
+    assert abs(sy1 - (sy0 + sdy)) < 1e-9
+
+
+def test_recognize_button_runs_silk_ocr_without_manual_form():
+    assert "OcrForm" not in MAIN
+    assert "OcrForm" not in BOARD
+    rec = MAIN[MAIN.find('Btn("识别"') : MAIN.find('Btn("导出"')]
+    assert "SilkOcr" in rec
+    assert "Recognize)" not in rec
+    silk = MAIN[MAIN.find("void SilkOcr()") : MAIN.find("void ExportAll()")]
+    assert "silk-ocr" in silk
+    assert "ShowDialog" not in silk
+    assert "item(job, Gv.Recognize, SilkOcr)" in MAIN
+    assert "item(job, Gv.AutoMark, SilkOcr)" not in MAIN
