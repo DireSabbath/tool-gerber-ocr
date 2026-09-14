@@ -302,6 +302,12 @@ def test_winforms_project_is_gerview_stack():
     assert "marquee-miss" in src
     assert "ZoomToMm" in src
     assert "PulseFind" in src
+    assert "void LocateSelected(" in src
+    assert "Gv.Locate" in src
+    assert "Gv.NoParts" in src
+    # leftover from the #68 MainForm trim: assignments without fields break pack
+    assert "_crossX" not in src
+    assert "_crossY" not in src
     assert "OnLayerDoubleClick" in src
     assert "void SilkOcr()" in src
     assert "ocr: true, after: AfterGerberImport" in src

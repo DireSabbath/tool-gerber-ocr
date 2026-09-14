@@ -1,4 +1,9 @@
+import os
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from pack.build_windows_portable import (
     README_NAME,
@@ -91,3 +96,37 @@ def test_windows_cli_forces_utf8_stdio():
     assert "PYTHONUTF8" in src
     assert 'errors="replace"' in src
     _configure_stdio()
+
+
+def test_winforms_dotnet_publish_for_pack(tmp_path: Path) -> None:
+    """Pack CI runs `dotnet publish` first; keep this green on Linux too."""
+    dotnet = shutil.which("dotnet")
+    if not dotnet:
+        home = Path.home() / ".dotnet" / "dotnet"
+        dotnet = str(home) if home.is_file() else ""
+    if not dotnet:
+        pytest.skip("dotnet SDK not installed")
+    env = os.environ.copy()
+    root = str(Path(dotnet).resolve().parent)
+    env.setdefault("DOTNET_ROOT", root)
+    env["PATH"] = root + os.pathsep + env.get("PATH", "")
+    env.setdefault("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+    out = tmp_path / "pub"
+    subprocess.check_call(
+        [
+            dotnet,
+            "publish",
+            "desktop_win/GerberOcr.Desktop.csproj",
+            "-c",
+            "Release",
+            "-o",
+            str(out),
+            "/p:EnableWindowsTargeting=true",
+            "--nologo",
+            "-v",
+            "q",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+    )
+    assert (out / "GerberOcr.Desktop.exe").is_file()
