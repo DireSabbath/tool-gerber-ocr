@@ -352,7 +352,16 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert 'Columns.Add("元件描述"' in ctor
     assert "_coords.HeaderStyle = ColumnHeaderStyle.None" not in ctor
     assert "_coordSplit.Panel2.Controls.Add(_coords)" in MAIN
-    assert "_coordSplit.Panel2MinSize = 140" in MAIN
+    assert "void LayoutCoordSplit" in MAIN
+    assert "CoordBarPanel2Min = 140" in MAIN
+    ctor_form = MAIN[MAIN.find("public MainForm") : MAIN.find("MenuStrip BuildMenu")]
+    assert "_coordSplit.Panel2MinSize = 140" not in ctor_form
+    assert "_coordSplit.Panel1MinSize = 160" not in ctor_form
+    layout = MAIN[MAIN.find("void LayoutCoordSplit") : MAIN.find("static bool SafeSplitterDistance")]
+    assert "Panel1MinSize = 0" in layout
+    assert "SafeSplitterDistance" in layout
+    # net472 SplitContainer DefaultSize is 150x100. Horizontal mins must fit Height.
+    assert 160 + 140 + 6 > 100
     refdes_w = int(__import__("re").search(r'Columns\.Add\("位号", (\d+)\)', MAIN).group(1))
     assert refdes_w >= 96
     assert "_crossX" not in MAIN
@@ -419,6 +428,24 @@ def test_clear_board_drops_initial_preview_ghost() -> None:
     tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void RunExport")]
     assert "AnyGerberLayerVisible" in tog
     assert "AllowPreviewPng" in tog
+
+
+def test_coord_split_min_sizes_wait_until_laid_out() -> None:
+    """Unparented SplitContainer is 150x100; setting 160+140 mins in ctor 闪退."""
+    ctor = MAIN[MAIN.find("public MainForm") : MAIN.find("MenuStrip BuildMenu")]
+    assert "_coordSplit.Panel1MinSize = 160" not in ctor
+    assert "_coordSplit.Panel2MinSize = 140" not in ctor
+    assert "LayoutCoordSplit()" in ctor
+    layout = MAIN[MAIN.find("void LayoutCoordSplit") : MAIN.find("static bool SafeSplitterDistance")]
+    assert "Panel1MinSize = 0" in layout
+    assert "CoordBarPanel1Min" in layout
+    assert "CoordBarPanel2Min" in layout
+    assert "InvalidOperationException" in MAIN[MAIN.find("static bool SafeSplitterDistance") : MAIN.find("void Flash")]
+    default_h = 100
+    assert 160 + 140 + 6 > default_h
+    prog = (ROOT / "desktop_win" / "Program.cs").read_text(encoding="utf-8")
+    assert "ShowCrash" in prog
+    assert "gerber-ocr-crash.log" in prog
 
 
 def _affine_frame_px(px, py, w, h, fscale, fvcx, fvcy, scale, vcx, vcy):

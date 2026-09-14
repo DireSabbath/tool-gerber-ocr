@@ -51,14 +51,16 @@ static class UiChrome
 
     public static void PaintListHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
     {
+        if (e.Graphics == null)
+            return;
         using var bg = new SolidBrush(Header);
         e.Graphics.FillRectangle(bg, e.Bounds);
         using var edge = new Pen(Border);
         e.Graphics.DrawRectangle(edge, e.Bounds.X, e.Bounds.Y, e.Bounds.Width - 1, e.Bounds.Height - 1);
         TextRenderer.DrawText(
             e.Graphics,
-            e.Header.Text,
-            e.Font,
+            e.Header?.Text ?? "",
+            e.Font ?? SystemFonts.DefaultFont,
             e.Bounds,
             Yellow,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);

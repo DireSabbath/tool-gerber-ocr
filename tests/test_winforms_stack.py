@@ -426,6 +426,9 @@ def test_program_opens_mainform_directly(monkeypatch):
     assert "HomeForm" not in src
     assert "--home" not in src
     assert "Application.Run(new MainForm" in src
+    assert "SetUnhandledExceptionMode" in src
+    assert "ShowCrash" in src
+    assert "gerber-ocr-crash.log" in src
     host = Path(winforms_host.__file__).read_text(encoding="utf-8")
     assert "--home" not in host
 

@@ -48,6 +48,8 @@ sealed class MainForm : Form
     double _cadOy;
     int _jobEpoch;
     readonly SplitContainer _coordSplit = new();
+    const int CoordBarPanel1Min = 160;
+    const int CoordBarPanel2Min = 140;
 
     public MainForm(Args args)
     {
@@ -164,8 +166,9 @@ sealed class MainForm : Form
         _coordSplit.Orientation = Orientation.Horizontal;
         _coordSplit.BackColor = Color.Black;
         _coordSplit.SplitterWidth = 6;
-        _coordSplit.Panel2MinSize = 140;
-        _coordSplit.Panel1MinSize = 160;
+        // net472 SplitContainer default is 150×100. Setting Panel min-sizes
+        // here throws InvalidOperationException (启动闪退) because
+        // 160+140+6 does not fit Height=100. Apply mins after first layout.
         _coordSplit.Panel1.Controls.Add(boardHost);
         _coordSplit.Panel2.Controls.Add(_coords);
         Controls.Add(_coordSplit);
@@ -206,6 +209,8 @@ sealed class MainForm : Form
         DragDrop += pcbImagePanel_DragDrop;
         Shown += (_, _) =>
         {
+            LayoutCoordSplit();
+            Resize += (_, _) => LayoutCoordSplit();
             try
             {
                 Autoload();
@@ -216,12 +221,18 @@ sealed class MainForm : Form
             }
             BeginInvoke(new Action(() =>
             {
-                _board.FitView();
-                _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", _board.PxPerMm);
-                if (!_split.Panel2Collapsed && ClientSize.Height > 280)
-                    _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
-                if (_coordSplit.Height > 320)
-                    _coordSplit.SplitterDistance = Math.Max(180, _coordSplit.Height - 200);
+                try
+                {
+                    LayoutCoordSplit();
+                    _board.FitView();
+                    _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", _board.PxPerMm);
+                    if (!_split.Panel2Collapsed && _split.Height > 280)
+                        SafeSplitterDistance(_split, Math.Max(160, _split.Height - 220));
+                }
+                catch (Exception ex)
+                {
+                    _meta.Text = ex.Message;
+                }
             }));
         };
     }
@@ -384,6 +395,62 @@ sealed class MainForm : Form
         page.Controls.Add(lv);
         page.Controls.Add(hdr);
         return page;
+    }
+
+    void LayoutCoordSplit()
+    {
+        // Horizontal SplitContainer: SplitterDistance is Panel1 height.
+        // net472 throws if distance is outside [Panel1MinSize, Height-Panel2MinSize-SplitterWidth].
+        int h = _coordSplit.Height;
+        int sw = Math.Max(1, _coordSplit.SplitterWidth);
+        int need = CoordBarPanel1Min + CoordBarPanel2Min + sw;
+        if (h < need)
+        {
+            _coordSplit.Panel1MinSize = 0;
+            _coordSplit.Panel2MinSize = 0;
+            return;
+        }
+        int want = h - 200;
+        if (want < CoordBarPanel1Min)
+            want = CoordBarPanel1Min;
+        int max = h - CoordBarPanel2Min - sw;
+        if (want > max)
+            want = max;
+        _coordSplit.Panel1MinSize = 0;
+        _coordSplit.Panel2MinSize = 0;
+        if (!SafeSplitterDistance(_coordSplit, want))
+            return;
+        _coordSplit.Panel1MinSize = CoordBarPanel1Min;
+        _coordSplit.Panel2MinSize = CoordBarPanel2Min;
+    }
+
+    static bool SafeSplitterDistance(SplitContainer split, int want)
+    {
+        if (split.IsDisposed)
+            return false;
+        int span = split.Orientation == Orientation.Horizontal ? split.Height : split.Width;
+        int sw = Math.Max(1, split.SplitterWidth);
+        int min = Math.Max(0, split.Panel1MinSize);
+        int max = span - Math.Max(0, split.Panel2MinSize) - sw;
+        if (max < min)
+            return false;
+        if (want < min)
+            want = min;
+        if (want > max)
+            want = max;
+        try
+        {
+            split.SplitterDistance = want;
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
     }
 
     void Flash(string msg) => _meta.Text = msg;
@@ -1877,8 +1944,8 @@ sealed class MainForm : Form
         LoadBoardBitmap(_board, mainPath, keepMarks: true);
         LoadBoardBitmap(_sub, subPath, keepMarks: true);
         _sub.FitView();
-        if (ClientSize.Height > 280)
-            _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
+        if (_split.Height > 280)
+            SafeSplitterDistance(_split, Math.Max(160, _split.Height - 220));
     }
 
     void LoadBitmap(string path, bool keepMarks = false) => LoadBoardBitmap(_board, path, keepMarks);

@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -22,7 +23,37 @@ static class Program
         }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new MainForm(Args.Parse(args)));
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => ShowCrash(e.Exception);
+        try
+        {
+            Application.Run(new MainForm(Args.Parse(args)));
+        }
+        catch (Exception ex)
+        {
+            ShowCrash(ex);
+        }
+    }
+
+    static void ShowCrash(Exception ex)
+    {
+        try
+        {
+            string text = ex.ToString();
+            try
+            {
+                File.WriteAllText(
+                    Path.Combine(Path.GetTempPath(), "gerber-ocr-crash.log"),
+                    text);
+            }
+            catch
+            {
+            }
+            MessageBox.Show(text, "Gerber 位号识别", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch
+        {
+        }
     }
 }
 
