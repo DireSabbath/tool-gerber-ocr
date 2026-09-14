@@ -160,7 +160,7 @@ def test_winforms_project_is_gerview_stack():
     assert "PaintAaFrame" in src
     assert "prefer + \".gbx\"" in src or "prefer + \".gbx\"" in src
     assert "GuessSampleGerber" in src
-    assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void SilkOcr")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void SilkOcr")]
+    assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void EnsureSilkLayerVisible")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void EnsureSilkLayerVisible")]
     assert "抗锯齿跳过" in src
     assert "ScheduleAaTile" in src
     assert "Interval = 120" in src
@@ -183,7 +183,7 @@ def test_winforms_project_is_gerview_stack():
     start_py = src[src.find("void StartPython") : src.find("sealed class PyResult")]
     assert "if (_aaPending)" in start_py
     assert "请稍候" in start_py
-    assert "queued?.Invoke()" in start_py
+    assert "queued?.Invoke()" not in start_py
     assert "ClickThroughToolStrip" in src
     assert "WmMouseActivate" in src
     assert "_crossX" not in src
@@ -258,7 +258,8 @@ def test_winforms_project_is_gerview_stack():
     assert "add_parser(\"silk-ocr\"" in main_py or "add_parser('silk-ocr'" in main_py
     assert "gerber_ocr tile" in src
     assert "gerber_ocr job" not in src
-    assert "gerber_ocr silk-ocr" in src
+    assert "gerber_ocr silk-ocr" not in src
+    assert "--ocr" in src
     assert not (ROOT / "gerber_ocr" / "job_cli.py").exists()
     banned = (
         "HomeForm",
@@ -314,9 +315,9 @@ def test_winforms_project_is_gerview_stack():
     assert "_crossX" not in src
     assert "_crossY" not in src
     assert "OnLayerDoubleClick" in src
-    assert "void SilkOcr()" in src
-    assert "ocr: false, after: AfterGerberImport" in src
-    assert "void AfterSilkOcr()" in src
+    assert "void SilkOcr()" not in src
+    assert "ocr: true, after: AfterGerberImport" in src
+    assert "void AfterSilkOcr()" not in src
     assert "void Unload()" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "void LocateSelected()" in src
     assert "item(file, Gv.ImportOrcad" not in src
@@ -324,7 +325,7 @@ def test_winforms_project_is_gerview_stack():
     assert "item(job, Gv.Recognize" not in src
     assert "SelectCrossMm" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "GraphicPads" in src
-    assert "请先抓取坐标或识别" in src
+    assert "请先导入 Gerber" in src
     assert "--plc=" in src
     assert "--side=" in src
     assert "WritePartsPlc" in src
@@ -333,7 +334,7 @@ def test_winforms_project_is_gerview_stack():
     run_export = src[src.find("void RunExport") : src.find("void OnLayerDoubleClick")]
     assert "gerber_ocr export" in run_export
     assert "gerber_ocr run" not in run_export
-    assert "请先抓取坐标或识别" in run_export
+    assert "请先导入 Gerber" in run_export
     assert "DrawMarqueeGdi" in onpaint
     assert "PcbImagePanel_MouseWheel" in src
     assert "PcbImagePanel_Scroll" in src

@@ -6,9 +6,8 @@ static class Gv
     public const string OpenFile = "打开文件";
     public const string ClearLayers = "清空图层";
     public const string LayersCleared = "已清空图层";
-    public const string SilkOcr = "识别丝印";
-    public const string SilkTip = "读取丝印层上的 R12、C10 等文字，写到坐标位号。导出 CSV 第一列就是这些名字。";
-    public const string SilkNone = "丝印上没读到位号。请确认有丝印层（GTO / SY），再点识别丝印。";
+    public const string SilkNone = "丝印上没读到位号。请确认有丝印层（GTO / SY）。坐标栏已列出焊盘位置。";
+    public const string Recognizing = "识别中";
     public const string PickComp = "选中元件";
     public const string Locate = "元件定位";
     public const string NoParts = "没有元件";
@@ -28,7 +27,6 @@ static class Gv
     public const string NoGerber = "未找到 Gerber 文件";
     public const string EditedComp = "已编辑元件";
     public const string FileImport = "文件导入";
-    public const string ImportGerber = "导入 Gerber";
     public const string CoordLayer = "坐标层";
     public const string Rs274 = "RS-274X Gerber";
     public const string LayerHidden = "图层已隐藏";

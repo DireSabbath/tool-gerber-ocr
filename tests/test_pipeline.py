@@ -106,8 +106,7 @@ def test_desktop_window_strings():
     assert "文件导入" in cs
     assert "RS274X 或 DXF 文件" not in cs
     assert "RS-274X Gerber" in cs
-    assert "导入 Gerber" in cs
-    assert "识别丝印" in cs
+    assert "识别丝印" not in cs
     assert "坐标层" in cs
     assert "正片" in cs and "负片" in cs
     assert "选择颜色" not in cs

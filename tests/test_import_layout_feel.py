@@ -38,10 +38,10 @@ def test_winforms_import_uses_explorer_dialog() -> None:
     assert "Gv.FileImport" in open_g
     assert "Gv.Rs274" in open_g
     assert "dlg.FileNames" in open_g
-    assert "ocr: false, after: AfterGerberImport" in open_g
+    assert "ocr: true, after: AfterGerberImport" in open_g
     assert "extract: true" in open_g
     assert "true);" in open_g
-    assert "StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport" in main
+    assert "StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport" in main
     assert "void MergeGerber" not in main
     assert "void ExtractOdbPads()" not in main
     assert "void ApplyOdbPanel" not in main
