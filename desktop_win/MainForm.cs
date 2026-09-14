@@ -32,7 +32,6 @@ sealed class MainForm : Form
     readonly Timer _aaFastTimer = new() { Interval = 16 };
     readonly Timer _aaTimer = new() { Interval = 120 };
     bool _busy;
-    Action? _queuedJob;
     bool _previewLive;
     bool _tileBusy;
     bool _aaPending;
@@ -48,10 +47,7 @@ sealed class MainForm : Form
     double _cadOx;
     double _cadOy;
     int _jobEpoch;
-    Button _tabLayers = null!;
-    Button _tabCoords = null!;
-    Panel _layerPage = null!;
-    Panel _coordPage = null!;
+    readonly SplitContainer _coordSplit = new();
 
     public MainForm(Args args)
     {
@@ -112,40 +108,23 @@ sealed class MainForm : Form
         _coords.LabelEdit = true;
         _coords.HideSelection = false;
         _coords.MultiSelect = true;
-        _coords.Columns.Add("位号", 70);
-        _coords.Columns.Add("X", 70);
-        _coords.Columns.Add("Y", 70);
+        _coords.Scrollable = true;
+        _coords.Columns.Add("位号", 120);
+        _coords.Columns.Add("X坐标", 88);
+        _coords.Columns.Add("Y坐标", 88);
+        _coords.Columns.Add("旋转", 56);
+        _coords.Columns.Add("面", 48);
+        _coords.Columns.Add("元件名", 110);
+        _coords.Columns.Add("元件描述", 120);
+        _coords.Columns.Add("焊盘", 52);
+        _coords.Columns.Add("OCR", 100);
         _coords.Dock = DockStyle.Fill;
-        _coords.HeaderStyle = ColumnHeaderStyle.None;
         _coords.AfterLabelEdit += OnCoordLabelEdit;
         _coords.MouseDoubleClick += OnCoordDoubleClick;
         _coords.SelectedIndexChanged += (_, _) => OnCoordSel();
 
-        var tabBar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 28,
-            BackColor = UiChrome.Bar,
-            Padding = new Padding(4, 2, 4, 2),
-        };
-        var tabLayers = DarkTab("图层", true);
-        var tabCoords = DarkTab("坐标", false);
-        var layerPage = WrapList("图层", "数量", _layers);
-        var coordPage = WrapList("位号", "X / Y", _coords);
-        coordPage.Visible = false;
-        _tabLayers = tabLayers;
-        _tabCoords = tabCoords;
-        _layerPage = layerPage;
-        _coordPage = coordPage;
-        tabLayers.Click += (_, _) => ShowLayerTab();
-        tabCoords.Click += (_, _) => ShowCoordTab();
-        tabBar.Controls.Add(tabLayers);
-        tabBar.Controls.Add(tabCoords);
-
         var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = UiChrome.Panel };
-        left.Controls.Add(layerPage);
-        left.Controls.Add(coordPage);
-        left.Controls.Add(tabBar);
+        left.Controls.Add(WrapList("图层", "数量", _layers));
 
         _board.Dock = DockStyle.Fill;
         _sub.Name = "pcbImagePanelBack";
@@ -176,8 +155,20 @@ sealed class MainForm : Form
         subWrap.Controls.Add(_subFace);
         _split.Panel1.Controls.Add(mainWrap);
         _split.Panel2.Controls.Add(subWrap);
-        Controls.Add(_split);
-        Controls.Add(left);
+
+        var boardHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
+        boardHost.Controls.Add(_split);
+        boardHost.Controls.Add(left);
+
+        _coordSplit.Dock = DockStyle.Fill;
+        _coordSplit.Orientation = Orientation.Horizontal;
+        _coordSplit.BackColor = Color.Black;
+        _coordSplit.SplitterWidth = 6;
+        _coordSplit.Panel2MinSize = 140;
+        _coordSplit.Panel1MinSize = 160;
+        _coordSplit.Panel1.Controls.Add(boardHost);
+        _coordSplit.Panel2.Controls.Add(_coords);
+        Controls.Add(_coordSplit);
         Controls.Add(toolbar);
         var menu = BuildMenu();
         menu.Dock = DockStyle.Top;
@@ -229,6 +220,8 @@ sealed class MainForm : Form
                 _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", _board.PxPerMm);
                 if (!_split.Panel2Collapsed && ClientSize.Height > 280)
                     _split.SplitterDistance = Math.Max(160, ClientSize.Height - 220);
+                if (_coordSplit.Height > 320)
+                    _coordSplit.SplitterDistance = Math.Max(180, _coordSplit.Height - 200);
             }));
         };
     }
@@ -246,8 +239,6 @@ sealed class MainForm : Form
 
         var file = top("文件");
         item(file, Gv.OpenFile, OpenGerber);
-        item(file, Gv.FileImport, OpenGerber);
-        item(file, Gv.ImportGerber, OpenGerber);
         item(file, Gv.ClearLayers, ClearBoard);
         item(file, Gv.Export, ExportAll);
         item(file, Gv.ToClip, CopyCoords);
@@ -262,13 +253,8 @@ sealed class MainForm : Form
         item(view, Gv.TopSideOnly, () => FilterCoordSide("T"));
         item(view, Gv.BotSideOnly, () => FilterCoordSide("B"));
         item(view, Gv.LockCross, ToggleLockCross);
-        item(view, Gv.CrossFollow, () => { _board.LockCross = false; Flash(Gv.CrossFollow); });
         item(view, Gv.CoordLayer, () => ToggleCoordLayer());
         menu.Items.Add(view);
-
-        var job = top("识别");
-        item(job, Gv.SilkOcr, SilkOcr);
-        menu.Items.Add(job);
 
         _board.ContextMenuStrip = BoardContext();
         return menu;
@@ -301,26 +287,8 @@ sealed class MainForm : Form
         };
         bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
         bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard, "卸掉当前 Gerber，画布回到空白"));
-        bar.Items.Add(Btn(Gv.SilkOcr, Color.FromArgb(58, 138, 74), SilkOcr, Gv.SilkTip));
         bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll, "导出带位号的 CSV / Excel / 位号图 PDF"));
         return bar;
-    }
-
-    static Button FlatButton(string text)
-    {
-        var btn = new Button
-        {
-            Text = text,
-            AutoSize = true,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = UiChrome.FlatBtn,
-            ForeColor = Color.White,
-            Margin = new Padding(2, 2, 2, 2),
-        };
-        btn.FlatAppearance.BorderColor = UiChrome.Border;
-        btn.FlatAppearance.MouseOverBackColor = UiChrome.Select;
-        btn.UseVisualStyleBackColor = false;
-        return btn;
     }
 
     void OnToolFlash(string msg)
@@ -361,14 +329,13 @@ sealed class MainForm : Form
             return;
         if (dlg.FileNames == null || dlg.FileNames.Length == 0)
             return;
-        StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport, extract: true);
+        StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport, extract: true);
     }
 
     void ClearBoard()
     {
         _jobEpoch++;
         _busy = false;
-        _queuedJob = null;
         _aaFastTimer.Stop();
         _aaTimer.Stop();
         _aaPending = false;
@@ -391,26 +358,6 @@ sealed class MainForm : Form
         Flash(Gv.LayersCleared);
     }
 
-    void ShowLayerTab()
-    {
-        _layerPage.Visible = true;
-        _coordPage.Visible = false;
-        _tabLayers.BackColor = UiChrome.Header;
-        _tabLayers.ForeColor = UiChrome.Yellow;
-        _tabCoords.BackColor = UiChrome.FlatBtn;
-        _tabCoords.ForeColor = UiChrome.Text;
-    }
-
-    void ShowCoordTab()
-    {
-        _layerPage.Visible = false;
-        _coordPage.Visible = true;
-        _tabCoords.BackColor = UiChrome.Header;
-        _tabCoords.ForeColor = UiChrome.Yellow;
-        _tabLayers.BackColor = UiChrome.FlatBtn;
-        _tabLayers.ForeColor = UiChrome.Text;
-    }
-
     static void StyleList(ListView lv)
     {
         lv.View = View.Details;
@@ -424,14 +371,6 @@ sealed class MainForm : Form
         lv.DrawItem += UiChrome.PaintListItem;
         lv.DrawSubItem += UiChrome.PaintListSubItem;
         UiChrome.DropVisualTheme(lv);
-    }
-
-    static Button DarkTab(string text, bool on)
-    {
-        var b = FlatButton(text);
-        b.BackColor = on ? UiChrome.Header : UiChrome.FlatBtn;
-        b.ForeColor = on ? UiChrome.Yellow : UiChrome.Text;
-        return b;
     }
 
     static Panel WrapList(string a, string b, ListView lv)
@@ -472,6 +411,29 @@ sealed class MainForm : Form
                 return v;
         }
         return "";
+    }
+
+    string CoordSideText(BoardPart p)
+    {
+        string side = ExtraGet(p, "side", "面");
+        if (string.IsNullOrEmpty(side))
+            return _sideFilter ? _side : "";
+        return side.Substring(0, 1).ToUpperInvariant();
+    }
+
+    static string CoordPartName(BoardPart p)
+    {
+        if (!string.IsNullOrEmpty(p.Part))
+            return p.Part;
+        if (!string.IsNullOrEmpty(p.Lib))
+            return p.Lib;
+        return ExtraGet(p, "part", "元件名");
+    }
+
+    static string CoordPartDesc(BoardPart p)
+    {
+        string d = ExtraGet(p, "desc", "描述", "元件描述");
+        return string.IsNullOrEmpty(d) ? p.Mat : d;
     }
 
     BoardPart? SelectedOrNearest(double x, double y)
@@ -709,7 +671,7 @@ sealed class MainForm : Form
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        StartPreview(files, ocr: false, after: AfterGerberImport, extract: true);
+        StartPreview(files, ocr: true, after: AfterGerberImport, extract: true);
     }
 
     OpenFileDialog ExplorerOpen(string title, string filter, bool multi = false)
@@ -732,7 +694,7 @@ sealed class MainForm : Form
         string? sample = GuessSampleGerber();
         if (!string.IsNullOrEmpty(sample))
         {
-            StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport, extract: true);
+            StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport, extract: true);
         }
     }
 
@@ -777,76 +739,6 @@ sealed class MainForm : Form
             }
         }
         return null;
-    }
-
-    void SilkOcr()
-    {
-        if (string.IsNullOrEmpty(_source))
-        {
-            using var dlg = ExplorerOpen(
-                Gv.FileImport,
-                Gv.Rs274 + "|*.gbx;*.gbr;*.ger;*.gtl;*.gbl;*.gto;*.gbo;*.gtp;*.gbp;*.gts;*.gbs;*.gko;*.pho;*.art;*.gm1;*.gd1;*.gml;*.*|*.*|*.*",
-                true);
-            if (dlg.ShowDialog(this) != DialogResult.OK)
-                return;
-            if (dlg.FileNames == null || dlg.FileNames.Length == 0)
-                return;
-            StartPreview(dlg.FileNames, ocr: true, after: AfterSilkOcr, extract: true);
-            return;
-        }
-        if (_busy)
-        {
-            _queuedJob = SilkOcr;
-            _meta.Text = "正在处理，结束后识别丝印";
-            return;
-        }
-        if (_board.Parts.Count == 0)
-        {
-            StartPreview(new[] { _source! }, ocr: true, after: AfterSilkOcr, extract: true);
-            return;
-        }
-        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
-        WritePartsPlc(plc);
-        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-extract.plc");
-        var sb = new StringBuilder("-m gerber_ocr silk-ocr --plc ");
-        sb.Append(Q(plc)).Append(" -o ").Append(Q(outp)).Append(PreviewCacheArg());
-        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
-            sb.Append(" --gerber ").Append(Q(_source!));
-        StartPython(sb.ToString(), Gv.SilkOcr, () =>
-        {
-            if (File.Exists(outp))
-                LoadParts(outp);
-            AfterSilkOcr();
-        });
-    }
-
-    void AfterSilkOcr()
-    {
-        _board.GraphicMode = false;
-        EnsureSilkLayerVisible();
-        ApplyCoordLayerVisible(true);
-        _board.ShowMarkers = true;
-        _board.ShowLabels = true;
-        RefreshCoordList();
-        ShowCoordTab();
-        int named = 0;
-        var samples = new List<string>();
-        foreach (var p in _board.Parts)
-        {
-            if (string.IsNullOrEmpty(p.Refdes))
-                continue;
-            named++;
-            if (samples.Count < 3 && !samples.Contains(p.Refdes))
-                samples.Add(p.Refdes);
-        }
-        if (named == 0)
-        {
-            _meta.Text = Gv.SilkNone;
-            return;
-        }
-        string like = samples.Count > 0 ? string.Join("、", samples) : "R12";
-        _meta.Text = "丝印识别 " + named + "/" + _board.Parts.Count
-            + "：已把板上文字写成位号（如 " + like + "）。导出 CSV 第一列就是这些名字。";
     }
 
     void EnsureSilkLayerVisible()
@@ -983,15 +875,40 @@ sealed class MainForm : Form
     void AfterGerberImport()
     {
         _board.GraphicMode = _board.Parts.Count == 0;
-        SyncGraphicLayer();
+        EnsureSilkLayerVisible();
         ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
+        _board.ShowMarkers = _board.Parts.Count > 0;
+        _board.ShowLabels = _board.Parts.Count > 0;
+        SyncGraphicLayer();
         RefreshCoordList();
-        if (_board.Parts.Count > 0)
-            _meta.Text = "已抓取 " + _board.Parts.Count + " 个焊盘坐标。点「识别丝印」读取板上 R12、C10 等文字，写到位号后再导出。";
-        else if (_board.GraphicPads.Count > 0)
-            _meta.Text = Gv.GraphicMarquee;
-        else
-            _meta.Text = Gv.OverlayImported;
+        PresentCoordOcrStatus();
+    }
+
+    void PresentCoordOcrStatus()
+    {
+        if (_board.Parts.Count == 0)
+        {
+            _meta.Text = _board.GraphicPads.Count > 0 ? Gv.GraphicMarquee : Gv.OverlayImported;
+            return;
+        }
+        int named = 0;
+        var samples = new List<string>();
+        foreach (var p in _board.Parts)
+        {
+            if (string.IsNullOrEmpty(p.Refdes))
+                continue;
+            named++;
+            if (samples.Count < 3 && !samples.Contains(p.Refdes))
+                samples.Add(p.Refdes);
+        }
+        if (named == 0)
+        {
+            _meta.Text = Gv.SilkNone;
+            return;
+        }
+        string like = samples.Count > 0 ? string.Join("、", samples) : "R12";
+        _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count
+            + "，位号已写入坐标栏（如 " + like + "）。";
     }
 
     void StartPreview(string[] files, bool ocr, Action? after = null, int dpi = 0, bool extract = false)
@@ -1015,7 +932,7 @@ sealed class MainForm : Form
             sb.Append(" --side=").Append(_side);
         foreach (var f in files)
             sb.Append(' ').Append(Q(f));
-        string busy = ocr ? Gv.SilkOcr : (extract ? "抓取坐标中" : "数据准备中");
+        string busy = ocr ? Gv.Recognizing : (extract ? "抓取坐标中" : "数据准备中");
         StartPython(sb.ToString(), busyText: busy, after: () =>
         {
             if (_jobEpoch != epoch)
@@ -1142,9 +1059,6 @@ sealed class MainForm : Form
             {
                 if (_aaPending)
                     ScheduleAaTile();
-                var queued = _queuedJob;
-                _queuedJob = null;
-                queued?.Invoke();
             }
         };
         worker.RunWorkerAsync();
@@ -1789,6 +1703,12 @@ sealed class MainForm : Form
                     p.Refdes,
                     (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
                     (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
+                    p.Rot.ToString("0.##", CultureInfo.InvariantCulture),
+                    CoordSideText(p),
+                    CoordPartName(p),
+                    CoordPartDesc(p),
+                    p.Pads.ToString(CultureInfo.InvariantCulture),
+                    p.Ocr,
                 });
                 item.Tag = i;
                 if (p.Selected)
@@ -2029,7 +1949,7 @@ sealed class MainForm : Form
     {
         if (_board.Parts.Count == 0)
         {
-            _meta.Text = "请先抓取坐标或识别";
+            _meta.Text = "请先导入 Gerber";
             return;
         }
         using var sideDlg = new ExportSideForm();

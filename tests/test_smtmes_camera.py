@@ -318,32 +318,43 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     bar = MAIN[MAIN.find("ToolStrip BuildToolbar") : MAIN.find("static ToolStripButton Btn")]
     assert 'Btn("抓坐标"' not in bar
     assert 'Btn("识别",' not in bar
-    assert "Gv.SilkOcr" in bar
+    assert "Gv.SilkOcr" not in bar
+    assert "SilkOcr" not in bar
     assert 'Btn("导出"' in bar
-    assert "item(job, Gv.Grab" not in MAIN
-    assert "item(job, Gv.Recognize, SilkOcr)" not in MAIN
-    assert "item(job, Gv.AutoMark, SilkOcr)" not in MAIN
+    assert "item(job," not in MAIN
+    assert "item(file, Gv.FileImport" not in MAIN
+    assert "item(file, Gv.ImportGerber" not in MAIN
+    assert "item(view, Gv.CrossFollow" not in MAIN
     open_g = MAIN[MAIN.find("void OpenGerber") : MAIN.find("void ClearBoard")]
-    assert "ocr: false, after: AfterGerberImport" in open_g
+    assert "ocr: true, after: AfterGerberImport" in open_g
     assert "extract: true" in open_g
     drop = MAIN[MAIN.find("void pcbImagePanel_DragDrop") : MAIN.find("OpenFileDialog ExplorerOpen")]
-    assert "ocr: false, after: AfterGerberImport" in drop
+    assert "ocr: true, after: AfterGerberImport" in drop
     after = MAIN[MAIN.find("void AfterGerberImport") : MAIN.find("void StartPreview")]
     assert "ApplyCoordLayerVisible" in after
     assert "ShowLabels = false" not in after
-    assert "识别完成" not in after
-    assert "已抓取" in after
-    assert "识别丝印" in after
+    assert "识别完成" in after
+    assert "位号已写入坐标栏" in after
     assert "GraphicMode = _board.Parts.Count == 0" in after
-    silk = MAIN[MAIN.find("void SilkOcr()") : MAIN.find("void ExportAll()")]
-    assert "silk-ocr" in silk
-    assert "AfterSilkOcr" in silk
-    assert "ShowCoordTab" in silk
-    assert "导出 CSV 第一列" in silk
-    assert "OcrForm" not in silk
-    assert "_queuedJob = SilkOcr" in silk
-    assert "结束后识别丝印" in silk
-    assert "GraphicMode = false" in silk
+    assert "EnsureSilkLayerVisible" in after
+    assert "void SilkOcr()" not in MAIN
+    assert "void AfterSilkOcr()" not in MAIN
+    assert "ShowCoordTab" not in MAIN
+    assert "_queuedJob" not in MAIN
+    assert "void DarkTab" not in MAIN
+    ctor = MAIN[MAIN.find("StyleList(_coords)") : MAIN.find("var left")]
+    assert 'Columns.Add("位号", 120)' in ctor
+    assert 'Columns.Add("X坐标"' in ctor
+    assert 'Columns.Add("Y坐标"' in ctor
+    assert 'Columns.Add("旋转"' in ctor
+    assert 'Columns.Add("面"' in ctor
+    assert 'Columns.Add("元件名"' in ctor
+    assert 'Columns.Add("元件描述"' in ctor
+    assert "_coords.HeaderStyle = ColumnHeaderStyle.None" not in ctor
+    assert "_coordSplit.Panel2.Controls.Add(_coords)" in MAIN
+    assert "_coordSplit.Panel2MinSize = 140" in MAIN
+    refdes_w = int(__import__("re").search(r'Columns\.Add\("位号", (\d+)\)', MAIN).group(1))
+    assert refdes_w >= 96
     assert "_crossX" not in MAIN
     assert "ClickThroughToolStrip" in MAIN
     assert "ClickThroughMenuStrip" in MAIN
@@ -353,11 +364,12 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "MaActivateAndEat" in chrome
     start_py = MAIN[MAIN.find("void StartPython") : MAIN.find("sealed class PyResult")]
     assert "请稍候" in start_py
-    assert "_queuedJob" in start_py
+    assert "_queuedJob" not in start_py
     assert "do_extract = bool(extract or do_ocr)" in PREVIEW
     assert "void MergeGerber" not in MAIN
     auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
-    assert "ocr: false, after: AfterGerberImport" in auto
+    assert "ocr: true, after: AfterGerberImport" in auto
+    assert "Gv.Recognizing" in MAIN
     stage = MAIN[MAIN.find("void ApplyPreviewStage") : MAIN.find("void StartPython")]
     assert 'kind == "layer"' in stage
     assert "ShowMarkers = false" in stage
@@ -383,7 +395,7 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
 
 def test_clear_board_drops_initial_preview_ghost() -> None:
     """清空图层 must unload PNG/geom/tiles so the first composite cannot come back."""
-    clear = MAIN[MAIN.find("void ClearBoard()") : MAIN.find("void ShowLayerTab")]
+    clear = MAIN[MAIN.find("void ClearBoard()") : MAIN.find("static void StyleList")]
     assert "_jobEpoch++" in clear
     assert "_previewPng = null" in clear
     assert "_files = Array.Empty<string>()" in clear

@@ -124,12 +124,13 @@ def test_mainform_has_no_smt_menus() -> None:
         assert needle not in src
     for needle in (
         "\u6253\u5f00\u6587\u4ef6",
-        "\u5bfc\u5165 Gerber",
-        "\u8bc6\u522b\u4e1d\u5370",
         "\u5bfc\u51fa",
         "\u6e05\u7a7a\u56fe\u5c42",
+        "\u6587\u4ef6\u5bfc\u5165",
     ):
         assert needle in src
+    assert "\u8bc6\u522b\u4e1d\u5370" not in src
+    assert "item(file, Gv.ImportGerber" not in src
 
 
 def test_import_exts_are_gerber_only() -> None:

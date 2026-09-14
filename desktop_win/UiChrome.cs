@@ -101,7 +101,7 @@ sealed class DarkColorTable : ProfessionalColorTable
 /// <summary>
 /// WinForms ToolStrip/MenuStrip swallows the first click while another
 /// control (pcbImagePanel) has focus: WM_MOUSEACTIVATE returns
-/// MA_ACTIVATEANDEAT. Restore MA_ACTIVATE so 识别丝印 / 导出 fire on the
+/// MA_ACTIVATEANDEAT. Restore MA_ACTIVATE so 打开文件 / 清空图层 / 导出 fire on the
 /// first press.
 /// </summary>
 static class ClickThrough
