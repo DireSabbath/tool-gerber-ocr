@@ -4174,7 +4174,10 @@ sealed class MainForm : Form
                 LoadBitmap(png, keepMarks: _previewLive);
             }
             ApplySidecar(Path.ChangeExtension(png, ".meta"), files[0]);
-            try { EnsureTileServer(); } catch { }
+            if (!_board.HasGerberPrims)
+            {
+                try { EnsureTileServer(); } catch { }
+            }
             ScheduleAaTile();
             after?.Invoke();
         }, live: msg => ApplyPreviewStage(png, files[0], msg));
@@ -4532,6 +4535,7 @@ sealed class MainForm : Form
             LoadParts(Path.ChangeExtension(metaPath, ".plc"));
         LoadGraphics(Path.ChangeExtension(metaPath, ".pads"));
         LoadFaceBitmaps();
+        _board.LoadGerberGeom(Path.ChangeExtension(metaPath, ".geom"));
         _board.Invalidate();
     }
 
@@ -4681,6 +4685,9 @@ sealed class MainForm : Form
         bool on = (row.Tag as string) != "1";
         row.Tag = on ? "1" : "0";
         _layers.Invalidate(row.Bounds);
+        _board.SetGerberLayerVisible(LayerKey(row), on);
+        if (_board.HasGerberPrims)
+            _board.InvalidateVectorFrame();
         string extra = "--layer " + Q(LayerKey(row)) + " --visible " + (on ? "1" : "0");
         RunCam("set-visible", extra, on ? Gv.LayerShown : Gv.LayerHidden);
         SyncGraphicLayer();
@@ -5128,6 +5135,13 @@ sealed class MainForm : Form
 
     void RequestAaTile(bool fast = false)
     {
+        if (_board.HasGerberPrims)
+        {
+            if (!fast && _board.FrameCameraLive())
+                return;
+            _board.InvalidateVectorFrame();
+            return;
+        }
         if (_tileBusy)
         {
             _aaPending = true;

@@ -191,6 +191,11 @@ def test_winforms_project_is_gerview_stack():
     assert "VisibleWorld" in req
     assert "AaCameraLive" in src
     assert "if (!fast && _board.AaCameraLive(dest))" in req
+    assert "HasGerberPrims" in req
+    assert "InvalidateVectorFrame" in req
+    assert "LoadGerberGeom" in src
+    assert "DrawGerberPrims" in src
+    assert "FrameCameraLive" in src
     assert "--src=" not in req
     assert "ScaleFactorX <= 1.02f" not in req
     assert "SetAaTile(tmp, z, vcx, vcy)" in req
@@ -229,6 +234,8 @@ def test_winforms_project_is_gerview_stack():
     assert "rounded_rectangle" in (ROOT / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
     assert "write_job_cache" in preview
     assert "save_preview_outputs" in preview
+    assert "gerview_geom_text" in preview
+    assert '".geom"' in preview or "'.geom'" in preview
     assert "write_face_pngs" in preview
     assert "layer_vector_window" in preview
     assert "_tile_lit" in preview

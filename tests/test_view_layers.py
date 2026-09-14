@@ -313,3 +313,70 @@ def test_layer_display_name_roles():
     assert layer_display_name(COORD_NAME, kind="coord") == COORD_NAME
     assert layer_display_name("mech.gm2") == "\u673a\u68b0\u5c422"
     assert layer_display_name("holes.drl") == "\u94bb\u5b54"
+
+
+def test_ds2_gerview_geom_exports_all_native_prims():
+    from gerber_ocr.view_layers import (
+        GERVIEW_ALPHA,
+        GERVIEW_COPPER,
+        GERVIEW_PASTE,
+        build_view_layers,
+        gerview_geom_text,
+    )
+
+    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    layers, _, _ = build_view_layers(files, dpi=40, full_masks=False)
+    text = gerview_geom_text(layers)
+    assert text.startswith("L\t")
+    headers = [ln for ln in text.splitlines() if ln.startswith("L\t")]
+    assert len(headers) == 3
+    last = headers[-1].split("\t")
+    assert int(last[2]) == GERVIEW_COPPER[0]
+    assert int(last[3]) == GERVIEW_COPPER[1]
+    assert int(last[4]) == GERVIEW_COPPER[2]
+    assert int(last[5]) == GERVIEW_ALPHA
+    silk = next(L for L in layers if L.view_kind == "silk")
+    paste = next(L for L in layers if L.view_kind == "paste")
+    copper = next(L for L in layers if L.view_kind == "copper")
+    assert silk.parsed is not None and copper.parsed is not None and paste.parsed is not None
+    n_draws = sum(len(getattr(L.parsed, "draws", ()) or ()) for L in layers if L.parsed is not None)
+    n_flashes = sum(len(L.parsed.flashes) for L in layers if L.parsed is not None)
+    n_regions = sum(len(L.parsed.regions) for L in layers if L.parsed is not None)
+    n_seg = 0
+    n_fill = 0
+    for ln in text.splitlines():
+        if ln.startswith("S\t"):
+            n_seg += int(ln.split("\t")[2]) - 1
+        elif ln[:2] in ("C\t", "R\t", "P\t"):
+            n_fill += 1
+    assert n_seg == n_draws
+    assert n_fill == n_flashes + n_regions
+    assert n_draws > 20000
+    assert GERVIEW_PASTE == (193, 0, 224)
+    names = [h.split("\t")[1] for h in headers]
+    assert any("SY" in n for n in names)
+    assert any("TP" in n for n in names)
+
+
+def test_gerview_geom_circle_flash_is_c_not_polygon():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.view_layers import GERVIEW_ALPHA, ViewLayer, gerview_geom_text
+
+    parsed = parse_gerber_text(
+        "%FSLAX25Y25*%\n%MOMM*%\n%ADD10C,1.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        path="pad.gbr",
+    )
+    layer = ViewLayer(
+        key="pad.gbr",
+        name="pad.gbr",
+        kind="gerber",
+        color=(255, 127, 115),
+        parsed=parsed,
+        view_kind="copper",
+        alpha=GERVIEW_ALPHA,
+    )
+    text = gerview_geom_text([layer])
+    assert any(ln.startswith("C\t0\t") for ln in text.splitlines())
+    assert not any(ln.startswith("P\t") for ln in text.splitlines())
+    assert "177" in text.splitlines()[0]
+

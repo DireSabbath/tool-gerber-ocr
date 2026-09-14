@@ -4,7 +4,9 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows.Forms;
 
 namespace GerberOcr.Desktop;
@@ -12,7 +14,8 @@ namespace GerberOcr.Desktop;
 /// <summary>
 /// YuHua GerView pcbImagePanel mouse names + SMT-MES camera/redraw.
 /// Camera is smt-mes S: Scale (px/mm), Vcx/Vcy (mm). w2s/s2w match gerber.py.
-/// Idle redraw: Image.new(client W×H) at current px/mm (Python tile).
+/// Idle redraw: local GerberDraw of the .geom sidecar (RenderLayer SourceCopy
+/// then SourceOver, alpha 177). PNG/Python tile is only the no-geom fallback.
 /// Wheel is GerView: immediately DrawImage the last 1:1 vector frame around
 /// the cursor (bilinear). Right-drag is YuHua isPanning: shift that frame
 /// with the mouse (black at newly exposed edges). Pads/refdes overlay is
@@ -25,7 +28,9 @@ sealed class BoardPanel : Panel
     Bitmap? _aa;
     Bitmap? _frame;
     Bitmap? _scratch;
+    Bitmap? _primScratch;
     Graphics? _frameG;
+    List<GerberDrawLayer>? _gerberLayers;
     double _aaScale;
     double _aaVcx;
     double _aaVcy;
@@ -214,11 +219,12 @@ sealed class BoardPanel : Panel
 
     public bool Negative;
     public Image? BoardImage => _board;
+    public bool HasGerberPrims => _gerberLayers != null && _gerberLayers.Count > 0;
 
     bool UseFrameCache()
     {
         // YuHua pcbImagePanel: present the last client-sized vector canvas.
-        return _aa != null || _panning || _panShifted || _frameCamValid;
+        return HasGerberPrims || _aa != null || _panning || _panShifted || _frameCamValid;
     }
 
     void HideScrollBars()
@@ -268,6 +274,8 @@ sealed class BoardPanel : Panel
         var old = _board;
         _board = bmp;
         old?.Dispose();
+        if (bmp == null)
+            ClearGerberGeom();
         foreach (var gp in GraphicPads)
             gp.Tint = Color.Empty;
         if (!keepMarks)
@@ -355,6 +363,17 @@ sealed class BoardPanel : Panel
         return Math.Abs(Scale - _aaScale) <= 1e-4
             && Math.Abs(Vcx - _aaVcx) <= 1e-4
             && Math.Abs(Vcy - _aaVcy) <= 1e-4;
+    }
+
+    public bool FrameCameraLive()
+    {
+        if (_frame == null || !_frameCamValid || _panShifted)
+            return false;
+        if (_frame.Width != ClientSize.Width || _frame.Height != ClientSize.Height)
+            return false;
+        return Math.Abs(Scale - _frameScale) <= 1e-4
+            && Math.Abs(Vcx - _frameVcx) <= 1e-4
+            && Math.Abs(Vcy - _frameVcy) <= 1e-4;
     }
 
     static Bitmap CopyRgb24(Bitmap src)
@@ -853,6 +872,12 @@ sealed class BoardPanel : Panel
         }
         var oldClip = g.Clip;
         g.SetClip(clip, CombineMode.Intersect);
+        if (HasGerberPrims)
+        {
+            DrawGerberPrims(g, clip);
+            g.Clip = oldClip;
+            return;
+        }
         int dx = ViewDx();
         int dy = ViewDy();
         float sx = Math.Max(ScaleFactorX, 1e-4f);
@@ -870,10 +895,330 @@ sealed class BoardPanel : Panel
         g.Clip = oldClip;
     }
 
+    public void InvalidateVectorFrame()
+    {
+        DropAa();
+        DropFrame();
+        if (IsHandleCreated)
+            Invalidate();
+    }
+
+    public void SetGerberLayerVisible(string name, bool visible)
+    {
+        if (_gerberLayers == null || string.IsNullOrEmpty(name))
+            return;
+        foreach (var layer in _gerberLayers)
+        {
+            if (string.Equals(layer.Name, name, StringComparison.OrdinalIgnoreCase))
+                layer.Visible = visible;
+        }
+    }
+
+    public void LoadGerberGeom(string path)
+    {
+        ClearGerberGeom();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            return;
+        var layers = new List<GerberDrawLayer>();
+        GerberDrawLayer? cur = null;
+        foreach (var raw in File.ReadLines(path, Encoding.UTF8))
+        {
+            if (raw.Length == 0)
+                continue;
+            var cols = raw.Split('\t');
+            if (cols.Length == 0)
+                continue;
+            if (cols[0] == "L")
+            {
+                cur = ParseGerberLayerHeader(cols);
+                if (cur != null)
+                    layers.Add(cur);
+                continue;
+            }
+            if (cur == null)
+                continue;
+            var prim = ParseGerberPrim(cols);
+            if (prim != null)
+                cur.Prims.Add(prim);
+        }
+        if (layers.Count == 0)
+            return;
+        _gerberLayers = layers;
+        DropAa();
+    }
+
+    void ClearGerberGeom()
+    {
+        _gerberLayers = null;
+        DropPrimScratch();
+    }
+
+    void DropPrimScratch()
+    {
+        var old = _primScratch;
+        _primScratch = null;
+        old?.Dispose();
+    }
+
+    static GerberDrawLayer? ParseGerberLayerHeader(string[] cols)
+    {
+        if (cols.Length < 8)
+            return null;
+        var layer = new GerberDrawLayer { Name = cols[1] };
+        int.TryParse(cols[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out layer.R);
+        int.TryParse(cols[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out layer.G);
+        int.TryParse(cols[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out layer.B);
+        int.TryParse(cols[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out layer.A);
+        layer.Visible = cols[6] != "0";
+        return layer;
+    }
+
+    static GerberPrim? ParseGerberPrim(string[] cols)
+    {
+        if (cols.Length < 2)
+            return null;
+        char kind = cols[0].Length == 1 ? cols[0][0] : '\0';
+        if (kind != 'C' && kind != 'R' && kind != 'P' && kind != 'S')
+            return null;
+        bool clear = cols[1] == "1";
+        if (kind == 'C' && cols.Length >= 5)
+        {
+            if (!TryF(cols[2], out float x) || !TryF(cols[3], out float y) || !TryF(cols[4], out float rad))
+                return null;
+            return new GerberPrim { Kind = 'C', Clear = clear, X = x, Y = y, Rad = rad };
+        }
+        if (kind == 'R' && cols.Length >= 6)
+        {
+            if (!TryF(cols[2], out float x) || !TryF(cols[3], out float y)
+                || !TryF(cols[4], out float w) || !TryF(cols[5], out float h))
+                return null;
+            return new GerberPrim { Kind = 'R', Clear = clear, X = x, Y = y, W = w, H = h };
+        }
+        if (kind == 'P' && cols.Length >= 3)
+        {
+            if (!int.TryParse(cols[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < 3)
+                return null;
+            var pts = ReadPoints(cols, 3, n);
+            if (pts == null)
+                return null;
+            return new GerberPrim { Kind = 'P', Clear = clear, Pts = pts };
+        }
+        if (kind == 'S' && cols.Length >= 4)
+        {
+            if (!int.TryParse(cols[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < 2)
+                return null;
+            if (!TryF(cols[3], out float width))
+                return null;
+            var pts = ReadPoints(cols, 4, n);
+            if (pts == null)
+                return null;
+            return new GerberPrim { Kind = 'S', Clear = clear, Width = width, Pts = pts };
+        }
+        return null;
+    }
+
+    static PointF[]? ReadPoints(string[] cols, int start, int n)
+    {
+        if (start + n * 2 > cols.Length)
+            return null;
+        var pts = new PointF[n];
+        for (int i = 0; i < n; i++)
+        {
+            if (!TryF(cols[start + i * 2], out float x) || !TryF(cols[start + i * 2 + 1], out float y))
+                return null;
+            pts[i] = new PointF(x, y);
+        }
+        return pts;
+    }
+
+    static bool TryF(string s, out float v)
+    {
+        return float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+    }
+
+    void EnsurePrimScratch(int w, int h)
+    {
+        if (_primScratch != null && _primScratch.Width == w && _primScratch.Height == h)
+            return;
+        DropPrimScratch();
+        _primScratch = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+    }
+
+    /// <summary>
+    /// GerberVS RenderLayer: SourceCopy onto a temp bitmap, then SourceOver.
+    /// Circles FillEllipse, rects FillRectangle, macros FillPolygon, traces
+    /// DrawLines with LineCap.Round. O apertures are exported as polygons.
+    /// </summary>
+    void DrawGerberPrims(Graphics dest, Rectangle clip)
+    {
+        if (_gerberLayers == null || _gerberLayers.Count == 0)
+            return;
+        int w = Math.Max(clip.Width, 1);
+        int h = Math.Max(clip.Height, 1);
+        EnsurePrimScratch(w, h);
+        float ox = clip.X;
+        float oy = clip.Y;
+        var oldComp = dest.CompositingMode;
+        var oldInterp = dest.InterpolationMode;
+        var oldSmooth = dest.SmoothingMode;
+        dest.CompositingMode = CompositingMode.SourceOver;
+        dest.InterpolationMode = InterpolationMode.NearestNeighbor;
+        dest.PixelOffsetMode = PixelOffsetMode.None;
+        foreach (var layer in _gerberLayers)
+        {
+            if (!layer.Visible || layer.Prims.Count == 0)
+                continue;
+            using (var tg = Graphics.FromImage(_primScratch))
+            {
+                tg.Clear(Color.Transparent);
+                tg.CompositingMode = CompositingMode.SourceCopy;
+                tg.SmoothingMode = SmoothingMode.AntiAlias;
+                tg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                var color = Color.FromArgb(Math.Max(0, Math.Min(255, layer.A)), layer.R, layer.G, layer.B);
+                var clear = Color.FromArgb(0, 0, 0, 0);
+                using var darkBrush = new SolidBrush(color);
+                using var clearBrush = new SolidBrush(clear);
+                using var darkPen = new Pen(color)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round,
+                };
+                using var clearPen = new Pen(clear)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round,
+                };
+                foreach (var p in layer.Prims)
+                    DrawOneGerberPrim(tg, p, ox, oy, w, h, p.Clear ? clearBrush : darkBrush, p.Clear ? clearPen : darkPen);
+            }
+            dest.DrawImageUnscaled(_primScratch, clip.X, clip.Y);
+        }
+        dest.CompositingMode = oldComp;
+        dest.InterpolationMode = oldInterp;
+        dest.SmoothingMode = oldSmooth;
+    }
+
+    void DrawOneGerberPrim(Graphics g, GerberPrim p, float ox, float oy, int w, int h, Brush brush, Pen pen)
+    {
+        float sc = (float)Math.Max(Scale, 1e-12);
+        if (p.Kind == 'C')
+        {
+            WorldToScreen(p.X, p.Y, out float cx, out float cy);
+            cx -= ox;
+            cy -= oy;
+            float rx = Math.Max(0.4f, p.Rad * sc);
+            if (cx + rx < 0 || cy + rx < 0 || cx - rx > w || cy - rx > h)
+                return;
+            g.FillEllipse(brush, cx - rx, cy - rx, rx * 2f, rx * 2f);
+            return;
+        }
+        if (p.Kind == 'R')
+        {
+            float hw = Math.Abs(p.W) * 0.5f;
+            float hh = Math.Abs(p.H) * 0.5f;
+            WorldToScreen(p.X - hw, p.Y + hh, out float x0, out float y0);
+            WorldToScreen(p.X + hw, p.Y - hh, out float x1, out float y1);
+            x0 -= ox;
+            y0 -= oy;
+            x1 -= ox;
+            y1 -= oy;
+            float left = Math.Min(x0, x1);
+            float top = Math.Min(y0, y1);
+            float rw = Math.Abs(x1 - x0);
+            float rh = Math.Abs(y1 - y0);
+            if (left + rw < 0 || top + rh < 0 || left > w || top > h)
+                return;
+            g.FillRectangle(brush, left, top, Math.Max(rw, 0.4f), Math.Max(rh, 0.4f));
+            return;
+        }
+        if (p.Kind == 'P')
+        {
+            var pts = MapPoints(p.Pts, ox, oy);
+            if (pts.Length < 3)
+                return;
+            if (!PolyHits(pts, w, h))
+                return;
+            g.FillPolygon(brush, pts, FillMode.Winding);
+            return;
+        }
+        if (p.Kind == 'S')
+        {
+            var pts = MapPoints(p.Pts, ox, oy);
+            if (pts.Length < 2)
+                return;
+            float pw = Math.Max(0.6f, p.Width * sc);
+            if (!StrokeHits(pts, pw, w, h))
+                return;
+            pen.Width = pw;
+            if (pts.Length == 2)
+                g.DrawLine(pen, pts[0], pts[1]);
+            else
+                g.DrawLines(pen, pts);
+        }
+    }
+
+    PointF[] MapPoints(PointF[] world, float ox, float oy)
+    {
+        var pts = new PointF[world.Length];
+        for (int i = 0; i < world.Length; i++)
+        {
+            WorldToScreen(world[i].X, world[i].Y, out float sx, out float sy);
+            pts[i] = new PointF(sx - ox, sy - oy);
+        }
+        return pts;
+    }
+
+    static bool PolyHits(PointF[] pts, int w, int h)
+    {
+        float minX = pts[0].X, maxX = pts[0].X, minY = pts[0].Y, maxY = pts[0].Y;
+        for (int i = 1; i < pts.Length; i++)
+        {
+            float x = pts[i].X, y = pts[i].Y;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+        return maxX >= 0 && maxY >= 0 && minX <= w && minY <= h;
+    }
+
+    static bool StrokeHits(PointF[] pts, float width, int w, int h)
+    {
+        float pad = width * 0.5f + 1f;
+        float minX = pts[0].X, maxX = pts[0].X, minY = pts[0].Y, maxY = pts[0].Y;
+        for (int i = 1; i < pts.Length; i++)
+        {
+            float x = pts[i].X, y = pts[i].Y;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+        return maxX + pad >= 0 && maxY + pad >= 0 && minX - pad <= w && minY - pad <= h;
+    }
+
+    sealed class GerberDrawLayer
+    {
+        public string Name = "";
+        public int R, G, B, A = 177;
+        public bool Visible = true;
+        public readonly List<GerberPrim> Prims = new();
+    }
+
+    sealed class GerberPrim
+    {
+        public char Kind;
+        public bool Clear;
+        public float X, Y, W, H, Rad, Width;
+        public PointF[] Pts = new PointF[0];
+    }
+
     bool PanByScrollWindow(int sdx, int sdy)
     {
         // YuHua isPanning: blit the last client 1:1 frame by the mouse delta.
-        // Newly exposed edges stay black until the idle vector tile arrives.
+        // Newly exposed edges stay black until the idle GerberDraw redraw.
         // Never fill those edges from the preview PNG (zoomed NN stairs).
         if (sdx == 0 && sdy == 0)
             return true;
