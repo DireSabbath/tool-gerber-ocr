@@ -361,7 +361,7 @@ sealed class MainForm : Form
         item(view, Gv.HideArray, () => { _board.HideArray = !_board.HideArray; _sub.HideArray = _board.HideArray; _board.Invalidate(); _sub.Invalidate(); Flash(Gv.HideArray); });
         item(view, Gv.Measure, BeginMeasure);
         item(view, Gv.PickColor, PickLayerColor);
-        item(view, Gv.CoordLayer, () => { _board.ShowMarkers = !_board.ShowMarkers; Flash(Gv.CoordLayer); });
+        item(view, Gv.CoordLayer, () => { _board.CoordLayerOn = !_board.CoordLayerOn; _board.ShowMarkers = _board.CoordLayerOn; Flash(Gv.CoordLayer); });
         item(view, Gv.MirrorFront, () => {
             if (!HasCadOverlay()) _board.MirrorFront();
             RefreshCoordList();
@@ -4129,10 +4129,8 @@ sealed class MainForm : Form
     {
         _board.GraphicMode = true;
         SyncGraphicLayer();
-        if (_board.GraphicPads.Count > 0 || _board.Parts.Count > 0 || _board.PcbW > 0.01)
-            _board.ShowMarkers = true;
-        if (_board.Parts.Count > 0)
-            _board.ShowLabels = true;
+        _board.ShowMarkers = _board.CoordLayerOn && (_board.Parts.Count > 0 || _board.PcbW > 0.01);
+        _board.ShowLabels = false;
         RefreshCoordList();
         int named = 0;
         foreach (var p in _board.Parts)
@@ -4203,12 +4201,17 @@ sealed class MainForm : Form
             ApplySidecar(Path.ChangeExtension(png, ".meta"), fallback, reloadParts: parts);
             _board.GraphicMode = true;
             SyncGraphicLayer();
-            if (_board.GraphicPads.Count > 0 || _board.Parts.Count > 0 || _board.PcbW > 0.01)
-                _board.ShowMarkers = true;
-            if (_board.Parts.Count > 0)
-                _board.ShowLabels = true;
-            if (parts)
+            if (kind == "layer" || kind == "layers")
+            {
+                _board.ShowMarkers = false;
+                _board.ShowLabels = false;
+            }
+            else if (parts)
+            {
+                _board.ShowMarkers = _board.CoordLayerOn;
+                _board.ShowLabels = false;
                 RefreshCoordList();
+            }
             if (kind == "layer" || kind == "layers")
                 _meta.Text = Gv.FileLoading + " " + (colon > 0 ? rest.Substring(colon + 1) : kind);
         }
@@ -5117,19 +5120,8 @@ sealed class MainForm : Form
 
     void ScheduleAaTile()
     {
-        // smt-mes on_wheel: _request_fast_redraw(16) then _request_full_redraw(120).
-        // YuHua isPanning: local bitmap only; idle 120ms full vector after the last move.
-        if (_board.Panning)
-        {
-            _aaFastTimer.Interval = 33;
-            _aaFastTimer.Stop();
-            _aaTimer.Stop();
-            _aaTimer.Start();
-            return;
-        }
-        _aaFastTimer.Interval = 16;
+        // YuHua pcbImagePanel: pan/zoom is local DrawImage. One idle full vector.
         _aaFastTimer.Stop();
-        _aaFastTimer.Start();
         _aaTimer.Stop();
         _aaTimer.Start();
     }

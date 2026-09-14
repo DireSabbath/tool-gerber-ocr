@@ -20,10 +20,17 @@ COORD_NAME = "坐标层"
 COORD_COLOR = (255, 0, 0)
 BG = (0, 0, 0)
 
+# GerView pcbImagePanel defaults (DS2 screenshot: salmon copper/silk, purple paste).
+GERVIEW_OUTLINE = (186, 176, 230)
+GERVIEW_COPPER = (224, 128, 112)
+GERVIEW_PASTE = (168, 72, 186)
+GERVIEW_SILK = (224, 128, 112)
+GERVIEW_MASK = (168, 72, 186)
+
 _PALETTE = [
-    (186, 176, 230),
-    (224, 128, 112),
-    (168, 72, 186),
+    GERVIEW_OUTLINE,
+    GERVIEW_COPPER,
+    GERVIEW_PASTE,
     (248, 248, 255),
     (210, 32, 120),
     (64, 192, 232),
@@ -31,42 +38,67 @@ _PALETTE = [
     (80, 180, 90),
 ]
 
+_COMPOSE_ORDER = {
+    "outline": 0,
+    "copper": 1,
+    "unknown": 2,
+    "mask": 3,
+    "paste": 4,
+    "silk": 5,
+}
+
+
+def _role_token(name: str) -> str:
+    stem = Path(name).stem
+    if "-" in stem:
+        return stem.rsplit("-", 1)[-1].strip().lower()
+    return ""
+
 
 def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
-    low = Path(name).name.lower()
-    ext = _suffix(name)
-    if ext in ("gko", "gm1"):
-        return _PALETTE[0]
-    if ext in ("gtl", "gbl"):
-        return _PALETTE[1]
-    if ext in ("gts", "gbs"):
-        return _PALETTE[2]
-    if ext in ("gtp", "gbp", "gpt", "gpb") or "paste" in low or "stencil" in low or "钢网" in name:
-        return _PALETTE[4]
-    if ext in ("gto", "gbo") or "silk" in low:
-        return (64, 192, 232)
-    if "sy" in low and "钢网" not in name:
-        return (64, 192, 232)
-    if "tp" in low and "sy" not in low:
-        return _PALETTE[4]
+    kind = view_kind_for(name)
+    if kind == "outline":
+        return GERVIEW_OUTLINE
+    if kind == "copper":
+        return GERVIEW_COPPER
+    if kind == "silk":
+        return GERVIEW_SILK
+    if kind == "paste":
+        return GERVIEW_PASTE
+    if kind == "mask":
+        return GERVIEW_MASK
     return _PALETTE[index % len(_PALETTE)]
 
 
 def view_kind_for(path: str) -> str:
-    """预览角色：铜/锡膝/阻焊坪画焊盘开坣，丝坰和外形画笔画。"""
+    """GerView layer role. Job prefix 钢网- does not make SY/copper into paste."""
     name = Path(path).name
     low = name.lower()
     parent = Path(path).parent.name.lower()
     blob = low + " " + parent
     ext = _suffix(name)
+    token = _role_token(name)
     if ext in ("gko", "gm1") or "profile" in blob or "outline" in blob:
         return "outline"
     if (
+        ext in ("gto", "gbo")
+        or ext == "sy"
+        or token == "sy"
+        or "silk" in blob
+        or "legend" in blob
+        or "丝印" in name
+        or low.endswith("sy.gbr")
+        or low.endswith("sy.gbx")
+        or "-sy." in low
+        or "-sy" == token
+    ):
+        return "silk"
+    if (
         ext in ("gtp", "gbp", "gpt", "gpb")
+        or token == "tp"
         or "paste" in blob
         or "stencil" in blob
         or "steel" in blob
-        or "钢网" in name
         or ("tp" in low and "sy" not in low)
     ):
         return "paste"
@@ -74,8 +106,8 @@ def view_kind_for(path: str) -> str:
         return "copper"
     if ext in ("gts", "gbs") or "mask" in blob or "resist" in blob:
         return "mask"
-    if ext in ("gto", "gbo") or "silk" in blob or "legend" in blob:
-        return "silk"
+    if "钢网" in name:
+        return "copper"
     if "sy" in low:
         return "silk"
     return "unknown"
@@ -534,14 +566,19 @@ def compose_xor(layers: list[ViewLayer], *, color=(255, 220, 64)) -> Image.Image
     return Image.fromarray(rgb, "RGB")
 
 
+def _paint_layers(layers: list[ViewLayer]) -> list[ViewLayer]:
+    gerbers = [L for L in layers if L.kind == "gerber"]
+    return sorted(gerbers, key=lambda L: _COMPOSE_ORDER.get(str(L.view_kind or "unknown"), 2))
+
+
 def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Image:
     masks = [L.display_mask() for L in layers if L.kind == "gerber" and L.mask is not None]
     if not masks:
         return Image.new("RGB", (8, 8), BG)
     h, w = masks[0].shape
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
-    for layer in reversed(layers):
-        if layer.kind != "gerber" or not layer.visible:
+    for layer in _paint_layers(layers):
+        if not layer.visible:
             continue
         m = layer.display_mask()
         if m is None or m.shape != (h, w):
@@ -650,8 +687,8 @@ def compose_window(
         w = max(8, int(round((xmax - xmin) * ppm)))
         h = max(8, int(round((ymax - ymin) * ppm)))
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
-    for layer in reversed(layers):
-        if layer.kind != "gerber" or not layer.visible:
+    for layer in _paint_layers(layers):
+        if not layer.visible:
             continue
         if layer_vector_window(layer):
             kw = dict(raster_kwargs_for(layer.view_kind))

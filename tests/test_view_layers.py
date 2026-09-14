@@ -182,18 +182,53 @@ def test_compose_side_keeps_gbl_off_front():
     assert layer_side(bot) == "back"
 
 
-def test_stencil_sy_is_paste_not_silk():
-    from gerber_ocr.view_layers import view_kind_for
+def test_stencil_sy_is_silk_not_paste():
+    from gerber_ocr.view_layers import (
+        GERVIEW_COPPER,
+        GERVIEW_PASTE,
+        GERVIEW_SILK,
+        color_for_filename,
+        view_kind_for,
+    )
 
     ds2 = SAMPLES / "DS2L02196A"
     sy = next(ds2.glob("*SY*"))
     tp = next(ds2.glob("*TP*"))
-    assert view_kind_for(str(sy)) == "paste"
+    copper = next(p for p in ds2.iterdir() if p.is_file() and "SY" not in p.name and "TP" not in p.name)
+    assert view_kind_for(str(sy)) == "silk"
     assert view_kind_for(str(tp)) == "paste"
+    assert view_kind_for(str(copper)) == "copper"
+    assert color_for_filename(str(sy), 0) == GERVIEW_SILK
+    assert color_for_filename(str(tp), 1) == GERVIEW_PASTE
+    assert color_for_filename(str(copper), 2) == GERVIEW_COPPER
     assert view_kind_for("board.gto") == "silk"
     assert view_kind_for("top.sy") == "silk"
     assert view_kind_for("board.gtp") == "paste"
     assert view_kind_for("board.gtl") == "copper"
+
+
+def test_ds2_compose_uses_gerview_palette_not_magenta():
+    from gerber_ocr.view_layers import (
+        GERVIEW_COPPER,
+        GERVIEW_PASTE,
+        build_view_layers,
+        compose_view,
+    )
+
+    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    layers, _, _ = build_view_layers(files, dpi=60, full_masks=True)
+    kinds = {L.view_kind: L.color for L in layers if L.kind == "gerber"}
+    assert kinds["silk"] == GERVIEW_COPPER
+    assert kinds["paste"] == GERVIEW_PASTE
+    assert kinds["copper"] == GERVIEW_COPPER
+    arr = np.array(compose_view(layers))
+    mag = int(np.all(arr == (210, 32, 120), axis=2).sum())
+    salmon = int(np.all(arr == GERVIEW_COPPER, axis=2).sum())
+    purple = int(np.all(arr == GERVIEW_PASTE, axis=2).sum())
+    assert salmon > mag
+    assert purple > 100
+    assert arr.max() > 40
+
 
 
 def test_layer_display_name_roles():

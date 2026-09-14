@@ -165,10 +165,10 @@ def test_winforms_project_is_gerview_stack():
     assert "ScheduleAaTile" in src
     assert "Interval = 120" in src
     assert "Interval = 16" in src
-    assert "Interval = 33" in src
-    assert "_board.Panning" in src
+    sched = src[src.find("void ScheduleAaTile") : src.find("void RequestAaTile")]
+    assert "_aaFastTimer.Start()" not in sched
+    assert "_aaTimer.Start()" in sched
     assert "--fast" in src
-    assert "RequestAaTile(fast: true)" in src
     assert "--gerber" in src
     assert "--cache=" in src
     assert "--origin=" in src

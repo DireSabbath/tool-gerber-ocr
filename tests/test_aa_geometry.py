@@ -270,9 +270,9 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "DrawImageUnscaled(_aa" in board
     assert "Interval = 120" in main
     assert "Interval = 16" in main
-    assert "Interval = 33" in main
-    assert "_board.Panning" in main
-    assert "RequestAaTile(fast: true)" in main
+    sched = main[main.find("void ScheduleAaTile") : main.find("void RequestAaTile")]
+    assert "_aaFastTimer.Start()" not in sched
+    assert "_aaTimer.Start()" in sched
     assert "--fast" in main
     req = main[main.find("void RequestAaTile") : main.find("string FacePng")]
     assert "ScaleFactorX <= 1.02f" not in req
