@@ -60,7 +60,7 @@ def _atomic_png(img, path: Path) -> None:
 
 def _clear_preview_sidecars(out_png: Path) -> None:
     out_png = Path(out_png)
-    for suf in (".png", ".json", ".meta", ".layers", ".plc", ".pads", ".job.pkl"):
+    for suf in (".png", ".json", ".meta", ".layers", ".plc", ".pads", ".job.pkl", ".geom"):
         path = out_png.with_suffix(suf) if suf != ".png" else out_png
         try:
             path.unlink()
@@ -379,9 +379,11 @@ def save_preview_outputs(
 ) -> dict:
     from .job_ops import dump_plc
     from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, overlay_draw_kind, pad_overlay_prims
-    from .view_layers import compose_view, layer_display_name
+    from .view_layers import compose_view, gerview_geom_text, layer_display_name
 
     wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
+    if "layers" in wanted:
+        wanted.add("geom")
     out_png = Path(out_png)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     placements = list(placements or [])
@@ -434,6 +436,8 @@ def save_preview_outputs(
                 )
             )
         _atomic_text(out_png.with_suffix(".layers"), "\n".join(layer_txt) + "\n")
+    if "geom" in wanted:
+        _atomic_text(out_png.with_suffix(".geom"), gerview_geom_text(layers))
     if "plc" in wanted:
         dump_plc(placements, out_png.with_suffix(".plc"))
     if "pads" in wanted:

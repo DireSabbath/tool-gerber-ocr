@@ -47,6 +47,20 @@ def test_write_preview_flushes_each_layer_before_parts(tmp_path: Path) -> None:
     assert meta["png"] == str(out)
     assert out.with_suffix(".pads").is_file()
     assert out.with_suffix(".plc").is_file()
+    assert out.with_suffix(".geom").is_file()
+    geom = out.with_suffix(".geom").read_text(encoding="utf-8")
+    assert geom.startswith("L\t")
+    assert "C\t0\t" in geom
+
+
+def test_preview_geom_sidecar_is_cleared(tmp_path: Path) -> None:
+    from gerber_ocr.winforms_preview import _clear_preview_sidecars
+
+    png = tmp_path / "preview.png"
+    geom = png.with_suffix(".geom")
+    geom.write_text("L\tx\t1\t2\t3\t177\t1\t0\n", encoding="utf-8")
+    _clear_preview_sidecars(png)
+    assert not geom.exists()
 
 
 def test_winforms_reloads_each_preview_stage() -> None:

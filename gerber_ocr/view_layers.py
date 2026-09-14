@@ -9,8 +9,8 @@ import numpy as np
 from PIL import Image
 
 from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, path_side, union_bounds
-from .render import _is_large_outline, rasterize_layers
-from .pad_geom import collect_layer_prims, flash_poly
+from .render import _is_large_outline, rasterize_layers, _join_draw
+from .pad_geom import collect_layer_prims, flash_poly, obround_poly, polygon_poly
 from .dxf_io import parse_dxf, rasterize_dxf
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".pdf"}
@@ -754,6 +754,96 @@ def compose_window(
     if negative:
         rgb = 255 - rgb
     return Image.fromarray(rgb, "RGB")
+
+
+def gerview_geom_text(layers: list[ViewLayer]) -> str:
+    """Sidecar for pcbImagePanel GerberDraw: flashes/regions/strokes, GerberVS colors."""
+    lines: list[str] = []
+    for layer in _paint_layers(layers):
+        parsed = getattr(layer, "parsed", None)
+        if parsed is None:
+            continue
+        prims = _geom_prim_lines(parsed)
+        r, g, b = layer.color
+        alpha = int(getattr(layer, "alpha", GERVIEW_ALPHA) or GERVIEW_ALPHA)
+        vis = 1 if layer.visible else 0
+        name = str(layer.name or "").replace("\t", " ").replace("\n", " ")
+        lines.append(
+            "L\t{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}".format(name, r, g, b, alpha, vis, len(prims))
+        )
+        lines.extend(prims)
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def _geom_prim_lines(layer: GerberLayer) -> list[str]:
+    """C/R ellipse+rect, P polygons (O/macro/region), S round-cap strokes. ~ = clear."""
+    lines: list[str] = []
+    dark_regions = []
+    clear_regions = []
+    for region in getattr(layer, "regions", ()) or ():
+        pts = getattr(region, "points", None) or ()
+        if len(pts) < 3:
+            continue
+        if str(getattr(region, "polarity", "D") or "D") == "C":
+            clear_regions.append(region)
+        else:
+            dark_regions.append(region)
+    for region in dark_regions + clear_regions:
+        pts = region.points
+        clear = "1" if str(region.polarity) == "C" else "0"
+        coords = "\t".join("{0:.5f}\t{1:.5f}".format(float(p[0]), float(p[1])) for p in pts)
+        lines.append("P\t{0}\t{1}\t{2}".format(clear, len(pts), coords))
+    for flash in getattr(layer, "flashes", ()) or ():
+        lines.append(_geom_flash_line(flash))
+    draws = list(getattr(layer, "draws", ()) or ())
+    i = 0
+    n = len(draws)
+    while i < n:
+        s0 = draws[i]
+        chain = [s0]
+        j = i + 1
+        while j < n and _join_draw(chain[-1], draws[j]):
+            chain.append(draws[j])
+            j += 1
+        i = j
+        clear = "1" if str(getattr(s0, "polarity", "D") or "D") == "C" else "0"
+        width = abs(float(s0.width))
+        pts = [(float(s0.x0), float(s0.y0))]
+        pts.extend((float(s.x1), float(s.y1)) for s in chain)
+        coords = "\t".join("{0:.5f}\t{1:.5f}".format(x, y) for x, y in pts)
+        lines.append("S\t{0}\t{1}\t{2:.5f}\t{3}".format(clear, len(pts), width, coords))
+    return lines
+
+
+def _geom_flash_line(flash) -> str:
+    outline = getattr(flash, "outline", ()) or ()
+    x = float(flash.x)
+    y = float(flash.y)
+    if len(outline) >= 3:
+        pts = [(x + float(dx), y + float(dy)) for dx, dy in outline]
+        coords = "\t".join("{0:.5f}\t{1:.5f}".format(px, py) for px, py in pts)
+        return "P\t0\t{0}\t{1}".format(len(pts), coords)
+    kind = str(getattr(flash, "kind", "C") or "C").upper()
+    w = float(getattr(flash, "width", 0.0) or 0.0)
+    h = float(getattr(flash, "height", 0.0) or w)
+    if kind == "C":
+        rad = max(w, h, 0.0) * 0.5
+        return "C\t0\t{0:.5f}\t{1:.5f}\t{2:.5f}".format(x, y, rad)
+    if kind == "R":
+        return "R\t0\t{0:.5f}\t{1:.5f}\t{2:.5f}\t{3:.5f}".format(x, y, w, h)
+    if kind == "O":
+        pts = obround_poly(x, y, w, h)
+        coords = "\t".join("{0:.5f}\t{1:.5f}".format(px, py) for px, py in pts)
+        return "P\t0\t{0}\t{1}".format(len(pts), coords)
+    if kind == "P":
+        n = 6
+        hv = abs(h)
+        if 3 <= hv <= 24 and abs(hv - round(hv)) < 1e-6:
+            n = int(round(hv))
+        pts = polygon_poly(x, y, max(abs(w), 0.05), n)
+        coords = "\t".join("{0:.5f}\t{1:.5f}".format(px, py) for px, py in pts)
+        return "P\t0\t{0}\t{1}".format(len(pts), coords)
+    return "R\t0\t{0:.5f}\t{1:.5f}\t{2:.5f}\t{3:.5f}".format(x, y, w, h)
 
 
 def gerber_union_mask(layers: list[ViewLayer]) -> np.ndarray:

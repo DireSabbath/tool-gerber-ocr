@@ -266,6 +266,15 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "CreateOblongPath" not in board
     assert "CreatePolygonPath" not in board
     assert "LooksLikeEllipse" not in board
+    assert "DrawGerberPrims" in board
+    assert "HasGerberPrims" in board
+    assert "LoadGerberGeom" in board
+    assert "LineCap.Round" in board
+    assert "CompositingMode.SourceCopy" in board
+    assert "CompositingMode.SourceOver" in board
+    req = main[main.find("void RequestAaTile") : main.find("string FacePng")]
+    assert "HasGerberPrims" in req
+    assert "InvalidateVectorFrame" in req
     assert "OverlayAa" in paint
     assert "DrawImageUnscaled(_aa" in board
     assert "Interval = 120" in main
