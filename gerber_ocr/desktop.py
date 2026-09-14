@@ -1,4 +1,4 @@
-"""Launch the WinForms GerView-stack desktop. The Tk viewer was rewritten to WinForms."""
+"""Launch the WinForms Gerber viewer."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,9 +10,9 @@ APP_TITLE = "Gerber 位号识别"
 APP_TITLE_SHORT = "Gerber 位号识别"
 
 
-def launch(samples_root: str | Path = ".", *, home: bool = True) -> None:
+def launch(samples_root: str | Path = ".") -> None:
     from .winforms_host import launch_winforms
 
-    if launch_winforms(Path(samples_root), home=home):
+    if launch_winforms(Path(samples_root)):
         return
     raise SystemExit("缺少 GerberOcr.Desktop.exe")

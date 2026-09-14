@@ -11,9 +11,8 @@ from PIL import Image
 from .gerber import GerberLayer, _suffix, content_bounds, parse_gerber, path_side, union_bounds
 from .render import _is_large_outline, rasterize_layers, _join_draw
 from .pad_geom import collect_layer_prims, flash_poly, obround_poly, polygon_poly
-from .dxf_io import parse_dxf, rasterize_dxf
 
-IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".pdf"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 
 COORD_KEY = "coord"
 COORD_NAME = "坐标层"
@@ -327,152 +326,22 @@ class ViewLayer:
 
 
 
-def pdf_info(path: str | Path) -> dict:
-    """读取页数与 MediaBox，对应演示里的 pdfinfo / 位号图导入。"""
-    import re
-    import shutil
-    import subprocess
-
-    path = Path(path)
-    info = {"path": str(path), "pages": 1, "width_pt": 0.0, "height_pt": 0.0, "title": path.name, "error": "无"}
-    data = b""
-    try:
-        data = path.read_bytes()[: 2_000_000]
-    except OSError:
-        return info
-    pages = len(re.findall(rb"/Type\s*/Page(?![sS])", data))
-    if pages:
-        info["pages"] = pages
-    box = re.search(
-        rb"/MediaBox\s*\[\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s*\]",
-        data,
-    )
-    if box:
-        x0, y0, x1, y1 = (float(x) for x in box.groups())
-        info["width_pt"] = abs(x1 - x0)
-        info["height_pt"] = abs(y1 - y0)
-    bin_name = shutil.which("pdfinfo")
-    if bin_name:
-        try:
-            proc = subprocess.run(
-                [bin_name, str(path)], capture_output=True, text=True, timeout=8, check=False
-            )
-            text = proc.stdout or ""
-            for line in text.splitlines():
-                low = line.lower()
-                if low.startswith("pages:"):
-                    try:
-                        info["pages"] = int(line.split(":", 1)[1].strip())
-                    except ValueError:
-                        pass
-                elif low.startswith("page size:"):
-                    nums = re.findall(r"[0-9.]+", line)
-                    if len(nums) >= 2:
-                        info["width_pt"] = float(nums[0])
-                        info["height_pt"] = float(nums[1])
-                elif low.startswith("title:"):
-                    info["title"] = line.split(":", 1)[1].strip() or info["title"]
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return info
-
-
-def _pdf_first_page(path: Path, page: int = 1) -> Image.Image:
-    try:
-        return Image.open(path)
-    except Exception:
-        pass
-    import shutil
-    import subprocess
-    import tempfile
-
-    tmp = Path(tempfile.mkdtemp())
-    stem = tmp / "page"
-    pdftoppm = shutil.which("pdftoppm")
-    if pdftoppm:
-        subprocess.run(
-            [pdftoppm, "-png", "-f", str(page), "-l", str(page), str(path), str(stem)],
-            check=False,
-            capture_output=True,
-        )
-        found = list(tmp.glob("*.png"))
-        if found:
-            return Image.open(found[0])
-    gs = shutil.which("gs") or shutil.which("gswin64c")
-    if gs:
-        out = tmp / "page.png"
-        subprocess.run(
-            [gs, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=png16m", "-r150",
-             f"-sOutputFile={out}", f"-dFirstPage={page}", f"-dLastPage={page}", str(path)],
-            check=False,
-            capture_output=True,
-        )
-        if out.is_file():
-            return Image.open(out)
-    raise ValueError("PDF 请先导出为 PNG / JPG")
-
-
-def mask_from_image(path: str | Path, shape: tuple[int, int] | None = None, page: int = 1) -> np.ndarray:
-    path = Path(path)
-    if path.suffix.lower() == ".pdf":
-        img = _pdf_first_page(path, page=page)
-    else:
-        img = Image.open(path)
-    img = img.convert("L")
-    if shape is not None:
-        img = img.resize((int(shape[1]), int(shape[0])), Image.NEAREST)
-    arr = np.array(img)
-    if arr.mean() > 127:
-        return arr < 200
-    return arr > 40
-
-
-def add_image_layer(layers: list[ViewLayer], path: str | Path, color=(248, 248, 255), page: int = 1) -> ViewLayer:
-    path = Path(path)
-    shape = None
-    for layer in layers:
-        if layer.mask is not None:
-            shape = layer.mask.shape
-            break
-    mask = mask_from_image(path, shape, page=page)
-    layer = ViewLayer(
-        key=str(path),
-        name=path.name,
-        kind="gerber",
-        color=color,
-        visible=True,
-        path=str(path),
-        mask=mask,
-        view_kind="silk",
-        count=int(mask.sum()),
-        selectable=False,
-    )
-    layers.append(layer)
-    return layer
-
 def build_view_layers(
     files: list[str],
     *,
     dpi: int = 180,
     parsed: dict[str, GerberLayer] | None = None,
-    drawings: dict | None = None,
     progress=None,
-    pick_dxf=None,
     full_masks: bool = True,
 ) -> tuple[list[ViewLayer], tuple[float, float, float, float], float]:
     files = [str(f) for f in files]
     parsed = dict(parsed or {})
-    drawings = dict(drawings or {})
     gerbers: list[tuple[str, GerberLayer]] = []
-    dxfs: list[str] = []
     n = max(len(files), 1)
     for i, path in enumerate(files, start=1):
         if callable(progress):
             progress(i, n, Path(path).name)
         suf = Path(path).suffix.lower()
-        if suf in {".dxf", ".dwg"}:
-            dxfs.append(path)
-            continue
         if suf in IMAGE_SUFFIXES:
             continue
         g = parsed.get(path)
@@ -482,7 +351,7 @@ def build_view_layers(
         gerbers.append((path, g))
     layers_g = [g for _, g in gerbers]
     ppm = dpi / 25.4
-    if not layers_g and not dxfs:
+    if not layers_g:
         coord = ViewLayer(COORD_KEY, COORD_NAME, "coord", COORD_COLOR, visible=False)
         return [coord], (0.0, 0.0, 0.0, 0.0), ppm
     if layers_g:
@@ -529,40 +398,6 @@ def build_view_layers(
                 alpha=GERVIEW_ALPHA,
             )
         )
-    if dxfs:
-        loaded = []
-        for path in dxfs:
-            try:
-                d = drawings.get(path)
-                if d is None:
-                    d = parse_dxf(path, pick_dxf=pick_dxf)
-                    drawings[path] = d
-                loaded.append((path, d))
-            except Exception:
-                continue
-        drawings_list = loaded
-        if drawings_list and not layers_g:
-            bounds = drawings_list[0][1].bounds
-            for _p, d in drawings_list[1:]:
-                b = d.bounds
-                bounds = (min(bounds[0], b[0]), min(bounds[1], b[1]), max(bounds[2], b[2]), max(bounds[3], b[3]))
-            origin = bounds
-        for i, (path, drawing) in enumerate(drawings_list):
-            img, origin, ppm, mask = rasterize_dxf(drawing, dpi=dpi, bounds=origin)
-            out.append(
-                ViewLayer(
-                    key=path,
-                    name=Path(path).name,
-                    kind="gerber",
-                    color=color_for_filename(path, i + len(gerbers)),
-                    visible=True,
-                    path=path,
-                    mask=mask > 20 if mask.ndim == 2 else mask.max(axis=2) > 20,
-                    view_kind="silk",
-                    count=len(drawing.entities) + len(drawing.texts),
-                    alpha=GERVIEW_ALPHA,
-                )
-            )
     return out, origin, ppm
 
 
@@ -582,38 +417,6 @@ def stub_board_image(origin, ppm: float, *, max_edge: int = 2048):
         w = max(8, int(span_x * ppm) + 1)
         h = max(8, int(span_y * ppm) + 1)
     return Image.new("RGB", (w, h), BG), float(ppm)
-
-
-def xor_visible_layers(layers: list[ViewLayer]) -> np.ndarray | None:
-    """GerView XOR merge of the first two visible gerber masks."""
-    from .layer_ops import xor_masks
-
-    masks = []
-    for layer in layers or []:
-        if layer.kind != "gerber" or not layer.visible:
-            continue
-        m = layer.display_mask()
-        if m is not None:
-            masks.append(m)
-        if len(masks) >= 2:
-            break
-    if len(masks) < 2:
-        return None
-    return xor_masks(masks[0], masks[1])
-
-
-def compose_xor(layers: list[ViewLayer], *, color=(255, 220, 64)) -> Image.Image:
-    masks = [L.display_mask() for L in layers if L.kind == "gerber" and L.visible and L.mask is not None]
-    if not masks:
-        return Image.new("RGB", (8, 8), BG)
-    xor = xor_visible_layers(layers)
-    h, w = masks[0].shape
-    rgb = np.zeros((h, w, 3), dtype=np.uint8)
-    if xor is not None:
-        hh = min(h, xor.shape[0])
-        ww = min(w, xor.shape[1])
-        rgb[:hh, :ww][xor[:hh, :ww]] = color
-    return Image.fromarray(rgb, "RGB")
 
 
 def _paint_layers(layers: list[ViewLayer]) -> list[ViewLayer]:

@@ -16,8 +16,10 @@ GERBER_HEAD = b"%FSLAX24Y24*%\n%ADD10C,0.2*%\nM02*\n"
 
 
 def test_is_gerber_suffix_covers_missing_and_inner_layers():
-    for suf in (".gbo", ".gbp", ".art", ".gm1", ".gd1", ".g1", ".g12", ".GBR", ".gtl", ".drl", ".xln"):
+    for suf in (".gbo", ".gbp", ".art", ".gm1", ".gd1", ".g1", ".g12", ".GBR", ".gtl"):
         assert is_gerber_suffix(suf), suf
+    assert not is_gerber_suffix(".drl")
+    assert not is_gerber_suffix(".xln")
     assert not is_gerber_suffix(".pyc")
     assert not is_gerber_suffix(".txt")
 
@@ -27,8 +29,8 @@ def test_looks_like_extensionless_gerber_name():
     assert looks_like_extensionless_gerber_name("ts")
     assert looks_like_extensionless_gerber_name("b_cu")
     assert looks_like_extensionless_gerber_name("f_silkscreen")
-    assert looks_like_extensionless_gerber_name("features")
-    assert looks_like_extensionless_gerber_name("features2")
+    assert not looks_like_extensionless_gerber_name("features")
+    assert not looks_like_extensionless_gerber_name("features2")
     assert not looks_like_extensionless_gerber_name("payload")
     assert not looks_like_extensionless_gerber_name("keep.gtl")
 
@@ -57,8 +59,9 @@ def test_list_import_entries_skips_noise_keeps_gerber(tmp_path):
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.25, elapsed
     assert dirs == ["sub"]
-    for name in ("keep.gtl", "silk.gbo", "board.art", "outline.gm1", "inner.g1", "to", "b_cu", "holes.drl"):
+    for name in ("keep.gtl", "silk.gbo", "board.art", "outline.gm1", "inner.g1", "to", "b_cu"):
         assert name in files, name
+    assert "holes.drl" not in files
     assert "notes.txt" not in files
     assert "junk" not in files
     assert not any(n.endswith(".pyc") for n in files)
@@ -163,7 +166,8 @@ def test_import_dialog_refresh_lists_gbo_and_scrollbar(tmp_path):
     assert "paste.gbp" in nested_names
     assert "bot.gbo" not in nested_names
     main = Path("desktop_win/MainForm.cs").read_text(encoding="utf-8")
-    open_g = main[main.find("void OpenGerber") : main.find("void MergeGerber")]
+    open_g = main[main.find("void OpenGerber") : main.find("void ClearBoard")]
     assert "ExplorerOpen(" in open_g
     assert "true);" in open_g
+    assert "void MergeGerber" not in main
     assert not Path("desktop_win/ImportListForm.cs").exists()

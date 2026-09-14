@@ -849,28 +849,12 @@ def parse_gerber(path: str | Path) -> GerberLayer:
     if hit is not None:
         return hit
     text = path.read_text(encoding="latin-1", errors="replace")
-    from .excellon import looks_like_excellon, parse_excellon_text
+    from .rs274d import looks_like_rs274d, parse_rs274d_text
 
-    if looks_like_excellon(text, str(path)):
-        layer = parse_excellon_text(text, path=str(path))
+    if looks_like_rs274d(text, str(path)):
+        layer = parse_rs274d_text(text, path=str(path))
     else:
-        from .odb import gerber_from_odb_features_text, looks_like_odb_features
-
-        name = path.name.lower()
-        if looks_like_odb_features(text) or name in {"features", "features2"}:
-            layer = gerber_from_odb_features_text(text, path=str(path))
-        else:
-            from .hpgl import looks_like_hpgl, parse_hpgl_text
-
-            if looks_like_hpgl(text, str(path)):
-                layer = parse_hpgl_text(text, path=str(path))
-            else:
-                from .rs274d import looks_like_rs274d, parse_rs274d_text
-
-                if looks_like_rs274d(text, str(path)):
-                    layer = parse_rs274d_text(text, path=str(path))
-                else:
-                    layer = parse_gerber_text(text, path=str(path))
+        layer = parse_gerber_text(text, path=str(path))
     _PARSE_CACHE[key] = layer
     if len(_PARSE_CACHE) > 512:
         _PARSE_CACHE.pop(next(iter(_PARSE_CACHE)))

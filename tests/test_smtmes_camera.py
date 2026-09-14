@@ -317,12 +317,13 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "OcrForm" not in BOARD
     bar = MAIN[MAIN.find("ToolStrip BuildToolbar") : MAIN.find("static ToolStripButton Btn")]
     assert 'Btn("抓坐标"' not in bar
-    assert 'Btn("识别"' not in bar
+    assert 'Btn("识别",' not in bar
+    assert 'Btn("识别丝印"' in bar
     assert 'Btn("导出"' in bar
     assert "item(job, Gv.Grab" not in MAIN
     assert "item(job, Gv.Recognize, SilkOcr)" not in MAIN
     assert "item(job, Gv.AutoMark, SilkOcr)" not in MAIN
-    open_g = MAIN[MAIN.find("void OpenGerber") : MAIN.find("void MergeGerber")]
+    open_g = MAIN[MAIN.find("void OpenGerber") : MAIN.find("void ClearBoard")]
     assert "ocr: true, after: AfterGerberImport" in open_g
     drop = MAIN[MAIN.find("void pcbImagePanel_DragDrop") : MAIN.find("OpenFileDialog ExplorerOpen")]
     assert "ocr: true, after: AfterGerberImport" in drop
@@ -334,8 +335,7 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "silk-ocr" in silk
     assert "ShowDialog" not in silk
     assert "do_extract = bool(extract or do_ocr)" in PREVIEW
-    merge = MAIN[MAIN.find("void MergeGerber") : MAIN.find("string? PrepDwg")]
-    assert "ocr: true, after: AfterGerberImport" in merge
+    assert "void MergeGerber" not in MAIN
     auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
     assert "ocr: true, after: AfterGerberImport" in auto
     stage = MAIN[MAIN.find("void ApplyPreviewStage") : MAIN.find("void StartPython")]
@@ -343,14 +343,12 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "ShowMarkers = false" in stage
     assert "ShowLabels = false" in stage
     assert "ApplyCoordLayerVisible" in stage
-    reload = MAIN[MAIN.find("void ReloadPreviewCore") : MAIN.find("bool IsCoordLayerName")]
-    assert "keepMarks: true" in reload
-    assert "FitView" not in reload
-    tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void FinishProgramImport")]
+    assert "keepMarks: true" in MAIN
+    tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void RunExport")]
     assert "IsCoordLayerName" in tog
     assert "ApplyCoordLayerVisible" in tog
-    assert tog.find("IsCoordLayerName") < tog.find("RunCam")
-    assert "ShowLabels = on" in MAIN[MAIN.find("void ApplyCoordLayerVisible") : MAIN.find("void FinishProgramImport")]
+    assert "RunCam" not in tog
+    assert "ShowLabels = on" in MAIN[MAIN.find("void ApplyCoordLayerVisible") : MAIN.find("void ResetCadOverlay")]
     sched = MAIN[MAIN.find("void ScheduleAaTile") : MAIN.find("void RequestAaTile")]
     assert "_aaFastTimer.Start()" not in sched
     assert "_aaTimer.Start()" in sched

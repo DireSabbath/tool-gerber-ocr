@@ -1,4 +1,4 @@
-"""Portable font lookup for Tk UI and Pillow OCR/export."""
+"""Portable font lookup for Pillow OCR/export."""
 
 from __future__ import annotations
 

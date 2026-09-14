@@ -13,8 +13,8 @@ from pack.build_windows_portable import (
 def test_windows_pack_recipe_covers_runtime_and_ocr():
     req = REQ_FILE.read_text(encoding="utf-8")
     assert "rapidocr-onnxruntime" in req
-    assert "xlrd" in req
-    assert "xlrd" in WHEEL_MARKERS
+    assert "xlrd" not in req
+    assert "xlrd" not in WHEEL_MARKERS
     assert "opencv-python-headless" in req
     assert "numpy" in req
     assert "flask" not in req
@@ -57,7 +57,7 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert '--samples "%~dp0."' in console
     assert '--root "%~dp0."' in console
     assert "GerberOcr.Desktop.exe" in bat
-    assert "--home" in bat
+    assert "--home" not in bat
     assert "-m gerber_ocr serve" not in bat
     assert "TCL_LIBRARY" not in bat and "TK_LIBRARY" not in bat
     assert "PYTHONUTF8=1" in bat and "PYTHONUTF8=1" in console
@@ -75,7 +75,7 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "smoke.py" in smoke_cmd
     assert "not bundled python" in smoke_py
     assert "RapidOCR" in smoke_py
-    assert "import xlrd" in smoke_py
+    assert "import xlrd" not in smoke_py
     assert "--no-ocr" in smoke_py
     assert "no-sample-skip-cli" in smoke_py
     assert "winforms-ok" in smoke_py
