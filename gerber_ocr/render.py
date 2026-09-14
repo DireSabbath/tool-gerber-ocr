@@ -58,7 +58,8 @@ def _index_window(
 
 
 # smt-mes redraw(fast=True): skip pads with outer*scale < 2.5px, paths < 1.3px.
-# Dense layer (>3000 prims) also drops paths < 0.5px. Cap matches MAX_DRAW_ITEMS.
+# Fast LOD also drops dense paths < 0.5px and caps at MAX_DRAW_ITEMS.
+# GerView idle/import draws every primitive (no cap, no dense drop).
 FAST_FLASH_PX = 2.5
 FAST_STROKE_PX = 1.3
 DENSE_STROKE_PX = 0.5
@@ -109,8 +110,13 @@ def rasterize_layers(
         return (xmin - rad <= x <= xmax + rad) and (ymin - rad <= y <= ymax + rad)
 
     drawn = 0
+    cap = MAX_DRAW_ITEMS if fast else None
+
+    def hit_cap() -> bool:
+        return cap is not None and drawn >= cap
+
     for layer in layers:
-        if drawn >= MAX_DRAW_ITEMS:
+        if hit_cap():
             break
         flash_ids, draw_ids, region_ids = _index_window(layer, xmin, ymin, xmax, ymax)
         flashes = [layer.flashes[i] for i in flash_ids] if flash_ids is not None else list(layer.flashes)
@@ -122,7 +128,7 @@ def rasterize_layers(
             if draw_ids is not None
             else list(raw_draws)
         )
-        dense = (len(flashes) + len(draws) + len(regions)) > DENSE_PRIMS
+        dense = fast and (len(flashes) + len(draws) + len(regions)) > DENSE_PRIMS
         if not skip_filled_regions:
             dark_regions = []
             clear_regions = []
@@ -132,7 +138,7 @@ def rasterize_layers(
                 elif r.polarity == "C":
                     clear_regions.append(r)
             for r in dark_regions:
-                if drawn >= MAX_DRAW_ITEMS:
+                if hit_cap():
                     break
                 if skip_large_outlines and _is_large_outline(r):
                     continue
@@ -142,7 +148,7 @@ def rasterize_layers(
                 _fill_region(draw, r, to_px, fg)
                 drawn += 1
             for r in clear_regions:
-                if drawn >= MAX_DRAW_ITEMS:
+                if hit_cap():
                     break
                 cx, cy = r.center
                 if not visible(cx, cy, max(r.width, r.height)):
@@ -150,7 +156,7 @@ def rasterize_layers(
                 _fill_region(draw, r, to_px, bg)
                 drawn += 1
             for f in flashes:
-                if drawn >= MAX_DRAW_ITEMS:
+                if hit_cap():
                     break
                 outer = max(abs(f.width), abs(f.height))
                 if not visible(f.x, f.y, outer):
@@ -163,7 +169,7 @@ def rasterize_layers(
             i = 0
             n = len(draws)
             while i < n:
-                if drawn >= MAX_DRAW_ITEMS:
+                if hit_cap():
                     break
                 s0 = draws[i]
                 chain = [s0]

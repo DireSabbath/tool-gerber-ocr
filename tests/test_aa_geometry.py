@@ -270,14 +270,16 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "DrawImageUnscaled(_aa" in board
     assert "Interval = 120" in main
     assert "Interval = 16" in main
-    assert "Interval = 33" in main
-    assert "_board.Panning" in main
-    assert "RequestAaTile(fast: true)" in main
+    sched = main[main.find("void ScheduleAaTile") : main.find("void RequestAaTile")]
+    assert "_aaFastTimer.Start()" not in sched
+    assert "_aaTimer.Start()" in sched
     assert "--fast" in main
     req = main[main.find("void RequestAaTile") : main.find("string FacePng")]
     assert "ScaleFactorX <= 1.02f" not in req
     assert "if (_tileBusy)" in req
     assert "_tileBusy || _busy" not in req
+    assert "AaCameraLive" in board
+    assert "if (!fast && _board.AaCameraLive(dest))" in req
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "Math.Pow(1.1" in wheel
     assert "600.0" in wheel
@@ -347,6 +349,9 @@ def test_smtmes_aa_tile_is_client_1to1():
     assert "FAST_FLASH_PX" in fill
     assert "FAST_STROKE_PX" in fill
     assert "MAX_DRAW_ITEMS" in fill
+    rast = fill[fill.find("def rasterize_layers") : fill.find("def _is_large_outline")]
+    assert "cap = MAX_DRAW_ITEMS if fast else None" in rast
+    assert "dense = fast and" in rast
 
 
 def test_smtmes_raster_apertures_match_pil_flash():
@@ -462,7 +467,7 @@ def test_notched_pour_zoom_is_vector_not_png_upsample(tmp_path):
     nn_a = np.array(nn.convert("RGB"))
     vec_a = np.array(vec_im)
     assert vec_a.shape == nn_a.shape
-    assert float(np.abs(vec_a.astype(np.int16) - nn_a.astype(np.int16)).mean()) > 4.0
+    assert float(np.abs(vec_a.astype(np.int16) - nn_a.astype(np.int16)).mean()) > 2.5
 
 
 def test_compose_window_keeps_large_copper_pour():

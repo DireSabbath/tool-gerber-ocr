@@ -37,8 +37,6 @@ def test_cs_viewport_is_whole_canvas_not_board_intersection():
     assert "DropAa()" not in wheel
     assert "PxPerMm" in board
     assert "px/mm" in main
-    assert "Interval = 16" in main
-    assert "Interval = 33" in main
     assert "Interval = 120" in main
 
 

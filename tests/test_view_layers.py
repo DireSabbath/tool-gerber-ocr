@@ -182,18 +182,125 @@ def test_compose_side_keeps_gbl_off_front():
     assert layer_side(bot) == "back"
 
 
-def test_stencil_sy_is_paste_not_silk():
-    from gerber_ocr.view_layers import view_kind_for
+def test_stencil_sy_is_silk_not_paste():
+    from gerber_ocr.view_layers import (
+        GERVIEW_COPPER,
+        GERVIEW_PASTE,
+        GERVIEW_SILK,
+        color_for_filename,
+        view_kind_for,
+    )
 
     ds2 = SAMPLES / "DS2L02196A"
     sy = next(ds2.glob("*SY*"))
     tp = next(ds2.glob("*TP*"))
-    assert view_kind_for(str(sy)) == "paste"
+    copper = next(p for p in ds2.iterdir() if p.is_file() and "SY" not in p.name and "TP" not in p.name)
+    assert view_kind_for(str(sy)) == "silk"
     assert view_kind_for(str(tp)) == "paste"
+    assert view_kind_for(str(copper)) == "copper"
+    assert color_for_filename(str(sy), 0) == GERVIEW_SILK
+    assert color_for_filename(str(tp), 1) == GERVIEW_PASTE
+    assert color_for_filename(str(copper), 2) == GERVIEW_COPPER
     assert view_kind_for("board.gto") == "silk"
     assert view_kind_for("top.sy") == "silk"
     assert view_kind_for("board.gtp") == "paste"
     assert view_kind_for("board.gtl") == "copper"
+
+
+def test_ds2_compose_uses_gerview_palette_not_magenta():
+    from gerber_ocr.view_layers import (
+        GERVIEW_ALPHA,
+        GERVIEW_COPPER,
+        GERVIEW_PASTE,
+        build_view_layers,
+        compose_view,
+        gerview_over_black,
+    )
+
+    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    layers, _, _ = build_view_layers(files, dpi=60, full_masks=True)
+    kinds = {L.view_kind: L.color for L in layers if L.kind == "gerber"}
+    assert kinds["silk"] == GERVIEW_COPPER
+    assert kinds["paste"] == GERVIEW_PASTE
+    assert kinds["copper"] == GERVIEW_COPPER
+    assert all(int(getattr(L, "alpha", 255)) == GERVIEW_ALPHA for L in layers if L.kind == "gerber")
+    arr = np.array(compose_view(layers))
+    mag = int(np.all(arr == (210, 32, 120), axis=2).sum())
+    brick = gerview_over_black(GERVIEW_COPPER)
+    salmon = int(np.all(arr == brick, axis=2).sum())
+    purple = int(((arr[:, :, 2] > arr[:, :, 0] + 10) & (arr[:, :, 2] > 120)).sum())
+    assert salmon > mag
+    assert purple > 100
+    assert arr.max() > 40
+    assert GERVIEW_COPPER == (255, 127, 115)
+    assert GERVIEW_PASTE == (193, 0, 224)
+    assert brick == (177, 88, 80)
+    peach = int(np.all(arr == (224, 128, 112), axis=2).sum())
+    opaque = int(np.all(arr == (176, 87, 80), axis=2).sum())
+    assert salmon > peach
+    assert salmon > opaque
+
+
+def test_gerview_raster_kwargs_draw_all_geometry():
+    from gerber_ocr.view_layers import raster_kwargs_for
+
+    for kind in ("copper", "paste", "mask", "silk", "outline", "unknown"):
+        kw = raster_kwargs_for(kind)
+        assert kw["draw_strokes"] is True
+        assert kw["skip_large_outlines"] is False
+        assert kw["max_stroke_mm"] >= 1e9
+
+
+def test_ds2_window_matches_yuhua_brick_red_and_blue_purple():
+    from gerber_ocr.view_layers import (
+        GERVIEW_COPPER,
+        GERVIEW_PASTE,
+        build_view_layers,
+        compose_window,
+        gerview_over_black,
+    )
+
+    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    layers, origin, _ = build_view_layers(files, dpi=80, full_masks=True)
+    cx = (origin[0] + origin[2]) / 2.0
+    cy = (origin[1] + origin[3]) / 2.0
+    img = compose_window(
+        layers,
+        (cx - 20.0, cy - 24.0, cx + 20.0, cy + 24.0),
+        41.85 * 25.4,
+        size=(800, 1000),
+    )
+    arr = np.array(img)
+    brick = int(np.all(arr == gerview_over_black(GERVIEW_COPPER), axis=2).sum())
+    purple = int(((arr[:, :, 2] > arr[:, :, 0] + 10) & (arr[:, :, 2] > 120)).sum())
+    mag = int(np.all(arr == (210, 32, 120), axis=2).sum())
+    peach = int(np.all(arr == (224, 128, 112), axis=2).sum())
+    assert brick > mag
+    assert brick > peach
+    assert purple > 1000
+    assert GERVIEW_PASTE == (193, 0, 224)
+
+
+def test_ds2_silk_quality_raster_is_not_capped():
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr.render import MAX_DRAW_ITEMS, rasterize_layers
+
+    sy = next((SAMPLES / "DS2L02196A").glob("*SY*"))
+    g = parse_gerber(str(sy))
+    assert len(g.draws) > MAX_DRAW_ITEMS
+    kw = dict(
+        bounds=g.bounds,
+        dpi=40,
+        pad_mm=0.0,
+        draw_strokes=True,
+        skip_large_outlines=False,
+        max_stroke_mm=1e9,
+    )
+    full, _, _ = rasterize_layers([g], fast=False, **kw)
+    lod, _, _ = rasterize_layers([g], fast=True, **kw)
+    n_full = int((np.array(full) > 20).sum())
+    n_lod = int((np.array(lod) > 20).sum())
+    assert n_full > n_lod
 
 
 def test_layer_display_name_roles():

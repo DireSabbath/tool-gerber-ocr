@@ -113,7 +113,7 @@ sealed class BoardPanel : Panel
     public bool GraphicLayerVisible = true;
     public bool FollowRot;
     public bool AdditiveMarquee;
-    public bool CoordLayerOn = true;
+    public bool CoordLayerOn = false;
     public string ClickTool = "select";
     public double CadScale = 1;
     public double CadMx = 1;
@@ -340,6 +340,21 @@ sealed class BoardPanel : Panel
         if (IsHandleCreated)
             Invalidate();
         return true;
+    }
+
+    /// <summary>
+    /// True when the live 1:1 vector tile already matches this camera.
+    /// YuHua does not re-parse Gerber until Scale/Vcx/Vcy or the client size change.
+    /// </summary>
+    public bool AaCameraLive(Size dest)
+    {
+        if (_aa == null || dest.Width < 8 || dest.Height < 8)
+            return false;
+        if (_aa.Width != dest.Width || _aa.Height != dest.Height)
+            return false;
+        return Math.Abs(Scale - _aaScale) <= 1e-4
+            && Math.Abs(Vcx - _aaVcx) <= 1e-4
+            && Math.Abs(Vcy - _aaVcy) <= 1e-4;
     }
 
     static Bitmap CopyRgb24(Bitmap src)
@@ -732,7 +747,14 @@ sealed class BoardPanel : Panel
 
     bool ShouldDrawParts()
     {
-        return GraphicPads.Count > 0 || (_showMarkers && (Parts.Count > 0 || PcbW > 0.01));
+        if (_showMarkers && (Parts.Count > 0 || PcbW > 0.01))
+            return true;
+        foreach (var gp in GraphicPads)
+        {
+            if (gp.Selected)
+                return true;
+        }
+        return false;
     }
 
     void DrawBoardVis(Graphics g, Rectangle vis, int dx, int dy, float sx, float sy)
@@ -917,10 +939,13 @@ sealed class BoardPanel : Panel
 
     void DrawParts(Graphics g)
     {
-        using var pad = new Pen(Color.FromArgb(210, 32, 120), 1f);
+        // YuHua coord layer: red @ 50 alpha. Never yellow CAD boxes/labels on the Gerber.
+        using var coordFill = new SolidBrush(Color.FromArgb(50, 255, 0, 0));
+        using var coordPen = new Pen(Color.FromArgb(80, 255, 0, 0), 1f);
         using var sel = new Pen(Color.FromArgb(242, 225, 74), 1f);
         using var txt = new SolidBrush(Color.FromArgb(242, 225, 74));
-        DrawPcbFrame(g, 1f);
+        if (ShowMarkers)
+            DrawPcbFrame(g, 1f);
         using var glowPad = new SolidBrush(Color.FromArgb(90, 255, 255, 255));
         foreach (var gp in GraphicPads)
         {
@@ -939,6 +964,8 @@ sealed class BoardPanel : Panel
                 g.DrawPolygon(sel, box);
             }
         }
+        if (!ShowMarkers)
+            return;
         foreach (var p in Parts)
         {
             if (HideArray && IsArrayCopy(p.Refdes))
@@ -952,22 +979,26 @@ sealed class BoardPanel : Panel
                 using var glow = new SolidBrush(Color.FromArgb(160, 242, 225, 74));
                 g.FillPolygon(glow, box, FillMode.Winding);
             }
-            g.DrawPolygon(p.Selected ? sel : pad, box);
-            DrawPolarDot(g, p, px, py, pw, ph, deg, sel);
             if (p.Selected)
             {
+                g.DrawPolygon(sel, box);
+                DrawPolarDot(g, p, px, py, pw, ph, deg, sel);
                 WorldToScreen(px, py, out float cx, out float cy);
                 float half = (float)(SelectCrossMm * Scale);
                 g.DrawLine(sel, cx - half, cy, cx + half, cy);
                 g.DrawLine(sel, cx, cy - half, cx, cy + half);
+            }
+            else
+            {
+                g.FillPolygon(coordFill, box, FillMode.Winding);
+                g.DrawPolygon(coordPen, box);
             }
             if (ShowLabels && !string.IsNullOrEmpty(p.Refdes))
                 g.DrawString(p.Refdes, Font, txt, box[0].X, box[0].Y);
         }
         if (!HideArray && ArrayGhosts.Count > 0)
         {
-            using var ghost = new Pen(Color.FromArgb(120, 242, 225, 74), 0f);
-            ghost.Width = pad.Width;
+            using var ghost = new Pen(Color.FromArgb(120, 242, 225, 74), 1f);
             ghost.DashStyle = DashStyle.Dash;
             foreach (var p in ArrayGhosts)
             {

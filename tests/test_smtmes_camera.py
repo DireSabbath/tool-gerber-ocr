@@ -299,6 +299,8 @@ def test_yuhua_overlays_are_client_w2s_not_baked_into_pan_frame():
     parts = BOARD[BOARD.find("void DrawParts") : BOARD.find("protected override void OnMouseWheel")]
     assert "SelectCrossMm * Scale" in parts
     assert "(px - Origin[0]) * Ppm" not in parts
+    assert "50, 255, 0, 0" in parts
+    assert parts.find("DrawPolarDot") > parts.find("if (p.Selected)")
     # Overlay at world (vcx,vcy) stays on the same pixel as the shifted tile.
     w, h, scale, vcx, vcy = 800.0, 600.0, 4.0, 12.5, -3.0
     sdx, sdy = 36, -18
@@ -325,7 +327,8 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     drop = MAIN[MAIN.find("void pcbImagePanel_DragDrop") : MAIN.find("OpenFileDialog ExplorerOpen")]
     assert "ocr: true, after: AfterGerberImport" in drop
     after = MAIN[MAIN.find("void AfterGerberImport") : MAIN.find("void StartPreview")]
-    assert "ShowLabels = true" in after
+    assert "ShowLabels = false" in after
+    assert "ShowMarkers = _board.CoordLayerOn" in after
     assert "识别完成" in after
     silk = MAIN[MAIN.find("void SilkOcr()") : MAIN.find("void ExportAll()")]
     assert "silk-ocr" in silk
@@ -335,6 +338,16 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "ocr: true, after: AfterGerberImport" in merge
     auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
     assert "ocr: true, after: AfterGerberImport" in auto
+    stage = MAIN[MAIN.find("void ApplyPreviewStage") : MAIN.find("void StartPython")]
+    assert 'kind == "layer"' in stage
+    assert "ShowMarkers = false" in stage
+    assert "ShowLabels = false" in stage
+    sched = MAIN[MAIN.find("void ScheduleAaTile") : MAIN.find("void RequestAaTile")]
+    assert "_aaFastTimer.Start()" not in sched
+    assert "_aaTimer.Start()" in sched
+    req = MAIN[MAIN.find("void RequestAaTile") : MAIN.find("string FacePng")]
+    assert "if (!fast && _board.AaCameraLive(dest))" in req
+    assert "bool AaCameraLive" in BOARD
 
 
 def _affine_frame_px(px, py, w, h, fscale, fvcx, fvcy, scale, vcx, vcy):
