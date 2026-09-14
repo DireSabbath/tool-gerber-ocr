@@ -492,8 +492,6 @@ sealed class MainForm : Form
             if (_meta.Text != meta)
                 _meta.Text = meta;
         }
-        _crossX = x;
-        _crossY = y;
     }
 
     bool IsCoordLayerName(string t)
@@ -1605,6 +1603,23 @@ sealed class MainForm : Form
         }
         _board.Parts[i].Refdes = name;
         Flash(Gv.EditedComp);
+    }
+
+    void LocateSelected()
+    {
+        BoardPart? hit = null;
+        foreach (var p in _board.Parts)
+            if (p.Selected) { hit = p; break; }
+        if (hit == null && _board.Parts.Count > 0) hit = _board.Parts[0];
+        if (hit == null) { Flash(Gv.NoParts); return; }
+        _board.ShowMarkers = true;
+        _board.ShowLabels = true;
+        _board.CadWorld(hit, out double hx, out double hy);
+        _board.CadDrawSize(hit, out double hw0, out double hh0);
+        double hw = Math.Max(Math.Abs(hw0), 1.6);
+        double hh = Math.Max(Math.Abs(hh0), 1.6);
+        _board.ZoomToMm(hx - hw, hy - hh, hx + hw, hy + hh);
+        Flash(Gv.Locate);
     }
 
     void OnCoordDoubleClick(object? sender, MouseEventArgs e)

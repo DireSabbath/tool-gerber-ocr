@@ -6,6 +6,8 @@ static class Gv
     public const string OpenFile = "打开文件";
     public const string ClearLayers = "清空图层";
     public const string PickComp = "选中元件";
+    public const string Locate = "元件定位";
+    public const string NoParts = "没有元件";
     public const string FrontView = "主视图 正面";
     public const string BackView = "子视图 反面";
     public const string LockCross = "锁定十字";
