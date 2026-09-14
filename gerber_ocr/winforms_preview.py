@@ -406,6 +406,7 @@ def save_preview_outputs(
                 "label": layer_display_name(
                     layer.name, getattr(layer, "view_kind", "") or "", kind=kind
                 ),
+                "view_kind": "" if is_coord else str(getattr(layer, "view_kind", "") or ""),
             }
         )
     meta = {
@@ -438,8 +439,13 @@ def save_preview_outputs(
         layer_txt = []
         for row in layer_rows:
             layer_txt.append(
-                "{0}\t{1}\t{2}\t{3}\t{4}".format(
-                    row["name"], row["count"], row["kind"], 1 if row["visible"] else 0, row.get("label") or ""
+                "{0}\t{1}\t{2}\t{3}\t{4}\t{5}".format(
+                    row["name"],
+                    row["count"],
+                    row["kind"],
+                    1 if row["visible"] else 0,
+                    row.get("label") or "",
+                    row.get("view_kind") or "",
                 )
             )
         _atomic_text(out_png.with_suffix(".layers"), "\n".join(layer_txt) + "\n")
@@ -455,7 +461,7 @@ def save_preview_outputs(
             if parsed_layer is None or not getattr(layer, "visible", True):
                 continue
             role = str(getattr(layer, "view_kind", "") or getattr(layer, "kind", "") or "").lower()
-            if role in ("outline", "coord") or getattr(layer, "kind", "") == "coord":
+            if role in ("outline", "coord", "silk", "mask") or getattr(layer, "kind", "") == "coord":
                 continue
             for prim in pad_overlay_prims(parsed_layer):
                 ring = prim.poly[:PAD_OVERLAY_OUTLINE_MAX]

@@ -207,6 +207,23 @@ def test_stencil_sy_is_silk_not_paste():
     assert view_kind_for("board.gtl") == "copper"
 
 
+def test_prefer_pad_layer_is_tp_not_silk_or_copper_gangwang():
+    from gerber_ocr.view_layers import COORD_NAME, prefer_pad_layer_name, view_kind_for
+
+    names = [
+        COORD_NAME,
+        "DS2L02196A钢网-.GBR",
+        "DS2L02196A钢网-SY.GBR",
+        "DS2L02196A钢网-TP.GBR",
+    ]
+    assert view_kind_for(names[1]) == "copper"
+    assert view_kind_for(names[2]) == "silk"
+    assert view_kind_for(names[3]) == "paste"
+    assert prefer_pad_layer_name(names) == "DS2L02196A钢网-TP.GBR"
+    assert prefer_pad_layer_name(["坐标层", "board.gto", "board.gtl"]) == "board.gtl"
+    assert prefer_pad_layer_name(["silk.gto", "outline.gko"]) == ""
+
+
 def test_ds2_compose_uses_gerview_palette_not_magenta():
     from gerber_ocr.view_layers import (
         GERVIEW_ALPHA,
@@ -309,7 +326,7 @@ def test_layer_display_name_roles():
     assert layer_display_name("top.gtl", "copper") == "\u9876\u5c42\u7ebf\u8def"
     assert layer_display_name("top.gtp", "paste") == "\u9876\u5c42\u9521\u818f"
     assert layer_display_name("silk.gto", "silk") == "\u9876\u5c42\u4e1d\u5370"
-    assert layer_display_name("steel.gbr", "paste") == "\u9521\u818f"
+    assert layer_display_name("steel.gbr", "paste") == "\u710a\u76d8"
     assert layer_display_name(COORD_NAME, kind="coord") == COORD_NAME
     assert layer_display_name("mech.gm2") == "\u673a\u68b0\u5c422"
     assert layer_display_name("holes.drl") == "\u94bb\u5b54"

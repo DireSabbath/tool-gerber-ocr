@@ -35,7 +35,7 @@ def test_ds2_components_cover_board():
     result = run_pipeline(SAMPLES, do_ocr=False)
     assert result.components, "应聚类出元件"
     assert 50 < len(result.components) < 800
-    assert 400 <= len(result.components) <= 520
+    assert 80 <= len(result.components) <= 280
 
 
 @pytest.mark.gerber_data
@@ -310,7 +310,11 @@ def test_lamp_board_adapts_without_ocr():
 @pytest.mark.gerber_data
 def test_ds2_and_111_still_separate_roles():
     ds2 = guess_roles(collect_gerbers(SAMPLES))
-    assert ds2["silk"] and (ds2["pads"] or ds2["paste"])
+    assert ds2["silk"] and ds2["paste"] and ds2["pads"]
+    assert any("SY" in Path(p).name for p in ds2["silk"])
+    assert any("TP" in Path(p).name for p in ds2["paste"])
+    assert not any("TP" in Path(p).name for p in ds2["pads"])
+    assert any("钢网-" in Path(p).name and "TP" not in Path(p).name and "SY" not in Path(p).name for p in ds2["pads"])
     lv = guess_roles(collect_gerbers(SAMPLES_111))
     assert lv["silk"] and lv["pads"]
     assert Path(lv["silk"][0]).name.lower().find("gts") >= 0

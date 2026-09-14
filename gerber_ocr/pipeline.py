@@ -412,18 +412,8 @@ def run_pipeline(
             silk = paste or pads
             notes.append("未单独找到丝印层，OCR 将使用坐标层图形")
 
+        # YuHua: grab from 焊盘层 (paste/TP). Copper pours are not mixed in.
         components = components_from_layers(coord_layers, source="paste" if paste else "pads")
-        if pads and paste:
-            # 补充仅出现在 TP 层、且远离已有簇的焊盘
-            extra = components_from_layers(pads, source="pads")
-            seen = {(round(c.x, 2), round(c.y, 2)) for c in components}
-            for c in extra:
-                key = (round(c.x, 2), round(c.y, 2))
-                if any(abs(c.x - x) < 0.8 and abs(c.y - y) < 0.8 for x, y in seen):
-                    continue
-                components.append(c)
-                seen.add(key)
-            components.sort(key=lambda c: (-c.y, c.x))
         components = merge_single_pad_pairs(components)
         components = merge_lamp_quads(components)
         components = drop_nested_components(components)

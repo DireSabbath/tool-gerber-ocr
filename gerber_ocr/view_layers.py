@@ -190,7 +190,7 @@ def layer_display_name(name: str, view_kind: str = "", *, kind: str = "") -> str
         return by_ext[ext]
     vk = str(view_kind or "").lower()
     by_kind = {
-        'paste': "\u9521\u818f",
+        'paste': "\u710a\u76d8",
         'silk': "\u4e1d\u5370",
         'copper': "\u7ebf\u8def",
         'mask': "\u963b\u710a",
@@ -198,6 +198,31 @@ def layer_display_name(name: str, view_kind: str = "", *, kind: str = "") -> str
         "coord": COORD_NAME,
     }
     return by_kind.get(vk, "")
+
+
+def prefer_pad_layer_name(names: list[str]) -> str:
+    """YuHua grab layer: paste/TP 焊盘, else copper. Never silk, mask, outline, coord."""
+    paste = ""
+    copper = ""
+    other = ""
+    for raw in names or []:
+        name = str(raw or "")
+        if not name or name == COORD_NAME:
+            continue
+        kind = view_kind_for(name)
+        if kind in ("silk", "outline", "mask", "coord"):
+            continue
+        if kind == "paste":
+            if not paste:
+                paste = name
+            continue
+        if kind == "copper":
+            if not copper:
+                copper = name
+            continue
+        if not other:
+            other = name
+    return paste or copper or other
 
 
 def layer_side(layer: ViewLayer) -> str:

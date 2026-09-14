@@ -901,7 +901,6 @@ PASTE_HINTS = (
     "stp",
     "steel",
     "stencil",
-    "钢网",
     "solderpaste",
     "cream",
 )
@@ -991,7 +990,11 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
     parsed = [(p, parsed_map[str(p)]) for p in paths if str(p) in parsed_map]
     roles: dict[str, list[str]] = {"silk": [], "paste": [], "pads": [], "outline": []}
     remaining: list[tuple[str, GerberLayer]] = []
+    masks: list[str] = []
     by_path = {p: g for p, g in parsed}
+    # view_kind_for is the GerView role (钢网-TP=paste, 钢网-SY=silk, 钢网-=copper).
+    from .view_layers import view_kind_for, view_kind_from_function
+
     for p, g in parsed:
         name = Path(p).name
         low = name.lower()
@@ -999,25 +1002,26 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
         ext = _suffix(name)
         emb = _embedded_exts(g)
         ff = str(getattr(g, "file_function", "") or "").lower()
-        if "paste" in ff:
-            roles["paste"].append(p)
-            continue
-        if "legend" in ff or "silk" in ff:
-            roles["silk"].append(p)
-            continue
-        if "profile" in ff or "outline" in ff:
-            roles["outline"].append(p)
-            continue
         if "component" in ff:
-            continue
-        if "copper" in ff:
-            roles["pads"].append(p)
-            continue
-        if "mask" in ff or "resist" in ff:
-            roles["silk"].append(p)
             continue
         if ext in ("drl", "xln", "exc") or "drill" in low or "excellon" in low or "npth" in low:
             roles["pads"].append(p)
+            continue
+        vk = view_kind_from_function(ff, view_kind_for(p))
+        if vk == "paste":
+            roles["paste"].append(p)
+            continue
+        if vk == "silk":
+            roles["silk"].append(p)
+            continue
+        if vk == "outline":
+            roles["outline"].append(p)
+            continue
+        if vk == "copper":
+            roles["pads"].append(p)
+            continue
+        if vk == "mask" or "mask" in ff or "resist" in ff:
+            masks.append(p)
             continue
         if "solderpaste" in layers or "paste" in layers:
             roles["paste"].append(p)
@@ -1025,22 +1029,20 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
         if any(k in layers for k in ("silk", "overlay", "legend")):
             roles["silk"].append(p)
             continue
-        # 扩展名优先，避免 .gts 被当成锡膏、.gtl 被当成 paste
         if ext in ("gto", "gbo") or "gto" in emb or "gbo" in emb or "丝印" in name:
             roles["silk"].append(p)
             continue
-        # 钢网-SY.GBR；不要把 .gts 误判成 SY
         if re.search(r"(^|[^a-z])sy([^a-z]|$)", low):
             roles["silk"].append(p)
             continue
-        if ext in ("gtp", "gbp") or "gtp" in emb or "gbp" in emb:
+        if ext in ("gtp", "gbp", "gpt", "gpb") or "gtp" in emb or "gbp" in emb:
             roles["paste"].append(p)
             continue
         if ext in ("gtl", "gbl") or "gtl" in emb or "gbl" in emb:
             roles["pads"].append(p)
             continue
         if ext in ("gts", "gbs") or "gts" in emb or "gbs" in emb or _name_score(low, MASK_HINTS):
-            roles["silk"].append(p)
+            masks.append(p)
             continue
         if ext in ("gko", "gm1") or "gko" in emb or "gm1" in emb or _name_score(low, OUTLINE_HINTS):
             roles["outline"].append(p)
@@ -1048,8 +1050,11 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
         silk_s = _name_score(name, SILK_HINTS)
         paste_s = _name_score(name, PASTE_HINTS)
         pad_s = _name_score(name, PAD_HINTS)
-        if "tp" in low and "sy" not in low:
-            roles["pads"].append(p)
+        token = ""
+        if "-" in Path(name).stem:
+            token = Path(name).stem.rsplit("-", 1)[-1].strip().lower()
+        if token == "tp" or (re.search(r"(^|[^a-z])tp([^a-z]|$)", low) and "sy" not in low):
+            roles["paste"].append(p)
             continue
         if silk_s > paste_s and silk_s >= pad_s:
             roles["silk"].append(p)
@@ -1077,6 +1082,8 @@ def guess_roles(paths: list[str], parsed: dict | None = None) -> dict[str, list[
         else:
             roles["silk"].append(p)
 
+    if not roles["silk"] and masks:
+        roles["silk"] = list(masks)
     if not roles["silk"] and roles["paste"]:
         roles["silk"] = list(roles["paste"])
     if not roles["pads"] and not roles["paste"]:

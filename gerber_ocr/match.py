@@ -563,6 +563,9 @@ def _is_radial_array(comps: list[Component]) -> bool:
     # 拼板+QFP 的板（DS2）两脚很多，但不是环形灯珠阵列
     if any(c.pad_count >= 10 for c in comps):
         return False
+    # 焊盘层（钢网-TP）上 SOT/三脚件很多，也不是灯珠圆阵
+    if sum(1 for c in comps if c.pad_count == 3) >= 8:
+        return False
     two = sum(1 for c in comps if c.pad_count == 2)
     four_led = sum(
         1

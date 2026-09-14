@@ -49,6 +49,7 @@ sealed class MainForm : Form
     double _moveMm = 0.010;
     ArrayForm? _array;
     bool _coordSync;
+    readonly Dictionary<string, string> _layerViewKind = new(StringComparer.OrdinalIgnoreCase);
     double _crossX;
     double _crossY;
     string _tileTable = "";
@@ -1106,27 +1107,84 @@ sealed class MainForm : Form
 
     string FirstPadLayerName()
     {
+        string paste = "";
         string copper = "";
         string other = "";
         foreach (ListViewItem it in _layers.Items)
         {
             string t = LayerKey(it);
             if (IsCoordLayerName(t)) continue;
-            string low = t.ToLowerInvariant();
-            if (low.IndexOf("gko") >= 0 || low.IndexOf("gm1") >= 0) continue;
-            if (low.IndexOf("gto") >= 0 || low.IndexOf("gbo") >= 0) continue;
-            if (low.IndexOf(".gtp") >= 0 || low.IndexOf(".gbp") >= 0
-                || low.IndexOf("paste") >= 0 || t.IndexOf("\u94a2\u7f51") >= 0)
-                return t;
-            if (low.IndexOf(".gtl") >= 0 || low.IndexOf(".gbl") >= 0)
+            string vk = LayerViewKind(t);
+            if (vk == "silk" || vk == "outline" || vk == "mask" || vk == "coord")
+                continue;
+            if (vk == "paste" || IsPasteGrabName(t))
+            {
+                if (paste.Length == 0) paste = t;
+                continue;
+            }
+            if (vk == "copper" || IsCopperGrabName(t))
             {
                 if (copper.Length == 0) copper = t;
                 continue;
             }
+            if (IsSilkOrOutlineGrabName(t))
+                continue;
             if (other.Length == 0) other = t;
         }
+        if (paste.Length > 0) return paste;
         if (copper.Length > 0) return copper;
         return other;
+    }
+
+    string LayerViewKind(string key)
+    {
+        if (_layerViewKind.TryGetValue(key, out string? kind) && !string.IsNullOrEmpty(kind))
+            return kind;
+        return "";
+    }
+
+    static string LayerNameToken(string name)
+    {
+        string stem = Path.GetFileNameWithoutExtension(name ?? "") ?? "";
+        int i = stem.LastIndexOf('-');
+        if (i < 0 || i >= stem.Length - 1) return "";
+        return stem.Substring(i + 1).Trim().ToLowerInvariant();
+    }
+
+    static bool IsPasteGrabName(string t)
+    {
+        string low = t.ToLowerInvariant();
+        string token = LayerNameToken(t);
+        if (token == "sy") return false;
+        return low.IndexOf(".gtp", StringComparison.Ordinal) >= 0
+            || low.IndexOf(".gbp", StringComparison.Ordinal) >= 0
+            || low.IndexOf(".gpt", StringComparison.Ordinal) >= 0
+            || low.IndexOf(".gpb", StringComparison.Ordinal) >= 0
+            || low.IndexOf("paste", StringComparison.Ordinal) >= 0
+            || low.IndexOf("stencil", StringComparison.Ordinal) >= 0
+            || token == "tp";
+    }
+
+    static bool IsCopperGrabName(string t)
+    {
+        string low = t.ToLowerInvariant();
+        string token = LayerNameToken(t);
+        if (token == "tp" || token == "sy") return false;
+        return low.IndexOf(".gtl", StringComparison.Ordinal) >= 0
+            || low.IndexOf(".gbl", StringComparison.Ordinal) >= 0
+            || low.IndexOf("copper", StringComparison.Ordinal) >= 0
+            || t.IndexOf("\u94a2\u7f51") >= 0;
+    }
+
+    static bool IsSilkOrOutlineGrabName(string t)
+    {
+        string low = t.ToLowerInvariant();
+        string token = LayerNameToken(t);
+        return low.IndexOf("gko") >= 0 || low.IndexOf("gm1") >= 0
+            || low.IndexOf("gto") >= 0 || low.IndexOf("gbo") >= 0
+            || low.IndexOf("gts") >= 0 || low.IndexOf("gbs") >= 0
+            || low.IndexOf("silk") >= 0 || t.IndexOf("\u4e1d\u5370") >= 0
+            || token == "sy";
     }
 
     string SelectedLayerName()
@@ -3731,6 +3789,7 @@ sealed class MainForm : Form
     {
         _board.SetBoard(null);
         _layers.Items.Clear();
+        _layerViewKind.Clear();
         _coords.Items.Clear();
         _source = null;
         _layerName.Text = "";
@@ -4541,6 +4600,7 @@ sealed class MainForm : Form
     {
         string keepLayer = _layers.SelectedItems.Count > 0 ? LayerKey(_layers.SelectedItems[0]) : "";
         _layers.Items.Clear();
+        _layerViewKind.Clear();
         if (File.Exists(path))
         {
             foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
@@ -4550,6 +4610,8 @@ sealed class MainForm : Form
                 if (cols.Length < 2) continue;
                 string key = cols[0];
                 string label = cols.Length > 4 ? cols[4] : "";
+                if (cols.Length > 5 && cols[5].Length > 0)
+                    _layerViewKind[key] = cols[5];
                 string shown = (label.Length > 0 && label != key) ? label + "  " + key : key;
                 var item = new ListViewItem(new[] { shown, cols[1] });
                 item.Name = key;

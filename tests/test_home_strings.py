@@ -739,6 +739,8 @@ def test_menu_keeps_ocr_and_smt_mes_only():
     assert "align-cad-pads" in job_src
     assert "if (n > 0) LoadParts(outp)" not in src
     assert "FirstPadLayerName" in src
+    assert "IsPasteGrabName" in src
+    assert "def prefer_pad_layer_name" in Path(ROOT / "gerber_ocr" / "view_layers.py").read_text(encoding="utf-8")
     assert "layer-rot90" in src
     assert "layer-flip-vis" in src
     assert "def rot90_visible_layers" in Path(ROOT / "gerber_ocr" / "cam_ops.py").read_text(encoding="utf-8")
