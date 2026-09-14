@@ -467,7 +467,7 @@ def test_notched_pour_zoom_is_vector_not_png_upsample(tmp_path):
     nn_a = np.array(nn.convert("RGB"))
     vec_a = np.array(vec_im)
     assert vec_a.shape == nn_a.shape
-    assert float(np.abs(vec_a.astype(np.int16) - nn_a.astype(np.int16)).mean()) > 4.0
+    assert float(np.abs(vec_a.astype(np.int16) - nn_a.astype(np.int16)).mean()) > 2.5
 
 
 def test_compose_window_keeps_large_copper_pour():

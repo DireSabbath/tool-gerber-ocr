@@ -131,6 +131,7 @@ def _raster_gerber_layer(path, g, bounds, dpi, index):
         raster_kwargs_for,
         view_kind_for,
         view_kind_from_function,
+        GERVIEW_ALPHA,
     )
 
     kind = view_kind_from_function(getattr(g, "file_function", ""), view_kind_for(path))
@@ -153,13 +154,14 @@ def _raster_gerber_layer(path, g, bounds, dpi, index):
         parsed=g,
         view_kind=kind,
         count=len(g.flashes) + len(getattr(g, "draws", ()) or ()) + len(g.regions),
+        alpha=GERVIEW_ALPHA,
     )
     return layer, origin, ppm
 
 
 def _raster_dxf_layer(path, drawing, bounds, dpi, index):
     from .dxf_io import rasterize_dxf
-    from .view_layers import ViewLayer, color_for_filename
+    from .view_layers import GERVIEW_ALPHA, ViewLayer, color_for_filename
 
     img, origin, ppm, mask = rasterize_dxf(drawing, dpi=dpi, bounds=bounds)
     vis = mask > 20 if getattr(mask, "ndim", 0) == 2 else mask.max(axis=2) > 20
@@ -173,6 +175,7 @@ def _raster_dxf_layer(path, drawing, bounds, dpi, index):
         mask=vis,
         view_kind="silk",
         count=len(drawing.entities) + len(drawing.texts),
+        alpha=GERVIEW_ALPHA,
     )
     return layer, origin, ppm
 

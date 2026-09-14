@@ -20,13 +20,14 @@ COORD_NAME = "坐标层"
 COORD_COLOR = (255, 0, 0)
 BG = (0, 0, 0)
 
-# GerView pcbImagePanel defaults, sampled from the YuHua DS2L02196A screenshot
-# (left pane: brick-red copper/silk, blue-purple paste; not peach/magenta).
-GERVIEW_OUTLINE = (186, 176, 230)
-GERVIEW_COPPER = (176, 87, 80)
-GERVIEW_PASTE = (121, 80, 200)
-GERVIEW_SILK = (176, 87, 80)
-GERVIEW_MASK = (121, 80, 200)
+# GerberVS / gerbv pcbImagePanel: Color.FromArgb(alpha, r, g, b) then RenderLayer
+# SourceCopy into a temp bitmap and SourceOver onto the canvas (LibGer.dll).
+GERVIEW_ALPHA = 177
+GERVIEW_OUTLINE = (115, 115, 222)
+GERVIEW_COPPER = (255, 127, 115)
+GERVIEW_PASTE = (193, 0, 224)
+GERVIEW_SILK = (255, 127, 115)
+GERVIEW_MASK = (193, 0, 224)
 
 _PALETTE = [
     GERVIEW_OUTLINE,
@@ -54,6 +55,27 @@ def _role_token(name: str) -> str:
     if "-" in stem:
         return stem.rsplit("-", 1)[-1].strip().lower()
     return ""
+
+
+def gerview_over_black(rgb: tuple[int, int, int], alpha: int = GERVIEW_ALPHA) -> tuple[int, int, int]:
+    """Straight-alpha SourceOver onto black (GerView RenderLayer DrawImage)."""
+    a = max(0, min(255, int(alpha)))
+    return tuple(int(round(c * a / 255.0)) for c in rgb)
+
+
+def _src_over(rgb: np.ndarray, mask: np.ndarray, color: tuple[int, int, int], alpha: int) -> None:
+    if mask is None or not np.any(mask):
+        return
+    a = int(alpha)
+    if a >= 255:
+        rgb[mask] = color
+        return
+    if a <= 0:
+        return
+    src = np.array(color, dtype=np.float32)
+    dst = rgb[mask].astype(np.float32)
+    out = src * (a / 255.0) + dst * (1.0 - a / 255.0)
+    rgb[mask] = np.clip(np.round(out), 0, 255).astype(np.uint8)
 
 
 def color_for_filename(name: str, index: int) -> tuple[int, int, int]:
@@ -233,6 +255,7 @@ class ViewLayer:
     offset_x: float = 0.0
     offset_y: float = 0.0
     angle: float = 0.0
+    alpha: int = 255
 
     @property
     def hex_color(self) -> str:
@@ -478,6 +501,7 @@ def build_view_layers(
                 parsed=g,
                 view_kind=kind,
                 count=len(g.flashes) + len(getattr(g, "draws", ()) or ()) + len(g.regions),
+                alpha=GERVIEW_ALPHA,
             )
         )
     if dxfs:
@@ -511,6 +535,7 @@ def build_view_layers(
                     mask=mask > 20 if mask.ndim == 2 else mask.max(axis=2) > 20,
                     view_kind="silk",
                     count=len(drawing.entities) + len(drawing.texts),
+                    alpha=GERVIEW_ALPHA,
                 )
             )
     return out, origin, ppm
@@ -583,7 +608,7 @@ def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Im
         m = layer.display_mask()
         if m is None or m.shape != (h, w):
             continue
-        rgb[m] = layer.color
+        _src_over(rgb, m, layer.color, int(getattr(layer, "alpha", 255)))
     if negative:
         rgb = 255 - rgb
     return Image.fromarray(rgb, "RGB")
@@ -725,7 +750,7 @@ def compose_window(
             m = _mask_window(mask, crop_px, w, h)
         if m.shape != (h, w):
             continue
-        rgb[m] = layer.color
+        _src_over(rgb, m, layer.color, int(getattr(layer, "alpha", 255)))
     if negative:
         rgb = 255 - rgb
     return Image.fromarray(rgb, "RGB")

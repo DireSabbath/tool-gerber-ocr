@@ -209,10 +209,12 @@ def test_stencil_sy_is_silk_not_paste():
 
 def test_ds2_compose_uses_gerview_palette_not_magenta():
     from gerber_ocr.view_layers import (
+        GERVIEW_ALPHA,
         GERVIEW_COPPER,
         GERVIEW_PASTE,
         build_view_layers,
         compose_view,
+        gerview_over_black,
     )
 
     files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
@@ -221,17 +223,22 @@ def test_ds2_compose_uses_gerview_palette_not_magenta():
     assert kinds["silk"] == GERVIEW_COPPER
     assert kinds["paste"] == GERVIEW_PASTE
     assert kinds["copper"] == GERVIEW_COPPER
+    assert all(int(getattr(L, "alpha", 255)) == GERVIEW_ALPHA for L in layers if L.kind == "gerber")
     arr = np.array(compose_view(layers))
     mag = int(np.all(arr == (210, 32, 120), axis=2).sum())
-    salmon = int(np.all(arr == GERVIEW_COPPER, axis=2).sum())
-    purple = int(np.all(arr == GERVIEW_PASTE, axis=2).sum())
+    brick = gerview_over_black(GERVIEW_COPPER)
+    salmon = int(np.all(arr == brick, axis=2).sum())
+    purple = int(((arr[:, :, 2] > arr[:, :, 0] + 10) & (arr[:, :, 2] > 120)).sum())
     assert salmon > mag
     assert purple > 100
     assert arr.max() > 40
-    assert GERVIEW_COPPER == (176, 87, 80)
-    assert GERVIEW_PASTE == (121, 80, 200)
+    assert GERVIEW_COPPER == (255, 127, 115)
+    assert GERVIEW_PASTE == (193, 0, 224)
+    assert brick == (177, 88, 80)
     peach = int(np.all(arr == (224, 128, 112), axis=2).sum())
+    opaque = int(np.all(arr == (176, 87, 80), axis=2).sum())
     assert salmon > peach
+    assert salmon > opaque
 
 
 def test_gerview_raster_kwargs_draw_all_geometry():
@@ -250,6 +257,7 @@ def test_ds2_window_matches_yuhua_brick_red_and_blue_purple():
         GERVIEW_PASTE,
         build_view_layers,
         compose_window,
+        gerview_over_black,
     )
 
     files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
@@ -263,13 +271,14 @@ def test_ds2_window_matches_yuhua_brick_red_and_blue_purple():
         size=(800, 1000),
     )
     arr = np.array(img)
-    brick = int(np.all(arr == GERVIEW_COPPER, axis=2).sum())
-    purple = int(np.all(arr == GERVIEW_PASTE, axis=2).sum())
+    brick = int(np.all(arr == gerview_over_black(GERVIEW_COPPER), axis=2).sum())
+    purple = int(((arr[:, :, 2] > arr[:, :, 0] + 10) & (arr[:, :, 2] > 120)).sum())
     mag = int(np.all(arr == (210, 32, 120), axis=2).sum())
     peach = int(np.all(arr == (224, 128, 112), axis=2).sum())
     assert brick > mag
     assert brick > peach
     assert purple > 1000
+    assert GERVIEW_PASTE == (193, 0, 224)
 
 
 def test_ds2_silk_quality_raster_is_not_capped():
