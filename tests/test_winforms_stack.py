@@ -182,6 +182,11 @@ def test_winforms_project_is_gerview_stack():
     assert "EnsureTileServer" in src
     start_py = src[src.find("void StartPython") : src.find("sealed class PyResult")]
     assert "if (_aaPending)" in start_py
+    assert "请稍候" in start_py
+    assert "queued?.Invoke()" in start_py
+    assert "ClickThroughToolStrip" in src
+    assert "WmMouseActivate" in src
+    assert "_crossX" not in src
     req = src[src.find("void RequestAaTile") : src.find("string FacePng")]
     assert "foreach (var gpath in gerbers)" in req
     assert "RunTile" in req
@@ -310,6 +315,7 @@ def test_winforms_project_is_gerview_stack():
     assert "_crossY" not in src
     assert "OnLayerDoubleClick" in src
     assert "void SilkOcr()" in src
+    assert "void LocateSelected()" in src
     assert "ocr: true, after: AfterGerberImport" in src
     assert "item(file, Gv.ImportOrcad" not in src
     assert "item(job, Gv.Grab" not in src
