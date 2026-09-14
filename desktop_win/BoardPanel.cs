@@ -119,6 +119,7 @@ sealed class BoardPanel : Panel
     public bool FollowRot;
     public bool AdditiveMarquee;
     public bool CoordLayerOn = false;
+    public bool AllowPreviewPng = true;
     public string ClickTool = "select";
     public double CadScale = 1;
     public double CadMx = 1;
@@ -266,6 +267,42 @@ sealed class BoardPanel : Panel
         }
     }
 
+    public bool HasContent => _board != null || HasGerberPrims;
+
+    /// <summary>
+    /// Drop the preview PNG, vector geom, tiles and CAD marks so 清空图层
+    /// cannot leave the first composite as a ghost under an empty list.
+    /// </summary>
+    public void Unload()
+    {
+        HideCross();
+        DropAa();
+        DropFrame();
+        ClearGerberGeom();
+        GraphicPads.Clear();
+        ClearArrayGhosts();
+        Parts.Clear();
+        ShowMarkers = false;
+        ShowLabels = false;
+        CoordLayerOn = false;
+        GraphicMode = false;
+        GraphicLayer = "";
+        GraphicLayerVisible = true;
+        AllowPreviewPng = true;
+        PcbW = 0;
+        PcbH = 0;
+        PcbOx = 0;
+        PcbOy = 0;
+        Origin = new double[] { 0, 0, 1, 1 };
+        var old = _board;
+        _board = null;
+        old?.Dispose();
+        _userZoom = false;
+        FitView();
+        if (IsHandleCreated)
+            Invalidate();
+    }
+
     public void SetBoard(Bitmap? bmp, bool keepMarks = false)
     {
         HideCross();
@@ -275,7 +312,11 @@ sealed class BoardPanel : Panel
         _board = bmp;
         old?.Dispose();
         if (bmp == null)
+        {
             ClearGerberGeom();
+            GraphicPads.Clear();
+            ClearArrayGhosts();
+        }
         foreach (var gp in GraphicPads)
             gp.Tint = Color.Empty;
         if (!keepMarks)
@@ -578,7 +619,8 @@ sealed class BoardPanel : Panel
         {
             _fitting = false;
         }
-        if (IsHandleCreated)
+        // Empty board (after 清空图层) must not idle-redraw the last PNG tile.
+        if (IsHandleCreated && HasContent)
             ViewIdle?.Invoke();
     }
 
@@ -734,7 +776,7 @@ sealed class BoardPanel : Panel
             PresentAffineFrame(g, clip);
         else
         {
-            if (_aa != null)
+            if (_aa != null && AllowPreviewPng)
                 PaintAaFrame(clip);
             else
                 PaintBoardInto(_frameG!, clip);
@@ -780,6 +822,8 @@ sealed class BoardPanel : Panel
     {
         if (_board == null || vis.Width <= 0 || vis.Height <= 0)
             return;
+        if (!AllowPreviewPng)
+            return;
         // Preview PNG is GerView 1:1 placeholder only when no vector canvas
         // and Scale matches the sidecar ppm. Zoomed PNG upsample is the stairs.
         if (_aa != null)
@@ -811,7 +855,7 @@ sealed class BoardPanel : Panel
 
     void OverlayAa(Graphics g, int dx, int dy, float sx, float sy)
     {
-        if (_aa == null)
+        if (_aa == null || !AllowPreviewPng)
             return;
         AaTileOffset(out int ax, out int ay);
         g.PixelOffsetMode = PixelOffsetMode.None;

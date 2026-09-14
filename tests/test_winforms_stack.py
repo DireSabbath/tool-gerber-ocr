@@ -310,7 +310,9 @@ def test_winforms_project_is_gerview_stack():
     assert "_crossY" not in src
     assert "OnLayerDoubleClick" in src
     assert "void SilkOcr()" in src
-    assert "ocr: true, after: AfterGerberImport" in src
+    assert "ocr: false, after: AfterGerberImport" in src
+    assert "void AfterSilkOcr()" in src
+    assert "void Unload()" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "item(file, Gv.ImportOrcad" not in src
     assert "item(job, Gv.Grab" not in src
     assert "item(job, Gv.Recognize" not in src

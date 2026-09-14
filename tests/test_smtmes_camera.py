@@ -318,26 +318,32 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     bar = MAIN[MAIN.find("ToolStrip BuildToolbar") : MAIN.find("static ToolStripButton Btn")]
     assert 'Btn("抓坐标"' not in bar
     assert 'Btn("识别",' not in bar
-    assert 'Btn("识别丝印"' in bar
+    assert "Gv.SilkOcr" in bar
     assert 'Btn("导出"' in bar
     assert "item(job, Gv.Grab" not in MAIN
     assert "item(job, Gv.Recognize, SilkOcr)" not in MAIN
     assert "item(job, Gv.AutoMark, SilkOcr)" not in MAIN
     open_g = MAIN[MAIN.find("void OpenGerber") : MAIN.find("void ClearBoard")]
-    assert "ocr: true, after: AfterGerberImport" in open_g
+    assert "ocr: false, after: AfterGerberImport" in open_g
+    assert "extract: true" in open_g
     drop = MAIN[MAIN.find("void pcbImagePanel_DragDrop") : MAIN.find("OpenFileDialog ExplorerOpen")]
-    assert "ocr: true, after: AfterGerberImport" in drop
+    assert "ocr: false, after: AfterGerberImport" in drop
     after = MAIN[MAIN.find("void AfterGerberImport") : MAIN.find("void StartPreview")]
     assert "ApplyCoordLayerVisible" in after
     assert "ShowLabels = false" not in after
-    assert "识别完成" in after
+    assert "识别完成" not in after
+    assert "已抓取" in after
+    assert "识别丝印" in after
     silk = MAIN[MAIN.find("void SilkOcr()") : MAIN.find("void ExportAll()")]
     assert "silk-ocr" in silk
-    assert "ShowDialog" not in silk
+    assert "AfterSilkOcr" in silk
+    assert "ShowCoordTab" in silk
+    assert "导出 CSV 第一列" in silk
+    assert "OcrForm" not in silk
     assert "do_extract = bool(extract or do_ocr)" in PREVIEW
     assert "void MergeGerber" not in MAIN
     auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
-    assert "ocr: true, after: AfterGerberImport" in auto
+    assert "ocr: false, after: AfterGerberImport" in auto
     stage = MAIN[MAIN.find("void ApplyPreviewStage") : MAIN.find("void StartPython")]
     assert 'kind == "layer"' in stage
     assert "ShowMarkers = false" in stage
@@ -355,6 +361,37 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     req = MAIN[MAIN.find("void RequestAaTile") : MAIN.find("string FacePng")]
     assert "if (!fast && _board.AaCameraLive(dest))" in req
     assert "bool AaCameraLive" in BOARD
+    assert "_board.HasContent" in req
+    assert "AllowPreviewPng" in req
+    assert "epoch != _jobEpoch" in req
+
+
+def test_clear_board_drops_initial_preview_ghost() -> None:
+    """清空图层 must unload PNG/geom/tiles so the first composite cannot come back."""
+    clear = MAIN[MAIN.find("void ClearBoard()") : MAIN.find("void ShowLayerTab")]
+    assert "_jobEpoch++" in clear
+    assert "_previewPng = null" in clear
+    assert "_files = Array.Empty<string>()" in clear
+    assert "_source = null" in clear
+    assert "_board.Unload()" in clear
+    assert "_sub.Unload()" in clear
+    assert "_aaTimer.Stop()" in clear
+    assert "Gv.LayersCleared" in clear
+    assert "SetBoard(null)" not in clear
+    unload = BOARD[BOARD.find("public void Unload()") : BOARD.find("public void SetBoard")]
+    assert "ClearGerberGeom()" in unload
+    assert "GraphicPads.Clear()" in unload
+    assert "_board = null" in unload
+    assert "DropAa()" in unload
+    fit = BOARD[BOARD.find("public void FitView()") : BOARD.find("public PointF ClientToBoard")]
+    assert "HasContent" in fit
+    vis = BOARD[BOARD.find("void DrawBoardVis") : BOARD.find("void OverlayAa")]
+    assert "AllowPreviewPng" in vis
+    paint = BOARD[BOARD.find("void PaintBoard(Graphics g, Rectangle clip)") : BOARD.find("void DrawOverlays")]
+    assert "AllowPreviewPng" in paint
+    tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void RunExport")]
+    assert "AnyGerberLayerVisible" in tog
+    assert "AllowPreviewPng" in tog
 
 
 def _affine_frame_px(px, py, w, h, fscale, fvcx, fvcy, scale, vcx, vcy):
