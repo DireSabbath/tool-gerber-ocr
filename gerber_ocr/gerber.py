@@ -254,6 +254,24 @@ def _rotate_xy(x: float, y: float, deg: float) -> tuple[float, float]:
     return x * c - y * s, x * s + y * c
 
 
+def _aperture_local_outline(
+    kind: str, width: float, height: float
+) -> tuple[tuple[float, float], ...]:
+    """smt-mes `_rot_rect_corners` / stadium around the flash origin."""
+    k = str(kind or "C").upper()
+    w, h = abs(float(width)), abs(float(height))
+    if k in ("R", "M"):
+        hw, hh = max(w, 0.05) / 2.0, max(h, 0.05) / 2.0
+        return ((-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh))
+    if k == "O":
+        from .pad_geom import obround_poly
+
+        return tuple(obround_poly(0.0, 0.0, max(w, 0.05), max(h, 0.05)))
+    if k == "P":
+        return _regular_polygon_outline(max(w, h, 0.05), 6, 0.0)
+    return ()
+
+
 def _regular_polygon_outline(diameter: float, n: int, rot_deg: float = 0.0) -> tuple[tuple[float, float], ...]:
     """GerberVS CreatePolygonPath: regular n-gon on the flash diameter (local coords)."""
     n = max(3, int(n))
@@ -567,6 +585,11 @@ def parse_gerber_text(text: str, *, path: str = "memory") -> GerberLayer:
         out = outline
         if out and (abs(ls_x - 1.0) > 1e-12 or abs(ls_y - 1.0) > 1e-12):
             out = tuple((ox * ls_x, oy * ls_y) for ox, oy in out)
+        if abs(lr) > 1e-12:
+            if len(out) < 3:
+                out = _aperture_local_outline(kind, aw, ah)
+            if len(out) >= 3:
+                out = tuple(_rotate_xy(ox, oy, lr) for ox, oy in out)
         for px, py in sr_xy(gx, gy):
             flashes.append(Flash(current_layer, px, py, aw, ah, kind, dcode, out, fn, current_c, current_n, current_p))
 

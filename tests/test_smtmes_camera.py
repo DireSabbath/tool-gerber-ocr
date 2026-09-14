@@ -48,17 +48,18 @@ def test_cs_camera_is_smtmes_scale_vcx_vcy():
     assert "Math.Min(600.0, Math.Max(0.02" in wheel
     pan = BOARD[BOARD.find("void PcbImagePanel_MouseMove") : BOARD.find("void pcbImagePanel_MouseLeave")]
     pan_move = pan[pan.find("if (_panning)") : pan.find("if (_marquee)")]
+    assert "ViewIdle" in pan_move
     assert "_panVcx - (e.X - _panMouse.X) / sc" in pan_move
     assert "_panVcy + (e.Y - _panMouse.Y) / sc" in pan_move
-    assert "ViewIdle" in pan_move
+    assert "PanByScrollWindow" in pan_move
+    assert "Invalidate" in pan_move
     assert "PaintBoard" not in pan_move
-    assert "PanByScrollWindow" not in pan_move
     assert "ScrollWindowEx" not in BOARD
     assert "XorHair" not in BOARD
     assert "PatBlt" not in BOARD
     assert "RestoreHair" not in BOARD
     assert "_aaDest" not in BOARD
-    assert "_scratch" not in BOARD
+    assert "Bitmap? _scratch" in BOARD
     show = BOARD[BOARD.find("void ShowCrossAt") : BOARD.find("void HideCross")]
     assert "InvalidateHair" in show
     assert "CreateGraphics" not in show
@@ -72,13 +73,17 @@ def test_cs_camera_is_smtmes_scale_vcx_vcy():
     assert "_aa != null" in vis_png
     assert "Scale / Math.Max(Ppm" in vis_png
     overlay = BOARD[BOARD.find("void OverlayAa") : BOARD.find("void PaintAaFrame")]
-    assert "DrawImageUnscaled(_aa, 0, 0)" in overlay
+    assert "DrawImageUnscaled(_aa, ax, ay)" in overlay
+    assert "_aaVcx" in overlay
     req = MAIN[MAIN.find("void RequestAaTile") : MAIN.find("string FacePng")]
     assert "--bounds=" in req
     assert "VisibleWorld" in req
     assert "--src=" not in req
     assert "Math.Abs(_board.Scale - z)" in req
     assert "Math.Abs(_board.Vcx - vcx)" in req
+    assert "SetAaTile(tmp, z, vcx, vcy)" in req
+    assert "scaleStale" in req
+    assert "panStale" in req
     assert 'add_argument("--bounds"' in MAIN_PY
     tile = PREVIEW[PREVIEW.find("def write_aa_tile") :]
     assert "bounds_mm" in tile
@@ -167,3 +172,106 @@ def test_bounds_mm_zoom_is_not_png_upsample(tmp_path):
     nn = np.array(board.resize(dest, Image.Resampling.NEAREST).convert("RGB"))
     assert vec.max() > 40
     assert float(np.abs(vec.astype(np.int16) - nn.astype(np.int16)).mean()) > 4.0
+
+
+def test_yuhua_pan_offset_matches_smtmes_camera():
+    """Mouse dx,dy must move the last 1:1 tile by the same pixels as Vcx/Vcy."""
+    scale = 4.0
+    vcx, vcy = 10.0, -2.0
+    sdx, sdy = 40, -25
+    vcx2 = vcx - sdx / scale
+    vcy2 = vcy + sdy / scale
+    ax = int(round((vcx - vcx2) * scale))
+    ay = int(round((vcy2 - vcy) * scale))
+    assert ax == sdx
+    assert ay == sdy
+    off = BOARD[BOARD.find("void AaTileOffset") : BOARD.find("void PaintAaFrame")]
+    assert "(_aaVcx - Vcx) * Scale" in off
+    assert "(Vcy - _aaVcy) * Scale" in off
+    panfn = BOARD[BOARD.find("bool PanByScrollWindow") : BOARD.find("void DrawGdiHair")]
+    assert "DrawImageUnscaled(_frame, sdx, sdy)" in panfn
+    assert "g.DrawImage(_board" not in panfn
+
+
+def test_yuhua_pan_shifts_tile_instead_of_freezing(tmp_path):
+    gbx = tmp_path / "pad.gbx"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,1.6*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    meta = write_preview(gbx, png)
+    dest = (160, 120)
+    bounds = (-4.0, -3.0, 4.0, 3.0)
+    out = tmp_path / "tile.png"
+    assert (
+        write_aa_tile(
+            png,
+            out,
+            (0.0, 0.0, 1.0, 1.0),
+            dest,
+            gerber=gbx,
+            origin=meta["origin"],
+            ppm=meta["ppm"],
+            cache=png.with_suffix(".job.pkl"),
+            bounds_mm=bounds,
+        )
+        == "vector"
+    )
+    tile = np.array(Image.open(out).convert("L"))
+    ys, xs = np.where(tile > 40)
+    assert len(xs) > 20
+    cx, cy = float(xs.mean()), float(ys.mean())
+    sdx, sdy = 36, -18
+    shifted = Image.new("L", dest, 0)
+    shifted.paste(Image.fromarray(tile), (sdx, sdy))
+    arr = np.array(shifted)
+    ys2, xs2 = np.where(arr > 40)
+    assert abs(float(xs2.mean()) - (cx + sdx)) < 1.5
+    assert abs(float(ys2.mean()) - (cy + sdy)) < 1.5
+    # Frozen last PhotoImage (the #59 pan path) keeps the centroid still.
+    assert abs(float(xs.mean()) - (cx + sdx)) > 20
+
+
+def test_lr45_rect_flash_uses_rotated_outline_not_aabb():
+    from gerber_ocr.gerber import parse_gerber_text
+    from gerber_ocr.render import rasterize_layers
+
+    rotated = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10R,2.0X0.6*%\n%LR45.0*%\nD10*\nX0Y0D03*\nM02*\n",
+        path="rot.gbx",
+    )
+    axis = parse_gerber_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10R,2.0X0.6*%\nD10*\nX0Y0D03*\nM02*\n",
+        path="aabb.gbx",
+    )
+    flash = rotated.flashes[0]
+    assert flash.kind == "R"
+    assert len(flash.outline) == 4
+    dx = flash.outline[1][0] - flash.outline[0][0]
+    dy = flash.outline[1][1] - flash.outline[0][1]
+    assert abs(dx) > 0.2 and abs(dy) > 0.2
+    bounds = (-1.4, -1.4, 1.4, 1.4)
+    rot_img, _, _ = rasterize_layers(
+        [rotated], dpi=2540, pad_mm=0.0, bounds=bounds, size=(280, 280)
+    )
+    aabb_img, _, _ = rasterize_layers(
+        [axis], dpi=2540, pad_mm=0.0, bounds=bounds, size=(280, 280)
+    )
+    rot = np.array(rot_img) > 40
+    aabb = np.array(aabb_img) > 40
+    assert rot.any() and aabb.any()
+
+    def lit_bbox(m):
+        ys, xs = np.where(m)
+        return int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+
+    rw, rh = lit_bbox(rot)
+    aw, ah = lit_bbox(aabb)
+    assert aw > ah * 2
+    assert rh > ah * 1.4
+    xor = np.logical_xor(rot, aabb)
+    assert float(xor.sum()) / float((rot | aabb).sum()) > 0.25
+    fill = (ROOT / "gerber_ocr" / "render.py").read_text(encoding="utf-8")
+    body = fill[fill.find("def _fill_flash") : fill.find("def _join_draw")]
+    assert body.find("len(outline) >= 3") < body.find('kind == "R"')

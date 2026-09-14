@@ -21,16 +21,17 @@ def test_cs_viewport_is_whole_canvas_not_board_intersection():
     assert "dest = new Size(cw, ch)" in vis
     assert "Rectangle.Intersect(new Rectangle(dx, dy, dw, dh), ClientRectangle)" not in vis
     overlay = board[board.find("void OverlayAa") : board.find("void PaintAaFrame")]
-    assert "DrawImageUnscaled(_aa, 0, 0)" in overlay
+    assert "DrawImageUnscaled(_aa, ax, ay)" in overlay
     assert "_aaDest" not in overlay
     paint_aa = board[board.find("void PaintAaFrame") : board.find("void PaintBoardInto")]
-    assert "BlitRgb24(_aa, _frame, 0, 0, clip)" in paint_aa
+    assert "BlitRgb24(_aa, _frame, ax, ay, clip)" in paint_aa
     panfn = board[board.find("bool PanByScrollWindow") : board.find("void DrawGdiHair")]
-    assert "return sdx == 0 && sdy == 0" in panfn
+    assert "DrawImageUnscaled(_frame, sdx, sdy)" in panfn
     move = board[board.find("void PcbImagePanel_MouseMove") : board.find("void pcbImagePanel_MouseLeave")]
     pan_move = move[move.find("if (_panning)") : move.find("if (_marquee)")]
     assert "ViewIdle" in pan_move
     assert "PaintBoard" not in pan_move
+    assert "PanByScrollWindow" in pan_move
     wheel = board[board.find("void PcbImagePanel_MouseWheel") : board.find("void PcbImagePanel_Resize")]
     assert "Math.Pow(1.1" in wheel
     assert "DropAa()" not in wheel

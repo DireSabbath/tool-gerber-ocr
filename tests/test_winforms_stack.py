@@ -82,7 +82,8 @@ def test_winforms_project_is_gerview_stack():
     assert "ViewIdle" in pan_move
     assert "Vcx" in pan_move
     assert "PaintBoard" not in pan_move
-    assert "PanByScrollWindow" not in pan_move
+    assert "PanByScrollWindow" in pan_move
+    assert "Invalidate" in pan_move
     mq = move[move.find("if (_marquee)") :]
     assert "ShowCrossAt" in mq
     assert "NotifyCross" in mq
@@ -136,9 +137,9 @@ def test_winforms_project_is_gerview_stack():
     assert "ScrollWindowEx" not in src
     panfn = src[src.find("bool PanByScrollWindow") : src.find("void DrawGdiHair")]
     assert "SW_INVALIDATE" not in panfn
-    assert "DrawImageUnscaled(_frame" not in panfn
-    assert "_scratch" not in panfn
-    assert "return sdx == 0 && sdy == 0" in panfn
+    assert "DrawImageUnscaled(_frame, sdx, sdy)" in panfn
+    assert "_scratch" in panfn
+    assert "ScrollWindowEx" not in src
     assert "OnMono" not in panfn
     assert "Format24bppRgb" in src[src.find("void EnsureFrame") : src.find("void PresentFrame")]
     assert "HorizontalScroll.Visible" in src
@@ -190,6 +191,8 @@ def test_winforms_project_is_gerview_stack():
     assert "VisibleWorld" in req
     assert "--src=" not in req
     assert "ScaleFactorX <= 1.02f" not in req
+    assert "SetAaTile(tmp, z, vcx, vcy)" in req
+    assert "scaleStale" in req
     assert "public double Scale" in src
     assert "public double Vcx" in src
     assert "WorldToScreen" in src
