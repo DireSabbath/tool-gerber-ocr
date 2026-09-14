@@ -204,6 +204,8 @@ def test_desktop_chain_is_import_ocr_export() -> None:
     silk = main[main.find("void SilkOcr()") : main.find("void ExportAll()")]
     assert "silk-ocr" in silk
     assert "StartPreview(" in silk and "ocr: true" in silk
+    assert "_queuedJob = SilkOcr" in silk
+    assert "GraphicMode = false" in silk
     assert "do_extract = bool(extract or do_ocr)" in preview
     assert not (root / "gerber_ocr" / "job_cli.py").exists()
     exp = (root / "gerber_ocr" / "export.py").read_text(encoding="utf-8")

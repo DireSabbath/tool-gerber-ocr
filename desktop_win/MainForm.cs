@@ -32,6 +32,7 @@ sealed class MainForm : Form
     readonly Timer _aaFastTimer = new() { Interval = 16 };
     readonly Timer _aaTimer = new() { Interval = 120 };
     bool _busy;
+    Action? _queuedJob;
     bool _previewLive;
     bool _tileBusy;
     bool _aaPending;
@@ -187,6 +188,7 @@ sealed class MainForm : Form
         Controls.Add(toolbar);
         var menu = BuildMenu();
         menu.Dock = DockStyle.Top;
+        MainMenuStrip = menu;
         Controls.Add(menu);
         Controls.Add(_status);
         _status.Dock = DockStyle.Bottom;
@@ -240,7 +242,7 @@ sealed class MainForm : Form
 
     MenuStrip BuildMenu()
     {
-        var menu = new MenuStrip { BackColor = UiChrome.Bar, ForeColor = Color.White };
+        var menu = new ClickThroughMenuStrip { BackColor = UiChrome.Bar, ForeColor = Color.White };
         ToolStripMenuItem top(string t) => new ToolStripMenuItem(t) { ForeColor = Color.White };
         void item(ToolStripMenuItem parent, string t, Action click)
         {
@@ -295,7 +297,7 @@ sealed class MainForm : Form
 
     ToolStrip BuildToolbar()
     {
-        var bar = new ToolStrip
+        var bar = new ClickThroughToolStrip
         {
             GripStyle = ToolStripGripStyle.Hidden,
             BackColor = UiChrome.Bar,
@@ -492,8 +494,6 @@ sealed class MainForm : Form
             if (_meta.Text != meta)
                 _meta.Text = meta;
         }
-        _crossX = x;
-        _crossY = y;
     }
 
     bool IsCoordLayerName(string t)
@@ -754,10 +754,18 @@ sealed class MainForm : Form
             OpenGerber();
             return;
         }
+        if (_busy)
+        {
+            _queuedJob = SilkOcr;
+            _meta.Text = "正在处理，结束后识别丝印";
+            return;
+        }
         void afterOcr()
         {
+            _board.GraphicMode = false;
             _board.ShowMarkers = true;
             _board.ShowLabels = true;
+            ApplyCoordLayerVisible(true);
             RefreshCoordList();
             int named = 0;
             foreach (var p in _board.Parts)
@@ -889,7 +897,7 @@ sealed class MainForm : Form
 
     void AfterGerberImport()
     {
-        _board.GraphicMode = true;
+        _board.GraphicMode = _board.Parts.Count == 0;
         SyncGraphicLayer();
         ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
         RefreshCoordList();
@@ -963,7 +971,7 @@ sealed class MainForm : Form
             }
             bool parts = kind == "parts" || kind == "ocr" || kind == "done";
             ApplySidecar(Path.ChangeExtension(png, ".meta"), fallback, reloadParts: parts);
-            _board.GraphicMode = true;
+            _board.GraphicMode = !parts;
             SyncGraphicLayer();
             if (kind == "layer" || kind == "layers")
             {
@@ -987,7 +995,10 @@ sealed class MainForm : Form
     void StartPython(string arguments, string busyText, Action? after, Action<string>? live = null)
     {
         if (_busy)
+        {
+            _meta.Text = busyText + "（请稍候）";
             return;
+        }
         _busy = true;
         _meta.Text = busyText;
         var worker = new BackgroundWorker { WorkerReportsProgress = true };
@@ -1012,27 +1023,36 @@ sealed class MainForm : Form
         worker.RunWorkerCompleted += (_, e) =>
         {
             _busy = false;
-            if (e.Error != null)
-            {
-                _meta.Text = "失败: " + e.Error.Message;
-                return;
-            }
-            var rc = e.Result as PyResult;
-            if (rc != null && rc.Code != 0)
-            {
-                _meta.Text = "失败: " + (string.IsNullOrEmpty(rc.Error) ? ("exit " + rc.Code) : rc.Error);
-                return;
-            }
             try
             {
-                after?.Invoke();
+                if (e.Error != null)
+                {
+                    _meta.Text = "失败: " + e.Error.Message;
+                    return;
+                }
+                var rc = e.Result as PyResult;
+                if (rc != null && rc.Code != 0)
+                {
+                    _meta.Text = "失败: " + (string.IsNullOrEmpty(rc.Error) ? ("exit " + rc.Code) : rc.Error);
+                    return;
+                }
+                try
+                {
+                    after?.Invoke();
+                }
+                catch (Exception ex)
+                {
+                    _meta.Text = "失败: " + ex.Message;
+                }
             }
-            catch (Exception ex)
+            finally
             {
-                _meta.Text = "失败: " + ex.Message;
+                if (_aaPending)
+                    ScheduleAaTile();
+                var queued = _queuedJob;
+                _queuedJob = null;
+                queued?.Invoke();
             }
-            if (_aaPending)
-                ScheduleAaTile();
         };
         worker.RunWorkerAsync();
     }

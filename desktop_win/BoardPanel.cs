@@ -1601,6 +1601,11 @@ sealed class BoardPanel : Panel
     void SelectAtClient(Point client)
     {
         MmAtClient(client, out double x, out double y);
+        if (ShowMarkers && Parts.Count > 0 && SelectPartAt(client, x, y))
+        {
+            ToolFlash?.Invoke("picked");
+            return;
+        }
         if (GraphicMode)
         {
             if (string.IsNullOrEmpty(GraphicLayer))
@@ -1632,16 +1637,37 @@ sealed class BoardPanel : Panel
                 ToolFlash?.Invoke("pad-miss");
             return;
         }
+        SelectPartAt(client, x, y);
+    }
+
+    bool SelectPartAt(Point client, double x, double y)
+    {
         BoardPart? hit = null;
         foreach (var p in Parts)
         {
             CadWorld(p, out double px, out double py);
             CadBodySize(p, out double pw, out double ph);
-            if (HitsRotated(px, py, pw, ph, p.Rot + CadRot, x, y))
+            if (HitsRotated(px, py, pw, ph, p.Rot + CadRot, x, y) || HitsPartLabel(p, client))
                 hit = p;
         }
         foreach (var p in Parts)
             p.Selected = hit != null && ReferenceEquals(p, hit);
+        return hit != null;
+    }
+
+    bool HitsPartLabel(BoardPart p, Point client)
+    {
+        if (!ShowLabels || string.IsNullOrEmpty(p.Refdes))
+            return false;
+        CadWorld(p, out double px, out double py);
+        CadBodySize(p, out double pw, out double ph);
+        PointF[] box = WorldBoxScreen(px, py, pw, ph, p.Rot + CadRot);
+        if (box.Length == 0)
+            return false;
+        Size sz = TextRenderer.MeasureText(p.Refdes, Font);
+        var r = new Rectangle((int)Math.Floor(box[0].X), (int)Math.Floor(box[0].Y), Math.Max(sz.Width, 8), Math.Max(sz.Height, 8));
+        r.Inflate(2, 2);
+        return r.Contains(client);
     }
 
     public void SelectInMm(RectangleF mm)

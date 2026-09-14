@@ -182,6 +182,11 @@ def test_winforms_project_is_gerview_stack():
     assert "EnsureTileServer" in src
     start_py = src[src.find("void StartPython") : src.find("sealed class PyResult")]
     assert "if (_aaPending)" in start_py
+    assert "请稍候" in start_py
+    assert "queued?.Invoke()" in start_py
+    assert "ClickThroughToolStrip" in src
+    assert "WmMouseActivate" in src
+    assert "_crossX" not in src
     req = src[src.find("void RequestAaTile") : src.find("string FacePng")]
     assert "foreach (var gpath in gerbers)" in req
     assert "RunTile" in req
