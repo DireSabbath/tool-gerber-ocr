@@ -73,7 +73,7 @@ def test_winforms_reloads_each_preview_stage() -> None:
     assert '_emit_stage("parts"' in preview
     assert '_emit_stage("ocr"' in preview
     assert "void ApplyPreviewStage" in main
-    assert "live: msg => ApplyPreviewStage" in main
+    assert "ApplyPreviewStage(png, files[0], msg)" in main
     assert "StartsWith(\"stage=\"" in main
     assert "LoadBitmap(png, keepMarks: _previewLive)" in main
     assert "reloadParts: parts" in main

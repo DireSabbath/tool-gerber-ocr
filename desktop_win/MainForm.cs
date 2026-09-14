@@ -47,6 +47,11 @@ sealed class MainForm : Form
     readonly Dictionary<string, string> _layerViewKind = new(StringComparer.OrdinalIgnoreCase);
     double _cadOx;
     double _cadOy;
+    int _jobEpoch;
+    Button _tabLayers = null!;
+    Button _tabCoords = null!;
+    Panel _layerPage = null!;
+    Panel _coordPage = null!;
 
     public MainForm(Args args)
     {
@@ -128,24 +133,12 @@ sealed class MainForm : Form
         var layerPage = WrapList("图层", "数量", _layers);
         var coordPage = WrapList("位号", "X / Y", _coords);
         coordPage.Visible = false;
-        tabLayers.Click += (_, _) =>
-        {
-            layerPage.Visible = true;
-            coordPage.Visible = false;
-            tabLayers.BackColor = UiChrome.Header;
-            tabLayers.ForeColor = UiChrome.Yellow;
-            tabCoords.BackColor = UiChrome.FlatBtn;
-            tabCoords.ForeColor = UiChrome.Text;
-        };
-        tabCoords.Click += (_, _) =>
-        {
-            layerPage.Visible = false;
-            coordPage.Visible = true;
-            tabCoords.BackColor = UiChrome.Header;
-            tabCoords.ForeColor = UiChrome.Yellow;
-            tabLayers.BackColor = UiChrome.FlatBtn;
-            tabLayers.ForeColor = UiChrome.Text;
-        };
+        _tabLayers = tabLayers;
+        _tabCoords = tabCoords;
+        _layerPage = layerPage;
+        _coordPage = coordPage;
+        tabLayers.Click += (_, _) => ShowLayerTab();
+        tabCoords.Click += (_, _) => ShowCoordTab();
         tabBar.Controls.Add(tabLayers);
         tabBar.Controls.Add(tabCoords);
 
@@ -274,7 +267,7 @@ sealed class MainForm : Form
         menu.Items.Add(view);
 
         var job = top("识别");
-        item(job, "识别丝印", SilkOcr);
+        item(job, Gv.SilkOcr, SilkOcr);
         menu.Items.Add(job);
 
         _board.ContextMenuStrip = BoardContext();
@@ -304,11 +297,12 @@ sealed class MainForm : Form
             ForeColor = Color.White,
             Renderer = new DarkToolStripRenderer(),
             Padding = new Padding(4, 2, 4, 2),
+            ShowItemToolTips = true,
         };
         bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
-        bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard));
-        bar.Items.Add(Btn("识别丝印", Color.FromArgb(58, 138, 74), SilkOcr));
-        bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll));
+        bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard, "卸掉当前 Gerber，画布回到空白"));
+        bar.Items.Add(Btn(Gv.SilkOcr, Color.FromArgb(58, 138, 74), SilkOcr, Gv.SilkTip));
+        bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll, "导出带位号的 CSV / Excel / 位号图 PDF"));
         return bar;
     }
 
@@ -367,18 +361,54 @@ sealed class MainForm : Form
             return;
         if (dlg.FileNames == null || dlg.FileNames.Length == 0)
             return;
-        StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport, extract: true);
+        StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport, extract: true);
     }
 
     void ClearBoard()
     {
-        _board.SetBoard(null);
+        _jobEpoch++;
+        _busy = false;
+        _queuedJob = null;
+        _aaFastTimer.Stop();
+        _aaTimer.Stop();
+        _aaPending = false;
+        _previewPng = null;
+        _files = Array.Empty<string>();
+        _source = null;
+        _previewLive = false;
+        _sideFilter = false;
+        _coordSide = "";
         _layers.Items.Clear();
         _layerViewKind.Clear();
         _coords.Items.Clear();
-        _source = null;
         _layerName.Text = "";
+        _board.Unload();
+        _sub.Unload();
+        _aaFastTimer.Stop();
+        _aaTimer.Stop();
+        _split.Panel2Collapsed = true;
         ResetCadOverlay();
+        Flash(Gv.LayersCleared);
+    }
+
+    void ShowLayerTab()
+    {
+        _layerPage.Visible = true;
+        _coordPage.Visible = false;
+        _tabLayers.BackColor = UiChrome.Header;
+        _tabLayers.ForeColor = UiChrome.Yellow;
+        _tabCoords.BackColor = UiChrome.FlatBtn;
+        _tabCoords.ForeColor = UiChrome.Text;
+    }
+
+    void ShowCoordTab()
+    {
+        _layerPage.Visible = false;
+        _coordPage.Visible = true;
+        _tabCoords.BackColor = UiChrome.Header;
+        _tabCoords.ForeColor = UiChrome.Yellow;
+        _tabLayers.BackColor = UiChrome.FlatBtn;
+        _tabLayers.ForeColor = UiChrome.Text;
     }
 
     static void StyleList(ListView lv)
@@ -653,7 +683,7 @@ sealed class MainForm : Form
         Flash(Gv.AllSides);
     }
 
-    static ToolStripButton Btn(string text, Color bg, Action click)
+    static ToolStripButton Btn(string text, Color bg, Action click, string? tip = null)
     {
         var b = new ToolStripButton(text)
         {
@@ -663,6 +693,8 @@ sealed class MainForm : Form
             AutoSize = true,
             Padding = new Padding(8, 2, 8, 2),
         };
+        if (!string.IsNullOrEmpty(tip))
+            b.ToolTipText = tip;
         b.Click += (_, _) => click();
         return b;
     }
@@ -677,7 +709,7 @@ sealed class MainForm : Form
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        StartPreview(files, ocr: true, after: AfterGerberImport);
+        StartPreview(files, ocr: false, after: AfterGerberImport, extract: true);
     }
 
     OpenFileDialog ExplorerOpen(string title, string filter, bool multi = false)
@@ -700,7 +732,7 @@ sealed class MainForm : Form
         string? sample = GuessSampleGerber();
         if (!string.IsNullOrEmpty(sample))
         {
-            StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport);
+            StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport, extract: true);
         }
     }
 
@@ -751,7 +783,15 @@ sealed class MainForm : Form
     {
         if (string.IsNullOrEmpty(_source))
         {
-            OpenGerber();
+            using var dlg = ExplorerOpen(
+                Gv.FileImport,
+                Gv.Rs274 + "|*.gbx;*.gbr;*.ger;*.gtl;*.gbl;*.gto;*.gbo;*.gtp;*.gbp;*.gts;*.gbs;*.gko;*.pho;*.art;*.gm1;*.gd1;*.gml;*.*|*.*|*.*",
+                true);
+            if (dlg.ShowDialog(this) != DialogResult.OK)
+                return;
+            if (dlg.FileNames == null || dlg.FileNames.Length == 0)
+                return;
+            StartPreview(dlg.FileNames, ocr: true, after: AfterSilkOcr, extract: true);
             return;
         }
         if (_busy)
@@ -760,23 +800,9 @@ sealed class MainForm : Form
             _meta.Text = "正在处理，结束后识别丝印";
             return;
         }
-        void afterOcr()
-        {
-            _board.GraphicMode = false;
-            _board.ShowMarkers = true;
-            _board.ShowLabels = true;
-            ApplyCoordLayerVisible(true);
-            RefreshCoordList();
-            int named = 0;
-            foreach (var p in _board.Parts)
-            {
-                if (!string.IsNullOrEmpty(p.Refdes)) named++;
-            }
-            _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count;
-        }
         if (_board.Parts.Count == 0)
         {
-            StartPreview(new[] { _source! }, ocr: true, after: afterOcr, extract: true);
+            StartPreview(new[] { _source! }, ocr: true, after: AfterSilkOcr, extract: true);
             return;
         }
         string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
@@ -786,12 +812,71 @@ sealed class MainForm : Form
         sb.Append(Q(plc)).Append(" -o ").Append(Q(outp)).Append(PreviewCacheArg());
         if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
             sb.Append(" --gerber ").Append(Q(_source!));
-        StartPython(sb.ToString(), "识别丝印", () =>
+        StartPython(sb.ToString(), Gv.SilkOcr, () =>
         {
             if (File.Exists(outp))
                 LoadParts(outp);
-            afterOcr();
+            AfterSilkOcr();
         });
+    }
+
+    void AfterSilkOcr()
+    {
+        _board.GraphicMode = false;
+        EnsureSilkLayerVisible();
+        ApplyCoordLayerVisible(true);
+        _board.ShowMarkers = true;
+        _board.ShowLabels = true;
+        RefreshCoordList();
+        ShowCoordTab();
+        int named = 0;
+        var samples = new List<string>();
+        foreach (var p in _board.Parts)
+        {
+            if (string.IsNullOrEmpty(p.Refdes))
+                continue;
+            named++;
+            if (samples.Count < 3 && !samples.Contains(p.Refdes))
+                samples.Add(p.Refdes);
+        }
+        if (named == 0)
+        {
+            _meta.Text = Gv.SilkNone;
+            return;
+        }
+        string like = samples.Count > 0 ? string.Join("、", samples) : "R12";
+        _meta.Text = "丝印识别 " + named + "/" + _board.Parts.Count
+            + "：已把板上文字写成位号（如 " + like + "）。导出 CSV 第一列就是这些名字。";
+    }
+
+    void EnsureSilkLayerVisible()
+    {
+        foreach (ListViewItem it in _layers.Items)
+        {
+            string key = LayerKey(it);
+            if (IsCoordLayerName(key))
+                continue;
+            string vk = LayerViewKind(key);
+            if (vk != "silk" && !IsSilkName(key))
+                continue;
+            if ((it.Tag as string) == "0")
+            {
+                it.Tag = "1";
+                _layers.Invalidate(it.Bounds);
+                _board.SetGerberLayerVisible(key, true);
+            }
+        }
+        if (_board.HasGerberPrims)
+            _board.InvalidateVectorFrame();
+    }
+
+    static bool IsSilkName(string t)
+    {
+        string low = (t ?? "").ToLowerInvariant();
+        return low.IndexOf(".gto", StringComparison.Ordinal) >= 0
+            || low.IndexOf(".gbo", StringComparison.Ordinal) >= 0
+            || low.IndexOf("silk", StringComparison.Ordinal) >= 0
+            || LayerNameToken(t) == "sy";
     }
 
     void ExportAll() => RunExport(pdfOnly: false);
@@ -901,13 +986,8 @@ sealed class MainForm : Form
         SyncGraphicLayer();
         ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
         RefreshCoordList();
-        int named = 0;
-        foreach (var p in _board.Parts)
-        {
-            if (!string.IsNullOrEmpty(p.Refdes)) named++;
-        }
         if (_board.Parts.Count > 0)
-            _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count;
+            _meta.Text = "已抓取 " + _board.Parts.Count + " 个焊盘坐标。点「识别丝印」读取板上 R12、C10 等文字，写到位号后再导出。";
         else if (_board.GraphicPads.Count > 0)
             _meta.Text = Gv.GraphicMarquee;
         else
@@ -918,6 +998,7 @@ sealed class MainForm : Form
     {
         if (files.Length == 0)
             return;
+        int epoch = _jobEpoch;
         _source = files[0];
         _files = files;
         _previewLive = false;
@@ -934,9 +1015,11 @@ sealed class MainForm : Form
             sb.Append(" --side=").Append(_side);
         foreach (var f in files)
             sb.Append(' ').Append(Q(f));
-        string busy = ocr ? "识别中" : (extract ? "抓取坐标中" : "数据准备中");
+        string busy = ocr ? Gv.SilkOcr : (extract ? "抓取坐标中" : "数据准备中");
         StartPython(sb.ToString(), busyText: busy, after: () =>
         {
+            if (_jobEpoch != epoch)
+                return;
             if (File.Exists(png))
             {
                 _previewPng = png;
@@ -949,7 +1032,12 @@ sealed class MainForm : Form
             }
             ScheduleAaTile();
             after?.Invoke();
-        }, live: msg => ApplyPreviewStage(png, files[0], msg));
+        }, live: msg =>
+        {
+            if (_jobEpoch != epoch)
+                return;
+            ApplyPreviewStage(png, files[0], msg);
+        });
     }
 
     void ApplyPreviewStage(string png, string fallback, string msg)
@@ -999,6 +1087,7 @@ sealed class MainForm : Form
             _meta.Text = busyText + "（请稍候）";
             return;
         }
+        int epoch = _jobEpoch;
         _busy = true;
         _meta.Text = busyText;
         var worker = new BackgroundWorker { WorkerReportsProgress = true };
@@ -1008,6 +1097,8 @@ sealed class MainForm : Form
         };
         worker.ProgressChanged += (_, e) =>
         {
+            if (epoch != _jobEpoch)
+                return;
             if (e.UserState is not string s || s.Length == 0)
                 return;
             if (s.StartsWith("stage=", StringComparison.Ordinal))
@@ -1022,6 +1113,8 @@ sealed class MainForm : Form
         };
         worker.RunWorkerCompleted += (_, e) =>
         {
+            if (epoch != _jobEpoch)
+                return;
             _busy = false;
             try
             {
@@ -1370,6 +1463,7 @@ sealed class MainForm : Form
         }
         SyncCoordLayerRow();
         SyncGraphicLayer();
+        _board.AllowPreviewPng = AnyGerberLayerVisible();
     }
 
     void SyncCoordLayerRow()
@@ -1678,31 +1772,6 @@ sealed class MainForm : Form
         }
     }
 
-    void LocateSelected()
-    {
-        BoardPart? hit = null;
-        foreach (var p in _board.Parts)
-        {
-            if (p.Selected)
-            {
-                hit = p;
-                break;
-            }
-        }
-        if (hit == null && _board.Parts.Count > 0)
-            hit = _board.Parts[0];
-        if (hit == null)
-            return;
-        _board.ShowMarkers = true;
-        _board.ShowLabels = true;
-        _board.CadWorld(hit, out double hx, out double hy);
-        _board.CadDrawSize(hit, out double hw0, out double hh0);
-        double hw = Math.Max(Math.Abs(hw0), 1.6);
-        double hh = Math.Max(Math.Abs(hh0), 1.6);
-        _board.ZoomToMm(hx - hw, hy - hh, hx + hw, hy + hh);
-        Flash(Gv.Selected);
-    }
-
     void RefreshCoordList()
     {
         _coordSync = true;
@@ -1750,13 +1819,15 @@ sealed class MainForm : Form
             _board.InvalidateVectorFrame();
             return;
         }
+        if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng) || !_board.HasContent)
+            return;
+        if (!_board.AllowPreviewPng)
+            return;
         if (_tileBusy)
         {
             _aaPending = true;
             return;
         }
-        if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng))
-            return;
         if (!_board.VisibleWorld(out double xmin, out double ymin, out double xmax, out double ymax, out Size dest))
             return;
         if (!fast && _board.AaCameraLive(dest))
@@ -1764,6 +1835,7 @@ sealed class MainForm : Form
         double z = _board.Scale;
         double vcx = _board.Vcx;
         double vcy = _board.Vcy;
+        int epoch = _jobEpoch;
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-aa.png");
         var sb = new StringBuilder();
         sb.AppendFormat(
@@ -1807,6 +1879,8 @@ sealed class MainForm : Form
             void apply()
             {
                 _tileBusy = false;
+                if (epoch != _jobEpoch || string.IsNullOrEmpty(_previewPng))
+                    return;
                 var rc = e.Result as PyResult;
                 bool scaleStale = Math.Abs(_board.Scale - z) > 1e-4;
                 bool panStale = Math.Abs(_board.Vcx - vcx) > 1e-4
@@ -1932,10 +2006,23 @@ sealed class MainForm : Form
             return;
         }
         _board.SetGerberLayerVisible(key, on);
-        if (_board.HasGerberPrims)
+        _board.AllowPreviewPng = AnyGerberLayerVisible();
+        if (_board.HasGerberPrims || !_board.AllowPreviewPng)
             _board.InvalidateVectorFrame();
         Flash(on ? Gv.LayerShown : Gv.LayerHidden);
         SyncGraphicLayer();
+    }
+
+    bool AnyGerberLayerVisible()
+    {
+        foreach (ListViewItem it in _layers.Items)
+        {
+            if (IsCoordLayerName(LayerKey(it)))
+                continue;
+            if ((it.Tag as string) != "0")
+                return true;
+        }
+        return false;
     }
 
     void RunExport(bool pdfOnly)

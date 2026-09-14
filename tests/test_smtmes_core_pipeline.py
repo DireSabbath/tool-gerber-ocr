@@ -199,13 +199,15 @@ def test_desktop_chain_is_import_ocr_export() -> None:
     main = (root / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
     open_g = main[main.find("void OpenGerber") : main.find("void ClearBoard")]
-    assert "ocr: true, after: AfterGerberImport" in open_g
+    assert "ocr: false, after: AfterGerberImport" in open_g
     assert "extract: true" in open_g
     silk = main[main.find("void SilkOcr()") : main.find("void ExportAll()")]
     assert "silk-ocr" in silk
     assert "StartPreview(" in silk and "ocr: true" in silk
+    assert "AfterSilkOcr" in silk
     assert "_queuedJob = SilkOcr" in silk
     assert "GraphicMode = false" in silk
+    assert "已抓取" in main[main.find("void AfterGerberImport") : main.find("void StartPreview")]
     assert "do_extract = bool(extract or do_ocr)" in preview
     assert not (root / "gerber_ocr" / "job_cli.py").exists()
     exp = (root / "gerber_ocr" / "export.py").read_text(encoding="utf-8")
