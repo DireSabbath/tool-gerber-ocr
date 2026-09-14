@@ -361,7 +361,7 @@ sealed class MainForm : Form
         item(view, Gv.HideArray, () => { _board.HideArray = !_board.HideArray; _sub.HideArray = _board.HideArray; _board.Invalidate(); _sub.Invalidate(); Flash(Gv.HideArray); });
         item(view, Gv.Measure, BeginMeasure);
         item(view, Gv.PickColor, PickLayerColor);
-        item(view, Gv.CoordLayer, () => { _board.CoordLayerOn = !_board.CoordLayerOn; _board.ShowMarkers = _board.CoordLayerOn; Flash(Gv.CoordLayer); });
+        item(view, Gv.CoordLayer, () => ToggleCoordLayer());
         item(view, Gv.MirrorFront, () => {
             if (!HasCadOverlay()) _board.MirrorFront();
             RefreshCoordList();
@@ -1087,7 +1087,7 @@ sealed class MainForm : Form
     void ReloadPreviewCore(bool reloadParts)
     {
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng)) return;
-        LoadBitmap(_previewPng!);
+        LoadBitmap(_previewPng!, keepMarks: true);
         ApplySidecar(Path.ChangeExtension(_previewPng!, ".meta"), _source ?? "", reloadParts);
         ScheduleAaTile();
     }
@@ -4129,8 +4129,7 @@ sealed class MainForm : Form
     {
         _board.GraphicMode = true;
         SyncGraphicLayer();
-        _board.ShowMarkers = _board.CoordLayerOn && (_board.Parts.Count > 0 || _board.PcbW > 0.01);
-        _board.ShowLabels = false;
+        ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
         RefreshCoordList();
         int named = 0;
         foreach (var p in _board.Parts)
@@ -4211,8 +4210,7 @@ sealed class MainForm : Form
             }
             else if (parts)
             {
-                _board.ShowMarkers = _board.CoordLayerOn;
-                _board.ShowLabels = false;
+                ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
                 RefreshCoordList();
             }
             if (kind == "layer" || kind == "layers")
@@ -4585,7 +4583,21 @@ sealed class MainForm : Form
                 break;
             }
         }
+        SyncCoordLayerRow();
         SyncGraphicLayer();
+    }
+
+    void SyncCoordLayerRow()
+    {
+        string n = _board.Parts.Count.ToString(CultureInfo.InvariantCulture);
+        foreach (ListViewItem it in _layers.Items)
+        {
+            if (!IsCoordLayerName(LayerKey(it))) continue;
+            it.Tag = _board.CoordLayerOn ? "1" : "0";
+            if (it.SubItems.Count > 1)
+                it.SubItems[1].Text = n;
+            break;
+        }
     }
 
     void SyncGraphicLayer()
@@ -4685,12 +4697,35 @@ sealed class MainForm : Form
         bool on = (row.Tag as string) != "1";
         row.Tag = on ? "1" : "0";
         _layers.Invalidate(row.Bounds);
-        _board.SetGerberLayerVisible(LayerKey(row), on);
+        string key = LayerKey(row);
+        if (IsCoordLayerName(key))
+        {
+            ApplyCoordLayerVisible(on);
+            SyncGraphicLayer();
+            return;
+        }
+        _board.SetGerberLayerVisible(key, on);
         if (_board.HasGerberPrims)
             _board.InvalidateVectorFrame();
-        string extra = "--layer " + Q(LayerKey(row)) + " --visible " + (on ? "1" : "0");
+        string extra = "--layer " + Q(key) + " --visible " + (on ? "1" : "0");
         RunCam("set-visible", extra, on ? Gv.LayerShown : Gv.LayerHidden);
         SyncGraphicLayer();
+    }
+
+    void ToggleCoordLayer()
+    {
+        ApplyCoordLayerVisible(!_board.CoordLayerOn);
+        Flash(Gv.CoordLayer);
+    }
+
+    void ApplyCoordLayerVisible(bool on)
+    {
+        _board.CoordLayerOn = on;
+        _board.ShowMarkers = on;
+        _board.ShowLabels = on;
+        SyncCoordLayerRow();
+        if (_board.IsHandleCreated)
+            _board.Invalidate();
     }
 
     void FinishProgramImport(string outp)
@@ -4846,6 +4881,7 @@ sealed class MainForm : Form
         if (!File.Exists(path))
         {
             RefreshCoordList();
+            SyncCoordLayerRow();
             return;
         }
         foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
@@ -4897,6 +4933,7 @@ sealed class MainForm : Form
             _board.Parts.Add(p);
         }
         RefreshCoordList();
+        SyncCoordLayerRow();
     }
 
     void LoadGraphics(string path)

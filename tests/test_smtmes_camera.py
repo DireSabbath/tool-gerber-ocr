@@ -327,8 +327,8 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     drop = MAIN[MAIN.find("void pcbImagePanel_DragDrop") : MAIN.find("OpenFileDialog ExplorerOpen")]
     assert "ocr: true, after: AfterGerberImport" in drop
     after = MAIN[MAIN.find("void AfterGerberImport") : MAIN.find("void StartPreview")]
-    assert "ShowLabels = false" in after
-    assert "ShowMarkers = _board.CoordLayerOn" in after
+    assert "ApplyCoordLayerVisible" in after
+    assert "ShowLabels = false" not in after
     assert "识别完成" in after
     silk = MAIN[MAIN.find("void SilkOcr()") : MAIN.find("void ExportAll()")]
     assert "silk-ocr" in silk
@@ -342,6 +342,15 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert 'kind == "layer"' in stage
     assert "ShowMarkers = false" in stage
     assert "ShowLabels = false" in stage
+    assert "ApplyCoordLayerVisible" in stage
+    reload = MAIN[MAIN.find("void ReloadPreviewCore") : MAIN.find("bool IsCoordLayerName")]
+    assert "keepMarks: true" in reload
+    assert "FitView" not in reload
+    tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void FinishProgramImport")]
+    assert "IsCoordLayerName" in tog
+    assert "ApplyCoordLayerVisible" in tog
+    assert tog.find("IsCoordLayerName") < tog.find("RunCam")
+    assert "ShowLabels = on" in MAIN[MAIN.find("void ApplyCoordLayerVisible") : MAIN.find("void FinishProgramImport")]
     sched = MAIN[MAIN.find("void ScheduleAaTile") : MAIN.find("void RequestAaTile")]
     assert "_aaFastTimer.Start()" not in sched
     assert "_aaTimer.Start()" in sched
