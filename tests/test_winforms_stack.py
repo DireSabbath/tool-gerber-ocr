@@ -309,6 +309,7 @@ def test_winforms_project_is_gerview_stack():
     assert "PulseFind" in src
     assert "OnLayerDoubleClick" in src
     assert "void SilkOcr()" in src
+    assert "void LocateSelected()" in src
     assert "ocr: true, after: AfterGerberImport" in src
     assert "item(file, Gv.ImportOrcad" not in src
     assert "item(job, Gv.Grab" not in src
