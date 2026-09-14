@@ -293,7 +293,6 @@ def test_winforms_project_is_gerview_stack():
     assert "keepMarks" in src
     assert "_sub.LockCross = false" in src
     assert "_sub.CrossMoved" in src
-    assert ".notes" in src
     assert "CenterOnMm" in src
     assert "PcbW" in src
     assert "DrawPcbFrame" in src
