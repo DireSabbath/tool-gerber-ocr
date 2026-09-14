@@ -379,7 +379,7 @@ def save_preview_outputs(
 ) -> dict:
     from .job_ops import dump_plc
     from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, overlay_draw_kind, pad_overlay_prims
-    from .view_layers import compose_view, gerview_geom_text, layer_display_name
+    from .view_layers import COORD_NAME, compose_view, gerview_geom_text, layer_display_name
 
     wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
     if "layers" in wanted:
@@ -389,15 +389,22 @@ def save_preview_outputs(
     placements = list(placements or [])
     origin_l = [float(x) for x in origin]
     layer_rows = []
+    n_parts = len(placements)
     for layer in layers:
+        kind = getattr(layer, "kind", "")
+        is_coord = kind == "coord" or getattr(layer, "name", "") == COORD_NAME
+        count = n_parts if is_coord else int(getattr(layer, "count", 0) or 0)
+        visible = bool(getattr(layer, "visible", True))
+        if is_coord:
+            visible = bool(getattr(layer, "visible", False))
         layer_rows.append(
             {
                 "name": layer.name,
-                "count": int(getattr(layer, "count", 0) or 0),
-                "kind": getattr(layer, "kind", ""),
-                "visible": bool(getattr(layer, "visible", True)),
+                "count": count,
+                "kind": kind,
+                "visible": visible,
                 "label": layer_display_name(
-                    layer.name, getattr(layer, "view_kind", "") or "", kind=getattr(layer, "kind", "")
+                    layer.name, getattr(layer, "view_kind", "") or "", kind=kind
                 ),
             }
         )

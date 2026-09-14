@@ -28,6 +28,13 @@ def test_preview_import_skips_clustering(tmp_path: Path) -> None:
     assert len([ln for ln in pads[1:] if ln.strip()]) >= 2
     extracted = write_preview(gbx, tmp_path / "extract.png", extract=True)
     assert extracted["placements"] >= 1
+    rows = (tmp_path / "extract.png").with_suffix(".layers").read_text(encoding="utf-8").splitlines()
+    coord = rows[0].split("\t")
+    assert coord[0] == "坐标层"
+    assert int(coord[1]) == extracted["placements"]
+    imported_rows = png.with_suffix(".layers").read_text(encoding="utf-8").splitlines()
+    assert imported_rows[0].split("\t")[0] == "坐标层"
+    assert imported_rows[0].split("\t")[1] == "0"
 
 
 def test_silk_ocr_appends_refdes_without_moving_xy(monkeypatch) -> None:
@@ -230,3 +237,7 @@ def test_desktop_chain_matches_smtmes_steps() -> None:
     assert 'action == "silk-ocr"' in job
     exp = (root / "gerber_ocr" / "export.py").read_text(encoding="utf-8")
     assert 'ws.title = MES_XLSX_SHEETS[0]' in exp or "贴片坐标" in exp
+    reload = main[main.find("void ReloadPreviewCore") : main.find("bool IsCoordLayerName")]
+    assert "keepMarks: true" in reload
+    assert "n_parts if is_coord" in preview or "n_parts if is_coord" in preview
+    assert "ApplyCoordLayerVisible" in main
