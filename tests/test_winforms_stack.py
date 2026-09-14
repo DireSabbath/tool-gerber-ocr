@@ -392,6 +392,7 @@ def test_autoload_cleans_cmd_escaped_quote_samples_path():
 
 
 def test_winforms_argv_uses_mono_off_windows(monkeypatch):
+    import shutil
     import sys
 
     cmd = winforms_host.winforms_argv(ROOT)
@@ -401,10 +402,14 @@ def test_winforms_argv_uses_mono_off_windows(monkeypatch):
         return
     if sys.platform == "win32":
         assert cmd[0] == str(exe)
-    else:
-        assert cmd is not None
-        assert "mono" in cmd[0]
-        assert cmd[1] == str(exe)
+        return
+    # Linux pack checks compile the exe; without mono the host must not pretend it can launch.
+    if shutil.which("mono") is None:
+        assert cmd is None
+        return
+    assert cmd is not None
+    assert "mono" in cmd[0]
+    assert cmd[1] == str(exe)
 
 
 def test_program_opens_mainform_directly(monkeypatch):
