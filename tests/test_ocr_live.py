@@ -117,6 +117,10 @@ def test_ocr_live_source_hooks() -> None:
     assert "_emit_stage(\"ocr\", label" in preview
     assert "void ApplyPlcLive" in main
     assert "void PatchCoordList" in main
+    assert "void SyncCoordList" in main
     assert "void LayoutStatusBar" in main
     assert "void GrowPanesToContent" in main
+    assert "CaptureListScroll" in main
+    assert "RestoreListScroll" in main
+    assert "Items.Clear()" not in main[main.find("void SyncCoordList") : main.find("void LoadGraphics")]
     assert "tmp.replace(path)" in export[export.find("def dump_plc") :]

@@ -76,7 +76,8 @@ def test_winforms_reloads_each_preview_stage() -> None:
     assert "ApplyPreviewStage(png, files[0], msg)" in main
     assert "StartsWith(\"stage=\"" in main
     assert "LoadBitmap(png, keepMarks: _previewLive)" in main
-    assert "reloadParts: parts" in main
+    assert "reloadParts: parts" in main or "reloadParts: reloadParts" in main
+    assert "reloadParts:" in main
     assert "Gv.FileLoading" in main[main.find("void ApplyPreviewStage") : main.find("void StartPython")]
     assert "void ApplyPlcLive" in main
     assert "void PatchCoordList" in main

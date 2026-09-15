@@ -427,8 +427,24 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "LoadBitmap" not in ocr_block
     assert "void ApplyPlcLive" in MAIN
     assert "void PatchCoordList" in MAIN
+    assert "void SyncCoordList" in MAIN
     assert "InvalidateOverlay" in MAIN[MAIN.find("void ApplyPlcLive") : MAIN.find("void PatchCoordList")]
     assert "ResetCadOverlay" not in MAIN[MAIN.find("void ApplyPlcLive") : MAIN.find("void PatchCoordList")]
+    sync = MAIN[MAIN.find("void SyncCoordList") : MAIN.find("void LoadGraphics")]
+    assert "Items.Clear()" not in sync
+    assert "BeginUpdate" not in sync
+    assert "CaptureListScroll" in sync
+    assert "RestoreListScroll" in sync
+    assert "SetListRedraw" in sync
+    refresh = MAIN[MAIN.find("void RefreshCoordList") : MAIN.find("void ScheduleAaTile")]
+    assert "Items.Clear()" not in refresh
+    assert "BeginUpdate" not in refresh
+    chrome = (ROOT / "desktop_win" / "UiChrome.cs").read_text(encoding="utf-8")
+    assert "CaptureListScroll" in chrome
+    assert "RestoreListScroll" in chrome
+    assert "LvmGetTopIndex" in chrome
+    assert "LvmScroll" in chrome
+    assert "WmSetRedraw" in chrome
     assert "keepMarks: true" in MAIN
     tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void RunExport")]
     assert "IsCoordLayerName" in tog

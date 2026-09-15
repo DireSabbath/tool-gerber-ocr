@@ -84,6 +84,116 @@ static class UiChrome
     public static void PaintListItem(object? sender, DrawListViewItemEventArgs e)
     {
     }
+
+    const int WmSetRedraw = 0x000B;
+    const int LvmFirst = 0x1000;
+    const int LvmEnsureVisible = LvmFirst + 19;
+    const int LvmScroll = LvmFirst + 20;
+    const int LvmGetTopIndex = LvmFirst + 39;
+    const int LvmGetCountPerPage = LvmFirst + 40;
+    const int SbVert = 1;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern int GetScrollPos(IntPtr hWnd, int nBar);
+
+    static int SendList(IntPtr hwnd, int msg, int wParam, int lParam)
+    {
+        return unchecked((int)(long)SendMessage(hwnd, msg, (IntPtr)wParam, (IntPtr)lParam));
+    }
+
+    public readonly struct ListScroll
+    {
+        public readonly int TopIndex;
+        public readonly int VertPos;
+        public readonly bool Valid;
+
+        public ListScroll(int topIndex, int vertPos, bool valid)
+        {
+            TopIndex = topIndex;
+            VertPos = vertPos;
+            Valid = valid;
+        }
+    }
+
+    public static void BufferNativeList(ListView lv)
+    {
+        try
+        {
+            typeof(ListView).InvokeMember(
+                "DoubleBuffered",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.SetProperty,
+                null,
+                lv,
+                new object[] { true });
+        }
+        catch
+        {
+        }
+    }
+
+    public static void SetListRedraw(ListView lv, bool on)
+    {
+        if (!lv.IsHandleCreated)
+            return;
+        SendList(lv.Handle, WmSetRedraw, on ? 1 : 0, 0);
+        if (on)
+        {
+            lv.Invalidate();
+            lv.Update();
+        }
+    }
+
+    public static ListScroll CaptureListScroll(ListView lv)
+    {
+        if (!lv.IsHandleCreated || lv.Items.Count == 0)
+            return default;
+        int top = SendList(lv.Handle, LvmGetTopIndex, 0, 0);
+        if (top < 0)
+            top = 0;
+        int vert = GetScrollPos(lv.Handle, SbVert);
+        return new ListScroll(top, vert, true);
+    }
+
+    public static void RestoreListScroll(ListView lv, ListScroll scroll)
+    {
+        if (!scroll.Valid || !lv.IsHandleCreated || lv.Items.Count == 0)
+            return;
+        int last = lv.Items.Count - 1;
+        int top = scroll.TopIndex;
+        if (top < 0)
+            top = 0;
+        if (top > last)
+            top = last;
+        int page = SendList(lv.Handle, LvmGetCountPerPage, 0, 0);
+        if (page < 1)
+            page = 1;
+        int bottom = top + page - 1;
+        if (bottom > last)
+            bottom = last;
+        SendList(lv.Handle, LvmEnsureVisible, bottom, 0);
+        SendList(lv.Handle, LvmEnsureVisible, top, 0);
+        try
+        {
+            lv.TopItem = lv.Items[top];
+        }
+        catch
+        {
+        }
+        int now = GetScrollPos(lv.Handle, SbVert);
+        int dy = scroll.VertPos - now;
+        if (dy != 0)
+            SendList(lv.Handle, LvmScroll, 0, dy);
+        try
+        {
+            lv.TopItem = lv.Items[top];
+        }
+        catch
+        {
+        }
+    }
 }
 
 sealed class DarkColorTable : ProfessionalColorTable
