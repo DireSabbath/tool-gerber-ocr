@@ -149,7 +149,16 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     zoom = board[board.find("void ZoomToMm") : board.find("void ClearArrayGhosts")]
     assert "DropAa()" not in zoom
     assert "bool ShouldDrawParts" in board
-    assert "GraphicPads" in board[board.find("bool ShouldDrawParts") : board.find("void DrawBoardVis")]
+    should = board[board.find("bool ShouldDrawParts") : board.find("void DrawBoardVis")]
+    assert "GraphicPads" in should
+    assert "_panning" in should
+    assert "FrameZoomFollow" in should
+    drawg = board[board.find("void DrawGerberPrims") : board.find("void DrawOneGerberPrim")]
+    assert "SmoothingMode.AntiAlias" not in drawg
+    assert "SmoothingMode.None" in drawg
+    assert "PixelOffsetMode.HighQuality" not in drawg
+    assert "_primScratchG" in drawg
+    assert "Graphics.FromImage(_primScratch)" not in drawg
 
 
 def test_smtmes_zoom_redraws_primitives_not_png_stairs(tmp_path):

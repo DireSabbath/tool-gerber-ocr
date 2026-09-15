@@ -117,8 +117,6 @@ sealed class MainForm : Form
         _coords.Columns.Add("Y坐标", 88);
         _coords.Columns.Add("旋转", 56);
         _coords.Columns.Add("面", 48);
-        _coords.Columns.Add("元件名", 110);
-        _coords.Columns.Add("元件描述", 120);
         _coords.Columns.Add("焊盘", 52);
         _coords.Columns.Add("OCR", 100);
         _coords.Dock = DockStyle.Fill;
@@ -126,8 +124,8 @@ sealed class MainForm : Form
         _coords.MouseDoubleClick += OnCoordDoubleClick;
         _coords.SelectedIndexChanged += (_, _) => OnCoordSel();
 
-        var left = TitledPane("坐标", _coords);
-        var right = TitledPane("图层", _layers);
+        var left = TitledPane("图层", _layers);
+        var right = TitledPane("坐标", _coords);
 
         _board.Dock = DockStyle.Fill;
         _sub.Name = "pcbImagePanelBack";
@@ -196,6 +194,8 @@ sealed class MainForm : Form
         _aaTimer.Tick += (_, _) =>
         {
             _aaTimer.Stop();
+            if (_board.Panning)
+                return;
             RequestAaTile(fast: false);
         };
         _board.ViewIdle += ScheduleAaTile;
@@ -248,13 +248,32 @@ sealed class MainForm : Form
             Padding = new Padding(4, 2, 4, 2),
             Renderer = new DarkToolStripRenderer(),
             ShowItemToolTips = true,
+            CanOverflow = true,
+            Stretch = true,
+            AutoSize = false,
+            Height = 28,
+            LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow,
         };
-        ToolStripMenuItem top(string t) => new ToolStripMenuItem(t) { ForeColor = Color.White };
+        ToolStripMenuItem top(string t) => new ToolStripMenuItem(t)
+        {
+            ForeColor = Color.White,
+            BackColor = UiChrome.Bar,
+        };
         void item(ToolStripMenuItem parent, string t, Action click)
         {
-            var it = new ToolStripMenuItem(t);
+            var it = new ToolStripMenuItem(t)
+            {
+                ForeColor = Color.White,
+                BackColor = UiChrome.Bar,
+            };
             it.Click += (_, _) => click();
             parent.DropDownItems.Add(it);
+        }
+        void themeDrop(ToolStripMenuItem parent)
+        {
+            parent.DropDown.BackColor = UiChrome.Bar;
+            parent.DropDown.ForeColor = Color.White;
+            parent.DropDown.Renderer = bar.Renderer;
         }
 
         var file = top("文件");
@@ -262,6 +281,7 @@ sealed class MainForm : Form
         item(file, Gv.ClearLayers, ClearBoard);
         item(file, Gv.Export, ExportAll);
         item(file, Gv.ToClip, CopyCoords);
+        themeDrop(file);
         bar.Items.Add(file);
 
         var view = top("视图");
@@ -274,12 +294,8 @@ sealed class MainForm : Form
         item(view, Gv.BotSideOnly, () => FilterCoordSide("B"));
         item(view, Gv.LockCross, ToggleLockCross);
         item(view, Gv.CoordLayer, () => ToggleCoordLayer());
+        themeDrop(view);
         bar.Items.Add(view);
-
-        bar.Items.Add(new ToolStripSeparator());
-        bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
-        bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard, "卸掉当前 Gerber，画布回到空白"));
-        bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll, "导出带位号的 CSV / Excel / 位号图 PDF"));
 
         _board.ContextMenuStrip = BoardContext();
         return bar;
@@ -287,10 +303,19 @@ sealed class MainForm : Form
 
     ContextMenuStrip BoardContext()
     {
-        var m = new ContextMenuStrip();
+        var m = new ContextMenuStrip
+        {
+            Renderer = new DarkToolStripRenderer(),
+            BackColor = UiChrome.Bar,
+            ForeColor = Color.White,
+        };
         void add(string t, Action c)
         {
-            var it = new ToolStripMenuItem(t);
+            var it = new ToolStripMenuItem(t)
+            {
+                ForeColor = Color.White,
+                BackColor = UiChrome.Bar,
+            };
             it.Click += (_, _) => c();
             m.Items.Add(it);
         }
@@ -395,6 +420,50 @@ sealed class MainForm : Form
         return page;
     }
 
+    static void FitListColumns(ListView lv, bool checkboxPad)
+    {
+        if (lv.Columns.Count == 0)
+            return;
+        int n = lv.Columns.Count;
+        var widths = new int[n];
+        for (int i = 0; i < n; i++)
+        {
+            int pad = i == 0 && checkboxPad ? 36 : 16;
+            widths[i] = Math.Max(36, TextRenderer.MeasureText(lv.Columns[i].Text ?? "", lv.Font).Width + pad);
+        }
+        foreach (ListViewItem it in lv.Items)
+        {
+            for (int i = 0; i < n && i < it.SubItems.Count; i++)
+            {
+                int pad = i == 0 && checkboxPad ? 36 : 16;
+                int w = TextRenderer.MeasureText(it.SubItems[i].Text ?? "", lv.Font).Width + pad;
+                if (w > widths[i])
+                    widths[i] = w;
+            }
+        }
+        lv.BeginUpdate();
+        try
+        {
+            int used = 0;
+            for (int i = 0; i < n - 1; i++)
+            {
+                lv.Columns[i].Width = widths[i];
+                used += widths[i];
+            }
+            int last = widths[n - 1];
+            int client = lv.ClientSize.Width;
+            if (client > used + last)
+                last = client - used;
+            if (last < 40)
+                last = 40;
+            lv.Columns[n - 1].Width = last;
+        }
+        finally
+        {
+            lv.EndUpdate();
+        }
+    }
+
     void LayoutSidePanels()
     {
         // Vertical SplitContainer default is 150×100. Do not set Panel min-sizes
@@ -403,25 +472,25 @@ sealed class MainForm : Form
         int shellW = _shell.Width;
         if (shellW >= CoordPaneMin + CanvasPaneMin + LayerPaneMin + sw * 2)
         {
-            int wantCoord = 420;
-            int maxCoord = shellW - CanvasPaneMin - LayerPaneMin - sw * 2;
-            if (wantCoord > maxCoord)
-                wantCoord = maxCoord;
-            if (wantCoord < CoordPaneMin)
-                wantCoord = CoordPaneMin;
+            int wantLayer = 220;
+            int maxLayer = shellW - CanvasPaneMin - CoordPaneMin - sw * 2;
+            if (wantLayer > maxLayer)
+                wantLayer = maxLayer;
+            if (wantLayer < LayerPaneMin)
+                wantLayer = LayerPaneMin;
             _shell.Panel1MinSize = 0;
             _shell.Panel2MinSize = 0;
-            if (SafeSplitterDistance(_shell, wantCoord))
+            if (SafeSplitterDistance(_shell, wantLayer))
             {
-                _shell.Panel1MinSize = CoordPaneMin;
-                _shell.Panel2MinSize = CanvasPaneMin + LayerPaneMin + sw;
+                _shell.Panel1MinSize = LayerPaneMin;
+                _shell.Panel2MinSize = CanvasPaneMin + CoordPaneMin + sw;
             }
         }
         int midW = _mid.Width;
-        if (midW >= CanvasPaneMin + LayerPaneMin + sw)
+        if (midW >= CanvasPaneMin + CoordPaneMin + sw)
         {
-            int wantCanvas = midW - 240 - sw;
-            int maxCanvas = midW - LayerPaneMin - sw;
+            int wantCanvas = midW - 420 - sw;
+            int maxCanvas = midW - CoordPaneMin - sw;
             if (wantCanvas > maxCanvas)
                 wantCanvas = maxCanvas;
             if (wantCanvas < CanvasPaneMin)
@@ -431,9 +500,11 @@ sealed class MainForm : Form
             if (SafeSplitterDistance(_mid, wantCanvas))
             {
                 _mid.Panel1MinSize = CanvasPaneMin;
-                _mid.Panel2MinSize = LayerPaneMin;
+                _mid.Panel2MinSize = CoordPaneMin;
             }
         }
+        FitListColumns(_layers, checkboxPad: true);
+        FitListColumns(_coords, checkboxPad: false);
     }
 
     static bool SafeSplitterDistance(SplitContainer split, int want)
@@ -498,21 +569,6 @@ sealed class MainForm : Form
         if (string.IsNullOrEmpty(side))
             return _sideFilter ? _side : "";
         return side.Substring(0, 1).ToUpperInvariant();
-    }
-
-    static string CoordPartName(BoardPart p)
-    {
-        if (!string.IsNullOrEmpty(p.Part))
-            return p.Part;
-        if (!string.IsNullOrEmpty(p.Lib))
-            return p.Lib;
-        return ExtraGet(p, "part", "元件名");
-    }
-
-    static string CoordPartDesc(BoardPart p)
-    {
-        string d = ExtraGet(p, "desc", "描述", "元件描述");
-        return string.IsNullOrEmpty(d) ? p.Mat : d;
     }
 
     BoardPart? SelectedOrNearest(double x, double y)
@@ -722,22 +778,6 @@ sealed class MainForm : Form
         _sideFilter = false;
         RefreshCoordList();
         Flash(Gv.AllSides);
-    }
-
-    static ToolStripButton Btn(string text, Color bg, Action click, string? tip = null)
-    {
-        var b = new ToolStripButton(text)
-        {
-            DisplayStyle = ToolStripItemDisplayStyle.Text,
-            BackColor = bg,
-            ForeColor = Color.White,
-            AutoSize = true,
-            Padding = new Padding(8, 2, 8, 2),
-        };
-        if (!string.IsNullOrEmpty(tip))
-            b.ToolTipText = tip;
-        b.Click += (_, _) => click();
-        return b;
     }
 
     void pcbImagePanel_DragEnter(object? sender, DragEventArgs e)
@@ -1457,6 +1497,7 @@ sealed class MainForm : Form
         SyncCoordLayerRow();
         SyncGraphicLayer();
         _board.AllowPreviewPng = AnyGerberLayerVisible();
+        FitListColumns(_layers, checkboxPad: true);
     }
 
     void SyncCoordLayerRow()
@@ -1784,8 +1825,6 @@ sealed class MainForm : Form
                     (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
                     p.Rot.ToString("0.##", CultureInfo.InvariantCulture),
                     CoordSideText(p),
-                    CoordPartName(p),
-                    CoordPartDesc(p),
                     p.Pads.ToString(CultureInfo.InvariantCulture),
                     p.Ocr,
                 });
@@ -1794,6 +1833,7 @@ sealed class MainForm : Form
                     item.Selected = true;
                 _coords.Items.Add(item);
             }
+            FitListColumns(_coords, checkboxPad: false);
         }
         finally
         {
@@ -1811,6 +1851,8 @@ sealed class MainForm : Form
 
     void RequestAaTile(bool fast = false)
     {
+        if (_board.Panning)
+            return;
         if (_board.HasGerberPrims)
         {
             if (!fast && _board.FrameCameraLive())
