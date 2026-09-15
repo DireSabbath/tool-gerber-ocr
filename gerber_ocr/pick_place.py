@@ -114,6 +114,14 @@ def _layer_name(letter: str) -> str:
     return "BottomLayer" if str(letter).upper().startswith("B") else "TopLayer"
 
 
+def placement_layer(p: Placement) -> str:
+    extra = p.extra or {}
+    layer = extra.get("layer")
+    if layer:
+        return str(layer)
+    return _layer_name(extra.get("side") or extra.get("\u9762") or "T")
+
+
 def _float(raw: str) -> float:
     s = (raw or "").strip().replace(",", "")
     if not s:
@@ -206,15 +214,13 @@ def write_pick_place_csv(
         for p in placements:
             if not str(p.refdes or "").strip():
                 continue
-            extra = p.extra or {}
-            layer = extra.get("layer") or _layer_name(extra.get("side") or extra.get("\u9762") or "T")
             w.writerow(
                 [
                     p.refdes,
                     format_pp_num(p.x),
                     format_pp_num(p.y),
                     format_pp_num(p.rotation),
-                    layer,
+                    placement_layer(p),
                 ]
             )
     return path

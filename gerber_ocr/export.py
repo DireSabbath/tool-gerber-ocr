@@ -14,33 +14,30 @@ from reportlab.pdfgen import canvas as pdf_canvas
 from .gerber import GerberLayer, union_bounds
 from .match import Placement
 from .fonts import truetype_candidates
+from .pick_place import PP_FIELDS, format_pp_num, placement_layer
 from .render import mm_to_px, rasterize_layers
 
-
-CSV_FIELDS = [
-    "位号",
-    "X(mm)",
-    "Y(mm)",
-    "旋转",
-    "焊盘数",
-    "宽度(mm)",
-    "高度(mm)",
-    "置信度",
-    "匹配",
-    "OCR原文",
-]
+CSV_FIELDS = list(PP_FIELDS)
 
 
 def write_csv(placements: list[Placement], path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
-        w.writeheader()
+    with path.open("w", encoding="utf-8", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(CSV_FIELDS)
         for p in placements:
-            if int(getattr(p, "pad_count", 0) or 0) <= 0:
+            if not str(p.refdes or "").strip():
                 continue
-            w.writerow(p.to_row())
+            w.writerow(
+                [
+                    p.refdes,
+                    format_pp_num(p.x),
+                    format_pp_num(p.y),
+                    format_pp_num(p.rotation),
+                    placement_layer(p),
+                ]
+            )
     return path
 
 
@@ -73,10 +70,17 @@ def write_xlsx(placements: list[Placement], path: str | Path, *, side: str = "T"
     ws.title = "坐标"
     _xlsx_header(ws, CSV_FIELDS)
     for p in placements:
-        if int(getattr(p, "pad_count", 0) or 0) <= 0:
+        if not str(p.refdes or "").strip():
             continue
-        row = p.to_row()
-        ws.append([row.get(f, "") for f in CSV_FIELDS])
+        ws.append(
+            [
+                p.refdes,
+                float(p.x),
+                float(p.y),
+                float(p.rotation),
+                placement_layer(p),
+            ]
+        )
     _xlsx_widths(ws)
     wb.save(path)
     return path

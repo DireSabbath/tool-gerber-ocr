@@ -62,10 +62,10 @@ def test_pipeline_uses_job_pick_place_as_coords(tmp_path: Path) -> None:
     got = {(p.refdes, round(p.x, 3), round(p.y, 3)) for p in result.placements}
     assert got == want
     written = export_all(result, tmp_path / "out", stem="DS2L02196A")
+    gold_data = _pp_data_lines(GOLD.read_text(encoding="utf-8"))
+    assert Path(written["csv"]).read_text(encoding="utf-8").splitlines() == gold_data
     assert Path(written["pick_place"]).name == "Pick Place for DS2L02196A.csv"
-    assert _pp_data_lines(Path(written["pick_place"]).read_text(encoding="utf-8")) == _pp_data_lines(
-        GOLD.read_text(encoding="utf-8")
-    )
+    assert _pp_data_lines(Path(written["pick_place"]).read_text(encoding="utf-8")) == gold_data
 
 
 def test_pipeline_without_pick_place_still_clusters(tmp_path: Path) -> None:
@@ -97,7 +97,7 @@ def test_ds2_business_gerber_matches_golden_pick_place(tmp_path: Path) -> None:
     assert result.from_cad
     assert len(result.placements) == 36
     written = export_all(result, tmp_path / "out", stem="DS2L02196A")
+    gold_data = _pp_data_lines(GOLD.read_text(encoding="utf-8"))
+    assert Path(written["csv"]).read_text(encoding="utf-8").splitlines() == gold_data
     assert Path(written["pick_place"]).name == "Pick Place for DS2L02196A.csv"
-    assert _pp_data_lines(Path(written["pick_place"]).read_text(encoding="utf-8")) == _pp_data_lines(
-        GOLD.read_text(encoding="utf-8")
-    )
+    assert _pp_data_lines(Path(written["pick_place"]).read_text(encoding="utf-8")) == gold_data

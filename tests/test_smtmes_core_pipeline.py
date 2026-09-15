@@ -191,7 +191,9 @@ def test_xlsx_has_one_coordinate_sheet(tmp_path: Path) -> None:
         silk_only,
     )
     silk_wb = load_workbook(silk_only)
-    assert silk_wb["坐标"].max_row == 1
+    assert silk_wb["坐标"].cell(2, 1).value == "R9"
+    assert silk_wb["坐标"].cell(2, 2).value == 1.0
+    assert silk_wb["坐标"].cell(2, 5).value == "TopLayer"
 
 
 def test_desktop_chain_is_import_ocr_export() -> None:

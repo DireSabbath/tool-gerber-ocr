@@ -353,12 +353,13 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "void DarkTab" not in MAIN
     ctor = MAIN[MAIN.find("StyleList(_coords)") : MAIN.find("var left")]
     assert 'Columns.Add("位号", 120)' in ctor
-    assert 'Columns.Add("X坐标"' in ctor
-    assert 'Columns.Add("Y坐标"' in ctor
+    assert 'Columns.Add("X(mm)"' in ctor
+    assert 'Columns.Add("Y(mm)"' in ctor
     assert 'Columns.Add("旋转"' in ctor
-    assert 'Columns.Add("面"' in ctor
-    assert 'Columns.Add("焊盘"' in ctor
-    assert 'Columns.Add("OCR"' in ctor
+    assert 'Columns.Add("层"' in ctor
+    assert 'Columns.Add("X坐标"' not in ctor
+    assert 'Columns.Add("焊盘"' not in ctor
+    assert 'Columns.Add("OCR"' not in ctor
     assert 'Columns.Add("元件名"' not in ctor
     assert 'Columns.Add("元件描述"' not in ctor
     assert 'Columns.Add("元件名"' not in MAIN

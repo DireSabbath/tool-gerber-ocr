@@ -39,17 +39,14 @@ class Placement:
     extra: dict = field(default_factory=dict)
 
     def to_row(self) -> dict:
+        from .pick_place import format_pp_num, placement_layer
+
         return {
-            "位号": self.refdes,
-            "X(mm)": round(self.x, 4),
-            "Y(mm)": round(self.y, 4),
-            "旋转": int(round(self.rotation)),
-            "焊盘数": self.pad_count,
-            "宽度(mm)": round(self.width, 4),
-            "高度(mm)": round(self.height, 4),
-            "置信度": round(self.score, 3),
-            "匹配": self.match,
-            "OCR原文": self.ocr_text,
+            "Designator": self.refdes,
+            "Center-X(mm)": format_pp_num(self.x),
+            "Center-Y(mm)": format_pp_num(self.y),
+            "Rotation": format_pp_num(self.rotation),
+            "Layer": placement_layer(self),
         }
 
 

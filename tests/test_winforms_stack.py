@@ -921,8 +921,9 @@ def test_export_cli_from_preview_plc(tmp_path):
     written = json.loads(rc.stdout)
     csv_path = Path(written["csv"])
     assert csv_path.is_file()
-    csv_text = csv_path.read_text(encoding="utf-8-sig")
+    csv_text = csv_path.read_text(encoding="utf-8")
     assert "R99" in csv_text
+    assert csv_text.splitlines()[0] == "Designator,Center-X(mm),Center-Y(mm),Rotation,Layer"
     assert (out / "pad_T.csv").is_file()
     assert (out / "pad_T.xlsx").is_file()
     from openpyxl import load_workbook

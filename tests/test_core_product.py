@@ -143,16 +143,11 @@ def test_import_exts_are_gerber_only() -> None:
 
 def test_export_csv_fields_are_placement_only() -> None:
     assert list(export_mod.CSV_FIELDS) == [
-        "\u4f4d\u53f7",
-        "X(mm)",
-        "Y(mm)",
-        "\u65cb\u8f6c",
-        "\u710a\u76d8\u6570",
-        "\u5bbd\u5ea6(mm)",
-        "\u9ad8\u5ea6(mm)",
-        "\u7f6e\u4fe1\u5ea6",
-        "\u5339\u914d",
-        "OCR\u539f\u6587",
+        "Designator",
+        "Center-X(mm)",
+        "Center-Y(mm)",
+        "Rotation",
+        "Layer",
     ]
     assert not hasattr(export_mod, "MES_XLSX_SHEETS")
     assert not hasattr(export_mod, "MES_STATION_HINT")
