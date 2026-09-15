@@ -389,7 +389,7 @@ def build_view_layers(
                 name=Path(path).name,
                 kind="gerber",
                 color=color_for_filename(path, i),
-                visible=kind != "mask",
+                visible=True,
                 path=path,
                 mask=mask,
                 parsed=g,

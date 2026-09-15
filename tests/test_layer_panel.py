@@ -11,3 +11,9 @@ def test_winforms_layer_panel_source() -> None:
     assert "ColumnHeaderStyle.Nonclickable" in src
     assert "_layers.HeaderStyle = ColumnHeaderStyle.None" not in src
     assert "AllowColumnReorder = false" in src
+    load = src[src.find("void LoadLayers") : src.find("void ApplyListLayerVisibility")]
+    assert "string shown = key;" in load
+    assert 'label + "  " + key' not in load
+    assert "!IsCoordLayerName(key)" in load
+    assert "void ApplyListLayerVisibility" in src
+    assert "ApplyListLayerVisibility();" in src[src.find("void ApplySidecar") : src.find("void LoadLayers")]

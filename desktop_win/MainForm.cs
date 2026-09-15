@@ -1675,6 +1675,7 @@ sealed class MainForm : Form
         LoadGraphics(Path.ChangeExtension(metaPath, ".pads"));
         LoadFaceBitmaps();
         _board.LoadGerberGeom(Path.ChangeExtension(metaPath, ".geom"));
+        ApplyListLayerVisibility();
         _board.Invalidate();
         LayoutStatusBar();
     }
@@ -1692,13 +1693,12 @@ sealed class MainForm : Form
                 var cols = raw.Split('\t');
                 if (cols.Length < 2) continue;
                 string key = cols[0];
-                string label = cols.Length > 4 ? cols[4] : "";
                 if (cols.Length > 5 && cols[5].Length > 0)
                     _layerViewKind[key] = cols[5];
-                string shown = (label.Length > 0 && label != key) ? label + "  " + key : key;
+                string shown = key;
                 var item = new ListViewItem(new[] { shown, cols[1] });
                 item.Name = key;
-                bool vis = cols.Length < 4 || cols[3] != "0";
+                bool vis = !IsCoordLayerName(key) || (cols.Length >= 4 && cols[3] != "0");
                 item.Tag = vis ? "1" : "0";
                 _layers.Items.Add(item);
             }
@@ -1733,6 +1733,20 @@ sealed class MainForm : Form
         _board.AllowPreviewPng = AnyGerberLayerVisible();
         FitListColumns(_layers, checkboxPad: true);
         GrowPanesToContent();
+    }
+
+    void ApplyListLayerVisibility()
+    {
+        foreach (ListViewItem it in _layers.Items)
+        {
+            string key = LayerKey(it);
+            if (IsCoordLayerName(key))
+                continue;
+            _board.SetGerberLayerVisible(key, (it.Tag as string) != "0");
+        }
+        _board.AllowPreviewPng = AnyGerberLayerVisible();
+        if (_board.HasGerberPrims || !_board.AllowPreviewPng)
+            _board.InvalidateVectorFrame();
     }
 
     void SyncCoordLayerRow()
