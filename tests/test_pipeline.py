@@ -39,6 +39,39 @@ def test_ds2_components_cover_board():
 
 
 @pytest.mark.gerber_data
+def test_ds2_extract_keeps_qfp_soic_and_side():
+    result = run_pipeline(SAMPLES, do_ocr=False)
+    pads = [p for p in result.placements if p.pad_count > 0]
+    counts = {p.pad_count for p in pads}
+    assert 24 in counts, "铜皮 QFP-24 应补进坐标"
+    assert 8 in counts, "铜皮 SOIC-8 应补进坐标"
+    assert 13 in counts, "铜皮 U2 模块应补进坐标"
+    assert all((p.extra or {}).get("side") == "T" for p in pads)
+    assert all((p.extra or {}).get("面") == "T" for p in pads)
+    qfp = [p for p in pads if p.pad_count == 24]
+    assert len(qfp) >= 6
+    assert all(abs((p.rotation % 90) ) < 1.0 or abs((p.rotation % 90) - 90) < 1.0 for p in qfp)
+    assert any(abs(p.x - 9.92) < 0.3 and abs(p.y - 4.61) < 0.3 and p.pad_count == 2 for p in pads)
+    assert sum(1 for p in pads if p.pad_count == 6) >= 6
+    buttons = [p for p in pads if p.pad_count == 6]
+    assert all(max(p.width, p.height) >= 6.5 for p in buttons)
+
+
+@pytest.mark.gerber_data
+def test_lv46260_led_keeps_radial_angle():
+    result = run_pipeline(SAMPLES_111, do_ocr=False)
+    twos = [p for p in result.placements if p.pad_count == 2]
+    assert twos
+    noncard = [
+        p
+        for p in twos
+        if min(abs((p.rotation % 360.0) - t) for t in (0.0, 90.0, 180.0, 270.0, 360.0)) > 8.0
+    ]
+    assert len(noncard) >= 80, (len(noncard), len(twos), sorted({round(p.rotation) for p in twos})[:20])
+    assert all((p.extra or {}).get("side") == "T" for p in result.placements if p.pad_count > 0)
+
+
+@pytest.mark.gerber_data
 def test_lv46260_roles_and_pairs():
     files = collect_gerbers(SAMPLES_111)
     assert files, "应收集到 111/*.gbx"

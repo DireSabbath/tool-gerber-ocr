@@ -315,7 +315,7 @@ def test_yuhua_overlays_are_client_w2s_not_baked_into_pan_frame():
 def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "OcrForm" not in MAIN
     assert "OcrForm" not in BOARD
-    bar = MAIN[MAIN.find("ToolStrip BuildToolbar") : MAIN.find("static ToolStripButton Btn")]
+    bar = MAIN[MAIN.find("MenuStrip BuildChrome") : MAIN.find("static ToolStripButton Btn")]
     assert 'Btn("抓坐标"' not in bar
     assert 'Btn("识别",' not in bar
     assert "Gv.SilkOcr" not in bar
@@ -351,23 +351,29 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert 'Columns.Add("元件名"' in ctor
     assert 'Columns.Add("元件描述"' in ctor
     assert "_coords.HeaderStyle = ColumnHeaderStyle.None" not in ctor
-    assert "_coordSplit.Panel2.Controls.Add(_coords)" in MAIN
-    assert "void LayoutCoordSplit" in MAIN
-    assert "CoordBarPanel2Min = 140" in MAIN
-    ctor_form = MAIN[MAIN.find("public MainForm") : MAIN.find("MenuStrip BuildMenu")]
-    assert "_coordSplit.Panel2MinSize = 140" not in ctor_form
-    assert "_coordSplit.Panel1MinSize = 160" not in ctor_form
-    layout = MAIN[MAIN.find("void LayoutCoordSplit") : MAIN.find("static bool SafeSplitterDistance")]
+    assert "_layers.HeaderStyle = ColumnHeaderStyle.None" not in MAIN
+    assert 'TitledPane("坐标"' in MAIN
+    assert 'TitledPane("图层"' in MAIN
+    assert "_shell.Panel1.Controls.Add(left)" in MAIN
+    assert "_mid.Panel2.Controls.Add(right)" in MAIN
+    assert "void LayoutSidePanels" in MAIN
+    assert "void LayoutCoordSplit" not in MAIN
+    assert "_coordSplit" not in MAIN
+    assert "BuildToolbar" not in MAIN
+    assert "MenuStrip BuildMenu" not in MAIN
+    ctor_form = MAIN[MAIN.find("public MainForm") : MAIN.find("MenuStrip BuildChrome")]
+    assert "Panel1MinSize =" not in ctor_form
+    assert "Panel2MinSize =" not in ctor_form or "_split.Panel2MinSize" in ctor_form
+    layout = MAIN[MAIN.find("void LayoutSidePanels") : MAIN.find("static bool SafeSplitterDistance")]
     assert "Panel1MinSize = 0" in layout
     assert "SafeSplitterDistance" in layout
-    # net472 SplitContainer DefaultSize is 150x100. Horizontal mins must fit Height.
-    assert 160 + 140 + 6 > 100
+    assert "CoordPaneMin" in layout
+    assert "LayerPaneMin" in layout
     refdes_w = int(__import__("re").search(r'Columns\.Add\("位号", (\d+)\)', MAIN).group(1))
     assert refdes_w >= 96
     assert "_crossX" not in MAIN
-    assert "ClickThroughToolStrip" in MAIN
     assert "ClickThroughMenuStrip" in MAIN
-    assert "MainMenuStrip = menu" in MAIN
+    assert "MainMenuStrip = toolbar" in MAIN
     chrome = (ROOT / "desktop_win" / "UiChrome.cs").read_text(encoding="utf-8")
     assert "WmMouseActivate = 0x0021" in chrome
     assert "MaActivateAndEat" in chrome
@@ -400,6 +406,10 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "_board.HasContent" in req
     assert "AllowPreviewPng" in req
     assert "epoch != _jobEpoch" in req
+    style = MAIN[MAIN.find("static void StyleList") : MAIN.find("static Panel TitledPane")]
+    assert "ColumnHeaderStyle.Nonclickable" in style
+    assert "AllowColumnReorder = false" in style
+    assert "ColumnHeaderStyle.None" not in style
 
 
 def test_clear_board_drops_initial_preview_ghost() -> None:
@@ -431,18 +441,19 @@ def test_clear_board_drops_initial_preview_ghost() -> None:
 
 
 def test_coord_split_min_sizes_wait_until_laid_out() -> None:
-    """Unparented SplitContainer is 150x100; setting 160+140 mins in ctor 闪退."""
-    ctor = MAIN[MAIN.find("public MainForm") : MAIN.find("MenuStrip BuildMenu")]
-    assert "_coordSplit.Panel1MinSize = 160" not in ctor
-    assert "_coordSplit.Panel2MinSize = 140" not in ctor
-    assert "LayoutCoordSplit()" in ctor
-    layout = MAIN[MAIN.find("void LayoutCoordSplit") : MAIN.find("static bool SafeSplitterDistance")]
+    """Unparented SplitContainer is 150x100; side-pane mins must wait until laid out."""
+    ctor = MAIN[MAIN.find("public MainForm") : MAIN.find("MenuStrip BuildChrome")]
+    assert "_shell.Panel1MinSize" not in ctor
+    assert "_mid.Panel2MinSize" not in ctor
+    assert "LayoutSidePanels()" in ctor
+    layout = MAIN[MAIN.find("void LayoutSidePanels") : MAIN.find("static bool SafeSplitterDistance")]
     assert "Panel1MinSize = 0" in layout
-    assert "CoordBarPanel1Min" in layout
-    assert "CoordBarPanel2Min" in layout
+    assert "CoordPaneMin" in layout
+    assert "LayerPaneMin" in layout
+    assert "CanvasPaneMin" in layout
     assert "InvalidOperationException" in MAIN[MAIN.find("static bool SafeSplitterDistance") : MAIN.find("void Flash")]
-    default_h = 100
-    assert 160 + 140 + 6 > default_h
+    default_w = 150
+    assert 280 + 280 + 160 + 6 * 2 > default_w
     prog = (ROOT / "desktop_win" / "Program.cs").read_text(encoding="utf-8")
     assert "ShowCrash" in prog
     assert "gerber-ocr-crash.log" in prog

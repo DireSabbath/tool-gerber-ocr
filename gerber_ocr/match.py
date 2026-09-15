@@ -143,6 +143,12 @@ def _compat_penalty(comp: Component, text: str) -> float:
     if pref in ("F", "TP", "D", "FID"):
         if n == 1:
             return 0.0
+        if pref == "F" and n == 2:
+            led = looks_like_led_package(
+                pad_count=n, width=comp.width, height=comp.height
+            )
+            if led or max(comp.width, comp.height) <= 2.5:
+                return 0.0
         return 18.0
     if pref == "EC":
         span = max(comp.width, comp.height)
@@ -202,7 +208,7 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
     if pref == "U" and n >= 5:
         return 8.0
     if pref == "J" and n >= 4:
-        return 5.5
+        return 8.0
     if pref == "Q" and n == 3:
         return 10.0
     if pref in ("B", "SW") and n >= 5:
@@ -267,16 +273,49 @@ def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.
     return kept
 
 
+def _connector_is_vertical(comp) -> bool:
+    if int(getattr(comp, "pad_count", 0) or 0) != 4:
+        return False
+    span = max(float(comp.width), float(comp.height))
+    thin = min(float(comp.width), float(comp.height))
+    if span < 4.5 or thin > 1.2:
+        return False
+    r = abs(float(comp.rotation)) % 180.0
+    if 45.0 <= r < 135.0:
+        return True
+    return float(comp.height) > float(comp.width)
+
+
+def _lock_j1_connectors(placements: list[Placement]) -> None:
+    """拼板多数票不能把横排 J1B 改回 J1A：按封装朝向锁定。"""
+    for p in placements:
+        if p.pad_count != 4 or p.refdes not in ("J1A", "J1B"):
+            continue
+        span = max(p.width, p.height)
+        thin = min(p.width, p.height)
+        if span < 4.5 or thin > 1.2:
+            continue
+        want = "J1A" if _connector_is_vertical(p) else "J1B"
+        if p.refdes != want:
+            p.refdes = want
+
+
 def _refdes_for_comp(text: str, comp: Component) -> str:
-    """J1A 竖排连接器上的 A 常被识成 B；横排连接器不要改成 J1A。"""
-    if (
-        text == "J1B"
-        and comp.pad_count == 4
-        and min(comp.width, comp.height) <= 1.2
-        and max(comp.width, comp.height) >= 4.5
-        and comp.height > comp.width
-    ):
-        return "J1A"
+    """竖排 4 脚连接器为 J1A，横排为 J1B（OCR 常把 A/B 读反）。"""
+    pref = _hit_prefix(text)
+    n = comp.pad_count
+    span = max(comp.width, comp.height)
+    thin = min(comp.width, comp.height)
+    if text in ("J1A", "J1B") and n == 4 and span >= 4.5 and thin <= 1.2:
+        return "J1A" if _connector_is_vertical(comp) else "J1B"
+    # RapidOCR 常把灯珠旁的 R 读成 F；2 脚 LED/小阻容上的 F 按工业习惯当 R。
+    if pref == "F" and n == 2 and len(text) >= 2 and text[1:].isdigit():
+        led = looks_like_led_package(
+            pad_count=n, width=comp.width, height=comp.height
+        )
+        chip = span <= 2.5
+        if led or chip:
+            return "R" + text[1:]
     return text
 
 
@@ -375,6 +414,15 @@ def match_hits_to_components(
                     continue
                 if best is None or d < best[0]:
                     best = (d, ci)
+                continue
+            if pref == "F" and n == 2:
+                led = looks_like_led_package(
+                    pad_count=n, width=comp.width, height=comp.height
+                )
+                chip = max(comp.width, comp.height) <= 2.5
+                if (led or chip) and d <= 14.0:
+                    if best is None or d < best[0]:
+                        best = (d, ci)
                 continue
             if pref in ("TP", "D", "F", "FID"):
                 if n != 1 or d > 6.0:
@@ -502,6 +550,7 @@ def match_hits_to_components(
             )
         )
     reconcile_panel_refdes(placements)
+    _lock_j1_connectors(placements)
     placements.sort(key=lambda p: (p.refdes == "", p.refdes, -p.y, p.x))
     return placements
 

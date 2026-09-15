@@ -86,7 +86,7 @@ def extract_refdes_tokens(raw: str) -> list[str]:
     s = (raw or "").upper()
     s = s.replace(" ", "").replace("\n", "")
     s = re.sub(r"[^A-Z0-9]", "", s)
-    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A")
+    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1B")
     # 033S 一类：首位 0 实为 C
     s = re.sub(r"(?<![A-Z0-9])0(\d{1,3}[A-Z])", r"C\1", s)
     found: list[str] = []
@@ -110,7 +110,7 @@ def normalize_refdes(raw: str) -> str:
     s = re.sub(r"[^A-Z0-9]", "", s)
     if not s:
         return ""
-    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1A")
+    s = s.replace("JIA", "J1A").replace("QIA", "Q1A").replace("JIB", "J1B")
     # 竖排 U 常被识成 V
     if s[0] == "V" and len(s) >= 2 and s[1].isdigit():
         s = "U" + s[1:]
@@ -353,8 +353,8 @@ def _rapid_detect_many(images: list[np.ndarray]) -> list[list[tuple[str, float, 
     return list(_ocr_executor().map(_rapid_detect, images))
 
 
-# 斜排丝印（如 111 的 R2）需要非 90° 倍数。
-SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0)
+# 斜排丝印（如 111 的 R2）需要非 90° 倍数；270° 补竖排另一向。
+SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0, 270.0)
 
 
 def _rotate_gray(gray: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray | None]:

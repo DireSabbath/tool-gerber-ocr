@@ -27,8 +27,16 @@ def test_chip_led_and_snap():
     assert is_chip_refdes("R12")
     assert not is_chip_refdes("U1")
     assert looks_like_led_package(pad_count=2, width=3.5, height=2.8)
+    assert looks_like_led_package(pad_count=2, width=5.17, height=3.46)
     assert not looks_like_led_package(pad_count=2, width=1.0, height=0.5)
+    assert not looks_like_led_package(pad_count=2, width=5.35, height=5.20)
     assert snap_angle(0.019) == 0.0
+    from gerber_ocr.gerview import cardinal_angle
+
+    assert cardinal_angle(8.0) == 0.0
+    assert cardinal_angle(95.0) == 90.0
+    assert cardinal_angle(170.0) == 180.0
+    assert cardinal_angle(260.0) == 270.0
     assert same_material_pad_key(0.81, 0.79) == same_material_pad_key(0.80, 0.80)
 
 

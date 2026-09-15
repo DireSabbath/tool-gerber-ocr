@@ -73,7 +73,8 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("C189") == "C18S"
     assert normalize_refdes("T315A") == ""
     assert normalize_refdes("L250V") == ""
-    assert normalize_refdes("JIB") == "J1A"
+    assert normalize_refdes("JIB") == "J1B"
+    assert "J1B" in extract_refdes_tokens("JIB")
     assert normalize_refdes("J1B") == "J1B"
 
 
@@ -158,6 +159,35 @@ def test_r_silk_attaches_to_two_pad_not_testpoint():
     named = [p for p in rows if p.pad_count > 0 and p.refdes]
     assert any(p.pad_count == 2 and p.refdes == "R4" for p in named)
     assert not any(p.pad_count == 1 and p.refdes == "R4" for p in named)
+
+
+def test_f_silk_on_led_pair_becomes_r():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    led = Component(
+        x=0.0,
+        y=0.0,
+        rotation=120,
+        pad_count=2,
+        width=5.17,
+        height=3.46,
+        pads=[(-1.2, 0.0, 2.4, 2.4), (1.2, 0.0, 2.4, 2.4)],
+    )
+    hit = OcrHit(
+        text="F2",
+        x=0.2,
+        y=1.0,
+        width=1.0,
+        height=0.8,
+        score=0.9,
+        rotation=15,
+        source="silk-ocr",
+    )
+    rows = match_hits_to_components([led], [hit], fill=False)
+    named = [p for p in rows if p.pad_count == 2 and p.refdes]
+    assert any(p.refdes == "R2" for p in named), named
 
 
 def test_q_silk_beats_nearby_capacitor_on_three_pad():
@@ -467,6 +497,11 @@ def test_j1b_on_vertical_connector_becomes_j1a():
     j1b_v = OcrHit(text="J1B", x=94.9, y=-27.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
     j1b_h = OcrHit(text="J1B", x=97.0, y=26.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
     rows = match_hits_to_components([vert, horiz], [j1b_v, j1b_h], fill=False)
+    assert any(p.refdes == "J1A" and abs(p.x - 97.12) < 0.2 for p in rows), rows
+    assert any(p.refdes == "J1B" and abs(p.x - 99.61) < 0.2 for p in rows), rows
+    j1a_h = OcrHit(text="J1A", x=97.0, y=26.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    j1a_v = OcrHit(text="J1A", x=94.9, y=-27.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([vert, horiz], [j1a_v, j1a_h], fill=False)
     assert any(p.refdes == "J1A" and abs(p.x - 97.12) < 0.2 for p in rows), rows
     assert any(p.refdes == "J1B" and abs(p.x - 99.61) < 0.2 for p in rows), rows
 
