@@ -342,7 +342,9 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "ShowLabels = false" not in after
     assert "识别完成" in after
     assert "位号已写入坐标栏" in after
-    assert "GraphicMode = _board.Parts.Count == 0" in after
+    assert "GraphicMode = _board.Parts.Count == 0" not in after
+    assert "SyncGraphicLayer()" in after
+    assert "GraphicMode = LayerCanGrabPads(name)" in MAIN
     assert "EnsureSilkLayerVisible" in after
     assert "void SilkOcr()" not in MAIN
     assert "void AfterSilkOcr()" not in MAIN
@@ -419,7 +421,8 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "ShowMarkers = false" in stage
     assert "ShowLabels = false" in stage
     assert "ApplyCoordLayerVisible" in stage
-    assert "GraphicMode = !parts" in stage
+    assert "GraphicMode = !parts" not in stage
+    assert "SyncGraphicLayer()" in stage
     ocr_block = stage[stage.find('kind == "ocr"') : stage.find("LoadBitmap")]
     assert "ApplyPlcLive" in ocr_block
     assert "PresentCoordOcrLive" in ocr_block
