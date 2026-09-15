@@ -122,12 +122,10 @@ sealed class MainForm : Form
         _coords.MultiSelect = true;
         _coords.Scrollable = true;
         _coords.Columns.Add("位号", 120);
-        _coords.Columns.Add("X坐标", 88);
-        _coords.Columns.Add("Y坐标", 88);
+        _coords.Columns.Add("X(mm)", 88);
+        _coords.Columns.Add("Y(mm)", 88);
         _coords.Columns.Add("旋转", 56);
-        _coords.Columns.Add("面", 48);
-        _coords.Columns.Add("焊盘", 52);
-        _coords.Columns.Add("OCR", 100);
+        _coords.Columns.Add("层", 88);
         _coords.Dock = DockStyle.Fill;
         _coords.AfterLabelEdit += OnCoordLabelEdit;
         _coords.MouseDoubleClick += OnCoordDoubleClick;
@@ -770,6 +768,25 @@ sealed class MainForm : Form
         if (string.IsNullOrEmpty(side))
             return _sideFilter ? _side : "";
         return side.Substring(0, 1).ToUpperInvariant();
+    }
+
+    string CoordLayerText(BoardPart p)
+    {
+        string layer = ExtraGet(p, "layer");
+        if (!string.IsNullOrEmpty(layer))
+            return layer;
+        string side = CoordSideText(p);
+        if (side.StartsWith("B", StringComparison.OrdinalIgnoreCase))
+            return "BottomLayer";
+        return "TopLayer";
+    }
+
+    static string FormatPpNum(double n)
+    {
+        if (Math.Abs(n - Math.Round(n)) < 1e-9)
+            return ((int)Math.Round(n)).ToString(CultureInfo.InvariantCulture);
+        string s = n.ToString("0.000", CultureInfo.InvariantCulture).TrimEnd('0').TrimEnd('.');
+        return string.IsNullOrEmpty(s) ? "0" : s;
     }
 
     BoardPart? SelectedOrNearest(double x, double y)
@@ -2089,9 +2106,7 @@ sealed class MainForm : Form
         public string X;
         public string Y;
         public string Rot;
-        public string Side;
-        public string Pads;
-        public string Ocr;
+        public string Layer;
         public bool Selected;
     }
 
@@ -2103,7 +2118,7 @@ sealed class MainForm : Form
     {
         var item = new ListViewItem(new[]
         {
-            row.Refdes, row.X, row.Y, row.Rot, row.Side, row.Pads, row.Ocr,
+            row.Refdes, row.X, row.Y, row.Rot, row.Layer,
         });
         item.Tag = row.PartIndex;
         item.Selected = row.Selected;
@@ -2117,9 +2132,7 @@ sealed class MainForm : Form
         SetCoordSub(item, 1, row.X);
         SetCoordSub(item, 2, row.Y);
         SetCoordSub(item, 3, row.Rot);
-        SetCoordSub(item, 4, row.Side);
-        SetCoordSub(item, 5, row.Pads);
-        SetCoordSub(item, 6, row.Ocr);
+        SetCoordSub(item, 4, row.Layer);
         if (item.Selected != row.Selected)
             item.Selected = row.Selected;
     }
@@ -2137,12 +2150,10 @@ sealed class MainForm : Form
             {
                 PartIndex = i,
                 Refdes = p.Refdes,
-                X = (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
-                Y = (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
-                Rot = p.Rot.ToString("0.##", CultureInfo.InvariantCulture),
-                Side = CoordSideText(p),
-                Pads = p.Pads.ToString(CultureInfo.InvariantCulture),
-                Ocr = p.Ocr,
+                X = FormatPpNum(wx - _cadOx),
+                Y = FormatPpNum(wy - _cadOy),
+                Rot = FormatPpNum(p.Rot),
+                Layer = CoordLayerText(p),
                 Selected = p.Selected,
             });
         }
@@ -2172,7 +2183,7 @@ sealed class MainForm : Form
             else if (!firstFill)
             {
                 EnsureColumnFits(_coords, 0, checkboxPad: false);
-                EnsureColumnFits(_coords, 6, checkboxPad: false);
+                EnsureColumnFits(_coords, 4, checkboxPad: false);
             }
         }
         finally
@@ -2493,7 +2504,9 @@ sealed class MainForm : Form
         foreach (var p in _board.Parts)
         {
             _board.CadWorld(p, out double cx, out double cy);
-            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, "{0}\t{1:0.000}\t{2:0.000}", p.Refdes, cx - _cadOx, cy - _cadOy));
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
+                "{0}\t{1}\t{2}\t{3}\t{4}",
+                p.Refdes, FormatPpNum(cx - _cadOx), FormatPpNum(cy - _cadOy), FormatPpNum(p.Rot), CoordLayerText(p)));
         }
         Clipboard.SetText(sb.ToString());
         Flash(Gv.CopiedClip);
