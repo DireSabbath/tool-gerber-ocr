@@ -135,7 +135,7 @@ def _raster_gerber_layer(path, g, bounds, dpi, index):
         name=Path(path).name,
         kind="gerber",
         color=color_for_filename(path, index),
-        visible=kind != "mask",
+        visible=True,
         path=path,
         mask=np.array(img) > 20,
         parsed=g,
@@ -317,7 +317,7 @@ def save_preview_outputs(
 ) -> dict:
     from .export import dump_plc
     from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, overlay_draw_kind, pad_overlay_prims
-    from .view_layers import COORD_NAME, compose_view, gerview_geom_text, layer_display_name
+    from .view_layers import COORD_NAME, compose_view, gerview_geom_text
 
     wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
     if "layers" in wanted:
@@ -341,9 +341,7 @@ def save_preview_outputs(
                 "count": count,
                 "kind": kind,
                 "visible": visible,
-                "label": layer_display_name(
-                    layer.name, getattr(layer, "view_kind", "") or "", kind=kind
-                ),
+                "label": "",
                 "view_kind": "" if is_coord else str(getattr(layer, "view_kind", "") or ""),
             }
         )

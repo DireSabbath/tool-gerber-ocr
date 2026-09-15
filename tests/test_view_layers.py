@@ -19,9 +19,9 @@ def test_lv46260_lists_coord_then_each_file():
     assert layers[0].color == (255, 0, 0)
     names = [L.name for L in layers]
     assert names == ["坐标层", "LV46260.gko.gbx", "LV46260.gtl.gbx", "LV46260.gts.gbx"]
-    assert all(L.visible for L in layers[1:] if L.view_kind != "mask")
+    assert all(L.visible for L in layers[1:])
     gts = next(L for L in layers if "gts" in L.name)
-    assert gts.view_kind == "mask" and not gts.visible
+    assert gts.view_kind == "mask" and gts.visible
     assert not layers[0].visible
     colors = {L.name: L.color for L in layers[1:]}
     assert colors["LV46260.gko.gbx"] != colors["LV46260.gtl.gbx"]

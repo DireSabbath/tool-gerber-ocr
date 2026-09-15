@@ -92,11 +92,12 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     gtl = tmp_path / "top.gtl"
     gto = tmp_path / "silk.gto"
     gtp = tmp_path / "paste.gtp"
+    gts = tmp_path / "mask.gts"
     body = "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.5*%\nD10*\nX0Y0D03*\nX2000000Y0D03*%\n"
-    for p in (gtl, gto, gtp):
+    for p in (gtl, gto, gtp, gts):
         p.write_text(body, encoding="ascii")
     out = tmp_path / "preview.png"
-    write_preview([str(gtl), str(gto), str(gtp)], out, dpi=40)
+    write_preview([str(gtl), str(gto), str(gtp), str(gts)], out, dpi=40)
     rows = {}
     for raw in out.with_suffix(".layers").read_text(encoding="utf-8").splitlines():
         cols = raw.split("\t")
@@ -104,6 +105,15 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     assert rows["paste.gtp"][5] == "paste"
     assert rows["top.gtl"][5] == "copper"
     assert rows["silk.gto"][5] == "silk"
+    assert rows["mask.gts"][5] == "mask"
+    for name in ("paste.gtp", "top.gtl", "silk.gto", "mask.gts"):
+        assert rows[name][3] == "1"
+        assert rows[name][4] == ""
+        assert rows[name][0] == name
+    blob = out.with_suffix(".layers").read_text(encoding="utf-8")
+    assert "顶层" not in blob
+    assert "底层" not in blob
+    assert "阻焊" not in blob
     pad_layers = {
         ln.split("\t")[4]
         for ln in out.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:]
@@ -112,4 +122,5 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     assert "paste.gtp" in pad_layers
     assert "top.gtl" in pad_layers
     assert "silk.gto" not in pad_layers
+    assert "mask.gts" not in pad_layers
 
