@@ -32,7 +32,7 @@ def test_collects_and_parses_ds2_and_111():
 
 @pytest.mark.gerber_data
 def test_ds2_components_cover_board():
-    result = run_pipeline(SAMPLES, do_ocr=False)
+    result = run_pipeline(SAMPLES, do_ocr=False, cad=False)
     assert result.components, "应聚类出元件"
     assert 50 < len(result.components) < 800
     assert 80 <= len(result.components) <= 360
@@ -40,7 +40,7 @@ def test_ds2_components_cover_board():
 
 @pytest.mark.gerber_data
 def test_ds2_extract_keeps_qfp_soic_and_side():
-    result = run_pipeline(SAMPLES, do_ocr=False)
+    result = run_pipeline(SAMPLES, do_ocr=False, cad=False)
     pads = [p for p in result.placements if p.pad_count > 0]
     counts = {p.pad_count for p in pads}
     assert 24 in counts, "铜皮 QFP-24 应补进坐标"
@@ -59,7 +59,7 @@ def test_ds2_extract_keeps_qfp_soic_and_side():
 
 @pytest.mark.gerber_data
 def test_lv46260_led_keeps_radial_angle():
-    result = run_pipeline(SAMPLES_111, do_ocr=False)
+    result = run_pipeline(SAMPLES_111, do_ocr=False, cad=False)
     twos = [p for p in result.placements if p.pad_count == 2]
     assert twos
     noncard = [
@@ -166,7 +166,7 @@ def test_ds2_stroke_ocr_extracts_real_refdes():
 @pytest.mark.gerber_data
 def test_ds2_ocr_names_components():
     pytest.importorskip("rapidocr_onnxruntime")
-    result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=True)
+    result = run_pipeline(SAMPLES, do_ocr=True, roi_ocr=True, cad=False)
     stats = result.stats()
     named = stats["named"]
     assert named >= stats["components"], "元件应全覆盖位号"
@@ -213,7 +213,7 @@ def test_ds2_ocr_names_components():
 @pytest.mark.gerber_data
 def test_lv46260_full_cover():
     pytest.importorskip("rapidocr_onnxruntime")
-    result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False)
+    result = run_pipeline(SAMPLES_111, do_ocr=True, roi_ocr=False, cad=False)
     assert result.components
     assert all(p.refdes for p in result.placements if p.pad_count > 0)
     silk_r = {
@@ -236,7 +236,7 @@ def test_lv46260_full_cover():
 
 @pytest.mark.gerber_data
 def test_pipeline_existing_skips_when_no_ocr():
-    first = run_pipeline(SAMPLES, do_ocr=False)
+    first = run_pipeline(SAMPLES, do_ocr=False, cad=False)
     assert first.components
     assert any(getattr(p, "pads", None) for p in first.placements)
     second = run_pipeline(SAMPLES, do_ocr=False, existing=first)
@@ -316,7 +316,7 @@ def test_lamp_board_adapts_without_ocr():
 
     roles = guess_roles([str(LAMP)])
     assert roles["pads"], roles
-    result = run_pipeline([str(LAMP)], do_ocr=False)
+    result = run_pipeline([str(LAMP)], do_ocr=False, cad=False)
     two = sum(1 for c in result.components if c.pad_count == 2)
     four = sum(1 for c in result.components if c.pad_count == 4)
     assert 200 < len(result.components) < 1600, len(result.components)
@@ -331,7 +331,7 @@ def test_lamp_board_adapts_without_ocr():
     csv_text = Path(written["csv"]).read_text(encoding="utf-8")
     assert csv_text.count("LED") >= 300
     assert csv_text.count("FID") < 20
-    with_ocr = run_pipeline([str(LAMP)], do_ocr=True, roi_ocr=True)
+    with_ocr = run_pipeline([str(LAMP)], do_ocr=True, roi_ocr=True, cad=False)
     assert with_ocr.components
     assert with_ocr.placements
     assert any("笔画丝印" in n for n in with_ocr.notes)

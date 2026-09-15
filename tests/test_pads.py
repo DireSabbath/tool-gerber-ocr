@@ -104,9 +104,9 @@ def test_ds2_is_not_radial_array():
     from gerber_ocr.pipeline import run_pipeline
     from gerber_ocr.match import _is_radial_array
 
-    ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
+    ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False, cad=False)
     assert not _is_radial_array(ds2.components)
-    lv = run_pipeline(Path("/workspace/111"), do_ocr=False)
+    lv = run_pipeline(Path("/workspace/111"), do_ocr=False, cad=False)
     assert _is_radial_array(lv.components)
 
 
@@ -184,7 +184,7 @@ def test_ds2_pad_layer_and_ec_bodies():
     from pathlib import Path
     from gerber_ocr.pipeline import run_pipeline
 
-    ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
+    ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False, cad=False)
     assert all(c.source in ("paste", "silk-body", "pads") for c in ds2.components)
     assert sum(1 for c in ds2.components if c.pad_count == 2) >= 80
     assert sum(1 for c in ds2.components if c.pad_count == 3) >= 8

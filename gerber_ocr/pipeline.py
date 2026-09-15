@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
+from .pick_place import find_pick_place_csv, load_pick_place_csv, write_pick_place_csv
 from .gerber import GerberLayer, guess_roles, has_stroke_silk, parse_gerber, path_side, union_bounds
 from .match import Placement, match_hits_to_components, _is_radial_array
 from .ocr import ocr_component_rois, ocr_silk_layer
@@ -38,6 +39,7 @@ class PipelineResult:
     notes: list[str] = field(default_factory=list)
     all_files: list[str] = field(default_factory=list)
     side: str = "front"
+    from_cad: bool = False
 
     def stats(self) -> dict:
         named = sum(1 for p in self.placements if p.refdes)
@@ -359,12 +361,21 @@ def run_pipeline(
     side: str | None = None,
     parsed: dict | None = None,
     on_ocr=None,
+    cad: bool = True,
 ) -> PipelineResult:
-    if isinstance(files, (str, Path)) and Path(files).is_dir():
-        files = collect_gerbers(files)
-    elif isinstance(files, (str, Path)):
-        files = [str(files)]
-    files = [str(f) for f in files if Path(f).suffix.lower() not in {".dxf", ".dwg"}]
+    cad_src: list[str] | Path
+    if isinstance(files, (str, Path)):
+        cad_src = Path(files)
+        files = collect_gerbers(files) if Path(files).is_dir() else [str(files)]
+    else:
+        cad_src = [str(f) for f in files]
+        files = list(cad_src)
+    files = [
+        str(f)
+        for f in files
+        if Path(f).suffix.lower()
+        not in {".dxf", ".dwg", ".csv", ".xlsx", ".xls", ".xlsm", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".plc"}
+    ]
     if not files:
         raise FileNotFoundError("未找到 Gerber 文件")
 
@@ -390,7 +401,7 @@ def run_pipeline(
     else:
         work_side = normalize_work_side(side or getattr(existing, "side", None) or "front")
 
-    if existing is not None and not do_ocr:
+    if existing is not None and (not do_ocr or existing.from_cad):
         return existing
 
     if existing is not None:
@@ -416,6 +427,27 @@ def run_pipeline(
         if not silk:
             silk = paste or pads
             notes.append("未单独找到丝印层，OCR 将使用坐标层图形")
+
+        cad_path = find_pick_place_csv(cad_src) if cad else None
+        if cad_path:
+            cad_rows = load_pick_place_csv(cad_path)
+            if cad_rows:
+                components = placements_to_components(cad_rows)
+                notes.append("坐标来自 " + cad_path.name)
+                bounds = union_bounds(silk + paste + pads) if (silk or paste or pads) else (0.0, 0.0, 1.0, 1.0)
+                return PipelineResult(
+                    roles=roles,
+                    components=components,
+                    placements=cad_rows,
+                    bounds=bounds,
+                    silk=silk,
+                    paste=paste or coord_layers,
+                    pads=pads,
+                    notes=notes,
+                    all_files=all_files,
+                    side=work_side,
+                    from_cad=True,
+                )
 
         # YuHua: grab from 焊盘层 (paste/TP). Copper pours are not mixed in.
         components = components_from_layers(coord_layers, source="paste" if paste else "pads")
@@ -625,6 +657,9 @@ def export_all(result: PipelineResult, out_dir: str | Path, stem: str = "export"
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = write_csv(result.placements, out_dir / f"{stem}.csv")
     xlsx_path = write_xlsx(result.placements, out_dir / f"{stem}.xlsx")
+    pnp_path = write_pick_place_csv(
+        result.placements, out_dir / f"Pick Place for {stem}.csv", title=f"Pick Place for {stem}.csv"
+    )
     pdf_path = write_pdf_map(
         result.silk, result.paste, result.placements, out_dir / f"{stem}_位号图.pdf"
     )
@@ -638,6 +673,7 @@ def export_all(result: PipelineResult, out_dir: str | Path, stem: str = "export"
     return {
         "csv": str(csv_path),
         "xlsx": str(xlsx_path),
+        "pick_place": str(pnp_path),
         "pdf": str(pdf_path),
         "stats": str(stats_path),
         "preview": str(preview_path),

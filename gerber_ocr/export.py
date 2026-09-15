@@ -14,6 +14,7 @@ from reportlab.pdfgen import canvas as pdf_canvas
 from .gerber import GerberLayer, union_bounds
 from .match import Placement
 from .fonts import truetype_candidates
+from .pick_place import write_pick_place_csv
 from .render import mm_to_px, rasterize_layers
 
 
@@ -315,6 +316,13 @@ def export_from_plc(
     written: dict[str, str] = {}
     if not pdf_only:
         written["csv"] = str(write_csv(placements, out / f"{stem}.csv"))
+        written["pick_place"] = str(
+            write_pick_place_csv(
+                placements,
+                out / f"Pick Place for {stem}.csv",
+                title=f"Pick Place for {stem}.csv",
+            )
+        )
         try:
             written["xlsx"] = str(write_xlsx(placements, out / f"{stem}.xlsx", side=side))
         except Exception as exc:
