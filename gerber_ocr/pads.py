@@ -895,6 +895,34 @@ def supplement_ics_from_copper(
             continue
         out.append(c)
         seen.add(key)
+    for c in list(cores) + list(peeled):
+        if c.pad_count != 2:
+            continue
+        key = (round(c.x, 3), round(c.y, 3))
+        if key in seen:
+            continue
+        span = max(c.width, c.height)
+        thin = min(c.width, c.height)
+        # 钢网漏掉的 NTC/中功率两脚，离已有元件较远
+        if not (2.55 <= span <= 2.95 and 1.40 <= thin <= 1.65):
+            continue
+        if _overlap(c, 5.0):
+            continue
+        out.append(c)
+        seen.add(key)
+    for c in list(cores) + list(peeled):
+        if c.pad_count != 1:
+            continue
+        key = (round(c.x, 3), round(c.y, 3))
+        if key in seen:
+            continue
+        span = max(c.width, c.height)
+        if not (1.15 <= span <= 1.7):
+            continue
+        if _overlap(c, 3.5):
+            continue
+        out.append(c)
+        seen.add(key)
     out = drop_nested_components(out)
     out.sort(key=lambda c: (-c.y, c.x))
     return out

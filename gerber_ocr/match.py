@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
@@ -162,6 +163,9 @@ def _compat_penalty(comp: Component, text: str) -> float:
             return 12.0
         return 12.0
     if pref == "NTC":
+        span = max(comp.width, comp.height)
+        if n <= 2 and span >= 4.0:
+            return 16.0
         if n <= 2:
             return 0.0
         return 10.0
@@ -215,6 +219,8 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
         return 8.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
+    if pref == "NTC" and n == 1:
+        return 8.0
     if pref in ("R", "C", "L", "EC") and n in (3, 4):
         return 8.0
     return base
@@ -316,6 +322,9 @@ def _refdes_for_comp(text: str, comp: Component) -> str:
         chip = span <= 2.5
         if led or chip:
             return "R" + text[1:]
+    if pref in ("B", "SW") and n >= 5 and len(text) >= 3 and text[-1] in "CST" and text[-2].isdigit():
+        # B2C：270° OCR 把旁边的 C 粘到按键位号上
+        return text[:-1]
     return text
 
 
@@ -449,6 +458,8 @@ def match_hits_to_components(
             if pref in ("R", "C", "L") and n == 2 and span >= 4.8 and thin >= 1.35:
                 continue
             if pref == "EC" and n == 1:
+                continue
+            if pref == "NTC" and n == 2 and span >= 4.0:
                 continue
             cost = d + (1.0 if n == 1 else 0.0)
             if n == 4 and thin >= 1.4:
@@ -709,6 +720,36 @@ def _qmm(v: float, step: float = 0.2) -> float:
     return round(float(v) / step) * step
 
 
+_REF_FAM_RE = re.compile(r"^([A-Z]+)(\d+)([A-Z]?)$")
+
+
+def _collapse_refdes_votes(votes: Counter) -> Counter:
+    """R20 与 R20S 是同一拼板位号，OCR 丢掉面别后缀时合并到带后缀的那一边。"""
+    fam: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    leftover: Counter = Counter()
+    for name, n in votes.items():
+        m = _REF_FAM_RE.match(name)
+        if not m or m.group(1) in ("B", "SW"):
+            leftover[name] += n
+            continue
+        fam[(m.group(1), m.group(2))][name] += n
+    out: Counter = Counter()
+    for sub in fam.values():
+        if len(sub) == 1:
+            nm, n = next(iter(sub.items()))
+            out[nm] += n
+            continue
+        suffixed = [(nm, n) for nm, n in sub.items() if nm[-1:].isalpha()]
+        if suffixed:
+            suffixed.sort(key=lambda t: (-t[1], t[0]))
+            winner = suffixed[0][0]
+        else:
+            winner = sub.most_common(1)[0][0]
+        out[winner] += sum(sub.values())
+    out.update(leftover)
+    return out
+
+
 def reconcile_panel_refdes(placements: list[Placement]) -> None:
     """同一拼板位置上，用多数丝印名覆盖漏识/误读的那几联。"""
     pitches = _detect_panel_pitches(placements)
@@ -744,13 +785,13 @@ def reconcile_panel_refdes(placements: list[Placement]) -> None:
             if len(parts) == len(members) and len(parts) >= 2:
                 name = sorted(p.refdes for p in parts if p.refdes)[0]
                 for p in members:
-                    if p.refdes == name:
-                        continue
                     p.refdes = name
-                    p.match = "panel-ocr"
+                    if not str(p.match).startswith("panel") and p.match not in ("silk-ocr", "roi-ocr"):
+                        p.match = "panel-ocr"
                     p.ocr_text = p.ocr_text or name
                     p.score = max(0.3, p.score)
             continue
+        votes = _collapse_refdes_votes(votes)
         name, n_win = votes.most_common(1)[0]
         n_second = votes.most_common(2)[1][1] if len(votes) > 1 else 0
         # SMT-MES 拼板：槽位里唯一丝印名即可步进到各联。要求两次命中会把

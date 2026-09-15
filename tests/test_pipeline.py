@@ -35,7 +35,7 @@ def test_ds2_components_cover_board():
     result = run_pipeline(SAMPLES, do_ocr=False)
     assert result.components, "应聚类出元件"
     assert 50 < len(result.components) < 800
-    assert 80 <= len(result.components) <= 280
+    assert 80 <= len(result.components) <= 360
 
 
 @pytest.mark.gerber_data
