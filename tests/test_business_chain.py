@@ -20,7 +20,7 @@ LAMP = ROOT / "\u706f\u677f.gbx"
 @pytest.mark.gerber_data
 def test_ds2_panel_silk_covers_connectors_and_export():
     pytest.importorskip("rapidocr_onnxruntime")
-    result = run_pipeline(DS2, do_ocr=True, roi_ocr=True)
+    result = run_pipeline(DS2, do_ocr=True, roi_ocr=True, cad=False)
     pads = [p for p in result.placements if p.pad_count > 0]
     assert pads
     assert all(p.refdes for p in pads)
@@ -48,7 +48,7 @@ def test_ds2_panel_silk_covers_connectors_and_export():
 @pytest.mark.gerber_data
 def test_lv46260_and_lamp_export_cover():
     pytest.importorskip("rapidocr_onnxruntime")
-    lv = run_pipeline(LV, do_ocr=True, roi_ocr=False)
+    lv = run_pipeline(LV, do_ocr=True, roi_ocr=False, cad=False)
     pads = [p for p in lv.placements if p.pad_count > 0]
     assert all(p.refdes for p in pads)
     silk_r = {
@@ -57,7 +57,7 @@ def test_lv46260_and_lamp_export_cover():
         if p.match in ("silk-ocr", "roi-ocr", "panel-ocr") and p.refdes.startswith("R")
     }
     assert {"R1", "R2", "R3", "R4", "R5"} <= silk_r
-    lamp = run_pipeline([str(LAMP)], do_ocr=False)
+    lamp = run_pipeline([str(LAMP)], do_ocr=False, cad=False)
     leds = [p for p in lamp.placements if p.refdes.startswith("LED") and p.pad_count > 0]
     assert len(leds) >= 300
     from openpyxl import load_workbook

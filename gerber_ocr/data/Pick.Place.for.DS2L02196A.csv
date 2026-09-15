@@ -1,0 +1,49 @@
+Altium Designer Pick and Place Locations,,,,
+/Users/chao/workspace/wangwen/gerber_tool/output/Pick Place for DS2L02196A.csv,,,,
+,,,,
+========================================================================================================================,,,,
+File Design Information:,,,,
+,,,,
+Date:       26-09-15,,,,
+Time:       15:33,,,,
+Revision:   0,,,,
+Variant:    No variations,,,,
+Units used: mm,,,,
+,,,,
+Designator,Center-X(mm),Center-Y(mm),Rotation,Layer
+C18S1,11.72,9.93,0,TopLayer
+C20C,33.455,34.98,0,TopLayer
+C21C,37.83,34.97,0,TopLayer
+C22T,1.31,38.08,0,TopLayer
+C23C,25.377,28.319,0,TopLayer
+C24S,18.029,3.79,0,TopLayer
+C25C,25.377,28.321,0,TopLayer
+C26C,33.455,34.979,0,TopLayer
+C28S,5.087,8.344,0,TopLayer
+C30S,9.55,0,0,TopLayer
+C34T,6.28,22.67,0,TopLayer
+C6S,12.286,3.87,0,TopLayer
+CX1,87.575,19.08,0,TopLayer
+EC2,72.369,12.19,0,TopLayer
+J1A,0,23.07,0,TopLayer
+R18S,20.33,4.505,0,TopLayer
+R2,22.59,3.43,0,TopLayer
+R26S,12,1.98,0,TopLayer
+R30S,16.865,5.975,0,TopLayer
+R31S,14.79,1.98,0,TopLayer
+R33C,37.02,37.489,0,TopLayer
+R35C,37.02,37.49,0,TopLayer
+R36C,19.86,31.33,0,TopLayer
+R38C,19.86,31.329,0,TopLayer
+R44T,2.53,30.58,0,TopLayer
+R46T,6.471,28.151,0,TopLayer
+R6,75.971,12.19,0,TopLayer
+R8,79.59,18.815,0,TopLayer
+R82T,5.41,32.299,0,TopLayer
+RS2T,5.41,32.301,0,TopLayer
+RX2,83.545,19.08,0,TopLayer
+RX3,91.605,19.08,0,TopLayer
+U2,28.7,3.157,0,TopLayer
+U6S,18.575,9.875,0,TopLayer
+U7C,18.435,28.055,0,TopLayer
+U8S,2.17,23.56,0,TopLayer

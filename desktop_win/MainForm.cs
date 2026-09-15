@@ -2565,7 +2565,7 @@ sealed class MainForm : Form
         StartPython(
             sb.ToString(),
             busyText: "导出中",
-            after: () => { _meta.Text = pdfOnly ? "已写出位号图 PDF" : "已导出 CSV / Excel / 位号图 PDF"; });
+            after: () => { _meta.Text = pdfOnly ? "已写出位号图 PDF" : "已导出 CSV / Excel / Pick Place / 位号图 PDF"; });
     }
 
     void OnLayerDoubleClick(object? sender, MouseEventArgs e)
