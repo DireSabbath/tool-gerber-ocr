@@ -55,3 +55,111 @@ def test_graphic_layer_empty_is_not_all_layers() -> None:
     fn = src[src.find("public bool PassesGraphicLayer") : src.find("public static bool HitsGraphic")]
     assert "return false;" in fn
     assert "return true;" not in fn
+
+
+def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
+    main = Path("desktop_win/MainForm.cs").read_text(encoding="utf-8")
+    src = Path("desktop_win/BoardPanel.cs").read_text(encoding="utf-8")
+    after = main[main.find("void AfterGerberImport") : main.find("void StartPreview")]
+    assert "GraphicMode = _board.Parts.Count == 0" not in after
+    assert "SyncGraphicLayer()" in after
+    stage = main[main.find("void ApplyPreviewStage") : main.find("void StartPython")]
+    assert "GraphicMode = !parts" not in stage
+    assert "SyncGraphicLayer()" in stage
+    sync = main[main.find("void SyncGraphicLayer") : main.find("bool LayerCanGrabPads")]
+    assert "GraphicMode = LayerCanGrabPads(name)" in sync
+    grab = main[main.find("bool LayerCanGrabPads") : main.find("BoardPart? FindPartNear")]
+    assert 'vk == "silk"' in grab
+    assert "IsSilkOrOutlineGrabName" in grab
+    assert 'vk == "paste"' in grab
+    assert "IsPasteGrabName" in grab
+    flash = main[main.find("void OnToolFlash") : main.find("void PreviewSide")]
+    assert "ExtractSelectedGraphics()" in flash
+    assert "已提取焊盘" in flash
+    extract = main[main.find("int ExtractSelectedGraphics") : main.find("void PaintLayerSubItem")]
+    assert 'Match = "框选"' in extract
+    assert "FindPartNear" in extract
+    assert "Math.Hypot" not in extract
+    assert "Math.Sqrt" in main[main.find("BoardPart? FindPartNear") : main.find("int ExtractSelectedGraphics")]
+    move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
+    assert "_marqueeOn = Math.Abs(e.X - _marqueeA.X) > 2 || Math.Abs(e.Y - _marqueeA.Y) > 2" in move
+    up = src[src.find("void PcbImagePanel_MouseUp") : src.find("void PcbImagePanel_MouseMove")]
+    assert "bool dragged = dx > 3 || dy > 3" in up
+    assert "dragged = _marqueeOn" not in up
+    mq = src[src.find("void DrawMarqueeGdi") : src.find("void SelectAtClient")]
+    assert "if (r.Width < 2 && r.Height < 2)" in mq
+    show = src[src.find("void ShowCrossAt") : src.find("void HideCross")]
+    assert "LockCross && _crossOn && !_marquee" in show
+    sel = src[src.find("public void SelectInMm") : src.find("PointF[] ScreenPoly")]
+    assert 'ToolFlash?.Invoke("marquee-miss")' in sel
+    assert 'ToolFlash?.Invoke("boxed-pads:"' in sel
+    hit = src[src.find("public static bool HitsGraphic") : src.find("static bool IsArrayCopy")]
+    assert "gp.X >= mm.Left && gp.X <= mm.Right && gp.Y >= mm.Top && gp.Y <= mm.Bottom" in hit
+    assert "HitsPad" not in hit
+    assert "gp.Pts" not in hit
+
+
+def _hits_graphic_center(x, y, left, top, right, bottom) -> bool:
+    return left <= x <= right and top <= y <= bottom
+
+
+def test_graphic_marquee_extracts_center_inside_box_only() -> None:
+    # Same rule as BoardPanel.HitsGraphic: only the pad center counts.
+    assert _hits_graphic_center(10.0, 10.0, 9.5, 9.5, 10.5, 10.5)
+    assert not _hits_graphic_center(10.0, 10.0, 11.0, 9.0, 14.0, 12.0)
+
+
+def _extract_selected(pads, existing, max_mm=0.2):
+    """Mirror ExtractSelectedGraphics: nearby parts are selected, not duplicated."""
+    added = []
+    selected = []
+    for x, y in pads:
+        best = None
+        best_d = max_mm
+        for px, py in list(existing) + added:
+            d = ((px - x) ** 2 + (py - y) ** 2) ** 0.5
+            if d <= best_d:
+                best = (px, py)
+                best_d = d
+        if best is not None:
+            selected.append(best)
+        else:
+            added.append((x, y))
+    return added, selected
+
+
+def test_extract_selected_graphics_skips_existing_within_02mm() -> None:
+    added, selected = _extract_selected(
+        pads=[(10.05, 10.0), (20.0, 20.0)],
+        existing=[(10.0, 10.0)],
+    )
+    assert added == [(20.0, 20.0)]
+    assert selected == [(10.0, 10.0)]
+
+
+def _layer_can_grab_pads(name, view_kind="", pad_layers=()):
+    """Mirror MainForm.LayerCanGrabPads name/kind gates used after OCR."""
+    if not name or name in {"坐标层", "coord", "Coord"}:
+        return False
+    if view_kind in {"silk", "outline", "mask", "coord"}:
+        return False
+    low = name.lower()
+    if "gto" in low or "gbo" in low or "silk" in low or name.endswith("-sy"):
+        return False
+    if view_kind in {"paste", "copper", "pads"}:
+        return True
+    if ".gtp" in low or "paste" in low or name.lower().endswith("-tp"):
+        return True
+    if ".gtl" in low or ".gbl" in low or "copper" in low:
+        return True
+    return any(name.lower() == layer.lower() for layer in pad_layers)
+
+
+def test_layer_can_grab_pads_paste_after_ocr_not_silk() -> None:
+    assert _layer_can_grab_pads("board.gtp", view_kind="paste")
+    assert _layer_can_grab_pads("board-tp")
+    assert not _layer_can_grab_pads("坐标层")
+    assert not _layer_can_grab_pads("board.gto", view_kind="silk")
+    assert not _layer_can_grab_pads("board.gto")
+    assert _layer_can_grab_pads("odd-pads", pad_layers=["odd-pads"])
+    assert not _layer_can_grab_pads("")

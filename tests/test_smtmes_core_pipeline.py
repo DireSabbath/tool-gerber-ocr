@@ -205,7 +205,9 @@ def test_desktop_chain_is_import_ocr_export() -> None:
     assert "识别完成" in after
     assert "位号已写入坐标栏" in after
     assert "EnsureSilkLayerVisible" in after
-    assert "GraphicMode = _board.Parts.Count == 0" in after
+    assert "GraphicMode = _board.Parts.Count == 0" not in after
+    assert "SyncGraphicLayer()" in after
+    assert "GraphicMode = LayerCanGrabPads(name)" in main
     assert "void SilkOcr()" not in main
     assert "_queuedJob" not in main
     assert "silk-ocr" in (root / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")

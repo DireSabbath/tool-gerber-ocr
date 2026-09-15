@@ -1549,7 +1549,7 @@ sealed class BoardPanel : Panel
             int dx = Math.Abs(e.X - _marqueeA.X);
             int dy = Math.Abs(e.Y - _marqueeA.Y);
             _marqueeB = e.Location;
-            bool dragged = _marqueeOn && (dx > 3 || dy > 3);
+            bool dragged = dx > 3 || dy > 3;
             _marquee = false;
             _marqueeOn = false;
             Capture = false;
@@ -1598,7 +1598,7 @@ sealed class BoardPanel : Panel
         if (_marquee)
         {
             _marqueeB = e.Location;
-            _marqueeOn = Math.Abs(e.X - _marqueeA.X) > 2 && Math.Abs(e.Y - _marqueeA.Y) > 2;
+            _marqueeOn = Math.Abs(e.X - _marqueeA.X) > 2 || Math.Abs(e.Y - _marqueeA.Y) > 2;
             ShowCrossAt(e.Location);
             NotifyCross();
             return;
@@ -1653,8 +1653,12 @@ sealed class BoardPanel : Panel
         if (!_marquee)
             return;
         Rectangle r = NormClientRect(_marqueeA, _marqueeB);
-        if (r.Width < 2 || r.Height < 2)
+        if (r.Width < 2 && r.Height < 2)
             return;
+        if (r.Width < 2)
+            r.Width = 2;
+        if (r.Height < 2)
+            r.Height = 2;
         var oldSmooth = g.SmoothingMode;
         g.SmoothingMode = SmoothingMode.None;
         using (var p = new Pen(Color.Yellow, 1f))
@@ -1770,15 +1774,23 @@ sealed class BoardPanel : Panel
                 ToolFlash?.Invoke("boxed-pads:" + n.ToString());
             return;
         }
+        int hitParts = 0;
         foreach (var p in Parts)
         {
             CadWorld(p, out double px, out double py);
             CadDrawSize(p, out double pw, out double ph);
             var box = new BoardPart { X = px, Y = py, W = pw, H = ph };
             bool hit = HitsMarquee(box, mm);
-            if (hit) p.Selected = true;
-            else if (!add) p.Selected = false;
+            if (hit)
+            {
+                p.Selected = true;
+                hitParts++;
+            }
+            else if (!add)
+                p.Selected = false;
         }
+        if (hitParts == 0)
+            ToolFlash?.Invoke("marquee-miss");
     }
 
     PointF[] ScreenPoly(GraphicPad gp)
@@ -2340,7 +2352,7 @@ sealed class BoardPanel : Panel
     void ShowCrossAt(Point client)
     {
         _mouse = client;
-        if (LockCross && _crossOn)
+        if (LockCross && _crossOn && !_marquee)
         {
             NotifyCross();
             return;

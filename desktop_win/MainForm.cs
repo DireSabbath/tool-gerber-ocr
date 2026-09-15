@@ -338,7 +338,15 @@ sealed class MainForm : Form
         else if (msg == "pad-miss") Flash(Gv.ClickMissPad);
         else if (msg == "marquee-miss") Flash(Gv.MarqueeMissPads);
         else if (msg.StartsWith("boxed-pads:", StringComparison.Ordinal))
-            Flash(Gv.BoxedPads + " " + msg.Substring("boxed-pads:".Length));
+        {
+            int n = 0;
+            int.TryParse(msg.Substring("boxed-pads:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out n);
+            int added = ExtractSelectedGraphics();
+            if (added > 0)
+                Flash("已提取焊盘 " + added + "（框选 " + n + "）");
+            else
+                Flash(Gv.BoxedPads + " " + n);
+        }
         else if (msg == "pick-layer") Flash(Gv.PickLayerFirst);
         else if (msg == "layer-hidden") Flash(Gv.LayerHiddenPick);
         else Flash(msg);
@@ -1187,7 +1195,6 @@ sealed class MainForm : Form
 
     void AfterGerberImport()
     {
-        _board.GraphicMode = _board.Parts.Count == 0;
         EnsureSilkLayerVisible();
         ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
         _board.ShowMarkers = _board.Parts.Count > 0;
@@ -1303,7 +1310,7 @@ sealed class MainForm : Form
             {
                 ApplyPlcLive(Path.ChangeExtension(png, ".plc"));
                 ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
-                _board.GraphicMode = _board.Parts.Count == 0;
+                SyncGraphicLayer();
                 string label = colon > 0 ? rest.Substring(colon + 1) : "";
                 PresentCoordOcrLive(label);
                 return;
@@ -1320,7 +1327,6 @@ sealed class MainForm : Form
             ApplySidecar(Path.ChangeExtension(png, ".meta"), fallback, reloadParts: reloadParts);
             if (kind == "done" && haveParts)
                 ApplyPlcLive(Path.ChangeExtension(png, ".plc"));
-            _board.GraphicMode = !parts;
             SyncGraphicLayer();
             if (kind == "layer" || kind == "layers")
             {
@@ -1754,12 +1760,92 @@ sealed class MainForm : Form
             break;
         }
         _board.GraphicLayerVisible = vis;
+        _board.GraphicMode = LayerCanGrabPads(name);
         foreach (var gp in _board.GraphicPads)
         {
             if (!_board.PassesGraphicLayer(gp)) gp.Selected = false;
         }
         if (_board.IsHandleCreated)
             _board.Invalidate();
+    }
+
+    bool LayerCanGrabPads(string name)
+    {
+        if (string.IsNullOrEmpty(name) || IsCoordLayerName(name))
+            return false;
+        string vk = LayerViewKind(name);
+        if (vk == "silk" || vk == "outline" || vk == "mask" || vk == "coord")
+            return false;
+        if (IsSilkOrOutlineGrabName(name))
+            return false;
+        if (vk == "paste" || vk == "copper" || vk == "pads")
+            return true;
+        if (IsPasteGrabName(name) || IsCopperGrabName(name))
+            return true;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (string.Equals(gp.Layer, name, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    BoardPart? FindPartNear(double x, double y, double maxMm)
+    {
+        BoardPart? best = null;
+        double bestD = maxMm;
+        foreach (var p in _board.Parts)
+        {
+            _board.CadWorld(p, out double px, out double py);
+            double dx = px - x, dy = py - y;
+            double d = Math.Sqrt(dx * dx + dy * dy);
+            if (d <= bestD)
+            {
+                best = p;
+                bestD = d;
+            }
+        }
+        return best;
+    }
+
+    int ExtractSelectedGraphics()
+    {
+        int added = 0;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected)
+                continue;
+            var near = FindPartNear(gp.X, gp.Y, 0.2);
+            if (near != null)
+            {
+                near.Selected = true;
+                continue;
+            }
+            var p = new BoardPart
+            {
+                Refdes = "P" + (_board.Parts.Count + 1).ToString(CultureInfo.InvariantCulture),
+                X = gp.X,
+                Y = gp.Y,
+                W = Math.Max(Math.Abs(gp.W), 0.2),
+                H = Math.Max(Math.Abs(gp.H), 0.2),
+                Pads = 1,
+                Match = "框选",
+            };
+            if (!string.IsNullOrEmpty(_side))
+                p.Extra["side"] = _side;
+            p.Selected = true;
+            _board.Parts.Add(p);
+            added++;
+        }
+        if (added > 0)
+        {
+            ApplyCoordLayerVisible(true);
+            RefreshCoordList();
+            SyncCoordLayerRow();
+        }
+        else
+            RefreshCoordList();
+        return added;
     }
 
     void PaintLayerSubItem(object? sender, DrawListViewSubItemEventArgs e)
