@@ -88,14 +88,38 @@ static class UiChrome
 
 sealed class DarkColorTable : ProfessionalColorTable
 {
+    public DarkColorTable()
+    {
+        // System highlight is light-on-light against Bar; never mix in ControlText.
+        UseSystemColors = false;
+    }
+
     public override Color ToolStripGradientBegin => UiChrome.Bar;
     public override Color ToolStripGradientMiddle => UiChrome.Bar;
     public override Color ToolStripGradientEnd => UiChrome.Bar;
     public override Color ToolStripBorder => UiChrome.Bar;
+    public override Color MenuStripGradientBegin => UiChrome.Bar;
+    public override Color MenuStripGradientEnd => UiChrome.Bar;
+    public override Color ToolStripDropDownBackground => UiChrome.Bar;
+    public override Color ImageMarginGradientBegin => UiChrome.Bar;
+    public override Color ImageMarginGradientMiddle => UiChrome.Bar;
+    public override Color ImageMarginGradientEnd => UiChrome.Bar;
+    public override Color ImageMarginRevealedGradientBegin => UiChrome.Bar;
+    public override Color ImageMarginRevealedGradientEnd => UiChrome.Bar;
+    public override Color MenuItemSelected => UiChrome.Select;
+    public override Color MenuItemSelectedGradientBegin => UiChrome.Select;
+    public override Color MenuItemSelectedGradientEnd => UiChrome.Select;
+    public override Color MenuItemPressedGradientBegin => UiChrome.Select;
+    public override Color MenuItemPressedGradientMiddle => UiChrome.Select;
+    public override Color MenuItemPressedGradientEnd => UiChrome.Select;
+    public override Color MenuItemBorder => UiChrome.Select;
+    public override Color MenuBorder => UiChrome.Border;
+    public override Color SeparatorDark => UiChrome.Border;
+    public override Color SeparatorLight => UiChrome.Border;
     public override Color StatusStripGradientBegin => UiChrome.Status;
     public override Color StatusStripGradientEnd => UiChrome.Status;
     public override Color ButtonSelectedBorder => UiChrome.Border;
-    public override Color ButtonSelectedHighlight => ControlPaint.Light(UiChrome.Select);
+    public override Color ButtonSelectedHighlight => UiChrome.Select;
     public override Color OverflowButtonGradientBegin => UiChrome.Bar;
     public override Color OverflowButtonGradientEnd => UiChrome.Bar;
 }
@@ -156,6 +180,20 @@ sealed class DarkToolStripRenderer : ToolStripProfessionalRenderer
     {
     }
 
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+    {
+        using var br = new SolidBrush(UiChrome.Bar);
+        e.Graphics.FillRectangle(br, e.AffectedBounds);
+    }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        var r = new Rectangle(Point.Empty, e.Item.Size);
+        Color bg = e.Item.Selected || e.Item.Pressed ? UiChrome.Select : UiChrome.Bar;
+        using var br = new SolidBrush(bg);
+        e.Graphics.FillRectangle(br, r);
+    }
+
     protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e)
     {
         Color bg = e.Item.BackColor.IsEmpty ? UiChrome.FlatBtn : e.Item.BackColor;
@@ -172,7 +210,12 @@ sealed class DarkToolStripRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        e.TextColor = e.Item.ForeColor.IsEmpty ? Color.White : e.Item.ForeColor;
+        // Menu items default to ControlText (black). Status labels keep their own color
+        // (green scale). Everything else is forced white on Bar / Select.
+        if (e.ToolStrip is StatusStrip)
+            e.TextColor = e.Item.ForeColor.IsEmpty ? UiChrome.Text : e.Item.ForeColor;
+        else
+            e.TextColor = Color.White;
         base.OnRenderItemText(e);
     }
 }

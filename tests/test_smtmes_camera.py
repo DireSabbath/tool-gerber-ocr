@@ -315,12 +315,19 @@ def test_yuhua_overlays_are_client_w2s_not_baked_into_pan_frame():
 def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "OcrForm" not in MAIN
     assert "OcrForm" not in BOARD
-    bar = MAIN[MAIN.find("MenuStrip BuildChrome") : MAIN.find("static ToolStripButton Btn")]
+    bar = MAIN[MAIN.find("MenuStrip BuildChrome") : MAIN.find("ContextMenuStrip BoardContext")]
     assert 'Btn("抓坐标"' not in bar
     assert 'Btn("识别",' not in bar
     assert "Gv.SilkOcr" not in bar
     assert "SilkOcr" not in bar
-    assert 'Btn("导出"' in bar
+    assert 'Btn("导出"' not in bar
+    assert 'Btn("打开文件"' not in bar
+    assert "static ToolStripButton Btn" not in MAIN
+    assert "CanOverflow = true" in bar
+    assert "AutoSize = false" in bar
+    assert "Height = 28" in bar
+    assert "themeDrop" in bar
+    assert "ForeColor = Color.White" in bar
     assert "item(job," not in MAIN
     assert "item(file, Gv.FileImport" not in MAIN
     assert "item(file, Gv.ImportGerber" not in MAIN
@@ -348,14 +355,20 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert 'Columns.Add("Y坐标"' in ctor
     assert 'Columns.Add("旋转"' in ctor
     assert 'Columns.Add("面"' in ctor
-    assert 'Columns.Add("元件名"' in ctor
-    assert 'Columns.Add("元件描述"' in ctor
+    assert 'Columns.Add("焊盘"' in ctor
+    assert 'Columns.Add("OCR"' in ctor
+    assert 'Columns.Add("元件名"' not in ctor
+    assert 'Columns.Add("元件描述"' not in ctor
+    assert 'Columns.Add("元件名"' not in MAIN
+    assert 'Columns.Add("元件描述"' not in MAIN
     assert "_coords.HeaderStyle = ColumnHeaderStyle.None" not in ctor
     assert "_layers.HeaderStyle = ColumnHeaderStyle.None" not in MAIN
-    assert 'TitledPane("坐标"' in MAIN
-    assert 'TitledPane("图层"' in MAIN
+    assert 'var left = TitledPane("图层", _layers)' in MAIN
+    assert 'var right = TitledPane("坐标", _coords)' in MAIN
     assert "_shell.Panel1.Controls.Add(left)" in MAIN
     assert "_mid.Panel2.Controls.Add(right)" in MAIN
+    assert "FitListColumns(_layers" in MAIN
+    assert "FitListColumns(_coords" in MAIN
     assert "void LayoutSidePanels" in MAIN
     assert "void LayoutCoordSplit" not in MAIN
     assert "_coordSplit" not in MAIN
@@ -369,6 +382,10 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "SafeSplitterDistance" in layout
     assert "CoordPaneMin" in layout
     assert "LayerPaneMin" in layout
+    assert "wantLayer" in layout
+    assert "_shell.Panel1MinSize = LayerPaneMin" in layout
+    assert "_mid.Panel2MinSize = CoordPaneMin" in layout
+    assert "FitListColumns" in layout
     refdes_w = int(__import__("re").search(r'Columns\.Add\("位号", (\d+)\)', MAIN).group(1))
     assert refdes_w >= 96
     assert "_crossX" not in MAIN
@@ -377,6 +394,11 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     chrome = (ROOT / "desktop_win" / "UiChrome.cs").read_text(encoding="utf-8")
     assert "WmMouseActivate = 0x0021" in chrome
     assert "MaActivateAndEat" in chrome
+    assert "UseSystemColors = false" in chrome
+    assert "e.TextColor = Color.White" in chrome
+    assert "e.ToolStrip is StatusStrip" in chrome
+    assert "OnRenderImageMargin" in chrome
+    assert "OnRenderMenuItemBackground" in chrome
     start_py = MAIN[MAIN.find("void StartPython") : MAIN.find("sealed class PyResult")]
     assert "请稍候" in start_py
     assert "_queuedJob" not in start_py
@@ -400,7 +422,10 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     sched = MAIN[MAIN.find("void ScheduleAaTile") : MAIN.find("void RequestAaTile")]
     assert "_aaFastTimer.Start()" not in sched
     assert "_aaTimer.Start()" in sched
+    aa_tick = MAIN[MAIN.find("_aaTimer.Tick") : MAIN.find("_board.ViewIdle")]
+    assert "if (_board.Panning)" in aa_tick
     req = MAIN[MAIN.find("void RequestAaTile") : MAIN.find("string FacePng")]
+    assert "if (_board.Panning)" in req
     assert "if (!fast && _board.AaCameraLive(dest))" in req
     assert "bool AaCameraLive" in BOARD
     assert "_board.HasContent" in req

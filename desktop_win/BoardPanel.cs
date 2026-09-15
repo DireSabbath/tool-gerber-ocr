@@ -29,6 +29,7 @@ sealed class BoardPanel : Panel
     Bitmap? _frame;
     Bitmap? _scratch;
     Bitmap? _primScratch;
+    Graphics? _primScratchG;
     Graphics? _frameG;
     List<GerberDrawLayer>? _gerberLayers;
     double _aaScale;
@@ -808,6 +809,9 @@ sealed class BoardPanel : Panel
 
     bool ShouldDrawParts()
     {
+        // Pan/zoom present the last 1:1 frame; CAD boxes hitch if redrawn every move.
+        if (_panning || FrameZoomFollow())
+            return false;
         if (_showMarkers && (Parts.Count > 0 || PcbW > 0.01))
             return true;
         foreach (var gp in GraphicPads)
@@ -999,6 +1003,8 @@ sealed class BoardPanel : Panel
 
     void DropPrimScratch()
     {
+        _primScratchG?.Dispose();
+        _primScratchG = null;
         var old = _primScratch;
         _primScratch = null;
         old?.Dispose();
@@ -1082,10 +1088,17 @@ sealed class BoardPanel : Panel
 
     void EnsurePrimScratch(int w, int h)
     {
-        if (_primScratch != null && _primScratch.Width == w && _primScratch.Height == h)
+        if (_primScratch != null && _primScratchG != null
+            && _primScratch.Width == w && _primScratch.Height == h)
             return;
         DropPrimScratch();
         _primScratch = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        _primScratchG = Graphics.FromImage(_primScratch);
+        _primScratchG.CompositingMode = CompositingMode.SourceCopy;
+        _primScratchG.CompositingQuality = CompositingQuality.HighSpeed;
+        _primScratchG.SmoothingMode = SmoothingMode.None;
+        _primScratchG.PixelOffsetMode = PixelOffsetMode.None;
+        _primScratchG.InterpolationMode = InterpolationMode.NearestNeighbor;
     }
 
     /// <summary>
@@ -1105,43 +1118,44 @@ sealed class BoardPanel : Panel
         var oldComp = dest.CompositingMode;
         var oldInterp = dest.InterpolationMode;
         var oldSmooth = dest.SmoothingMode;
+        var oldOffset = dest.PixelOffsetMode;
+        var oldQuality = dest.CompositingQuality;
         dest.CompositingMode = CompositingMode.SourceOver;
+        dest.CompositingQuality = CompositingQuality.HighSpeed;
         dest.InterpolationMode = InterpolationMode.NearestNeighbor;
         dest.PixelOffsetMode = PixelOffsetMode.None;
+        dest.SmoothingMode = SmoothingMode.None;
         foreach (var layer in _gerberLayers)
         {
-            if (!layer.Visible || layer.Prims.Count == 0)
+            if (!layer.Visible || layer.Prims.Count == 0 || _primScratchG == null)
                 continue;
-            using (var tg = Graphics.FromImage(_primScratch))
+            var tg = _primScratchG;
+            tg.Clear(Color.Transparent);
+            var color = Color.FromArgb(Math.Max(0, Math.Min(255, layer.A)), layer.R, layer.G, layer.B);
+            var clear = Color.FromArgb(0, 0, 0, 0);
+            using var darkBrush = new SolidBrush(color);
+            using var clearBrush = new SolidBrush(clear);
+            using var darkPen = new Pen(color)
             {
-                tg.Clear(Color.Transparent);
-                tg.CompositingMode = CompositingMode.SourceCopy;
-                tg.SmoothingMode = SmoothingMode.AntiAlias;
-                tg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                var color = Color.FromArgb(Math.Max(0, Math.Min(255, layer.A)), layer.R, layer.G, layer.B);
-                var clear = Color.FromArgb(0, 0, 0, 0);
-                using var darkBrush = new SolidBrush(color);
-                using var clearBrush = new SolidBrush(clear);
-                using var darkPen = new Pen(color)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round,
-                    LineJoin = LineJoin.Round,
-                };
-                using var clearPen = new Pen(clear)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round,
-                    LineJoin = LineJoin.Round,
-                };
-                foreach (var p in layer.Prims)
-                    DrawOneGerberPrim(tg, p, ox, oy, w, h, p.Clear ? clearBrush : darkBrush, p.Clear ? clearPen : darkPen);
-            }
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            using var clearPen = new Pen(clear)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            foreach (var p in layer.Prims)
+                DrawOneGerberPrim(tg, p, ox, oy, w, h, p.Clear ? clearBrush : darkBrush, p.Clear ? clearPen : darkPen);
             dest.DrawImageUnscaled(_primScratch, clip.X, clip.Y);
         }
         dest.CompositingMode = oldComp;
         dest.InterpolationMode = oldInterp;
         dest.SmoothingMode = oldSmooth;
+        dest.PixelOffsetMode = oldOffset;
+        dest.CompositingQuality = oldQuality;
     }
 
     void DrawOneGerberPrim(Graphics g, GerberPrim p, float ox, float oy, int w, int h, Brush brush, Pen pen)
