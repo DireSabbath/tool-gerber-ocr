@@ -78,6 +78,13 @@ def test_winforms_reloads_each_preview_stage() -> None:
     assert "LoadBitmap(png, keepMarks: _previewLive)" in main
     assert "reloadParts: parts" in main
     assert "Gv.FileLoading" in main[main.find("void ApplyPreviewStage") : main.find("void StartPython")]
+    assert "void ApplyPlcLive" in main
+    assert "void PatchCoordList" in main
+    assert "void PresentCoordOcrLive" in main
+    assert "on_ocr=" in preview
+    assert 'products=("plc", "meta")' in preview
+    assert "on_tile_hits" in (root / "gerber_ocr" / "ocr.py").read_text(encoding="utf-8")
+    assert "on_ocr=None" in (root / "gerber_ocr" / "pipeline.py").read_text(encoding="utf-8")
 
 
 def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:

@@ -43,6 +43,8 @@ sealed class MainForm : Form
     bool _sideFilter;
     string _coordSide = "";
     bool _coordSync;
+    bool _sideLaidOut;
+    bool _statusLayout;
     readonly Dictionary<string, string> _layerViewKind = new(StringComparer.OrdinalIgnoreCase);
     double _cadOx;
     double _cadOy;
@@ -68,34 +70,41 @@ sealed class MainForm : Form
         toolbar.Dock = DockStyle.Top;
 
         _status.SizingGrip = false;
-        _status.LayoutStyle = ToolStripLayoutStyle.Table;
+        _status.LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow;
+        _status.CanOverflow = true;
+        _status.ShowItemToolTips = true;
         _status.BackColor = UiChrome.Status;
         _status.Renderer = new DarkToolStripRenderer();
         _rel.Name = "xLocationToolStripStatusLabel";
         _rel.AutoSize = false;
-        _rel.Width = 520;
+        _rel.Overflow = ToolStripItemOverflow.Never;
+        _rel.Width = 280;
         _rel.ForeColor = UiChrome.Text;
         _rel.Text = "相对坐标: (0.000, 0.000) [基准（0.000,0.000）]";
         _scale.Name = "scaleToolStripStatusLabel";
         _scale.AutoSize = false;
+        _scale.Overflow = ToolStripItemOverflow.Never;
         _scale.Width = 100;
         _scale.ForeColor = UiChrome.Green;
         _scale.Text = "缩放 0.00 px/mm";
         _layerName.Name = "LayerNameToolStripStatusLabel";
         _layerName.AutoSize = false;
+        _layerName.Overflow = ToolStripItemOverflow.Never;
         _layerName.Width = 160;
         _layerName.ForeColor = UiChrome.Text;
         _layerName.Text = "";
         _meta.Name = "toolStripStatusLabel2";
         _meta.AutoSize = false;
+        _meta.Spring = false;
+        _meta.Overflow = ToolStripItemOverflow.Never;
         _meta.ForeColor = UiChrome.Text;
-        _meta.Spring = true;
         _meta.TextAlign = ContentAlignment.MiddleRight;
         _meta.Text = "元件 0/0";
         _status.Items.Add(_rel);
         _status.Items.Add(_scale);
         _status.Items.Add(_layerName);
         _status.Items.Add(_meta);
+        _status.SizeChanged += (_, _) => LayoutStatusBar();
 
         StyleList(_layers);
         _layers.Columns.Add("图层", 160);
@@ -223,6 +232,7 @@ sealed class MainForm : Form
                 try
                 {
                     LayoutSidePanels();
+                    LayoutStatusBar();
                     _board.FitView();
                     _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", _board.PxPerMm);
                     if (!_split.Panel2Collapsed && _split.Height > 280)
@@ -418,27 +428,51 @@ sealed class MainForm : Form
         return page;
     }
 
-    static void FitListColumns(ListView lv, bool checkboxPad)
+    static readonly TextFormatFlags ColMeasureFlags =
+        TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+
+    static int MeasureColText(string text, Font font)
     {
-        if (lv.Columns.Count == 0)
-            return;
+        if (string.IsNullOrEmpty(text))
+            return 0;
+        return TextRenderer.MeasureText(text, font, new Size(int.MaxValue, 32), ColMeasureFlags).Width;
+    }
+
+    static int[] MeasureListColumnWidths(ListView lv, bool checkboxPad)
+    {
         int n = lv.Columns.Count;
         var widths = new int[n];
         for (int i = 0; i < n; i++)
         {
-            int pad = i == 0 && checkboxPad ? 36 : 16;
-            widths[i] = Math.Max(36, TextRenderer.MeasureText(lv.Columns[i].Text ?? "", lv.Font).Width + pad);
+            int pad = i == 0 && checkboxPad ? 30 : 12;
+            widths[i] = Math.Max(36, MeasureColText(lv.Columns[i].Text ?? "", lv.Font) + pad);
         }
         foreach (ListViewItem it in lv.Items)
         {
             for (int i = 0; i < n && i < it.SubItems.Count; i++)
             {
-                int pad = i == 0 && checkboxPad ? 36 : 16;
-                int w = TextRenderer.MeasureText(it.SubItems[i].Text ?? "", lv.Font).Width + pad;
+                int pad = i == 0 && checkboxPad ? 30 : 12;
+                int w = MeasureColText(it.SubItems[i].Text ?? "", lv.Font) + pad;
                 if (w > widths[i])
                     widths[i] = w;
             }
         }
+        return widths;
+    }
+
+    static int NeededListWidth(ListView lv, bool checkboxPad)
+    {
+        int sum = 0;
+        foreach (int w in MeasureListColumnWidths(lv, checkboxPad))
+            sum += w;
+        return sum + SystemInformation.VerticalScrollBarWidth + 8;
+    }
+
+    static void ApplyListColumnWidths(ListView lv, int[] widths, bool fillLast)
+    {
+        int n = lv.Columns.Count;
+        if (n == 0 || widths.Length < n)
+            return;
         lv.BeginUpdate();
         try
         {
@@ -450,7 +484,7 @@ sealed class MainForm : Form
             }
             int last = widths[n - 1];
             int client = lv.ClientSize.Width;
-            if (client > used + last)
+            if (fillLast && client > used + last)
                 last = client - used;
             if (last < 40)
                 last = 40;
@@ -462,35 +496,93 @@ sealed class MainForm : Form
         }
     }
 
+    static void FitListColumns(ListView lv, bool checkboxPad)
+    {
+        if (lv.Columns.Count == 0)
+            return;
+        ApplyListColumnWidths(lv, MeasureListColumnWidths(lv, checkboxPad), fillLast: true);
+    }
+
+    static void FillLastListColumn(ListView lv)
+    {
+        if (lv.Columns.Count == 0)
+            return;
+        int n = lv.Columns.Count;
+        int used = 0;
+        for (int i = 0; i < n - 1; i++)
+            used += lv.Columns[i].Width;
+        int last = lv.Columns[n - 1].Width;
+        int client = lv.ClientSize.Width;
+        if (client > used + last)
+            lv.Columns[n - 1].Width = client - used;
+    }
+
+    void EnsureColumnFits(ListView lv, int col, bool checkboxPad)
+    {
+        if (col < 0 || col >= lv.Columns.Count)
+            return;
+        int pad = col == 0 && checkboxPad ? 30 : 12;
+        int w = Math.Max(36, MeasureColText(lv.Columns[col].Text ?? "", lv.Font) + pad);
+        foreach (ListViewItem it in lv.Items)
+        {
+            if (col >= it.SubItems.Count)
+                continue;
+            int m = MeasureColText(it.SubItems[col].Text ?? "", lv.Font) + pad;
+            if (m > w)
+                w = m;
+        }
+        if (w > lv.Columns[col].Width)
+            lv.Columns[col].Width = w;
+    }
+
     void LayoutSidePanels()
     {
         // Vertical SplitContainer default is 150×100. Do not set Panel min-sizes
         // until the control is wide enough (otherwise 启动闪退).
+        if (!_sideLaidOut)
+            GrowPanesToContent();
+        else
+            EnsureSplitMins();
+        FillLastListColumn(_layers);
+        FillLastListColumn(_coords);
+        LayoutStatusBar();
+    }
+
+    void GrowPanesToContent()
+    {
         int sw = Math.Max(1, _shell.SplitterWidth);
         int shellW = _shell.Width;
-        if (shellW >= CoordPaneMin + CanvasPaneMin + LayerPaneMin + sw * 2)
+        if (shellW < CoordPaneMin + CanvasPaneMin + LayerPaneMin + sw * 2)
+            return;
+        int wantLayer = _layers.Items.Count == 0 ? 220 : Math.Max(LayerPaneMin, NeededListWidth(_layers, checkboxPad: true));
+        int wantCoord = _coords.Items.Count == 0 ? 420 : Math.Max(CoordPaneMin, NeededListWidth(_coords, checkboxPad: false));
+        if (_sideLaidOut)
         {
-            int wantLayer = 220;
-            int maxLayer = shellW - CanvasPaneMin - CoordPaneMin - sw * 2;
-            if (wantLayer > maxLayer)
-                wantLayer = maxLayer;
-            if (wantLayer < LayerPaneMin)
-                wantLayer = LayerPaneMin;
-            _shell.Panel1MinSize = 0;
-            _shell.Panel2MinSize = 0;
-            if (SafeSplitterDistance(_shell, wantLayer))
-            {
-                _shell.Panel1MinSize = LayerPaneMin;
-                _shell.Panel2MinSize = CanvasPaneMin + CoordPaneMin + sw;
-            }
+            wantLayer = Math.Max(wantLayer, _shell.SplitterDistance);
+            int curCoord = Math.Max(0, _mid.Width - _mid.SplitterDistance - sw);
+            wantCoord = Math.Max(wantCoord, curCoord);
+        }
+        int maxLayer = shellW - CanvasPaneMin - CoordPaneMin - sw * 2;
+        if (wantLayer > maxLayer)
+            wantLayer = maxLayer;
+        if (wantLayer < LayerPaneMin)
+            wantLayer = LayerPaneMin;
+        _shell.Panel1MinSize = 0;
+        _shell.Panel2MinSize = 0;
+        if (SafeSplitterDistance(_shell, wantLayer))
+        {
+            _shell.Panel1MinSize = LayerPaneMin;
+            _shell.Panel2MinSize = CanvasPaneMin + CoordPaneMin + sw;
         }
         int midW = _mid.Width;
         if (midW >= CanvasPaneMin + CoordPaneMin + sw)
         {
-            int wantCanvas = midW - 420 - sw;
-            int maxCanvas = midW - CoordPaneMin - sw;
-            if (wantCanvas > maxCanvas)
-                wantCanvas = maxCanvas;
+            if (wantCoord < CoordPaneMin)
+                wantCoord = CoordPaneMin;
+            int maxCoord = midW - CanvasPaneMin - sw;
+            if (wantCoord > maxCoord)
+                wantCoord = maxCoord;
+            int wantCanvas = midW - wantCoord - sw;
             if (wantCanvas < CanvasPaneMin)
                 wantCanvas = CanvasPaneMin;
             _mid.Panel1MinSize = 0;
@@ -501,8 +593,106 @@ sealed class MainForm : Form
                 _mid.Panel2MinSize = CoordPaneMin;
             }
         }
-        FitListColumns(_layers, checkboxPad: true);
-        FitListColumns(_coords, checkboxPad: false);
+        _sideLaidOut = true;
+        FillLastListColumn(_layers);
+        FillLastListColumn(_coords);
+    }
+
+    void EnsureSplitMins()
+    {
+        int sw = Math.Max(1, _shell.SplitterWidth);
+        int shellW = _shell.Width;
+        if (shellW >= CoordPaneMin + CanvasPaneMin + LayerPaneMin + sw * 2)
+        {
+            try
+            {
+                if (_shell.Panel1MinSize != LayerPaneMin)
+                    _shell.Panel1MinSize = LayerPaneMin;
+                int want2 = CanvasPaneMin + CoordPaneMin + sw;
+                if (_shell.Panel2MinSize != want2)
+                    _shell.Panel2MinSize = want2;
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+            }
+        }
+        int midW = _mid.Width;
+        if (midW >= CanvasPaneMin + CoordPaneMin + sw)
+        {
+            try
+            {
+                if (_mid.Panel1MinSize != CanvasPaneMin)
+                    _mid.Panel1MinSize = CanvasPaneMin;
+                if (_mid.Panel2MinSize != CoordPaneMin)
+                    _mid.Panel2MinSize = CoordPaneMin;
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+            }
+        }
+    }
+
+    static int MeasureStatusText(string text, Font font)
+    {
+        if (string.IsNullOrEmpty(text))
+            return 0;
+        return TextRenderer.MeasureText(text, font, new Size(int.MaxValue, 24), ColMeasureFlags).Width + 16;
+    }
+
+    static int ShrinkStatus(int want, int min, ref int over)
+    {
+        if (over <= 0 || want <= min)
+            return want;
+        int cut = Math.Min(over, want - min);
+        over -= cut;
+        return want - cut;
+    }
+
+    void LayoutStatusBar()
+    {
+        if (_statusLayout)
+            return;
+        _statusLayout = true;
+        try
+        {
+            int avail = _status.DisplayRectangle.Width;
+            if (avail < 32)
+                avail = Math.Max(32, _status.ClientSize.Width);
+            Font font = _status.Font ?? Font;
+            int relW = Math.Max(96, MeasureStatusText(_rel.Text, font));
+            int scaleW = Math.Max(88, MeasureStatusText(_scale.Text, font));
+            bool showLayer = !string.IsNullOrEmpty(_layerName.Text);
+            int layerW = showLayer ? Math.Max(48, MeasureStatusText(_layerName.Text, font)) : 0;
+            int metaW = Math.Max(72, MeasureStatusText(_meta.Text, font));
+            int sum = relW + scaleW + layerW + metaW;
+            if (sum > avail)
+            {
+                int over = sum - avail;
+                layerW = ShrinkStatus(layerW, showLayer ? 0 : 0, ref over);
+                relW = ShrinkStatus(relW, 88, ref over);
+                metaW = ShrinkStatus(metaW, 64, ref over);
+                scaleW = ShrinkStatus(scaleW, 72, ref over);
+            }
+            _rel.Width = relW;
+            _scale.Width = scaleW;
+            _layerName.Width = Math.Max(layerW, 0);
+            _layerName.Visible = showLayer && layerW > 8;
+            _meta.Width = metaW;
+            _rel.ToolTipText = _rel.Text;
+            _scale.ToolTipText = _scale.Text;
+            _layerName.ToolTipText = _layerName.Text;
+            _meta.ToolTipText = _meta.Text;
+        }
+        finally
+        {
+            _statusLayout = false;
+        }
     }
 
     static bool SafeSplitterDistance(SplitContainer split, int want)
@@ -534,7 +724,11 @@ sealed class MainForm : Form
         }
     }
 
-    void Flash(string msg) => _meta.Text = msg;
+    void Flash(string msg)
+    {
+        _meta.Text = msg;
+        LayoutStatusBar();
+    }
 
     void ToggleLockCross()
     {
@@ -619,6 +813,7 @@ sealed class MainForm : Form
             if (_meta.Text != meta)
                 _meta.Text = meta;
         }
+        LayoutStatusBar();
     }
 
     bool IsCoordLayerName(string t)
@@ -1006,6 +1201,7 @@ sealed class MainForm : Form
         if (_board.Parts.Count == 0)
         {
             _meta.Text = _board.GraphicPads.Count > 0 ? Gv.GraphicMarquee : Gv.OverlayImported;
+            LayoutStatusBar();
             return;
         }
         int named = 0;
@@ -1021,11 +1217,28 @@ sealed class MainForm : Form
         if (named == 0)
         {
             _meta.Text = Gv.SilkNone;
+            LayoutStatusBar();
             return;
         }
         string like = samples.Count > 0 ? string.Join("、", samples) : "R12";
         _meta.Text = "识别完成 " + named + "/" + _board.Parts.Count
             + "，位号已写入坐标栏（如 " + like + "）。";
+        LayoutStatusBar();
+    }
+
+    void PresentCoordOcrLive(string label)
+    {
+        int named = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!string.IsNullOrEmpty(p.Refdes))
+                named++;
+        }
+        string msg = "识别中 " + named + "/" + _board.Parts.Count;
+        if (!string.IsNullOrEmpty(label))
+            msg += " " + label;
+        _meta.Text = msg;
+        LayoutStatusBar();
     }
 
     void StartPreview(string[] files, bool ocr, Action? after = null, int dpi = 0, bool extract = false)
@@ -1085,13 +1298,22 @@ sealed class MainForm : Form
             kind = rest.Substring(0, colon);
         try
         {
+            if (kind == "ocr")
+            {
+                ApplyPlcLive(Path.ChangeExtension(png, ".plc"));
+                ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
+                _board.GraphicMode = _board.Parts.Count == 0;
+                string label = colon > 0 ? rest.Substring(colon + 1) : "";
+                PresentCoordOcrLive(label);
+                return;
+            }
             if (File.Exists(png) && (kind == "layer" || kind == "layers" || kind == "done"))
             {
                 _previewPng = png;
                 LoadBitmap(png, keepMarks: _previewLive);
                 _previewLive = true;
             }
-            bool parts = kind == "parts" || kind == "ocr" || kind == "done";
+            bool parts = kind == "parts" || kind == "done";
             ApplySidecar(Path.ChangeExtension(png, ".meta"), fallback, reloadParts: parts);
             _board.GraphicMode = !parts;
             SyncGraphicLayer();
@@ -1107,10 +1329,12 @@ sealed class MainForm : Form
             }
             if (kind == "layer" || kind == "layers")
                 _meta.Text = Gv.FileLoading + " " + (colon > 0 ? rest.Substring(colon + 1) : kind);
+            LayoutStatusBar();
         }
         catch (Exception ex)
         {
             _meta.Text = Gv.FileLoading + " " + ex.Message;
+            LayoutStatusBar();
         }
     }
 
@@ -1144,6 +1368,7 @@ sealed class MainForm : Form
                 _meta.Text = busyText + " " + s.Substring("progress=".Length);
             else
                 _meta.Text = busyText + " " + s;
+            LayoutStatusBar();
         };
         worker.RunWorkerCompleted += (_, e) =>
         {
@@ -1441,6 +1666,7 @@ sealed class MainForm : Form
         LoadFaceBitmaps();
         _board.LoadGerberGeom(Path.ChangeExtension(metaPath, ".geom"));
         _board.Invalidate();
+        LayoutStatusBar();
     }
 
     void LoadLayers(string path, string fallback)
@@ -1496,6 +1722,7 @@ sealed class MainForm : Form
         SyncGraphicLayer();
         _board.AllowPreviewPng = AnyGerberLayerVisible();
         FitListColumns(_layers, checkboxPad: true);
+        GrowPanesToContent();
     }
 
     void SyncCoordLayerRow()
@@ -1610,6 +1837,92 @@ sealed class MainForm : Form
         _sub.CadOffY = _board.CadOffY;
     }
 
+    static void MergePlcInto(BoardPart dst, BoardPart src)
+    {
+        dst.Refdes = src.Refdes;
+        dst.X = src.X;
+        dst.Y = src.Y;
+        dst.Rot = src.Rot;
+        dst.W = src.W;
+        dst.H = src.H;
+        dst.Pads = src.Pads;
+        dst.Score = src.Score;
+        dst.Match = src.Match;
+        dst.Ocr = src.Ocr;
+        dst.Part = src.Part;
+        dst.Lib = src.Lib;
+        dst.Mat = src.Mat;
+        dst.PadsXy = src.PadsXy;
+        dst.Station = src.Station;
+        dst.Fid = src.Fid;
+        dst.Bad = src.Bad;
+        dst.Extra = src.Extra;
+    }
+
+    static BoardPart? ParsePlcLine(string raw)
+    {
+        if (raw.Length == 0 || raw.StartsWith("refdes", StringComparison.Ordinal))
+            return null;
+        var c = raw.Split('\t');
+        if (c.Length < 7)
+            return null;
+        var p = new BoardPart
+        {
+            Refdes = c[0],
+        };
+        double.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out p.X);
+        double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Y);
+        double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Rot);
+        double.TryParse(c[4], NumberStyles.Float, CultureInfo.InvariantCulture, out p.W);
+        double.TryParse(c[5], NumberStyles.Float, CultureInfo.InvariantCulture, out p.H);
+        int.TryParse(c[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out p.Pads);
+        if (c.Length > 7)
+            double.TryParse(c[7], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Score);
+        if (c.Length > 8) p.Match = c[8];
+        if (c.Length > 9) p.Ocr = c[9];
+        if (c.Length > 10) p.Part = c[10];
+        if (c.Length > 11) p.Lib = c[11];
+        if (c.Length > 12) p.Mat = c[12];
+        if (c.Length > 13) p.PadsXy = c[13];
+        if (c.Length > 14)
+        {
+            string rawEx = c[14].Trim();
+            if (rawEx.StartsWith("{", StringComparison.Ordinal))
+                rawEx = rawEx.Trim('{', '}').Replace("\"", "").Replace(",", "|").Replace(":", "=");
+            foreach (var part in rawEx.Split('|'))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                string k = part.Substring(0, eq);
+                string v = part.Substring(eq + 1);
+                if (k == "station") p.Station = v;
+                else if (k == "fid") p.Fid = v;
+                else if (k == "bad") p.Bad = v;
+                else if (string.Equals(k, "sel", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.Selected = v == "1" || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+                p.Extra[k] = v;
+            }
+        }
+        return p;
+    }
+
+    static List<BoardPart> ReadPlcParts(string path)
+    {
+        var rows = new List<BoardPart>();
+        if (!File.Exists(path))
+            return rows;
+        foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
+        {
+            var p = ParsePlcLine(raw);
+            if (p != null)
+                rows.Add(p);
+        }
+        return rows;
+    }
+
     void LoadParts(string path)
     {
         ResetCadOverlay();
@@ -1623,62 +1936,115 @@ sealed class MainForm : Form
         _sub.PcbOy = 0;
         _board.ClearArrayGhosts();
         _board.Parts.Clear();
-        if (!File.Exists(path))
-        {
-            RefreshCoordList();
-            SyncCoordLayerRow();
-            return;
-        }
-        foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
-        {
-            if (raw.Length == 0 || raw.StartsWith("refdes", StringComparison.Ordinal))
-                continue;
-            var c = raw.Split('\t');
-            if (c.Length < 7) continue;
-            var p = new BoardPart
-            {
-                Refdes = c[0],
-            };
-            double.TryParse(c[1], NumberStyles.Float, CultureInfo.InvariantCulture, out p.X);
-            double.TryParse(c[2], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Y);
-            double.TryParse(c[3], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Rot);
-            double.TryParse(c[4], NumberStyles.Float, CultureInfo.InvariantCulture, out p.W);
-            double.TryParse(c[5], NumberStyles.Float, CultureInfo.InvariantCulture, out p.H);
-            int.TryParse(c[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out p.Pads);
-            if (c.Length > 7)
-                double.TryParse(c[7], NumberStyles.Float, CultureInfo.InvariantCulture, out p.Score);
-            if (c.Length > 8) p.Match = c[8];
-            if (c.Length > 9) p.Ocr = c[9];
-            if (c.Length > 10) p.Part = c[10];
-            if (c.Length > 11) p.Lib = c[11];
-            if (c.Length > 12) p.Mat = c[12];
-            if (c.Length > 13) p.PadsXy = c[13];
-            if (c.Length > 14)
-            {
-                string rawEx = c[14].Trim();
-                if (rawEx.StartsWith("{", StringComparison.Ordinal))
-                    rawEx = rawEx.Trim('{', '}').Replace("\"", "").Replace(",", "|").Replace(":", "=");
-                foreach (var part in rawEx.Split('|'))
-                {
-                    int eq = part.IndexOf('=');
-                    if (eq <= 0) continue;
-                    string k = part.Substring(0, eq);
-                    string v = part.Substring(eq + 1);
-                    if (k == "station") p.Station = v;
-                    else if (k == "fid") p.Fid = v;
-                    else if (k == "bad") p.Bad = v;
-                    else if (string.Equals(k, "sel", StringComparison.OrdinalIgnoreCase))
-                    {
-                        p.Selected = v == "1" || string.Equals(v, "true", StringComparison.OrdinalIgnoreCase);
-                        continue;
-                    }
-                    p.Extra[k] = v;
-                }
-            }
+        foreach (var p in ReadPlcParts(path))
             _board.Parts.Add(p);
-        }
         RefreshCoordList();
         SyncCoordLayerRow();
+    }
+
+    void ApplyPlcLive(string path)
+    {
+        var rows = ReadPlcParts(path);
+        if (rows.Count == 0)
+            return;
+        if (_board.Parts.Count != rows.Count)
+        {
+            _board.Parts.Clear();
+            foreach (var p in rows)
+                _board.Parts.Add(p);
+            RefreshCoordList();
+            SyncCoordLayerRow();
+            _board.InvalidateOverlay();
+            return;
+        }
+        for (int i = 0; i < rows.Count; i++)
+            MergePlcInto(_board.Parts[i], rows[i]);
+        PatchCoordList();
+        SyncCoordLayerRow();
+        _board.InvalidateOverlay();
+    }
+
+    static void SetCoordSub(ListViewItem item, int i, string t)
+    {
+        if (i == 0)
+        {
+            if (item.Text != t)
+                item.Text = t;
+            return;
+        }
+        while (item.SubItems.Count <= i)
+            item.SubItems.Add("");
+        if (item.SubItems[i].Text != t)
+            item.SubItems[i].Text = t;
+    }
+
+    int VisibleCoordCount()
+    {
+        int n = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (PassesCoordSide(p))
+                n++;
+        }
+        return n;
+    }
+
+    void PatchCoordList()
+    {
+        if (_coords.Items.Count != VisibleCoordCount())
+        {
+            RefreshCoordList();
+            return;
+        }
+        int topIdx = _coords.TopItem != null ? _coords.TopItem.Index : 0;
+        bool needFull = false;
+        _coordSync = true;
+        _coords.BeginUpdate();
+        try
+        {
+            int row = 0;
+            for (int i = 0; i < _board.Parts.Count; i++)
+            {
+                var p = _board.Parts[i];
+                if (!PassesCoordSide(p))
+                    continue;
+                if (row >= _coords.Items.Count)
+                {
+                    needFull = true;
+                    break;
+                }
+                _board.CadWorld(p, out double wx, out double wy);
+                var item = _coords.Items[row];
+                item.Tag = i;
+                SetCoordSub(item, 0, p.Refdes);
+                SetCoordSub(item, 1, (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture));
+                SetCoordSub(item, 2, (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture));
+                SetCoordSub(item, 3, p.Rot.ToString("0.##", CultureInfo.InvariantCulture));
+                SetCoordSub(item, 4, CoordSideText(p));
+                SetCoordSub(item, 5, p.Pads.ToString(CultureInfo.InvariantCulture));
+                SetCoordSub(item, 6, p.Ocr);
+                if (p.Selected)
+                    item.Selected = true;
+                row++;
+            }
+            if (!needFull)
+            {
+                EnsureColumnFits(_coords, 0, checkboxPad: false);
+                EnsureColumnFits(_coords, 6, checkboxPad: false);
+            }
+        }
+        finally
+        {
+            _coords.EndUpdate();
+            _coordSync = false;
+        }
+        if (needFull)
+        {
+            RefreshCoordList();
+            return;
+        }
+        if (topIdx >= 0 && topIdx < _coords.Items.Count)
+            _coords.TopItem = _coords.Items[topIdx];
     }
 
     void LoadGraphics(string path)
@@ -1832,6 +2198,7 @@ sealed class MainForm : Form
                 _coords.Items.Add(item);
             }
             FitListColumns(_coords, checkboxPad: false);
+            GrowPanesToContent();
         }
         finally
         {

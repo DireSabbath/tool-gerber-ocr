@@ -334,6 +334,22 @@ def stamp_placement_side(placements: list[Placement], work_side: str | None) -> 
         p.extra = extra
 
 
+def _ocr_hit_label(hits) -> str:
+    for h in hits or ():
+        t = str(getattr(h, "text", "") or "").strip()
+        if t:
+            return t
+    return ""
+
+
+def _flush_ocr(on_ocr, components, hits, work_side, new_hits) -> None:
+    if on_ocr is None or not new_hits:
+        return
+    placements = match_hits_to_components(components, hits)
+    stamp_placement_side(placements, work_side)
+    on_ocr(placements, _ocr_hit_label(new_hits))
+
+
 def run_pipeline(
     files: list[str] | str | Path,
     *,
@@ -342,6 +358,7 @@ def run_pipeline(
     existing: PipelineResult | None = None,
     side: str | None = None,
     parsed: dict | None = None,
+    on_ocr=None,
 ) -> PipelineResult:
     if isinstance(files, (str, Path)) and Path(files).is_dir():
         files = collect_gerbers(files)
@@ -420,8 +437,15 @@ def run_pipeline(
         readable = [sl for sl in silk if has_stroke_silk(sl)]
         if silk and not readable:
             notes.append("未检测到笔画丝印，跳过整板 OCR（按焊盘几何补号）")
+
+        def _on_tile(extra):
+            hits.extend(extra)
+            _flush_ocr(on_ocr, components, hits, work_side, extra)
+
         for sl in readable:
-            hits.extend(ocr_silk_layer(sl))
+            got = ocr_silk_layer(sl, on_tile_hits=_on_tile if on_ocr else None)
+            if not on_ocr:
+                hits.extend(got)
         if readable and not hits:
             from .ocr import _rapidocr
 
@@ -472,7 +496,20 @@ def run_pipeline(
                         need = need[:400]
                     else:
                         notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
-                    hits.extend(ocr_component_rois(readable[0], need, radius_mm=10.5, dpi=520))
+
+                    def _on_comp(extra):
+                        hits.extend(extra)
+                        _flush_ocr(on_ocr, components, hits, work_side, extra)
+
+                    got = ocr_component_rois(
+                        readable[0],
+                        need,
+                        radius_mm=10.5,
+                        dpi=520,
+                        on_comp_hits=_on_comp if on_ocr else None,
+                    )
+                    if not on_ocr:
+                        hits.extend(got)
 
     placements = match_hits_to_components(components, hits)
     stamp_placement_side(placements, work_side)
