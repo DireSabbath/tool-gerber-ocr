@@ -26,12 +26,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .pipeline import export_all, run_pipeline
 
     src = Path(args.input)
-    result = run_pipeline(
-        src,
-        do_ocr=not args.no_ocr,
-        roi_ocr=not args.no_roi,
-        cad=not getattr(args, "no_cad", False),
-    )
+    result = run_pipeline(src, do_ocr=not args.no_ocr, roi_ocr=not args.no_roi)
     out = Path(args.out)
     stem = args.stem or (src.name if src.is_dir() else src.stem)
     paths = export_all(result, out, stem=stem)
@@ -203,7 +198,6 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--stem", default="", help="导出文件名前缀")
     r.add_argument("--no-ocr", action="store_true", help="只抓坐标，不做 OCR")
     r.add_argument("--no-roi", action="store_true", help="不做元件邻域 ROI OCR")
-    r.add_argument("--no-cad", action="store_true", help="忽略作业目录中的 Pick&Place CSV，强制钢网聚类")
     r.set_defaults(func=cmd_run)
 
     s = sub.add_parser("serve", help="打开独立程序窗口")
