@@ -275,7 +275,7 @@ def test_cs_paint_has_no_pad_aa_overlay():
     req = main[main.find("void RequestAaTile") : main.find("string FacePng")]
     assert "HasGerberPrims" in req
     assert "InvalidateVectorFrame" in req
-    assert "if (_board.Panning)" in req
+    assert "if (_board.Panning)" not in req
     assert "OverlayAa" in paint
     assert "DrawImageUnscaled(_aa" in board
     assert "Interval = 120" in main

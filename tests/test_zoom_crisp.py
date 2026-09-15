@@ -121,12 +121,14 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     panfn = board[board.find("bool PanByScrollWindow") : board.find("void DrawGdiHair")]
     assert "DrawImageUnscaled(_frame, sdx, sdy)" in panfn
     assert "_scratch" in panfn
+    assert "_scratchG" in panfn
     move = board[board.find("void PcbImagePanel_MouseMove") : board.find("void pcbImagePanel_MouseLeave")]
     pan_move = move[move.find("if (_panning)") : move.find("if (_marquee)")]
     assert "ViewIdle" in pan_move
     assert "PaintBoard" not in pan_move
     assert "PanByScrollWindow" in pan_move
     assert "Invalidate" in pan_move
+    assert "Update()" not in pan_move
     assert "OverlayAa" in paint
     assert "DrawPadEdgesAa" not in paint
     assert "SmoothingMode.None" in paint
@@ -151,14 +153,15 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     assert "bool ShouldDrawParts" in board
     should = board[board.find("bool ShouldDrawParts") : board.find("void DrawBoardVis")]
     assert "GraphicPads" in should
-    assert "_panning" in should
-    assert "FrameZoomFollow" in should
+    assert "_panning" not in should
+    assert "FrameZoomFollow" not in should
     drawg = board[board.find("void DrawGerberPrims") : board.find("void DrawOneGerberPrim")]
-    assert "SmoothingMode.AntiAlias" not in drawg
-    assert "SmoothingMode.None" in drawg
-    assert "PixelOffsetMode.HighQuality" not in drawg
-    assert "_primScratchG" in drawg
-    assert "Graphics.FromImage(_primScratch)" not in drawg
+    assert "SmoothingMode.AntiAlias" in drawg
+    assert "PixelOffsetMode.HighQuality" in drawg
+    assert "Graphics.FromImage(_primScratch)" in drawg
+    assert "_primScratchG" not in board
+    down = board[board.find("void PcbImagePanel_MouseDown") : board.find("void PcbImagePanel_MouseUp")]
+    assert "bool stale" in down
 
 
 def test_smtmes_zoom_redraws_primitives_not_png_stairs(tmp_path):

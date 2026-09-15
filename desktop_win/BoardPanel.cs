@@ -29,8 +29,8 @@ sealed class BoardPanel : Panel
     Bitmap? _frame;
     Bitmap? _scratch;
     Bitmap? _primScratch;
-    Graphics? _primScratchG;
     Graphics? _frameG;
+    Graphics? _scratchG;
     List<GerberDrawLayer>? _gerberLayers;
     double _aaScale;
     double _aaVcx;
@@ -334,7 +334,9 @@ sealed class BoardPanel : Panel
     void DropFrame()
     {
         _frameG?.Dispose();
+        _scratchG?.Dispose();
         _frameG = null;
+        _scratchG = null;
         var a = _frame;
         var b = _scratch;
         _frame = null;
@@ -685,13 +687,26 @@ sealed class BoardPanel : Panel
         if (_frame != null && _scratch != null
             && _frame.Width == cw && _frame.Height == ch
             && _scratch.Width == cw && _scratch.Height == ch
-            && _frameG != null)
+            && _frameG != null && _scratchG != null)
             return;
         DropFrame();
         _frame = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
         _scratch = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
         _frameG = Graphics.FromImage(_frame);
+        _scratchG = Graphics.FromImage(_scratch);
+        PrepBlit(_frameG);
+        PrepBlit(_scratchG);
         _frameG.Clear(Color.Black);
+        _scratchG.Clear(Color.Black);
+    }
+
+    static void PrepBlit(Graphics g)
+    {
+        g.CompositingMode = CompositingMode.SourceCopy;
+        g.PixelOffsetMode = PixelOffsetMode.None;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.SmoothingMode = SmoothingMode.None;
+        g.CompositingQuality = CompositingQuality.HighSpeed;
     }
 
     void PresentFrame(Graphics dest, Rectangle clip)
@@ -809,9 +824,6 @@ sealed class BoardPanel : Panel
 
     bool ShouldDrawParts()
     {
-        // Pan/zoom present the last 1:1 frame; CAD boxes hitch if redrawn every move.
-        if (_panning || FrameZoomFollow())
-            return false;
         if (_showMarkers && (Parts.Count > 0 || PcbW > 0.01))
             return true;
         foreach (var gp in GraphicPads)
@@ -900,6 +912,7 @@ sealed class BoardPanel : Panel
         AaTileOffset(out int ax, out int ay);
         BlitRgb24(_aa, _frame, ax, ay, clip);
         _frameG = Graphics.FromImage(_frame);
+        PrepBlit(_frameG);
     }
 
     void PaintBoardInto(Graphics g, Rectangle clip)
@@ -1003,8 +1016,6 @@ sealed class BoardPanel : Panel
 
     void DropPrimScratch()
     {
-        _primScratchG?.Dispose();
-        _primScratchG = null;
         var old = _primScratch;
         _primScratch = null;
         old?.Dispose();
@@ -1088,23 +1099,18 @@ sealed class BoardPanel : Panel
 
     void EnsurePrimScratch(int w, int h)
     {
-        if (_primScratch != null && _primScratchG != null
-            && _primScratch.Width == w && _primScratch.Height == h)
+        if (_primScratch != null && _primScratch.Width == w && _primScratch.Height == h)
             return;
         DropPrimScratch();
         _primScratch = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-        _primScratchG = Graphics.FromImage(_primScratch);
-        _primScratchG.CompositingMode = CompositingMode.SourceCopy;
-        _primScratchG.CompositingQuality = CompositingQuality.HighSpeed;
-        _primScratchG.SmoothingMode = SmoothingMode.None;
-        _primScratchG.PixelOffsetMode = PixelOffsetMode.None;
-        _primScratchG.InterpolationMode = InterpolationMode.NearestNeighbor;
     }
 
     /// <summary>
     /// GerberVS RenderLayer: SourceCopy onto a temp bitmap, then SourceOver.
     /// Circles FillEllipse, rects FillRectangle, macros FillPolygon, traces
     /// DrawLines with LineCap.Round. O apertures are exported as polygons.
+    /// Idle path keeps AntiAlias; pan/zoom present the last 1:1 frame instead
+    /// of rebuilding this (see PaintBoard / PanByScrollWindow).
     /// </summary>
     void DrawGerberPrims(Graphics dest, Rectangle clip)
     {
@@ -1118,44 +1124,43 @@ sealed class BoardPanel : Panel
         var oldComp = dest.CompositingMode;
         var oldInterp = dest.InterpolationMode;
         var oldSmooth = dest.SmoothingMode;
-        var oldOffset = dest.PixelOffsetMode;
-        var oldQuality = dest.CompositingQuality;
         dest.CompositingMode = CompositingMode.SourceOver;
-        dest.CompositingQuality = CompositingQuality.HighSpeed;
         dest.InterpolationMode = InterpolationMode.NearestNeighbor;
         dest.PixelOffsetMode = PixelOffsetMode.None;
-        dest.SmoothingMode = SmoothingMode.None;
         foreach (var layer in _gerberLayers)
         {
-            if (!layer.Visible || layer.Prims.Count == 0 || _primScratchG == null)
+            if (!layer.Visible || layer.Prims.Count == 0)
                 continue;
-            var tg = _primScratchG;
-            tg.Clear(Color.Transparent);
-            var color = Color.FromArgb(Math.Max(0, Math.Min(255, layer.A)), layer.R, layer.G, layer.B);
-            var clear = Color.FromArgb(0, 0, 0, 0);
-            using var darkBrush = new SolidBrush(color);
-            using var clearBrush = new SolidBrush(clear);
-            using var darkPen = new Pen(color)
+            using (var tg = Graphics.FromImage(_primScratch))
             {
-                StartCap = LineCap.Round,
-                EndCap = LineCap.Round,
-                LineJoin = LineJoin.Round,
-            };
-            using var clearPen = new Pen(clear)
-            {
-                StartCap = LineCap.Round,
-                EndCap = LineCap.Round,
-                LineJoin = LineJoin.Round,
-            };
-            foreach (var p in layer.Prims)
-                DrawOneGerberPrim(tg, p, ox, oy, w, h, p.Clear ? clearBrush : darkBrush, p.Clear ? clearPen : darkPen);
+                tg.Clear(Color.Transparent);
+                tg.CompositingMode = CompositingMode.SourceCopy;
+                tg.SmoothingMode = SmoothingMode.AntiAlias;
+                tg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                var color = Color.FromArgb(Math.Max(0, Math.Min(255, layer.A)), layer.R, layer.G, layer.B);
+                var clear = Color.FromArgb(0, 0, 0, 0);
+                using var darkBrush = new SolidBrush(color);
+                using var clearBrush = new SolidBrush(clear);
+                using var darkPen = new Pen(color)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round,
+                };
+                using var clearPen = new Pen(clear)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round,
+                };
+                foreach (var p in layer.Prims)
+                    DrawOneGerberPrim(tg, p, ox, oy, w, h, p.Clear ? clearBrush : darkBrush, p.Clear ? clearPen : darkPen);
+            }
             dest.DrawImageUnscaled(_primScratch, clip.X, clip.Y);
         }
         dest.CompositingMode = oldComp;
         dest.InterpolationMode = oldInterp;
         dest.SmoothingMode = oldSmooth;
-        dest.PixelOffsetMode = oldOffset;
-        dest.CompositingQuality = oldQuality;
     }
 
     void DrawOneGerberPrim(Graphics g, GerberPrim p, float ox, float oy, int w, int h, Brush brush, Pen pen)
@@ -1287,31 +1292,27 @@ sealed class BoardPanel : Panel
         try
         {
             EnsureFrame();
-            if (_frame == null || _scratch == null)
+            if (_frame == null || _scratch == null || _frameG == null || _scratchG == null)
                 return false;
-            _frameG?.Dispose();
-            _frameG = null;
             if (Math.Abs(sdx) >= w || Math.Abs(sdy) >= h)
             {
-                using (var g = Graphics.FromImage(_frame))
-                    g.Clear(Color.Black);
-                _frameG = Graphics.FromImage(_frame);
+                _frameG.ResetClip();
+                PrepBlit(_frameG);
+                _frameG.Clear(Color.Black);
                 _panShifted = true;
                 CaptureFrameCamera();
                 return true;
             }
-            using (var g = Graphics.FromImage(_scratch))
-            {
-                g.Clear(Color.Black);
-                g.CompositingMode = CompositingMode.SourceCopy;
-                g.PixelOffsetMode = PixelOffsetMode.None;
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.DrawImageUnscaled(_frame, sdx, sdy);
-            }
-            var swap = _frame;
+            _scratchG.ResetClip();
+            PrepBlit(_scratchG);
+            _scratchG.Clear(Color.Black);
+            _scratchG.DrawImageUnscaled(_frame, sdx, sdy);
+            var swapBmp = _frame;
             _frame = _scratch;
-            _scratch = swap;
-            _frameG = Graphics.FromImage(_frame);
+            _scratch = swapBmp;
+            var swapG = _frameG;
+            _frameG = _scratchG;
+            _scratchG = swapG;
             _panShifted = true;
             CaptureFrameCamera();
             return true;
@@ -1347,6 +1348,8 @@ sealed class BoardPanel : Panel
         using var coordPen = new Pen(Color.FromArgb(80, 255, 0, 0), 1f);
         using var sel = new Pen(Color.FromArgb(242, 225, 74), 1f);
         using var txt = new SolidBrush(Color.FromArgb(242, 225, 74));
+        int cw = Math.Max(ClientSize.Width, 1);
+        int ch = Math.Max(ClientSize.Height, 1);
         if (ShowMarkers)
             DrawPcbFrame(g, 1f);
         using var glowPad = new SolidBrush(Color.FromArgb(90, 255, 255, 255));
@@ -1357,12 +1360,14 @@ sealed class BoardPanel : Panel
             var outline = ScreenPoly(gp);
             if (outline.Length >= 3)
             {
+                if (!PolyHits(outline, cw, ch)) continue;
                 g.FillPolygon(glowPad, outline, FillMode.Winding);
                 g.DrawPolygon(sel, outline);
             }
             else
             {
                 PointF[] box = WorldBoxScreen(gp.X, gp.Y, Math.Max(gp.W, 0.2), Math.Max(gp.H, 0.2), 0);
+                if (!PolyHits(box, cw, ch)) continue;
                 g.FillPolygon(glowPad, box, FillMode.Winding);
                 g.DrawPolygon(sel, box);
             }
@@ -1377,6 +1382,8 @@ sealed class BoardPanel : Panel
             CadBodySize(p, out double pw, out double ph);
             double deg = p.Rot + CadRot;
             PointF[] box = WorldBoxScreen(px, py, pw, ph, deg);
+            if (!PolyHits(box, cw, ch))
+                continue;
             if (_findPulse && p.Selected)
             {
                 using var glow = new SolidBrush(Color.FromArgb(160, 242, 225, 74));
@@ -1408,6 +1415,8 @@ sealed class BoardPanel : Panel
                 CadWorld(p, out double gx, out double gy);
                 CadBodySize(p, out double gw, out double gh);
                 PointF[] box = WorldBoxScreen(gx, gy, gw, gh, p.Rot + CadRot);
+                if (!PolyHits(box, cw, ch))
+                    continue;
                 g.DrawPolygon(ghost, box);
             }
         }
@@ -1497,11 +1506,18 @@ sealed class BoardPanel : Panel
             EnsureFrame();
             if (_frame != null && !FrameZoomFollow())
             {
-                if (_aa != null && Math.Abs(Scale - _aaScale) <= 1e-4)
-                    PaintAaFrame(ClientRectangle);
-                else if (_frameG != null)
-                    PaintBoardInto(_frameG, ClientRectangle);
-                CaptureFrameCamera();
+                bool stale = !_frameCamValid
+                    || Math.Abs(Scale - _frameScale) > 1e-4
+                    || _frame.Width != ClientSize.Width
+                    || _frame.Height != ClientSize.Height;
+                if (stale)
+                {
+                    if (_aa != null && Math.Abs(Scale - _aaScale) <= 1e-4)
+                        PaintAaFrame(ClientRectangle);
+                    else if (_frameG != null)
+                        PaintBoardInto(_frameG, ClientRectangle);
+                    CaptureFrameCamera();
+                }
             }
             return;
         }
@@ -1570,13 +1586,6 @@ sealed class BoardPanel : Panel
                     else if (!PanByScrollWindow(sdx, sdy))
                         _panShifted = false;
                     Invalidate();
-                    try
-                    {
-                        Update();
-                    }
-                    catch (Exception)
-                    {
-                    }
                 }
                 catch (Exception)
                 {

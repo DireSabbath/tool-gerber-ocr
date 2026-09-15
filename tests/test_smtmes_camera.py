@@ -422,10 +422,8 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     sched = MAIN[MAIN.find("void ScheduleAaTile") : MAIN.find("void RequestAaTile")]
     assert "_aaFastTimer.Start()" not in sched
     assert "_aaTimer.Start()" in sched
-    aa_tick = MAIN[MAIN.find("_aaTimer.Tick") : MAIN.find("_board.ViewIdle")]
-    assert "if (_board.Panning)" in aa_tick
     req = MAIN[MAIN.find("void RequestAaTile") : MAIN.find("string FacePng")]
-    assert "if (_board.Panning)" in req
+    assert "if (_board.Panning)" not in req
     assert "if (!fast && _board.AaCameraLive(dest))" in req
     assert "bool AaCameraLive" in BOARD
     assert "_board.HasContent" in req

@@ -194,8 +194,6 @@ sealed class MainForm : Form
         _aaTimer.Tick += (_, _) =>
         {
             _aaTimer.Stop();
-            if (_board.Panning)
-                return;
             RequestAaTile(fast: false);
         };
         _board.ViewIdle += ScheduleAaTile;
@@ -1851,8 +1849,6 @@ sealed class MainForm : Form
 
     void RequestAaTile(bool fast = false)
     {
-        if (_board.Panning)
-            return;
         if (_board.HasGerberPrims)
         {
             if (!fast && _board.FrameCameraLive())
