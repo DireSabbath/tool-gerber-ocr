@@ -1985,13 +1985,13 @@ sealed class MainForm : Form
     struct CoordRow
     {
         public int PartIndex;
-        public string Refdes = "";
-        public string X = "";
-        public string Y = "";
-        public string Rot = "";
-        public string Side = "";
-        public string Pads = "";
-        public string Ocr = "";
+        public string Refdes;
+        public string X;
+        public string Y;
+        public string Rot;
+        public string Side;
+        public string Pads;
+        public string Ocr;
         public bool Selected;
     }
 

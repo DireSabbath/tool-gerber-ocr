@@ -98,6 +98,35 @@ def test_windows_cli_forces_utf8_stdio():
     _configure_stdio()
 
 
+def test_desktop_structs_avoid_cs8983_pack_fail() -> None:
+    """Windows pack `dotnet publish` fails CS8983 if a struct has field initializers but no ctor."""
+    import re
+
+    for path in Path("desktop_win").glob("*.cs"):
+        src = path.read_text(encoding="utf-8")
+        for m in re.finditer(r"(?:readonly\s+)?struct\s+(\w+)\s*\{", src):
+            name = m.group(1)
+            brace = src.find("{", m.end() - 1)
+            depth = 0
+            end = None
+            for i, ch in enumerate(src[brace:], brace):
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = i
+                        break
+            assert end is not None, name
+            body = src[m.start() : end + 1]
+            field_inits = re.findall(r"public\s+(?:readonly\s+)?[\w.<>,\[\]?]+\s+\w+\s*=\s*[^;]+;", body)
+            if not field_inits:
+                continue
+            assert (
+                f"{name}(" in body
+            ), f"{path.name} struct {name} has field initializers but no constructor (CS8983): {field_inits}"
+
+
 def test_winforms_dotnet_publish_for_pack(tmp_path: Path) -> None:
     """Pack CI runs `dotnet publish` first; keep this green on Linux too."""
     dotnet = shutil.which("dotnet")
