@@ -21,6 +21,8 @@ from .pads import (
     merge_soic_rows,
     split_round_quads,
     electrolytic_bodies_from_silk,
+    supplement_ics_from_copper,
+    apply_package_rotations,
 )
 
 
@@ -303,12 +305,33 @@ def list_sample_jobs(root: str | Path) -> list[tuple[str, list[str]]]:
 
 def files_for_side(files: list[str], side: str) -> list[str]:
     """Keep outline (both) plus layers that belong to front or back."""
+    want = normalize_work_side(side)
     out: list[str] = []
     for item in files:
         s = path_side(item)
-        if s == "both" or s == side:
+        if s == "both" or s == want:
             out.append(str(item))
     return out
+
+
+def normalize_work_side(side: str | None) -> str:
+    s = str(side or "").strip().lower()
+    if s in ("b", "back", "bottom", "bot"):
+        return "back"
+    return "front"
+
+
+def side_letter(work_side: str | None) -> str:
+    return "B" if normalize_work_side(work_side) == "back" else "T"
+
+
+def stamp_placement_side(placements: list[Placement], work_side: str | None) -> None:
+    letter = side_letter(work_side)
+    for p in placements:
+        extra = dict(getattr(p, "extra", None) or {})
+        extra["side"] = letter
+        extra["面"] = letter
+        p.extra = extra
 
 
 def run_pipeline(
@@ -337,17 +360,18 @@ def run_pipeline(
         return parse_gerber(path)
 
     all_files = list(getattr(existing, "all_files", None) or files)
-    work_side = side or getattr(existing, "side", None) or "front"
     dedicated_back = [f for f in files if path_side(f) == "back"]
     dedicated_front = [f for f in files if path_side(f) == "front"]
-    if side in ("front", "back"):
-        picked = files_for_side(files, side)
+    if side:
+        work_side = normalize_work_side(side)
+        picked = files_for_side(files, work_side)
         if picked:
             files = picked
-            work_side = side
     elif dedicated_back and dedicated_front:
         files = files_for_side(files, "front") or files
         work_side = "front"
+    else:
+        work_side = normalize_work_side(side or getattr(existing, "side", None) or "front")
 
     if existing is not None and not do_ocr:
         return existing
@@ -384,9 +408,12 @@ def run_pipeline(
         components = peel_stray_from_soic_rows(components)
         components = merge_soic_rows(components)
         components = split_round_quads(components)
+        if paste and pads:
+            components = supplement_ics_from_copper(components, pads)
         if silk and not _is_radial_array(components):
             components.extend(electrolytic_bodies_from_silk(silk[0], components))
             components.sort(key=lambda c: (-c.y, c.x))
+        apply_package_rotations(components, radial=_is_radial_array(components))
 
     hits = []
     if do_ocr and silk:
@@ -448,6 +475,7 @@ def run_pipeline(
                     hits.extend(ocr_component_rois(readable[0], need, radius_mm=10.5, dpi=520))
 
     placements = match_hits_to_components(components, hits)
+    stamp_placement_side(placements, work_side)
     bounds = union_bounds(silk + paste + pads)
     return PipelineResult(
         roles=roles,

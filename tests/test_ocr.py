@@ -73,7 +73,8 @@ def test_ocr_confusions_and_concat():
     assert normalize_refdes("C189") == "C18S"
     assert normalize_refdes("T315A") == ""
     assert normalize_refdes("L250V") == ""
-    assert normalize_refdes("JIB") == "J1A"
+    assert normalize_refdes("JIB") == "J1B"
+    assert "J1B" in extract_refdes_tokens("JIB")
     assert normalize_refdes("J1B") == "J1B"
 
 
@@ -158,6 +159,35 @@ def test_r_silk_attaches_to_two_pad_not_testpoint():
     named = [p for p in rows if p.pad_count > 0 and p.refdes]
     assert any(p.pad_count == 2 and p.refdes == "R4" for p in named)
     assert not any(p.pad_count == 1 and p.refdes == "R4" for p in named)
+
+
+def test_f_silk_on_led_pair_becomes_r():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    led = Component(
+        x=0.0,
+        y=0.0,
+        rotation=120,
+        pad_count=2,
+        width=5.17,
+        height=3.46,
+        pads=[(-1.2, 0.0, 2.4, 2.4), (1.2, 0.0, 2.4, 2.4)],
+    )
+    hit = OcrHit(
+        text="F2",
+        x=0.2,
+        y=1.0,
+        width=1.0,
+        height=0.8,
+        score=0.9,
+        rotation=15,
+        source="silk-ocr",
+    )
+    rows = match_hits_to_components([led], [hit], fill=False)
+    named = [p for p in rows if p.pad_count == 2 and p.refdes]
+    assert any(p.refdes == "R2" for p in named), named
 
 
 def test_q_silk_beats_nearby_capacitor_on_three_pad():
@@ -469,6 +499,165 @@ def test_j1b_on_vertical_connector_becomes_j1a():
     rows = match_hits_to_components([vert, horiz], [j1b_v, j1b_h], fill=False)
     assert any(p.refdes == "J1A" and abs(p.x - 97.12) < 0.2 for p in rows), rows
     assert any(p.refdes == "J1B" and abs(p.x - 99.61) < 0.2 for p in rows), rows
+    j1a_h = OcrHit(text="J1A", x=97.0, y=26.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    j1a_v = OcrHit(text="J1A", x=94.9, y=-27.0, width=1.2, height=0.8, score=0.9, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([vert, horiz], [j1a_v, j1a_h], fill=False)
+    assert any(p.refdes == "J1A" and abs(p.x - 97.12) < 0.2 for p in rows), rows
+    assert any(p.refdes == "J1B" and abs(p.x - 99.61) < 0.2 for p in rows), rows
+
+
+def test_ntc_prefers_small_two_pad_not_electrolytic():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    ntc = Component(
+        x=77.04,
+        y=9.48,
+        rotation=90,
+        pad_count=2,
+        width=2.79,
+        height=1.5,
+        pads=[(77.04, 8.5, 1.4, 1.4), (77.04, 10.5, 1.4, 1.4)],
+    )
+    ec = Component(
+        x=71.62,
+        y=6.87,
+        rotation=0,
+        pad_count=2,
+        width=5.15,
+        height=1.6,
+        pads=[(69.8, 6.87, 1.6, 1.6), (73.4, 6.87, 1.6, 1.6)],
+    )
+    hit = OcrHit(text="NTC1", x=80.31, y=2.59, width=2.5, height=1.0, score=0.9, rotation=0, source="silk-ocr")
+    rows = match_hits_to_components([ec, ntc], [hit], fill=False)
+    named = [p for p in rows if p.refdes == "NTC1" and p.pad_count > 0]
+    assert any(abs(p.x - 77.04) < 0.2 for p in named), named
+    assert not any(abs(p.x - 71.62) < 0.2 and p.refdes == "NTC1" for p in rows)
+
+
+def test_panel_merges_r20_and_r20s():
+    from gerber_ocr.match import Placement, reconcile_panel_refdes
+
+    def pl(name, x, y, match):
+        return Placement(
+            refdes=name,
+            x=x,
+            y=y,
+            rotation=90,
+            pad_count=2,
+            width=2.25,
+            height=0.8,
+            score=0.9,
+            match=match,
+            ocr_text=name,
+        )
+
+    rows = []
+    for i, name in enumerate(("U8S", "Q1", "J1A", "C18S")):
+        for col in (0.0, 97.5):
+            for row in (0.0, -46.3, -92.6):
+                rows.append(
+                    Placement(
+                        refdes=name,
+                        x=col + i,
+                        y=row,
+                        rotation=0,
+                        pad_count=8,
+                        width=5.2,
+                        height=5.2,
+                        score=0.9,
+                        match="silk-ocr",
+                        ocr_text=name,
+                    )
+                )
+    coords = [
+        (-0.38, 18.97, "R20S", "roi-ocr"),
+        (97.12, 18.97, "R20S", "silk-ocr"),
+        (-0.38, -27.33, "R20", "roi-ocr"),
+        (97.12, -27.33, "R20", "roi-ocr"),
+        (-0.38, -73.63, "R20S", "roi-ocr"),
+        (97.12, -73.63, "R20", "roi-ocr"),
+    ]
+    for x, y, name, match in coords:
+        rows.append(pl(name, x, y, match))
+    reconcile_panel_refdes(rows)
+    r20 = [p for p in rows if abs(p.width - 2.25) < 0.01 and p.pad_count == 2]
+    assert all(p.refdes == "R20S" for p in r20), [(p.refdes, p.match, p.x, p.y) for p in r20]
+    assert len(r20) == 6
+
+
+def test_geom_panel_marks_namesake_as_panel_ocr():
+    from gerber_ocr.match import Placement, reconcile_panel_refdes
+
+    rows = []
+    for i, name in enumerate(("U8S", "C18S", "J1A", "R20S")):
+        for col in (0.0, 97.5):
+            for row in (0.0, -46.3, -92.6):
+                rows.append(
+                    Placement(
+                        refdes=name,
+                        x=col + 10 + i,
+                        y=row,
+                        rotation=0,
+                        pad_count=8,
+                        width=5.2,
+                        height=5.2,
+                        score=0.9,
+                        match="silk-ocr",
+                        ocr_text=name,
+                    )
+                )
+    ys = (29.27, -17.03, -63.33)
+    xs = (8.96, 106.46)
+    n = 0
+    for x in xs:
+        for y in ys:
+            n += 1
+            rows.append(
+                Placement(
+                    refdes=f"Q{n}",
+                    x=x,
+                    y=y,
+                    rotation=180,
+                    pad_count=3,
+                    width=3.55,
+                    height=0.85,
+                    score=0.3,
+                    match="自动-几何",
+                )
+            )
+    reconcile_panel_refdes(rows)
+    q = [p for p in rows if p.pad_count == 3]
+    assert len(q) == 6
+    assert all(p.refdes == "Q1" for p in q)
+    assert all(p.match == "panel-ocr" for p in q)
+
+
+def test_b2c_on_switch_becomes_b2():
+    from gerber_ocr.match import match_hits_to_components
+    from gerber_ocr.ocr import OcrHit
+    from gerber_ocr.pads import Component
+
+    btn = Component(
+        x=130.61,
+        y=31.38,
+        rotation=180,
+        pad_count=6,
+        width=7.34,
+        height=2.57,
+        pads=[
+            (131.6, 32.2, 0.8, 0.8),
+            (130.3, 30.7, 0.8, 0.8),
+            (128.8, 30.7, 0.8, 0.8),
+            (131.6, 30.7, 0.8, 0.8),
+            (127.3, 30.6, 1.3, 0.9),
+            (133.3, 30.6, 1.3, 0.9),
+        ],
+    )
+    hit = OcrHit(text="B2C", x=130.4, y=27.68, width=1.2, height=0.8, score=0.57, rotation=270, source="silk-ocr")
+    rows = match_hits_to_components([btn], [hit], fill=False)
+    assert any(p.refdes == "B2" and p.pad_count == 6 for p in rows), rows
 
 
 def test_r2_does_not_take_tall_connector():

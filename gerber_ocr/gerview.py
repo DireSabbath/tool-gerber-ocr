@@ -25,14 +25,16 @@ def is_chip_refdes(text: str) -> bool:
 
 
 def looks_like_led_package(*, pad_count: int, width: float, height: float) -> bool:
-    """LED-first package heuristic (2835/5050 radial), not 0402 chip."""
+    """LED-first package heuristic (2835/5050 radial), not 0402 chip or electrolytic can."""
     if pad_count != 2:
         return False
-    span = max(width, height)
-    thin = min(width, height)
+    span = max(abs(width), abs(height))
+    thin = min(abs(width), abs(height))
     if thin < 1.15 or span > 6.5:
         return False
-    if thin / max(span, 1e-9) < 0.70:
+    ratio = thin / max(span, 1e-9)
+    # 111 径向灯珠约 0.57–0.68；电解电容圆罐 ~0.95，不能当 LED。
+    if ratio < 0.55 or ratio > 0.88:
         return False
     return 2.4 <= span <= 5.8
 
@@ -58,6 +60,21 @@ def snap_angle(deg: float, err: float = ANGLE_ERROR_DEG) -> float:
         if min(abs(r - target), abs(r - target + 360.0), abs(r - target - 360.0)) <= err:
             return 0.0 if target == 360.0 else target
     return r
+
+
+def cardinal_angle(deg: float) -> float:
+    """Nearest SMT cardinal 0/90/180/270, keeping 0 vs 180 pin-1 polarity."""
+    r = float(deg) % 360.0
+    if r < 0:
+        r += 360.0
+    best = 0.0
+    best_d = 400.0
+    for target in (0.0, 90.0, 180.0, 270.0):
+        d = min(abs(r - target), 360.0 - abs(r - target))
+        if d < best_d:
+            best_d = d
+            best = target
+    return best
 
 
 def array_angle_ok(delta_deg: float, err: float = ARRAY_ANGLE_ERROR_DEG) -> bool:

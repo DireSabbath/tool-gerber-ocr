@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
@@ -143,6 +144,12 @@ def _compat_penalty(comp: Component, text: str) -> float:
     if pref in ("F", "TP", "D", "FID"):
         if n == 1:
             return 0.0
+        if pref == "F" and n == 2:
+            led = looks_like_led_package(
+                pad_count=n, width=comp.width, height=comp.height
+            )
+            if led or max(comp.width, comp.height) <= 2.5:
+                return 0.0
         return 18.0
     if pref == "EC":
         span = max(comp.width, comp.height)
@@ -156,6 +163,9 @@ def _compat_penalty(comp: Component, text: str) -> float:
             return 12.0
         return 12.0
     if pref == "NTC":
+        span = max(comp.width, comp.height)
+        if n <= 2 and span >= 4.0:
+            return 16.0
         if n <= 2:
             return 0.0
         return 10.0
@@ -202,13 +212,15 @@ def _pair_limit(comp: Component, text: str, base: float) -> float:
     if pref == "U" and n >= 5:
         return 8.0
     if pref == "J" and n >= 4:
-        return 5.5
+        return 8.0
     if pref == "Q" and n == 3:
         return 10.0
     if pref in ("B", "SW") and n >= 5:
         return 8.0
     if pref in ("R", "C", "L", "RX", "CX", "RS", "RL", "EC", "NTC") and n == 2:
         return 14.0
+    if pref == "NTC" and n == 1:
+        return 8.0
     if pref in ("R", "C", "L", "EC") and n in (3, 4):
         return 8.0
     return base
@@ -267,16 +279,52 @@ def _dedupe_hits(hits: list[OcrHit], *, same_mm: float = 3.0, loc_mm: float = 0.
     return kept
 
 
+def _connector_is_vertical(comp) -> bool:
+    if int(getattr(comp, "pad_count", 0) or 0) != 4:
+        return False
+    span = max(float(comp.width), float(comp.height))
+    thin = min(float(comp.width), float(comp.height))
+    if span < 4.5 or thin > 1.2:
+        return False
+    r = abs(float(comp.rotation)) % 180.0
+    if 45.0 <= r < 135.0:
+        return True
+    return float(comp.height) > float(comp.width)
+
+
+def _lock_j1_connectors(placements: list[Placement]) -> None:
+    """拼板多数票不能把横排 J1B 改回 J1A：按封装朝向锁定。"""
+    for p in placements:
+        if p.pad_count != 4 or p.refdes not in ("J1A", "J1B"):
+            continue
+        span = max(p.width, p.height)
+        thin = min(p.width, p.height)
+        if span < 4.5 or thin > 1.2:
+            continue
+        want = "J1A" if _connector_is_vertical(p) else "J1B"
+        if p.refdes != want:
+            p.refdes = want
+
+
 def _refdes_for_comp(text: str, comp: Component) -> str:
-    """J1A 竖排连接器上的 A 常被识成 B；横排连接器不要改成 J1A。"""
-    if (
-        text == "J1B"
-        and comp.pad_count == 4
-        and min(comp.width, comp.height) <= 1.2
-        and max(comp.width, comp.height) >= 4.5
-        and comp.height > comp.width
-    ):
-        return "J1A"
+    """竖排 4 脚连接器为 J1A，横排为 J1B（OCR 常把 A/B 读反）。"""
+    pref = _hit_prefix(text)
+    n = comp.pad_count
+    span = max(comp.width, comp.height)
+    thin = min(comp.width, comp.height)
+    if text in ("J1A", "J1B") and n == 4 and span >= 4.5 and thin <= 1.2:
+        return "J1A" if _connector_is_vertical(comp) else "J1B"
+    # RapidOCR 常把灯珠旁的 R 读成 F；2 脚 LED/小阻容上的 F 按工业习惯当 R。
+    if pref == "F" and n == 2 and len(text) >= 2 and text[1:].isdigit():
+        led = looks_like_led_package(
+            pad_count=n, width=comp.width, height=comp.height
+        )
+        chip = span <= 2.5
+        if led or chip:
+            return "R" + text[1:]
+    if pref in ("B", "SW") and n >= 5 and len(text) >= 3 and text[-1] in "CST" and text[-2].isdigit():
+        # B2C：270° OCR 把旁边的 C 粘到按键位号上
+        return text[:-1]
     return text
 
 
@@ -376,6 +424,15 @@ def match_hits_to_components(
                 if best is None or d < best[0]:
                     best = (d, ci)
                 continue
+            if pref == "F" and n == 2:
+                led = looks_like_led_package(
+                    pad_count=n, width=comp.width, height=comp.height
+                )
+                chip = max(comp.width, comp.height) <= 2.5
+                if (led or chip) and d <= 14.0:
+                    if best is None or d < best[0]:
+                        best = (d, ci)
+                continue
             if pref in ("TP", "D", "F", "FID"):
                 if n != 1 or d > 6.0:
                     continue
@@ -401,6 +458,8 @@ def match_hits_to_components(
             if pref in ("R", "C", "L") and n == 2 and span >= 4.8 and thin >= 1.35:
                 continue
             if pref == "EC" and n == 1:
+                continue
+            if pref == "NTC" and n == 2 and span >= 4.0:
                 continue
             cost = d + (1.0 if n == 1 else 0.0)
             if n == 4 and thin >= 1.4:
@@ -502,6 +561,7 @@ def match_hits_to_components(
             )
         )
     reconcile_panel_refdes(placements)
+    _lock_j1_connectors(placements)
     placements.sort(key=lambda p: (p.refdes == "", p.refdes, -p.y, p.x))
     return placements
 
@@ -660,6 +720,36 @@ def _qmm(v: float, step: float = 0.2) -> float:
     return round(float(v) / step) * step
 
 
+_REF_FAM_RE = re.compile(r"^([A-Z]+)(\d+)([A-Z]?)$")
+
+
+def _collapse_refdes_votes(votes: Counter) -> Counter:
+    """R20 与 R20S 是同一拼板位号，OCR 丢掉面别后缀时合并到带后缀的那一边。"""
+    fam: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    leftover: Counter = Counter()
+    for name, n in votes.items():
+        m = _REF_FAM_RE.match(name)
+        if not m or m.group(1) in ("B", "SW"):
+            leftover[name] += n
+            continue
+        fam[(m.group(1), m.group(2))][name] += n
+    out: Counter = Counter()
+    for sub in fam.values():
+        if len(sub) == 1:
+            nm, n = next(iter(sub.items()))
+            out[nm] += n
+            continue
+        suffixed = [(nm, n) for nm, n in sub.items() if nm[-1:].isalpha()]
+        if suffixed:
+            suffixed.sort(key=lambda t: (-t[1], t[0]))
+            winner = suffixed[0][0]
+        else:
+            winner = sub.most_common(1)[0][0]
+        out[winner] += sum(sub.values())
+    out.update(leftover)
+    return out
+
+
 def reconcile_panel_refdes(placements: list[Placement]) -> None:
     """同一拼板位置上，用多数丝印名覆盖漏识/误读的那几联。"""
     pitches = _detect_panel_pitches(placements)
@@ -695,13 +785,13 @@ def reconcile_panel_refdes(placements: list[Placement]) -> None:
             if len(parts) == len(members) and len(parts) >= 2:
                 name = sorted(p.refdes for p in parts if p.refdes)[0]
                 for p in members:
-                    if p.refdes == name:
-                        continue
                     p.refdes = name
-                    p.match = "panel-ocr"
+                    if not str(p.match).startswith("panel") and p.match not in ("silk-ocr", "roi-ocr"):
+                        p.match = "panel-ocr"
                     p.ocr_text = p.ocr_text or name
                     p.score = max(0.3, p.score)
             continue
+        votes = _collapse_refdes_votes(votes)
         name, n_win = votes.most_common(1)[0]
         n_second = votes.most_common(2)[1][1] if len(votes) > 1 else 0
         # SMT-MES 拼板：槽位里唯一丝印名即可步进到各联。要求两次命中会把

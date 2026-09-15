@@ -47,9 +47,11 @@ sealed class MainForm : Form
     double _cadOx;
     double _cadOy;
     int _jobEpoch;
-    readonly SplitContainer _coordSplit = new();
-    const int CoordBarPanel1Min = 160;
-    const int CoordBarPanel2Min = 140;
+    readonly SplitContainer _shell = new();
+    readonly SplitContainer _mid = new();
+    const int CoordPaneMin = 280;
+    const int LayerPaneMin = 160;
+    const int CanvasPaneMin = 280;
 
     public MainForm(Args args)
     {
@@ -62,7 +64,7 @@ sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
 
-        var toolbar = BuildToolbar();
+        var toolbar = BuildChrome();
         toolbar.Dock = DockStyle.Top;
 
         _status.SizingGrip = false;
@@ -96,10 +98,9 @@ sealed class MainForm : Form
         _status.Items.Add(_meta);
 
         StyleList(_layers);
-        _layers.Columns.Add("图层", 140);
-        _layers.Columns.Add("数量", 50);
+        _layers.Columns.Add("图层", 160);
+        _layers.Columns.Add("数量", 56);
         _layers.Dock = DockStyle.Fill;
-        _layers.HeaderStyle = ColumnHeaderStyle.None;
         _layers.DrawSubItem -= UiChrome.PaintListSubItem;
         _layers.DrawSubItem += PaintLayerSubItem;
         _layers.MouseClick += OnLayerMouseClick;
@@ -125,8 +126,8 @@ sealed class MainForm : Form
         _coords.MouseDoubleClick += OnCoordDoubleClick;
         _coords.SelectedIndexChanged += (_, _) => OnCoordSel();
 
-        var left = new Panel { Dock = DockStyle.Left, Width = 240, BackColor = UiChrome.Panel };
-        left.Controls.Add(WrapList("图层", "数量", _layers));
+        var left = TitledPane("坐标", _coords);
+        var right = TitledPane("图层", _layers);
 
         _board.Dock = DockStyle.Fill;
         _sub.Name = "pcbImagePanelBack";
@@ -160,23 +161,23 @@ sealed class MainForm : Form
 
         var boardHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.Black };
         boardHost.Controls.Add(_split);
-        boardHost.Controls.Add(left);
 
-        _coordSplit.Dock = DockStyle.Fill;
-        _coordSplit.Orientation = Orientation.Horizontal;
-        _coordSplit.BackColor = Color.Black;
-        _coordSplit.SplitterWidth = 6;
-        // net472 SplitContainer default is 150×100. Setting Panel min-sizes
-        // here throws InvalidOperationException (启动闪退) because
-        // 160+140+6 does not fit Height=100. Apply mins after first layout.
-        _coordSplit.Panel1.Controls.Add(boardHost);
-        _coordSplit.Panel2.Controls.Add(_coords);
-        Controls.Add(_coordSplit);
+        _mid.Dock = DockStyle.Fill;
+        _mid.Orientation = Orientation.Vertical;
+        _mid.BackColor = Color.Black;
+        _mid.SplitterWidth = 6;
+        _mid.Panel1.Controls.Add(boardHost);
+        _mid.Panel2.Controls.Add(right);
+
+        _shell.Dock = DockStyle.Fill;
+        _shell.Orientation = Orientation.Vertical;
+        _shell.BackColor = Color.Black;
+        _shell.SplitterWidth = 6;
+        _shell.Panel1.Controls.Add(left);
+        _shell.Panel2.Controls.Add(_mid);
+        Controls.Add(_shell);
         Controls.Add(toolbar);
-        var menu = BuildMenu();
-        menu.Dock = DockStyle.Top;
-        MainMenuStrip = menu;
-        Controls.Add(menu);
+        MainMenuStrip = toolbar;
         Controls.Add(_status);
         _status.Dock = DockStyle.Bottom;
 
@@ -209,8 +210,8 @@ sealed class MainForm : Form
         DragDrop += pcbImagePanel_DragDrop;
         Shown += (_, _) =>
         {
-            LayoutCoordSplit();
-            Resize += (_, _) => LayoutCoordSplit();
+            LayoutSidePanels();
+            Resize += (_, _) => LayoutSidePanels();
             try
             {
                 Autoload();
@@ -223,7 +224,7 @@ sealed class MainForm : Form
             {
                 try
                 {
-                    LayoutCoordSplit();
+                    LayoutSidePanels();
                     _board.FitView();
                     _scale.Text = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", _board.PxPerMm);
                     if (!_split.Panel2Collapsed && _split.Height > 280)
@@ -237,9 +238,17 @@ sealed class MainForm : Form
         };
     }
 
-    MenuStrip BuildMenu()
+    MenuStrip BuildChrome()
     {
-        var menu = new ClickThroughMenuStrip { BackColor = UiChrome.Bar, ForeColor = Color.White };
+        var bar = new ClickThroughMenuStrip
+        {
+            BackColor = UiChrome.Bar,
+            ForeColor = Color.White,
+            GripStyle = ToolStripGripStyle.Hidden,
+            Padding = new Padding(4, 2, 4, 2),
+            Renderer = new DarkToolStripRenderer(),
+            ShowItemToolTips = true,
+        };
         ToolStripMenuItem top(string t) => new ToolStripMenuItem(t) { ForeColor = Color.White };
         void item(ToolStripMenuItem parent, string t, Action click)
         {
@@ -253,7 +262,7 @@ sealed class MainForm : Form
         item(file, Gv.ClearLayers, ClearBoard);
         item(file, Gv.Export, ExportAll);
         item(file, Gv.ToClip, CopyCoords);
-        menu.Items.Add(file);
+        bar.Items.Add(file);
 
         var view = top("视图");
         item(view, Gv.Positive, () => SetPolarity(false));
@@ -265,10 +274,15 @@ sealed class MainForm : Form
         item(view, Gv.BotSideOnly, () => FilterCoordSide("B"));
         item(view, Gv.LockCross, ToggleLockCross);
         item(view, Gv.CoordLayer, () => ToggleCoordLayer());
-        menu.Items.Add(view);
+        bar.Items.Add(view);
+
+        bar.Items.Add(new ToolStripSeparator());
+        bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
+        bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard, "卸掉当前 Gerber，画布回到空白"));
+        bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll, "导出带位号的 CSV / Excel / 位号图 PDF"));
 
         _board.ContextMenuStrip = BoardContext();
-        return menu;
+        return bar;
     }
 
     ContextMenuStrip BoardContext()
@@ -283,23 +297,6 @@ sealed class MainForm : Form
         add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
         add(Gv.ToClip, CopyCoords);
         return m;
-    }
-
-    ToolStrip BuildToolbar()
-    {
-        var bar = new ClickThroughToolStrip
-        {
-            GripStyle = ToolStripGripStyle.Hidden,
-            BackColor = UiChrome.Bar,
-            ForeColor = Color.White,
-            Renderer = new DarkToolStripRenderer(),
-            Padding = new Padding(4, 2, 4, 2),
-            ShowItemToolTips = true,
-        };
-        bar.Items.Add(Btn("打开文件", Color.FromArgb(58, 110, 165), OpenGerber));
-        bar.Items.Add(Btn("清空图层", Color.FromArgb(196, 106, 43), ClearBoard, "卸掉当前 Gerber，画布回到空白"));
-        bar.Items.Add(Btn("导出", Color.FromArgb(90, 74, 106), ExportAll, "导出带位号的 CSV / Excel / 位号图 PDF"));
-        return bar;
     }
 
     void OnToolFlash(string msg)
@@ -374,6 +371,8 @@ sealed class MainForm : Form
         lv.View = View.Details;
         lv.FullRowSelect = true;
         lv.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+        lv.AllowColumnReorder = false;
+        lv.Scrollable = true;
         lv.BackColor = UiChrome.Panel;
         lv.ForeColor = Color.White;
         lv.BorderStyle = BorderStyle.None;
@@ -384,44 +383,57 @@ sealed class MainForm : Form
         UiChrome.DropVisualTheme(lv);
     }
 
-    static Panel WrapList(string a, string b, ListView lv)
+    static Panel TitledPane(string title, ListView lv)
     {
         var page = new Panel { Dock = DockStyle.Fill, BackColor = UiChrome.Panel };
         var hdr = new Panel { Dock = DockStyle.Top, Height = 22, BackColor = UiChrome.Header };
-        var la = new Label { Text = a, ForeColor = UiChrome.Yellow, BackColor = UiChrome.Header, AutoSize = true, Left = 8, Top = 3 };
-        var lb = new Label { Text = b, ForeColor = UiChrome.Yellow, BackColor = UiChrome.Header, AutoSize = true, Left = 120, Top = 3 };
+        var la = new Label { Text = title, ForeColor = UiChrome.Yellow, BackColor = UiChrome.Header, AutoSize = true, Left = 8, Top = 3 };
         hdr.Controls.Add(la);
-        hdr.Controls.Add(lb);
+        lv.Dock = DockStyle.Fill;
         page.Controls.Add(lv);
         page.Controls.Add(hdr);
         return page;
     }
 
-    void LayoutCoordSplit()
+    void LayoutSidePanels()
     {
-        // Horizontal SplitContainer: SplitterDistance is Panel1 height.
-        // net472 throws if distance is outside [Panel1MinSize, Height-Panel2MinSize-SplitterWidth].
-        int h = _coordSplit.Height;
-        int sw = Math.Max(1, _coordSplit.SplitterWidth);
-        int need = CoordBarPanel1Min + CoordBarPanel2Min + sw;
-        if (h < need)
+        // Vertical SplitContainer default is 150×100. Do not set Panel min-sizes
+        // until the control is wide enough (otherwise 启动闪退).
+        int sw = Math.Max(1, _shell.SplitterWidth);
+        int shellW = _shell.Width;
+        if (shellW >= CoordPaneMin + CanvasPaneMin + LayerPaneMin + sw * 2)
         {
-            _coordSplit.Panel1MinSize = 0;
-            _coordSplit.Panel2MinSize = 0;
-            return;
+            int wantCoord = 420;
+            int maxCoord = shellW - CanvasPaneMin - LayerPaneMin - sw * 2;
+            if (wantCoord > maxCoord)
+                wantCoord = maxCoord;
+            if (wantCoord < CoordPaneMin)
+                wantCoord = CoordPaneMin;
+            _shell.Panel1MinSize = 0;
+            _shell.Panel2MinSize = 0;
+            if (SafeSplitterDistance(_shell, wantCoord))
+            {
+                _shell.Panel1MinSize = CoordPaneMin;
+                _shell.Panel2MinSize = CanvasPaneMin + LayerPaneMin + sw;
+            }
         }
-        int want = h - 200;
-        if (want < CoordBarPanel1Min)
-            want = CoordBarPanel1Min;
-        int max = h - CoordBarPanel2Min - sw;
-        if (want > max)
-            want = max;
-        _coordSplit.Panel1MinSize = 0;
-        _coordSplit.Panel2MinSize = 0;
-        if (!SafeSplitterDistance(_coordSplit, want))
-            return;
-        _coordSplit.Panel1MinSize = CoordBarPanel1Min;
-        _coordSplit.Panel2MinSize = CoordBarPanel2Min;
+        int midW = _mid.Width;
+        if (midW >= CanvasPaneMin + LayerPaneMin + sw)
+        {
+            int wantCanvas = midW - 240 - sw;
+            int maxCanvas = midW - LayerPaneMin - sw;
+            if (wantCanvas > maxCanvas)
+                wantCanvas = maxCanvas;
+            if (wantCanvas < CanvasPaneMin)
+                wantCanvas = CanvasPaneMin;
+            _mid.Panel1MinSize = 0;
+            _mid.Panel2MinSize = 0;
+            if (SafeSplitterDistance(_mid, wantCanvas))
+            {
+                _mid.Panel1MinSize = CanvasPaneMin;
+                _mid.Panel2MinSize = LayerPaneMin;
+            }
+        }
     }
 
     static bool SafeSplitterDistance(SplitContainer split, int want)

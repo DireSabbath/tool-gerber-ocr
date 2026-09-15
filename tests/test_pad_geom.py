@@ -249,6 +249,36 @@ def test_main_angle_polarity_uses_light_side():
     assert abs(ang - 180.0) < 1.0
 
 
+def test_chip_component_keeps_obb_polarity():
+    left_light = [
+        (0.0, 0.0, 0.4, 0.4),
+        (2.0, 0.0, 1.2, 0.6),
+    ]
+    right_light = [
+        (0.0, 0.0, 1.2, 0.6),
+        (2.0, 0.0, 0.4, 0.4),
+    ]
+    a = _component_from_pads(left_light, "paste")
+    b = _component_from_pads(right_light, "paste")
+    assert abs(a.rotation % 360.0) < 1.0
+    assert abs((b.rotation % 360.0) - 180.0) < 1.0
+
+
+def test_led_component_keeps_true_obb_angle():
+    import math
+
+    rad = math.radians(120.0)
+    d = 0.9
+    pads = [
+        (math.cos(rad) * -d, math.sin(rad) * -d, 2.4, 2.4),
+        (math.cos(rad) * d, math.sin(rad) * d, 2.4, 2.4),
+    ]
+    c = _component_from_pads(pads, "paste")
+    rot = c.rotation % 360.0
+    assert min(abs(rot - 120.0), abs(rot - 300.0)) < 8.0
+    assert min(abs(rot - t) for t in (0.0, 90.0, 180.0, 270.0)) > 8.0
+
+
 def test_obb_uses_poly_vertices_not_fat_box():
     pads = [(0.0, 0.0, 4.0, 4.0), (3.0, 0.0, 4.0, 4.0)]
     fat = pads_obb(pads)

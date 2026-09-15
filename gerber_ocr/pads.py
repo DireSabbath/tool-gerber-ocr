@@ -8,7 +8,12 @@ from dataclasses import dataclass, field
 
 from .gerber import GerberLayer, pad_features
 from .pad_geom import cluster_lamp_quads, pads_obb
-from .gerview import looks_like_lamp_quad, snap_angle
+from .gerview import (
+    cardinal_angle,
+    looks_like_lamp_quad,
+    looks_like_led_package,
+    snap_angle,
+)
 
 
 @dataclass
@@ -108,27 +113,14 @@ def cluster_pads(
     return list(groups.values())
 
 
-def _rotation_deg(pads: list[tuple[float, float, float, float]]) -> float:
-    if len(pads) == 1:
-        w, h = pads[0][2], pads[0][3]
-        return 90.0 if h > w * 1.15 else 0.0
-    xs = [p[0] for p in pads]
-    ys = [p[1] for p in pads]
-    cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
-    # 2 焊盘：连线方向
-    if len(pads) == 2:
-        ang = math.degrees(math.atan2(ys[1] - ys[0], xs[1] - xs[0]))
-        ang = (ang + 360.0) % 180.0
-        return 90.0 if 45.0 <= ang < 135.0 else 0.0
-    # PCA 主轴
-    varx = sum((x - cx) ** 2 for x in xs)
-    vary = sum((y - cy) ** 2 for y in ys)
-    cov = sum((x - cx) * (y - cy) for x, y in zip(xs, ys))
-    if abs(cov) < 1e-9:
-        return 90.0 if vary > varx else 0.0
-    ang = 0.5 * math.degrees(math.atan2(2 * cov, varx - vary))
-    ang = (ang + 360.0) % 180.0
-    return 90.0 if 45.0 <= ang < 135.0 else 0.0
+def _component_rotation(group: list[tuple[float, float, float, float]], bw: float, bh: float, ang: float) -> float:
+    """LED/灯珠保留 0–360° 真角；阻容/IC 贴到最近的 0/90/180/270（含极性）。"""
+    n = len(group)
+    if looks_like_lamp_quad(pad_count=n, width=bw, height=bh) or looks_like_led_package(
+        pad_count=n, width=bw, height=bh
+    ):
+        return snap_angle(ang)
+    return cardinal_angle(ang)
 
 
 def _roundish(p: tuple[float, float, float, float]) -> bool:
@@ -244,10 +236,7 @@ def _component_from_pads(
     group: list[tuple[float, float, float, float]], source: str
 ) -> Component:
     cx, cy, bw, bh, ang = pads_obb(group)
-    if looks_like_lamp_quad(pad_count=len(group), width=bw, height=bh):
-        rot = snap_angle(ang)
-    else:
-        rot = _rotation_deg(group)
+    rot = _component_rotation(group, bw, bh, ang)
     return Component(
         x=round(cx, 4),
         y=round(cy, 4),
@@ -401,18 +390,10 @@ def electrolytic_bodies_from_silk(
             continue
         hy = r.height * 0.22
         pads = [(cx, cy - hy, 1.15, 1.15), (cx, cy + hy, 1.15, 1.15)]
-        out.append(
-            Component(
-                x=round(cx, 4),
-                y=round(cy, 4),
-                rotation=0.0,
-                pad_count=2,
-                width=round(r.width, 4),
-                height=round(r.height, 4),
-                pads=pads,
-                source="silk-body",
-            )
-        )
+        body = _component_from_pads(pads, "silk-body")
+        body.width = round(r.width, 4)
+        body.height = round(r.height, 4)
+        out.append(body)
     return out
 
 
@@ -759,3 +740,202 @@ def components_from_layers(
         comps.extend(_component_from_pads([pads[i] for i in idxs], source) for idxs in clusters)
     comps.sort(key=lambda c: (-c.y, c.x))
     return comps
+
+
+def peel_passive_from_ics(comps: list[Component]) -> tuple[list[Component], list[Component]]:
+    """把粘进 QFP 铜皮簇的 0402/电容剥出来，给 C18S 留下 2 脚元件。"""
+    cores: list[Component] = []
+    peeled: list[Component] = []
+    for c in comps:
+        if not c.pads or c.pad_count < 16:
+            cores.append(c)
+            continue
+        gw = [p for p in c.pads if _gullwing_pad(p)]
+        rest = [p for p in c.pads if not _gullwing_pad(p)]
+        if len(gw) < 12 or len(rest) < 2:
+            cores.append(c)
+            continue
+        cores.append(_component_from_pads(gw, c.source))
+        leftover = _split_compact_pad_groups(
+            rest, _split_round_discretes(rest, cluster_pads(rest))
+        )
+        for idxs in leftover:
+            peeled.append(_component_from_pads([rest[i] for i in idxs], c.source))
+    cores.sort(key=lambda c: (-c.y, c.x))
+    peeled.sort(key=lambda c: (-c.y, c.x))
+    return cores, peeled
+
+
+def _has_connector_row(comp: Component) -> bool:
+    """4 只相近小焊盘排成 1.27mm 连接器，说明聚类把连接器跟旁边焊盘粘在一起了。"""
+    pads = [
+        p
+        for p in (comp.pads or ())
+        if 0.55 <= min(p[2], p[3]) <= 1.05 and max(p[2], p[3]) <= 1.15
+    ]
+    if len(pads) < 4:
+        return False
+    for p in pads:
+        same_y = [q for q in pads if abs(q[1] - p[1]) <= 0.2]
+        if len(same_y) >= 4:
+            span = max(q[0] for q in same_y) - min(q[0] for q in same_y)
+            if span >= 3.8:
+                return True
+        same_x = [q for q in pads if abs(q[0] - p[0]) <= 0.2]
+        if len(same_x) >= 4:
+            span = max(q[1] for q in same_x) - min(q[1] for q in same_x)
+            if span >= 3.8:
+                return True
+    return False
+
+
+def _is_supplement_button(comp: Component) -> bool:
+    n = comp.pad_count
+    span = max(comp.width, comp.height)
+    thin = min(comp.width, comp.height)
+    if not (5 <= n <= 7) or thin < 2.0 or span > 8.5:
+        return False
+    if _has_connector_row(comp):
+        return False
+    return True
+
+
+def _is_supplement_ic(comp: Component) -> bool:
+    n = comp.pad_count
+    span = max(comp.width, comp.height)
+    thin = min(comp.width, comp.height)
+    if 8 <= n <= 24 and thin >= 2.8 and span <= 8.0:
+        return True
+    return _is_supplement_button(comp)
+
+
+def _is_supplement_connector(comp: Component) -> bool:
+    n = comp.pad_count
+    span = max(comp.width, comp.height)
+    thin = min(comp.width, comp.height)
+    return n == 4 and span >= 4.0 and thin <= 1.6
+
+
+def _drop_smaller_near_larger(comps: list[Component], dist: float = 1.15) -> list[Component]:
+    """铜皮完整封装盖住钢网残缺开窗：QFP 中心热焊盘、按键缺脚。"""
+    hosts = [c for c in comps if c.pad_count >= 5]
+    if not hosts:
+        return comps
+    out: list[Component] = []
+    for c in comps:
+        eaten = False
+        for h in hosts:
+            if h.pad_count <= c.pad_count:
+                continue
+            if math.hypot(c.x - h.x, c.y - h.y) < dist:
+                eaten = True
+                break
+        if not eaten:
+            out.append(c)
+    return out
+
+
+def _near_ic_rim(comp: Component, ics: list[Component], margin: float = 2.5) -> bool:
+    """贴在 IC 包围盒外沿的分立件（C18S 一类），不含盒内热焊盘。"""
+    for ic in ics:
+        if not ic.pads:
+            continue
+        x0, y0, x1, y1 = ic.bbox
+        if not ((x0 - margin) <= comp.x <= (x1 + margin) and (y0 - margin) <= comp.y <= (y1 + margin)):
+            continue
+        if (x0 + 0.25) <= comp.x <= (x1 - 0.25) and (y0 + 0.25) <= comp.y <= (y1 - 0.25):
+            continue
+        return True
+    return False
+
+
+def supplement_ics_from_copper(
+    comps: list[Component], copper_layers: list[GerberLayer]
+) -> list[Component]:
+    """钢网开窗没有 QFP/SOIC/部分阻容时，从铜皮层补封装。"""
+    if not copper_layers:
+        return comps
+    extra = components_from_layers(copper_layers, source="pads")
+    extra = merge_single_pad_pairs(extra)
+    extra = peel_stray_from_soic_rows(extra)
+    extra = merge_soic_rows(extra)
+    cores, peeled = peel_passive_from_ics(extra)
+    cores = drop_nested_components(cores)
+    peeled = merge_single_pad_pairs(peeled)
+    peeled = split_round_quads(peeled)
+    out = list(comps)
+
+    def _overlap(c: Component, thresh: float, *, min_pads: int = 0) -> bool:
+        return any(
+            p.pad_count >= min_pads and math.hypot(c.x - p.x, c.y - p.y) < thresh for p in out
+        )
+
+    for c in cores:
+        if _is_supplement_ic(c):
+            # 忽略钢网 1/2 脚热焊盘，否则 QFP-24 中心距 1.06mm 的开窗会把整颗 IC 挡掉
+            if not _overlap(c, 1.6, min_pads=5):
+                out.append(c)
+        elif _is_supplement_connector(c):
+            if not _overlap(c, 0.9):
+                out.append(c)
+    out = _drop_smaller_near_larger(out)
+    out = drop_nested_components(out)
+
+    ics = [c for c in out if c.pad_count >= 8 and c.pads]
+    seen = {(round(c.x, 3), round(c.y, 3)) for c in out}
+    for c in list(cores) + list(peeled):
+        if c.pad_count not in (2, 3):
+            continue
+        key = (round(c.x, 3), round(c.y, 3))
+        if key in seen:
+            continue
+        if _overlap(c, 1.6):
+            continue
+        if not _near_ic_rim(c, ics):
+            continue
+        out.append(c)
+        seen.add(key)
+    for c in list(cores) + list(peeled):
+        if c.pad_count != 2:
+            continue
+        key = (round(c.x, 3), round(c.y, 3))
+        if key in seen:
+            continue
+        span = max(c.width, c.height)
+        thin = min(c.width, c.height)
+        # 钢网漏掉的 NTC/中功率两脚，离已有元件较远
+        if not (2.55 <= span <= 2.95 and 1.40 <= thin <= 1.65):
+            continue
+        if _overlap(c, 5.0):
+            continue
+        out.append(c)
+        seen.add(key)
+    for c in list(cores) + list(peeled):
+        if c.pad_count != 1:
+            continue
+        key = (round(c.x, 3), round(c.y, 3))
+        if key in seen:
+            continue
+        span = max(c.width, c.height)
+        if not (1.15 <= span <= 1.7):
+            continue
+        if _overlap(c, 3.5):
+            continue
+        out.append(c)
+        seen.add(key)
+    out = drop_nested_components(out)
+    out.sort(key=lambda c: (-c.y, c.x))
+    return out
+
+
+def apply_package_rotations(comps: list[Component], *, radial: bool = False) -> None:
+    """圆形灯板：所有 2/4 脚按焊盘真角；其它板已在 _component_from_pads 处理。"""
+    if not radial:
+        return
+    for c in comps:
+        if not c.pads or c.pad_count not in (2, 4):
+            continue
+        _cx, _cy, bw, bh, ang = pads_obb(c.pads)
+        c.rotation = round(snap_angle(ang), 4)
+        c.width = round(bw, 4)
+        c.height = round(bh, 4)

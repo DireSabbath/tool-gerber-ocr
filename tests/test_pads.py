@@ -185,9 +185,13 @@ def test_ds2_pad_layer_and_ec_bodies():
     from gerber_ocr.pipeline import run_pipeline
 
     ds2 = run_pipeline(Path("/workspace/DS2L02196A"), do_ocr=False)
-    assert all(c.source in ("paste", "silk-body") for c in ds2.components)
+    assert all(c.source in ("paste", "silk-body", "pads") for c in ds2.components)
     assert sum(1 for c in ds2.components if c.pad_count == 2) >= 80
     assert sum(1 for c in ds2.components if c.pad_count == 3) >= 8
+    assert sum(1 for c in ds2.components if c.pad_count == 24) >= 6
+    assert sum(1 for c in ds2.components if c.pad_count == 8) >= 6
+    assert sum(1 for c in ds2.components if c.pad_count == 6) >= 6
+    assert any(abs(c.x - 9.92) < 0.3 and abs(c.y - 4.61) < 0.3 and c.pad_count == 2 for c in ds2.components)
     bodies = [c for c in ds2.components if c.source == "silk-body" and c.pad_count == 2]
     assert len(bodies) >= 6
     assert any(abs(c.x - 26.67) < 0.2 and abs(c.y - 30.07) < 0.3 for c in bodies)
@@ -234,6 +238,12 @@ def test_merge_electrolytic_singles_just_over_3_6mm():
         height=1.60,
         pads=[(73.421, 6.870, 1.65, 1.60)],
     )
+    out = merge_single_pad_pairs([a, b])
+    twos = [c for c in out if c.pad_count == 2]
+    assert len(twos) == 1, [(c.pad_count, c.x, c.y) for c in out]
+    assert abs(twos[0].x - (69.819 + 73.421) / 2) < 0.05
+
+
 def test_split_compact_led_quad_not_connector():
     from gerber_ocr.pads import _split_compact_pad_groups
 
