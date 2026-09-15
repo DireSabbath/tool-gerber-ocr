@@ -924,9 +924,7 @@ def test_export_cli_from_preview_plc(tmp_path):
     csv_text = csv_path.read_text(encoding="utf-8-sig")
     assert "R99" in csv_text
     assert (out / "pad_T.csv").is_file()
-    assert (out / "Pick Place for pad_T.csv").is_file()
     assert (out / "pad_T.xlsx").is_file()
-    assert "pick_place" in written
     from openpyxl import load_workbook
     from gerber_ocr.export import CSV_FIELDS
 

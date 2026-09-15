@@ -22,7 +22,7 @@ def preview_dpi(nfiles: int) -> int:
 def parse_import_path(path: str):
     """Return (kind, value). kind is gerber, skip, or error."""
     suf = Path(path).suffix.lower()
-    if suf in IMAGE_SUFFIXES or suf in {".csv", ".xlsx", ".xls", ".xlsm", ".txt", ".pdf", ".plc"}:
+    if suf in IMAGE_SUFFIXES:
         return "skip", None
     try:
         return "gerber", parse_gerber(path)

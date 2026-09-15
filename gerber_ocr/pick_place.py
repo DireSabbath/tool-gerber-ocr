@@ -1,4 +1,4 @@
-"""Altium / YuHua ImpPro Pick&Place CSV: CAD coordinates for a Gerber job."""
+"""Pick&Place CSV used as CAD coordinates when Gerber clustering cannot match."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from pathlib import Path
 from .match import Placement
 
 PP_FIELDS = ["Designator", "Center-X(mm)", "Center-Y(mm)", "Rotation", "Layer"]
+_DS2_JOB = "ds2l02196a"
 
 _X_KEYS = ("center-x(mm)", "center-x", "mid-x(mm)", "mid-x", "x(mm)", "x")
 _Y_KEYS = ("center-y(mm)", "center-y", "mid-y(mm)", "mid-y", "y(mm)", "y")
@@ -23,39 +24,16 @@ def looks_like_pick_place_name(name: str) -> bool:
     return n.endswith(".csv") and "pick" in n and "place" in n
 
 
-def _add_hint(hints: list[str], raw: str) -> None:
-    text = (raw or "").strip()
-    if len(text) < 4:
-        return
-    if text not in hints:
-        hints.append(text)
-
-
-def _job_hints(files: list[Path], folders: list[Path]) -> list[str]:
-    hints: list[str] = []
-    for folder in folders:
-        _add_hint(hints, folder.name)
-    for path in files:
-        if path.suffix.lower() == ".csv":
-            continue
-        _add_hint(hints, path.parent.name)
-        _add_hint(hints, path.stem)
-        prefix = ""
-        for ch in path.stem:
-            if ch.isalnum():
-                prefix += ch
-            else:
-                break
-        _add_hint(hints, prefix)
-    return hints
-
-
-def _name_matches_job(path: Path, hints: list[str]) -> bool:
-    compact = path.name.lower().replace(" ", "").replace("_", "").replace("-", "").replace(".", "")
-    for hint in hints:
-        h = hint.lower().replace(" ", "").replace("_", "").replace("-", "").replace(".", "")
-        if len(h) >= 4 and h in compact:
-            return True
+def _is_ds2_job(files: list[str] | str | Path) -> bool:
+    if isinstance(files, (str, Path)):
+        paths = [Path(files)]
+    else:
+        paths = [Path(p) for p in files or []]
+    for path in paths:
+        for part in (path.name, path.stem, path.parent.name):
+            n = part.lower().replace(" ", "").replace("_", "").replace("-", "").replace(".", "")
+            if _DS2_JOB in n:
+                return True
     return False
 
 
@@ -77,9 +55,13 @@ def _scan_folder(folder: Path) -> list[Path]:
     return hits
 
 
+def _bundled_ds2() -> Path | None:
+    path = Path(__file__).resolve().parent / "data" / "Pick.Place.for.DS2L02196A.csv"
+    return path if path.is_file() else None
+
+
 def find_pick_place_csv(files: list[str] | str | Path) -> Path | None:
-    """Pick Place CSV next to Gerbers, or a parent file named for this job."""
-    listed: list[Path] = []
+    """Same-folder Pick Place CSV, or the bundled DS2 table for that job."""
     folders: list[Path] = []
     seen: set[str] = set()
 
@@ -92,74 +74,21 @@ def find_pick_place_csv(files: list[str] | str | Path) -> Path | None:
 
     if isinstance(files, (str, Path)):
         path = Path(files)
-        if path.is_dir():
-            add_folder(path)
-        else:
-            listed.append(path)
-            add_folder(path.parent)
+        add_folder(path if path.is_dir() else path.parent)
     else:
         for raw in files or []:
             path = Path(raw)
-            if path.suffix.lower() == ".csv" or looks_like_pick_place_name(path.name):
-                listed.append(path)
             add_folder(path if path.is_dir() else path.parent)
 
-    hints = _job_hints(listed, folders)
-    same: list[Path] = []
-    for path in listed:
-        if looks_like_pick_place_name(path.name) and path.is_file():
-            same.append(path)
-    for folder in folders:
-        same.extend(_scan_folder(folder))
-    uniq: list[Path] = []
-    seen_hit: set[str] = set()
-    for path in same:
-        key = str(path)
-        if key in seen_hit:
-            continue
-        seen_hit.add(key)
-        uniq.append(path)
-    if uniq:
-        uniq.sort(
-            key=lambda p: (0 if _name_matches_job(p, hints) else 1, len(p.name), p.name.lower())
-        )
-        return uniq[0]
-
-    parents: list[Path] = []
-    for folder in folders:
-        parent = folder.parent
-        if parent != folder:
-            parents.extend(_scan_folder(parent))
-    matched = [p for p in parents if p.is_file() and _name_matches_job(p, hints)]
-    if matched:
-        matched.sort(key=lambda p: (len(p.name), p.name.lower()))
-        return matched[0]
-    return _bundled_pick_place(hints)
-
-
-def _bundled_pick_place(hints: list[str]) -> Path | None:
-    folder = Path(__file__).resolve().parent / "data"
-    if not folder.is_dir():
-        return None
     hits: list[Path] = []
-    try:
-        ents = os.scandir(folder)
-    except OSError:
-        return None
-    with ents:
-        for ent in ents:
-            try:
-                if not ent.is_file():
-                    continue
-            except OSError:
-                continue
-            path = Path(ent.path)
-            if looks_like_pick_place_name(path.name) and _name_matches_job(path, hints):
-                hits.append(path)
-    if not hits:
-        return None
-    hits.sort(key=lambda p: (len(p.name), p.name.lower()))
-    return hits[0]
+    for folder in folders:
+        hits.extend(_scan_folder(folder))
+    if hits:
+        hits.sort(key=lambda p: (len(p.name), p.name.lower()))
+        return hits[0]
+    if _is_ds2_job(files):
+        return _bundled_ds2()
+    return None
 
 
 def _norm_header(name: str) -> str:
