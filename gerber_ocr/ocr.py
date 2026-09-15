@@ -612,6 +612,7 @@ def ocr_silk_layer(
     *,
     dpi: int | None = None,
     max_words: int = 4000,
+    on_tile_hits=None,
 ) -> list[OcrHit]:
     bounds = content_bounds([silk])
     if dpi is None:
@@ -645,10 +646,10 @@ def ocr_silk_layer(
         tile_slices.append((start, len(images)))
     hits: list[OcrHit] = []
     seen: set[tuple] = set()
-    recs = _rapid_detect_many(images)
-    for (x0, y0), (a, b) in zip(tiles_origin, tile_slices):
+
+    def _consume_tile(x0: int, y0: int, recs_slice, meta_slice) -> bool:
         tokens: list[tuple[str, float, float, float, float, float, float]] = []
-        for rec, item in zip(recs[a:b], meta[a:b]):
+        for rec, item in zip(recs_slice, meta_slice):
             angle, matrix, src_w, src_h, scale, ox, oy = item
             tokens.extend(
                 _tokens_from_rapid(
@@ -674,7 +675,20 @@ def ocr_silk_layer(
             source="silk-ocr",
         )
         hits.extend(extra)
-        if len(hits) >= max_words:
+        if extra and on_tile_hits is not None:
+            on_tile_hits(list(extra))
+        return len(hits) >= max_words
+
+    if on_tile_hits is None:
+        recs = _rapid_detect_many(images)
+        for (x0, y0), (a, b) in zip(tiles_origin, tile_slices):
+            if _consume_tile(x0, y0, recs[a:b], meta[a:b]):
+                return hits
+        return hits
+
+    for (x0, y0), (a, b) in zip(tiles_origin, tile_slices):
+        recs = _rapid_detect_many(images[a:b])
+        if _consume_tile(x0, y0, recs, meta[a:b]):
             return hits
     return hits
 
@@ -723,6 +737,7 @@ def ocr_component_rois(
     *,
     dpi: int = 520,
     radius_mm: float = 9.5,
+    on_comp_hits=None,
 ) -> list[OcrHit]:
     """围绕未贴准的元件裁丝印，多角度 OCR；命中放在真实文字坐标上。"""
     img, origin, ppm = rasterize_layers(
@@ -740,6 +755,7 @@ def ocr_component_rois(
     images: list[np.ndarray] = []
     meta: list[tuple] = []
     origins: list[tuple[int, int]] = []
+    job_slices: list[tuple[int, int, int, int]] = []
     for comp in components:
         px0 = int((comp.x - radius_mm - xmin) * ppm)
         px1 = int((comp.x + radius_mm - xmin) * ppm)
@@ -781,12 +797,14 @@ def ocr_component_rois(
             ims, m = _enqueue_gray_angles(piece, angles, ox=ox, oy=oy, scale=scale)
             images.extend(ims)
             meta.extend(m)
-        origins.extend([(px0, py0)] * (len(images) - start))
+        if len(images) > start:
+            origins.extend([(px0, py0)] * (len(images) - start))
+            job_slices.append((px0, py0, start, len(images)))
 
     hits: list[OcrHit] = []
     seen: set[tuple] = set()
-    recs = _rapid_detect_many(images)
-    for rec, item, (px0, py0) in zip(recs, meta, origins):
+
+    def _consume_rec(rec, item, px0, py0) -> list[OcrHit]:
         angle, matrix, src_w, src_h, scale, ox, oy = item
         extra = _hits_from_tokens(
             _tokens_from_rapid(
@@ -810,6 +828,21 @@ def ocr_component_rois(
         )
         extra = [hit for hit in extra if _roi_token_keep(hit.text)]
         hits.extend(extra)
+        return extra
+
+    if on_comp_hits is None:
+        recs = _rapid_detect_many(images)
+        for rec, item, (px0, py0) in zip(recs, meta, origins):
+            _consume_rec(rec, item, px0, py0)
+        return hits
+
+    for px0, py0, a, b in job_slices:
+        recs = _rapid_detect_many(images[a:b])
+        extra_all: list[OcrHit] = []
+        for rec, item in zip(recs, meta[a:b]):
+            extra_all.extend(_consume_rec(rec, item, px0, py0))
+        if extra_all:
+            on_comp_hits(list(extra_all))
     return hits
 
 

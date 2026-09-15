@@ -369,5 +369,8 @@ def dump_plc(placements: list[Placement], path: str | Path) -> Path:
                 ]
             )
         )
-    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    text = "\n".join(rows) + "\n"
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
     return path

@@ -256,8 +256,28 @@ def write_preview(
     _emit_stage("parts", "", stage)
     if do_ocr and gerber_files:
         _progress(n, n, "ocr")
+
+        def _on_ocr(placements_now, label):
+            save_preview_outputs(
+                out_png,
+                layers,
+                origin,
+                ppm,
+                placements=placements_now,
+                layer_name=name,
+                notes=notes,
+                products=("plc", "meta"),
+            )
+            _emit_stage("ocr", label, stage)
+
         result = run_pipeline(
-            gerber_files, do_ocr=True, roi_ocr=True, existing=result, parsed=parsed, side=side
+            gerber_files,
+            do_ocr=True,
+            roi_ocr=True,
+            existing=result,
+            parsed=parsed,
+            side=side,
+            on_ocr=_on_ocr,
         )
         placements = list(getattr(result, "placements", []) or [])
         notes = list(getattr(result, "notes", []) or [])
@@ -271,7 +291,6 @@ def write_preview(
             notes=notes,
             products=("png", "meta", "layers", "plc", "pads"),
         )
-        _emit_stage("ocr", "", stage)
     meta = save_preview_outputs(
         out_png,
         layers,

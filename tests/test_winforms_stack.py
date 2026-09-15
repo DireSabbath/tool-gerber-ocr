@@ -121,6 +121,13 @@ def test_winforms_project_is_gerview_stack():
     assert "_rel.AutoSize = false" in src
     assert "_scale.AutoSize = false" in src
     assert "_meta.AutoSize = false" in src
+    ctor_form = src[src.find("public MainForm") : src.find("MenuStrip BuildChrome")]
+    assert "ToolStripLayoutStyle.HorizontalStackWithOverflow" in ctor_form
+    assert "ToolStripLayoutStyle.Table" not in ctor_form
+    assert "_meta.Spring = true" not in ctor_form
+    assert "ShowItemToolTips = true" in ctor_form
+    assert "void LayoutStatusBar" in src
+    assert "ToolTipText" in src[src.find("void LayoutStatusBar") : src.find("static bool SafeSplitterDistance")]
     assert "DoubleBuffered = true" in src
     assert "OptimizedDoubleBuffer" in src
     resize = src[src.find("void PcbImagePanel_Resize") : src.find("void PcbImagePanel_Scroll")]

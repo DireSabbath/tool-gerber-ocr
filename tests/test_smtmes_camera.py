@@ -385,7 +385,11 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "wantLayer" in layout
     assert "_shell.Panel1MinSize = LayerPaneMin" in layout
     assert "_mid.Panel2MinSize = CoordPaneMin" in layout
-    assert "FitListColumns" in layout
+    assert "FillLastListColumn" in layout
+    assert "GrowPanesToContent" in layout
+    assert "LayoutStatusBar" in layout
+    assert "FitListColumns" in MAIN[MAIN.find("void LoadLayers") : MAIN.find("void SyncCoordLayerRow")]
+    assert "GrowPanesToContent" in MAIN[MAIN.find("void RefreshCoordList") :]
     refdes_w = int(__import__("re").search(r'Columns\.Add\("位号", (\d+)\)', MAIN).group(1))
     assert refdes_w >= 96
     assert "_crossX" not in MAIN
@@ -403,16 +407,28 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "请稍候" in start_py
     assert "_queuedJob" not in start_py
     assert "do_extract = bool(extract or do_ocr)" in PREVIEW
+    assert "on_ocr=_on_ocr" in PREVIEW
+    assert 'products=("plc", "meta")' in PREVIEW
     assert "void MergeGerber" not in MAIN
     auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
     assert "ocr: true, after: AfterGerberImport" in auto
     assert "Gv.Recognizing" in MAIN
     stage = MAIN[MAIN.find("void ApplyPreviewStage") : MAIN.find("void StartPython")]
     assert 'kind == "layer"' in stage
+    assert 'kind == "ocr"' in stage
     assert "ShowMarkers = false" in stage
     assert "ShowLabels = false" in stage
     assert "ApplyCoordLayerVisible" in stage
     assert "GraphicMode = !parts" in stage
+    ocr_block = stage[stage.find('kind == "ocr"') : stage.find("LoadBitmap")]
+    assert "ApplyPlcLive" in ocr_block
+    assert "PresentCoordOcrLive" in ocr_block
+    assert "ApplySidecar" not in ocr_block
+    assert "LoadBitmap" not in ocr_block
+    assert "void ApplyPlcLive" in MAIN
+    assert "void PatchCoordList" in MAIN
+    assert "InvalidateOverlay" in MAIN[MAIN.find("void ApplyPlcLive") : MAIN.find("void PatchCoordList")]
+    assert "ResetCadOverlay" not in MAIN[MAIN.find("void ApplyPlcLive") : MAIN.find("void PatchCoordList")]
     assert "keepMarks: true" in MAIN
     tog = MAIN[MAIN.find("void ToggleLayerVisible") : MAIN.find("void RunExport")]
     assert "IsCoordLayerName" in tog
