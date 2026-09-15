@@ -413,6 +413,7 @@ sealed class MainForm : Form
         lv.DrawColumnHeader += UiChrome.PaintListHeader;
         lv.DrawItem += UiChrome.PaintListItem;
         lv.DrawSubItem += UiChrome.PaintListSubItem;
+        UiChrome.BufferNativeList(lv);
         UiChrome.DropVisualTheme(lv);
     }
 
@@ -1313,8 +1314,12 @@ sealed class MainForm : Form
                 LoadBitmap(png, keepMarks: _previewLive);
                 _previewLive = true;
             }
+            bool haveParts = _board.Parts.Count > 0;
             bool parts = kind == "parts" || kind == "done";
-            ApplySidecar(Path.ChangeExtension(png, ".meta"), fallback, reloadParts: parts);
+            bool reloadParts = kind == "parts" || (kind == "done" && !haveParts);
+            ApplySidecar(Path.ChangeExtension(png, ".meta"), fallback, reloadParts: reloadParts);
+            if (kind == "done" && haveParts)
+                ApplyPlcLive(Path.ChangeExtension(png, ".plc"));
             _board.GraphicMode = !parts;
             SyncGraphicLayer();
             if (kind == "layer" || kind == "layers")
@@ -1325,7 +1330,6 @@ sealed class MainForm : Form
             else if (parts)
             {
                 ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
-                RefreshCoordList();
             }
             if (kind == "layer" || kind == "layers")
                 _meta.Text = Gv.FileLoading + " " + (colon > 0 ? rest.Substring(colon + 1) : kind);
@@ -1952,7 +1956,7 @@ sealed class MainForm : Form
             _board.Parts.Clear();
             foreach (var p in rows)
                 _board.Parts.Add(p);
-            RefreshCoordList();
+            SyncCoordList(fitIfEmpty: _coords.Items.Count == 0);
             SyncCoordLayerRow();
             _board.InvalidateOverlay();
             return;
@@ -1978,56 +1982,94 @@ sealed class MainForm : Form
             item.SubItems[i].Text = t;
     }
 
-    int VisibleCoordCount()
+    struct CoordRow
     {
-        int n = 0;
-        foreach (var p in _board.Parts)
-        {
-            if (PassesCoordSide(p))
-                n++;
-        }
-        return n;
+        public int PartIndex;
+        public string Refdes = "";
+        public string X = "";
+        public string Y = "";
+        public string Rot = "";
+        public string Side = "";
+        public string Pads = "";
+        public string Ocr = "";
+        public bool Selected;
     }
 
-    void PatchCoordList()
+    void PatchCoordList() => SyncCoordList(fitIfEmpty: false);
+
+    void RefreshCoordList() => SyncCoordList(fitIfEmpty: true);
+
+    ListViewItem MakeCoordItem(CoordRow row)
     {
-        if (_coords.Items.Count != VisibleCoordCount())
+        var item = new ListViewItem(new[]
         {
-            RefreshCoordList();
-            return;
+            row.Refdes, row.X, row.Y, row.Rot, row.Side, row.Pads, row.Ocr,
+        });
+        item.Tag = row.PartIndex;
+        item.Selected = row.Selected;
+        return item;
+    }
+
+    void ApplyCoordRow(ListViewItem item, CoordRow row)
+    {
+        item.Tag = row.PartIndex;
+        SetCoordSub(item, 0, row.Refdes);
+        SetCoordSub(item, 1, row.X);
+        SetCoordSub(item, 2, row.Y);
+        SetCoordSub(item, 3, row.Rot);
+        SetCoordSub(item, 4, row.Side);
+        SetCoordSub(item, 5, row.Pads);
+        SetCoordSub(item, 6, row.Ocr);
+        if (item.Selected != row.Selected)
+            item.Selected = row.Selected;
+    }
+
+    void SyncCoordList(bool fitIfEmpty)
+    {
+        var want = new List<CoordRow>();
+        for (int i = 0; i < _board.Parts.Count; i++)
+        {
+            var p = _board.Parts[i];
+            if (!PassesCoordSide(p))
+                continue;
+            _board.CadWorld(p, out double wx, out double wy);
+            want.Add(new CoordRow
+            {
+                PartIndex = i,
+                Refdes = p.Refdes,
+                X = (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
+                Y = (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
+                Rot = p.Rot.ToString("0.##", CultureInfo.InvariantCulture),
+                Side = CoordSideText(p),
+                Pads = p.Pads.ToString(CultureInfo.InvariantCulture),
+                Ocr = p.Ocr,
+                Selected = p.Selected,
+            });
         }
-        int topIdx = _coords.TopItem != null ? _coords.TopItem.Index : 0;
-        bool needFull = false;
+        bool firstFill = _coords.Items.Count == 0 && want.Count > 0;
+        bool countChange = _coords.Items.Count != want.Count;
+        var scroll = (!firstFill && _coords.Items.Count > 0)
+            ? UiChrome.CaptureListScroll(_coords)
+            : default;
         _coordSync = true;
-        _coords.BeginUpdate();
+        if (countChange)
+            UiChrome.SetListRedraw(_coords, false);
         try
         {
-            int row = 0;
-            for (int i = 0; i < _board.Parts.Count; i++)
+            int n = want.Count;
+            int keep = Math.Min(n, _coords.Items.Count);
+            for (int row = 0; row < keep; row++)
+                ApplyCoordRow(_coords.Items[row], want[row]);
+            for (int row = keep; row < n; row++)
+                _coords.Items.Add(MakeCoordItem(want[row]));
+            for (int row = _coords.Items.Count - 1; row >= n; row--)
+                _coords.Items.RemoveAt(row);
+            if (firstFill && fitIfEmpty)
             {
-                var p = _board.Parts[i];
-                if (!PassesCoordSide(p))
-                    continue;
-                if (row >= _coords.Items.Count)
-                {
-                    needFull = true;
-                    break;
-                }
-                _board.CadWorld(p, out double wx, out double wy);
-                var item = _coords.Items[row];
-                item.Tag = i;
-                SetCoordSub(item, 0, p.Refdes);
-                SetCoordSub(item, 1, (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture));
-                SetCoordSub(item, 2, (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture));
-                SetCoordSub(item, 3, p.Rot.ToString("0.##", CultureInfo.InvariantCulture));
-                SetCoordSub(item, 4, CoordSideText(p));
-                SetCoordSub(item, 5, p.Pads.ToString(CultureInfo.InvariantCulture));
-                SetCoordSub(item, 6, p.Ocr);
-                if (p.Selected)
-                    item.Selected = true;
-                row++;
+                FitListColumns(_coords, checkboxPad: false);
+                GrowPanesToContent();
             }
-            if (!needFull)
+            else if (!firstFill)
             {
                 EnsureColumnFits(_coords, 0, checkboxPad: false);
                 EnsureColumnFits(_coords, 6, checkboxPad: false);
@@ -2035,16 +2077,12 @@ sealed class MainForm : Form
         }
         finally
         {
-            _coords.EndUpdate();
+            if (countChange)
+                UiChrome.SetListRedraw(_coords, true);
             _coordSync = false;
         }
-        if (needFull)
-        {
-            RefreshCoordList();
-            return;
-        }
-        if (topIdx >= 0 && topIdx < _coords.Items.Count)
-            _coords.TopItem = _coords.Items[topIdx];
+        if (countChange && scroll.Valid)
+            UiChrome.RestoreListScroll(_coords, scroll);
     }
 
     void LoadGraphics(string path)
@@ -2167,42 +2205,6 @@ sealed class MainForm : Form
         {
             LocateSelected();
             _board.PulseFind();
-        }
-    }
-
-    void RefreshCoordList()
-    {
-        _coordSync = true;
-        try
-        {
-            _coords.Items.Clear();
-            for (int i = 0; i < _board.Parts.Count; i++)
-            {
-                var p = _board.Parts[i];
-                if (!PassesCoordSide(p))
-                    continue;
-                _board.CadWorld(p, out double wx, out double wy);
-                var item = new ListViewItem(new[]
-                {
-                    p.Refdes,
-                    (wx - _cadOx).ToString("0.000", CultureInfo.InvariantCulture),
-                    (wy - _cadOy).ToString("0.000", CultureInfo.InvariantCulture),
-                    p.Rot.ToString("0.##", CultureInfo.InvariantCulture),
-                    CoordSideText(p),
-                    p.Pads.ToString(CultureInfo.InvariantCulture),
-                    p.Ocr,
-                });
-                item.Tag = i;
-                if (p.Selected)
-                    item.Selected = true;
-                _coords.Items.Add(item);
-            }
-            FitListColumns(_coords, checkboxPad: false);
-            GrowPanesToContent();
-        }
-        finally
-        {
-            _coordSync = false;
         }
     }
 
