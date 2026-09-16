@@ -4,10 +4,13 @@ permissions:
   contents: write
   actions: write
 
+# Agent branches used to pack on every push and burn Windows minutes.
+# When the Actions spending limit is hit, those jobs fail to start and turn the
+# PR red. Pack only on main or a manual run; restore billing then "Run workflow".
 on:
   workflow_dispatch:
   push:
-    branches: [main, "cursor/**"]
+    branches: [main]
     paths:
       - "gerber_ocr/**"
       - "pack/**"
