@@ -63,10 +63,13 @@ def test_keep_one_panel_and_delete_selected():
     assert "Gv.DeleteSel" in MAIN
     assert "Gv.KeepOnePanel" in MAIN
     assert "只保留选中拼板" in STRINGS
-    assert "删除多余拼板后" in STRINGS
+    assert "框选一块拼板后右键" in STRINGS
     assert "void DeleteSelParts()" in MAIN
     assert "void KeepSelParts()" in MAIN
     assert "Keys.Delete" in MAIN[MAIN.find("ProcessCmdKey") :]
+    assert "m.Opening" in MAIN[MAIN.find("ContextMenuStrip BoardContext") : MAIN.find("void OnToolFlash")]
+    assert "RightDragged" in MAIN
+    assert "public bool RightDragged" in BOARD
 
 
 def test_pad_cluster_groups_nearby_same_size():
@@ -75,6 +78,9 @@ def test_pad_cluster_groups_nearby_same_size():
     assert "similar ? thresh : 1.15" in CLUSTER
     assert "PadCluster.Group" in MAIN
     assert "PadCluster.Bounds" in MAIN
+    assert "PadCluster.ExtractSame" in MAIN
+    assert "0.05" in CLUSTER
+    assert "ExtractSame" in CLUSTER
 
     pads = [
         _Pad(0.0, 0.0, 0.6, 0.7),
@@ -129,3 +135,91 @@ def _group(pads):
     for i in range(n):
         groups.setdefault(find(i), []).append(i)
     return list(groups.values())
+
+
+def _material_id(w, h):
+    a, b = abs(w), abs(h)
+    if a > b:
+        a, b = b, a
+    return (round(a / 0.05), round(b / 0.05))
+
+
+def _group_same_size(pads, idxs, n):
+    """Mirror PadCluster.GroupSameSize without rotation template."""
+    if n <= 0 or not idxs:
+        return []
+    if n == 1:
+        return [[i] for i in idxs]
+    pool = list(idxs)
+    groups = []
+    while len(pool) >= n:
+        seed = pool[0]
+        rest = pool[1:]
+        rest.sort(
+            key=lambda j: (
+                (pads[seed].X - pads[j].X) ** 2 + (pads[seed].Y - pads[j].Y) ** 2,
+                j,
+            )
+        )
+        take = rest[: n - 1]
+        g = [seed] + take
+        groups.append(g)
+        used = set(g)
+        pool = [j for j in pool if j not in used]
+    return groups
+
+
+def _extract_same(pads, boxed):
+    """Mirror PadCluster.ExtractSame: boxed pads set N, then whole layer groups."""
+    freq = {}
+    seed = boxed[0]
+    best = -1
+    for i in boxed:
+        key = _material_id(pads[i].W, pads[i].H)
+        freq[key] = freq.get(key, 0) + 1
+        if freq[key] > best:
+            best = freq[key]
+            seed = i
+            best_key = key
+    same_boxed = [i for i in boxed if _material_id(pads[i].W, pads[i].H) == best_key]
+    boxed_pads = [pads[i] for i in same_boxed]
+    local = _group(boxed_pads)
+    if len(local) <= 1:
+        n = max(1, len(same_boxed) if len(local) == 0 else len(local[0]))
+    else:
+        sizes = [len(g) for g in local]
+        n = min(set(sizes), key=lambda k: (-sizes.count(k), k))
+    pool = [i for i, p in enumerate(pads) if _material_id(p.W, p.H) == best_key]
+    return _group_same_size(pads, pool, n)
+
+
+def test_extract_same_pads_fills_other_panel():
+    pads = [
+        _Pad(0.0, 0.0, 0.5, 0.4),
+        _Pad(1.2, 0.0, 0.5, 0.4),
+        _Pad(20.0, 0.0, 0.5, 0.4),
+        _Pad(21.2, 0.0, 0.5, 0.4),
+        _Pad(40.0, 0.0, 1.2, 1.2),
+    ]
+    groups = _extract_same(pads, boxed=[0, 1])
+    assert len(groups) == 2
+    assert all(len(g) == 2 for g in groups)
+    used = sorted(i for g in groups for i in g)
+    assert used == [0, 1, 2, 3]
+
+
+def test_extract_same_ignores_other_pad_size():
+    pads = [
+        _Pad(0.0, 0.0, 0.5, 0.4),
+        _Pad(1.2, 0.0, 0.5, 0.4),
+        _Pad(0.0, 3.0, 1.6, 0.6),
+        _Pad(2.0, 3.0, 1.6, 0.6),
+        _Pad(4.0, 3.0, 1.6, 0.6),
+        _Pad(6.0, 3.0, 1.6, 0.6),
+    ]
+    groups = _extract_same(pads, boxed=[0, 1])
+    assert len(groups) == 1
+    assert sorted(groups[0]) == [0, 1]
+    ic = _extract_same(pads, boxed=[2, 3, 4, 5])
+    assert len(ic) == 1
+    assert sorted(ic[0]) == [2, 3, 4, 5]

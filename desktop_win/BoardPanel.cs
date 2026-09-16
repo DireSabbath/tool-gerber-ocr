@@ -76,6 +76,7 @@ sealed class BoardPanel : Panel
     }
     public double PxPerMm => Scale;
     public bool Panning => _panning;
+    public bool RightDragged => _panShifted;
     public Point CrossLocation => _last;
     public Point MouseMovePos => _last;
     public const double SelectCrossMm = 0.2;
