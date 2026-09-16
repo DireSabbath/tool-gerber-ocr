@@ -2244,6 +2244,26 @@ sealed class BoardPanel : Panel
         ViewIdle?.Invoke();
     }
 
+    public void SetScaleKeepCenter(double scale)
+    {
+        if (ClientSize.Width < 8)
+            return;
+        Point client = new Point(ClientSize.Width / 2, ClientSize.Height / 2);
+        ScreenToWorld(client.X, client.Y, out double wx, out double wy);
+        if (_frame != null && (!_frameCamValid || Math.Abs(Scale - _frameScale) <= 1e-4))
+            CaptureFrameCamera();
+        double next = Math.Min(600.0, Math.Max(0.02, scale));
+        if (Math.Abs(next - Scale) < 1e-9)
+            return;
+        Scale = next;
+        HideCross();
+        _userZoom = true;
+        _panShifted = false;
+        KeepWorldUnderClient(wx, wy, client);
+        Invalidate();
+        ViewIdle?.Invoke();
+    }
+
     public void ClearArrayGhosts()
     {
         if (ArrayGhosts.Count == 0) return;

@@ -25,6 +25,13 @@ def test_ocr_form_matches_yuhua_dialog():
     assert "Keys.F2" in OCR
     assert "BorrowPreview" in OCR
     assert "Dock = DockStyle.Bottom" in OCR
+    assert "TrackBar _zoomBar" in OCR
+    assert "Orientation.Vertical" in OCR
+    assert "TickStyle.None" in OCR
+    assert "_zoomBar.Width = 16" in OCR
+    assert "SetScaleKeepCenter" in OCR
+    assert "void SetScaleKeepCenter" in BOARD
+    assert "KeepWorldUnderClient" in BOARD[BOARD.find("void SetScaleKeepCenter") :]
     assert STRINGS.count("位号OCR实时校正") == 1
     assert "自动标注" in STRINGS
     assert "上一个(F1)" in STRINGS

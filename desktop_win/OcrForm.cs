@@ -18,9 +18,14 @@ sealed class OcrForm : Form
     readonly CheckBox _auto = new();
     readonly Label _hint = new();
     readonly Label _zoom = new();
+    readonly TrackBar _zoomBar = new();
     readonly Func<Action<string>?, Action?, bool> _startAutoOcr;
+    const double ZoomMin = 0.02;
+    const double ZoomMax = 600.0;
+    const int ZoomTicks = 400;
     int _i;
     bool _sync;
+    bool _syncZoom;
     bool _ocrStarted;
     bool _ocrDone;
 
@@ -51,6 +56,20 @@ sealed class OcrForm : Form
 
         var right = new Panel { Dock = DockStyle.Right, Width = 168, BackColor = Color.White };
         right.Controls.Add(_list);
+
+        _zoomBar.AutoSize = false;
+        _zoomBar.Orientation = Orientation.Vertical;
+        _zoomBar.TickStyle = TickStyle.None;
+        _zoomBar.Minimum = 0;
+        _zoomBar.Maximum = ZoomTicks;
+        _zoomBar.TickFrequency = ZoomTicks;
+        _zoomBar.Width = 16;
+        _zoomBar.Dock = DockStyle.Right;
+        _zoomBar.BackColor = SystemColors.Control;
+        _zoomBar.Margin = new Padding(0);
+        _zoomBar.Value = ScaleToTick(4.0);
+        _zoomBar.Scroll += OnZoomBar;
+        _zoomBar.ValueChanged += OnZoomBar;
 
         var bar = new Panel { Dock = DockStyle.Bottom, Height = 36, BackColor = SystemColors.Control };
         var refLbl = new Label
@@ -94,6 +113,7 @@ sealed class OcrForm : Form
         _view.CoordLayerOn = true;
         _view.SelectionChanged += OnViewSel;
         _view.CrossMoved += OnViewCross;
+        _view.ViewIdle += OnViewCam;
 
         _zoom.AutoSize = true;
         _zoom.ForeColor = Color.White;
@@ -108,6 +128,7 @@ sealed class OcrForm : Form
         _view.Resize += (_, _) => PlaceZoom();
 
         Controls.Add(canvas);
+        Controls.Add(_zoomBar);
         Controls.Add(right);
         Controls.Add(bar);
 
@@ -224,6 +245,57 @@ sealed class OcrForm : Form
         _view.MmAtClient(p, out double x, out double y);
         _view.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
         UpdateZoom();
+    }
+
+    void OnViewCam()
+    {
+        SyncZoomBar();
+        UpdateZoom();
+    }
+
+    void OnZoomBar(object? sender, EventArgs e)
+    {
+        if (_syncZoom)
+            return;
+        _view.SetScaleKeepCenter(TickToScale(_zoomBar.Value));
+        UpdateZoom();
+    }
+
+    void SyncZoomBar()
+    {
+        int tick = ScaleToTick(_view.Scale);
+        if (_zoomBar.Value == tick)
+            return;
+        _syncZoom = true;
+        try
+        {
+            _zoomBar.Value = tick;
+        }
+        finally
+        {
+            _syncZoom = false;
+        }
+    }
+
+    static int ScaleToTick(double scale)
+    {
+        scale = Math.Min(ZoomMax, Math.Max(ZoomMin, scale));
+        double t = Math.Log(scale / ZoomMin) / Math.Log(ZoomMax / ZoomMin);
+        int tick = (int)Math.Round(t * ZoomTicks);
+        if (tick < 0)
+            return 0;
+        if (tick > ZoomTicks)
+            return ZoomTicks;
+        return tick;
+    }
+
+    static double TickToScale(int tick)
+    {
+        if (tick < 0)
+            tick = 0;
+        if (tick > ZoomTicks)
+            tick = ZoomTicks;
+        return ZoomMin * Math.Pow(ZoomMax / ZoomMin, tick / (double)ZoomTicks);
     }
 
     void UpdateZoom()
