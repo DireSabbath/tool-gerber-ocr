@@ -1,0 +1,124 @@
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CS = ROOT / "desktop_win"
+MAIN = (CS / "MainForm.cs").read_text(encoding="utf-8")
+BOARD = (CS / "BoardPanel.cs").read_text(encoding="utf-8")
+OCR = (CS / "OcrForm.cs").read_text(encoding="utf-8")
+STRINGS = (CS / "Strings.cs").read_text(encoding="utf-8")
+CLUSTER = (CS / "PadCluster.cs").read_text(encoding="utf-8")
+
+
+def test_ocr_form_matches_yuhua_dialog():
+    assert (CS / "OcrForm.cs").is_file()
+    assert "class OcrForm" in OCR
+    assert "Gv.OcrTitle" in OCR
+    assert "Gv.PrevF1" in OCR
+    assert "Gv.NextF2" in OCR
+    assert "Gv.AutoMark" in OCR
+    assert "Gv.RefdesLabel" in OCR
+    assert "_auto.Checked = true" in OCR
+    assert "CheckedChanged" in OCR
+    assert "ShowLabels = _auto.Checked" in OCR
+    assert "KickOcr" in OCR
+    assert "Keys.F1" in OCR
+    assert "Keys.F2" in OCR
+    assert "BorrowPreview" in OCR
+    assert "Dock = DockStyle.Bottom" in OCR
+    assert STRINGS.count("位号OCR实时校正") == 1
+    assert "自动标注" in STRINGS
+    assert "上一个(F1)" in STRINGS
+    assert "下一个(F2)" in STRINGS
+
+
+def test_auto_mark_runs_silk_ocr_on_existing_coords():
+    assert "item(file, Gv.OcrMenu, OpenOcrForm)" in MAIN
+    assert "void OpenOcrForm()" in MAIN
+    assert "bool StartSilkOcr" in MAIN
+    assert "finished?.Invoke()" in MAIN
+    assert "Action? finished = null" in MAIN
+    open_ocr = MAIN[MAIN.find("void OpenOcrForm") : MAIN.find("bool StartSilkOcr")]
+    assert "Gv.NeedExtract" in open_ocr
+    assert "_board.Parts.Count == 0" in open_ocr
+    kick = OCR[OCR.find("void KickOcr") : OCR.find("void OnAutoChanged")]
+    assert "_startAutoOcr" in kick
+    auto = OCR[OCR.find("void OnAutoChanged") : OCR.find("void OnViewSel")]
+    assert "ShowLabels = _auto.Checked" in auto
+    assert "_src.ShowLabels = _auto.Checked" in auto
+    assert "if (_auto.Checked && !_ocrDone)" in auto
+
+
+def test_keep_one_panel_and_delete_selected():
+    assert "int DeleteSelectedParts()" in BOARD
+    assert "int KeepSelectedParts()" in BOARD
+    assert "Parts.RemoveAll(p => p.Selected)" in BOARD
+    assert "Parts.RemoveAll(p => !p.Selected)" in BOARD
+    assert "Gv.DeleteSel" in MAIN
+    assert "Gv.KeepOnePanel" in MAIN
+    assert "只保留选中拼板" in STRINGS
+    assert "删除多余拼板后" in STRINGS
+    assert "void DeleteSelParts()" in MAIN
+    assert "void KeepSelParts()" in MAIN
+    assert "Keys.Delete" in MAIN[MAIN.find("ProcessCmdKey") :]
+
+
+def test_pad_cluster_groups_nearby_same_size():
+    assert "static class PadCluster" in CLUSTER
+    assert "dist > 2.55" in CLUSTER
+    assert "similar ? thresh : 1.15" in CLUSTER
+    assert "PadCluster.Group" in MAIN
+    assert "PadCluster.Bounds" in MAIN
+
+    pads = [
+        _Pad(0.0, 0.0, 0.6, 0.7),
+        _Pad(1.1, 0.0, 0.6, 0.7),
+        _Pad(20.0, 20.0, 0.6, 0.7),
+    ]
+    groups = _group(pads)
+    sizes = sorted(len(g) for g in groups)
+    assert sizes == [1, 2]
+
+
+class _Pad:
+    def __init__(self, x, y, w, h):
+        self.X, self.Y, self.W, self.H = x, y, w, h
+
+
+def _group(pads):
+    """Mirror PadCluster.Group thresholds for nearby similar pads."""
+    n = len(pads)
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for i, a in enumerate(pads):
+        ai = max(abs(a.W) * abs(a.H), 1e-6)
+        for j in range(i + 1, n):
+            b = pads[j]
+            dist = ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5
+            if dist > 2.55:
+                continue
+            aj = max(abs(b.W) * abs(b.H), 1e-6)
+            similar = (
+                min(abs(a.W), abs(b.W)) / max(abs(a.W), abs(b.W)) > 0.55
+                and min(abs(a.H), abs(b.H)) / max(abs(a.H), abs(b.H)) > 0.55
+            ) or (min(ai, aj) / max(ai, aj) > 0.45)
+            maxdim = max(abs(a.W), abs(a.H), abs(b.W), abs(b.H))
+            thresh = 1.75
+            if similar:
+                thresh = max(1.75, min(2.45, maxdim * 1.12 + 0.28))
+            if dist <= (thresh if similar else 1.15):
+                union(i, j)
+    groups = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(i)
+    return list(groups.values())
