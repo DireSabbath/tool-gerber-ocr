@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
@@ -122,15 +125,24 @@ def create_release(
     return json.loads(raw.decode("utf-8"))
 
 
-def update_release(repo: str, token: str, release_id: int, *, name: str, body: str) -> None:
-    payload = json.dumps(
-        {
-            "name": name,
-            "body": body,
-            "prerelease": True,
-            "make_latest": "false",
-        }
-    ).encode("utf-8")
+def update_release(
+    repo: str,
+    token: str,
+    release_id: int,
+    *,
+    name: str,
+    body: str,
+    sha: str = "",
+) -> None:
+    payload_obj = {
+        "name": name,
+        "body": body,
+        "prerelease": True,
+        "make_latest": "false",
+    }
+    if sha:
+        payload_obj["target_commitish"] = sha
+    payload = json.dumps(payload_obj).encode("utf-8")
     status, raw = _request(
         "PATCH",
         f"{API}/repos/{repo}/releases/{release_id}",
@@ -206,7 +218,7 @@ def publish(
         print(f"created release id={release.get('id')} tag={tag}")
     else:
         rid = int(release["id"])
-        update_release(repo, token, rid, name=name, body=body)
+        update_release(repo, token, rid, name=name, body=body, sha=sha)
         existing = find_named_asset(release.get("assets") or [], asset_name)
         if existing:
             print(f"delete asset {existing.get('id')} {existing.get('name')}")
@@ -223,6 +235,84 @@ def publish(
     return html
 
 
+def repo_from_remote(url: str) -> str:
+    """owner/repo from a GitHub remote URL (https, git@, or token-in-URL)."""
+    text = (url or "").strip()
+    if not text:
+        return ""
+    key = "github.com/"
+    alt = "github.com:"
+    if key in text:
+        rest = text.split(key, 1)[1]
+    elif alt in text:
+        rest = text.split(alt, 1)[1]
+    else:
+        return ""
+    rest = rest.strip().removesuffix(".git").strip("/")
+    parts = [p for p in rest.split("/") if p]
+    if len(parts) < 2:
+        return ""
+    return parts[0] + "/" + parts[1]
+
+
+def _git(args: list[str]) -> str:
+    return subprocess.check_output(args, cwd=str(ROOT), text=True).strip()
+
+
+def _gh_auth_token() -> str:
+    try:
+        return subprocess.check_output(
+            ["gh", "auth", "token"],
+            cwd=str(ROOT),
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def in_github_actions() -> bool:
+    return os.environ.get("GITHUB_ACTIONS", "").lower() in {"1", "true"}
+
+
+def resolve_token() -> str:
+    """Actions job token in CI; `gh auth token` locally (GH_TOKEN is often stale)."""
+    if in_github_actions():
+        return os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    tok = _gh_auth_token()
+    if tok:
+        return tok
+    return os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+
+
+def resolve_repo() -> str:
+    env = (os.environ.get("GITHUB_REPOSITORY") or "").strip()
+    if env:
+        return env
+    try:
+        return repo_from_remote(_git(["git", "remote", "get-url", "origin"]))
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def resolve_sha() -> str:
+    env = (os.environ.get("GITHUB_SHA") or "").strip()
+    if env:
+        return env
+    try:
+        return _git(["git", "rev-parse", "HEAD"])
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def resolve_run_url(repo: str) -> str:
+    server = (os.environ.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
+    run_id = os.environ.get("GITHUB_RUN_ID") or ""
+    if repo and run_id:
+        return f"{server}/{repo}/actions/runs/{run_id}"
+    return ""
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     zip_arg = ""
@@ -231,20 +321,18 @@ def main(argv: list[str] | None = None) -> int:
             zip_arg = item
             break
     zip_path = Path(zip_arg or "dist/GerberOCR-windows.zip")
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    repo = os.environ.get("GITHUB_REPOSITORY") or ""
-    sha = os.environ.get("GITHUB_SHA") or ""
-    server = (os.environ.get("GITHUB_SERVER_URL") or "https://github.com").rstrip("/")
-    run_id = os.environ.get("GITHUB_RUN_ID") or ""
-    run_url = f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else ""
+    token = resolve_token()
+    repo = resolve_repo()
+    sha = resolve_sha()
+    run_url = resolve_run_url(repo)
     if not token or not repo:
-        print("need GH_TOKEN/GITHUB_TOKEN and GITHUB_REPOSITORY", file=sys.stderr)
+        print("need GitHub token (gh auth login) and origin remote", file=sys.stderr)
         return 2
     if not zip_path.is_file():
         print(f"missing zip: {zip_path}", file=sys.stderr)
         return 2
     if not sha:
-        print("need GITHUB_SHA", file=sys.stderr)
+        print("need git HEAD or GITHUB_SHA", file=sys.stderr)
         return 2
     publish(repo, token, zip_path, sha=sha, run_url=run_url)
     return 0

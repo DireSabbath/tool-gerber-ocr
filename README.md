@@ -126,16 +126,17 @@ gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 
 把程序和 64 位 Python、OCR 模型与 WinForms 图纸窗口打进一个文件夹，拷到 Windows 10/11 即可双击运行。
 
-在仓库根目录生成：
+在仓库根目录一条命令打包并覆盖滚动预发布（不走 Actions，避免 Windows runner 额度）：
+
+```bash
+python pack/publish_rolling.py
+```
+
+得到 `dist/GerberOCR-windows/` 和 `dist/GerberOCR-windows.zip`，并上传到 [windows-portable](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/windows-portable) 覆盖同名 zip。只构建不发布：
 
 ```bash
 python pack/build_windows_portable.py
 ```
-
-得到：
-
-- `dist/GerberOCR-windows/` — 整个文件夹拷到 U 盘或其它电脑
-- `dist/GerberOCR-windows.zip` — 压缩包
 
 Windows 上解压后双击 `GerberOCR.bat`。不要拆散 `runtime` 目录。不需要预装 Python、pip 或 Tesseract。
 
