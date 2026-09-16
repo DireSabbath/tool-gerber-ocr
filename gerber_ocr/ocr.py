@@ -9,9 +9,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+cv2.setNumThreads(1)
 
 from .fonts import truetype_candidates
 from .gerber import GerberLayer, content_bounds
@@ -250,7 +257,7 @@ def match_char(bin_img: np.ndarray) -> tuple[str, float]:
 _tls = threading.local()
 _OCR_EXEC: ThreadPoolExecutor | None = None
 _OCR_EXEC_LOCK = threading.Lock()
-_OCR_WORKERS = max(1, min(4, os.cpu_count() or 2))
+_OCR_WORKERS = max(1, min(8, os.cpu_count() or 2))
 
 
 def _ocr_workers() -> int:
@@ -607,14 +614,54 @@ def _choose_dpi(bounds: tuple[float, float, float, float], target_px: int = 3400
     return max(240, min(480, dpi))
 
 
+def _intersect_mm(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+) -> tuple[float, float, float, float] | None:
+    x0 = max(a[0], b[0])
+    y0 = max(a[1], b[1])
+    x1 = min(a[2], b[2])
+    y1 = min(a[3], b[3])
+    if x1 - x0 < 0.5 or y1 - y0 < 0.5:
+        return None
+    return (x0, y0, x1, y1)
+
+
+def ocr_focus_bounds(items, margin_mm: float = 20.0) -> tuple[float, float, float, float] | None:
+    """Axis-aligned window covering parts/components plus silk-match margin."""
+    if not items:
+        return None
+    x0 = y0 = 1e18
+    x1 = y1 = -1e18
+    pad = max(float(margin_mm), 0.0)
+    for it in items:
+        x = float(getattr(it, "x", 0.0) or 0.0)
+        y = float(getattr(it, "y", 0.0) or 0.0)
+        hx = max(float(getattr(it, "width", 0.0) or 0.0), 0.0) * 0.5 + pad
+        hy = max(float(getattr(it, "height", 0.0) or 0.0), 0.0) * 0.5 + pad
+        x0 = min(x0, x - hx)
+        y0 = min(y0, y - hy)
+        x1 = max(x1, x + hx)
+        y1 = max(y1, y + hy)
+    if x1 <= x0 or y1 <= y0:
+        return None
+    return (x0, y0, x1, y1)
+
+
 def ocr_silk_layer(
     silk: GerberLayer,
     *,
     dpi: int | None = None,
     max_words: int = 4000,
     on_tile_hits=None,
+    bounds: tuple[float, float, float, float] | None = None,
 ) -> list[OcrHit]:
-    bounds = content_bounds([silk])
+    full = content_bounds([silk])
+    if bounds is not None:
+        clipped = _intersect_mm(full, bounds)
+        bounds = clipped if clipped is not None else full
+    else:
+        bounds = full
     if dpi is None:
         dpi = _choose_dpi(bounds)
     img, origin, ppm = rasterize_layers(
@@ -738,11 +785,17 @@ def ocr_component_rois(
     dpi: int = 520,
     radius_mm: float = 9.5,
     on_comp_hits=None,
+    bounds: tuple[float, float, float, float] | None = None,
 ) -> list[OcrHit]:
     """围绕未贴准的元件裁丝印，多角度 OCR；命中放在真实文字坐标上。"""
+    if bounds is not None:
+        clipped = _intersect_mm(content_bounds([silk]), bounds)
+        if clipped is not None:
+            bounds = clipped
     img, origin, ppm = rasterize_layers(
         [silk],
         dpi=dpi,
+        bounds=bounds,
         skip_large_outlines=True,
         skip_filled_regions=False,
         draw_strokes=True,

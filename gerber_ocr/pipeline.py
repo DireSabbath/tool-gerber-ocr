@@ -11,7 +11,7 @@ from .export import render_designator_map, write_csv, write_pdf_map, write_xlsx
 from .pick_place import find_pick_place_csv, load_pick_place_csv, write_pick_place_csv
 from .gerber import GerberLayer, guess_roles, has_stroke_silk, parse_gerber, path_side, union_bounds
 from .match import Placement, match_hits_to_components, _is_radial_array
-from .ocr import ocr_component_rois, ocr_silk_layer
+from .ocr import ocr_component_rois, ocr_focus_bounds, ocr_silk_layer
 from .pads import (
     Component,
     components_from_layers,
@@ -484,64 +484,17 @@ def run_pipeline(
             if _rapidocr() is None:
                 notes.append("未加载 RapidOCR，丝印识别为空（请安装 rapidocr-onnxruntime）")
         if roi_ocr and components and readable:
-            if _is_radial_array(components):
-                notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖无丝印灯珠")
-            else:
-                prelim = match_hits_to_components(components, hits, fill=False)
-                by_xy = {
-                    (round(p.x, 3), round(p.y, 3)): p
-                    for p in prelim
-                    if p.pad_count > 0
-                }
-                need = []
-                seen_need: set[tuple[float, float]] = set()
-                for c in components:
-                    p = by_xy.get((round(c.x, 3), round(c.y, 3)))
-                    named = p.refdes if p else ""
-                    pref = named[:1] if named else ""
-                    ic_stole_passive = c.pad_count >= 8 and pref in "RCL"
-                    q_wrong = c.pad_count == 3 and not named.startswith("Q")
-                    conn = (
-                        4 <= c.pad_count <= 8
-                        and max(c.width, c.height) >= 4.0
-                        and min(c.width, c.height) <= 1.6
-                    )
-                    j_wrong = conn and not named.startswith("J")
-                    u_wrong = c.pad_count >= 8 and not named.startswith("U")
-                    five_u = c.pad_count == 5 and not named.startswith("U")
-                    body_wrong = getattr(c, "source", "") == "silk-body" and not named.startswith("EC")
-                    six_btn = c.pad_count == 6 and not (
-                        named.startswith("B") or named.startswith("SW")
-                    )
-                    two_open = c.pad_count == 2 and not named
-                    if q_wrong or j_wrong or u_wrong or five_u or body_wrong or six_btn or two_open or (
-                        c.pad_count >= 8 and (not named or ic_stole_passive)
-                    ):
-                        key = (round(c.x, 3), round(c.y, 3))
-                        if key in seen_need:
-                            continue
-                        seen_need.add(key)
-                        need.append(c)
-                if need:
-                    if len(need) > 400:
-                        notes.append(f"ROI OCR 补识别 {400}/{len(need)} 个未贴准元件")
-                        need = need[:400]
-                    else:
-                        notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
+            def _on_comp(extra):
+                hits.extend(extra)
+                _flush_ocr(on_ocr, components, hits, work_side, extra)
 
-                    def _on_comp(extra):
-                        hits.extend(extra)
-                        _flush_ocr(on_ocr, components, hits, work_side, extra)
-
-                    got = ocr_component_rois(
-                        readable[0],
-                        need,
-                        radius_mm=10.5,
-                        dpi=520,
-                        on_comp_hits=_on_comp if on_ocr else None,
-                    )
-                    if not on_ocr:
-                        hits.extend(got)
+            _append_roi_ocr(
+                readable[0],
+                components,
+                hits,
+                notes,
+                on_comp=_on_comp if on_ocr else None,
+            )
 
     placements = match_hits_to_components(components, hits)
     stamp_placement_side(placements, work_side)
@@ -558,6 +511,70 @@ def run_pipeline(
         all_files=all_files,
         side=work_side,
     )
+
+
+def components_needing_roi(components, prelim) -> list:
+    """Unnamed or wrong-prefix footprints that still need a local silk ROI."""
+    by_xy = {
+        (round(p.x, 3), round(p.y, 3)): p
+        for p in prelim
+        if p.pad_count > 0
+    }
+    need = []
+    seen_need: set[tuple[float, float]] = set()
+    for c in components:
+        p = by_xy.get((round(c.x, 3), round(c.y, 3)))
+        named = p.refdes if p else ""
+        pref = named[:1] if named else ""
+        ic_stole_passive = c.pad_count >= 8 and pref in "RCL"
+        q_wrong = c.pad_count == 3 and not named.startswith("Q")
+        conn = (
+            4 <= c.pad_count <= 8
+            and max(c.width, c.height) >= 4.0
+            and min(c.width, c.height) <= 1.6
+        )
+        j_wrong = conn and not named.startswith("J")
+        u_wrong = c.pad_count >= 8 and not named.startswith("U")
+        five_u = c.pad_count == 5 and not named.startswith("U")
+        body_wrong = getattr(c, "source", "") == "silk-body" and not named.startswith("EC")
+        six_btn = c.pad_count == 6 and not (
+            named.startswith("B") or named.startswith("SW")
+        )
+        two_open = c.pad_count == 2 and not named
+        if q_wrong or j_wrong or u_wrong or five_u or body_wrong or six_btn or two_open or (
+            c.pad_count >= 8 and (not named or ic_stole_passive)
+        ):
+            key = (round(c.x, 3), round(c.y, 3))
+            if key in seen_need:
+                continue
+            seen_need.add(key)
+            need.append(c)
+    return need
+
+
+def _append_roi_ocr(silk, components, hits, notes, *, on_comp=None) -> None:
+    if _is_radial_array(components):
+        notes.append("圆形阵列跳过逐元件 ROI，由几何位号覆盖无丝印灯珠")
+        return
+    prelim = match_hits_to_components(components, hits, fill=False)
+    need = components_needing_roi(components, prelim)
+    if not need:
+        return
+    if len(need) > 400:
+        notes.append(f"ROI OCR 补识别 {400}/{len(need)} 个未贴准元件")
+        need = need[:400]
+    else:
+        notes.append(f"ROI OCR 补识别 {len(need)} 个未贴准元件")
+    got = ocr_component_rois(
+        silk,
+        need,
+        radius_mm=10.5,
+        dpi=520,
+        on_comp_hits=on_comp,
+        bounds=ocr_focus_bounds(need, margin_mm=10.5),
+    )
+    if on_comp is None:
+        hits.extend(got)
 
 
 def silk_layers_from_view(layers) -> list[GerberLayer]:
@@ -614,14 +631,14 @@ def ocr_existing_placements(
     if silk and not readable:
         notes.append("未检测到笔画丝印，跳过整板 OCR")
     for sl in readable:
-        hits.extend(ocr_silk_layer(sl))
+        hits.extend(ocr_silk_layer(sl, bounds=ocr_focus_bounds(comps)))
     if readable and not hits:
         from .ocr import _rapidocr
 
         if _rapidocr() is None:
             notes.append("未加载 RapidOCR，丝印识别为空（请安装 rapidocr-onnxruntime）")
     if roi_ocr and comps and readable:
-        hits.extend(ocr_component_rois(readable[0], comps, radius_mm=10.5, dpi=520))
+        _append_roi_ocr(readable[0], comps, hits, notes)
     matched = match_hits_to_components(comps, hits, fill=False)
     by_xy = {(round(m.x, 3), round(m.y, 3)): m for m in matched}
     out: list[Placement] = []

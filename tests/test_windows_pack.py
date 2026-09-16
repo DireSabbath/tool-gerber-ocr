@@ -88,6 +88,17 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "WinForms" in readme
 
 
+def test_windows_portable_workflow_skips_agent_branches():
+    """Agent-branch packs burned Windows minutes and fail to start at the spending limit."""
+    yml = Path(".github/workflows/windows-portable.yml").read_text(encoding="utf-8")
+    on = yml[yml.find("\non:") : yml.find("\njobs:")]
+    assert "cursor/" not in on
+    assert "workflow_dispatch:" in on
+    assert "branches: [main]" in on
+    assert "windows-latest" in yml
+    assert "pull_request:" not in on
+
+
 def test_windows_cli_forces_utf8_stdio():
     from gerber_ocr.__main__ import _configure_stdio
 

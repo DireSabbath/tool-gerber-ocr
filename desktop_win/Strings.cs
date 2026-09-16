@@ -53,5 +53,5 @@ static class Gv
     public const string DeletedComp = "已删除选中元件";
     public const string KeepPanelDone = "已只保留选中拼板";
     public const string NeedSelect = "请先选中元件";
-    public const string ExtractedThenOcr = "删除多余拼板后，打开 文件→位号OCR";
+    public const string ExtractedThenOcr = "框选一块拼板后右键「只保留选中拼板」，再打开 文件→位号OCR";
 }

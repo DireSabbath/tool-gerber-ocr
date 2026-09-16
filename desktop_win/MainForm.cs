@@ -316,7 +316,7 @@ sealed class MainForm : Form
             BackColor = UiChrome.Bar,
             ForeColor = Color.White,
         };
-        void add(string t, Action c)
+        ToolStripMenuItem add(string t, Action c)
         {
             var it = new ToolStripMenuItem(t)
             {
@@ -325,12 +325,31 @@ sealed class MainForm : Form
             };
             it.Click += (_, _) => c();
             m.Items.Add(it);
+            return it;
         }
         add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
-        add(Gv.DeleteSel, DeleteSelParts);
-        add(Gv.KeepOnePanel, KeepSelParts);
+        var del = add(Gv.DeleteSel, DeleteSelParts);
+        var keep = add(Gv.KeepOnePanel, KeepSelParts);
         add(Gv.OcrMenu, OpenOcrForm);
         add(Gv.ToClip, CopyCoords);
+        m.Opening += (_, e) =>
+        {
+            if (_board.RightDragged)
+            {
+                e.Cancel = true;
+                return;
+            }
+            bool any = false;
+            foreach (var p in _board.Parts)
+            {
+                if (!p.Selected)
+                    continue;
+                any = true;
+                break;
+            }
+            del.Enabled = any;
+            keep.Enabled = any;
+        };
         return m;
     }
 
@@ -343,9 +362,9 @@ sealed class MainForm : Form
         {
             int n = 0;
             int.TryParse(msg.Substring("boxed-pads:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out n);
-            int added = ExtractSelectedGraphics();
+            int added = ExtractSelectedGraphics(out int per, out int boxedN);
             if (added > 0)
-                Flash("已提取焊盘 " + added + "（框选 " + n + "）。" + Gv.ExtractedThenOcr);
+                Flash("已提取 " + added + " 只（框选 " + boxedN + " 颗同尺寸焊盘，每只 " + per + "）。" + Gv.ExtractedThenOcr);
             else
                 Flash(Gv.BoxedPads + " " + n);
         }
@@ -1860,50 +1879,76 @@ sealed class MainForm : Form
         return null;
     }
 
-    int ExtractSelectedGraphics()
+    int ExtractSelectedGraphics() => ExtractSelectedGraphics(out _, out _);
+
+    int ExtractSelectedGraphics(out int padsPer, out int boxedN)
     {
-        var fresh = new List<GraphicPad>();
+        padsPer = 0;
+        boxedN = 0;
+        var layer = new List<GraphicPad>();
+        var boxed = new List<int>();
         foreach (var gp in _board.GraphicPads)
         {
-            if (!gp.Selected)
+            if (!_board.PassesGraphicLayer(gp))
                 continue;
-            var near = FindPartNear(gp.X, gp.Y, 0.2) ?? FindPartCovering(gp);
-            if (near != null)
-            {
-                near.Selected = true;
-                continue;
-            }
-            fresh.Add(gp);
+            if (gp.Selected)
+                boxed.Add(layer.Count);
+            layer.Add(gp);
         }
-        int added = 0;
-        if (fresh.Count > 0)
+        boxedN = boxed.Count;
+        var groups = PadCluster.ExtractSame(layer, boxed);
+        if (groups.Count == 0 && boxed.Count > 0)
         {
+            var fresh = new List<GraphicPad>();
+            foreach (int i in boxed)
+                fresh.Add(layer[i]);
             foreach (var g in PadCluster.Group(fresh))
             {
-                PadCluster.Bounds(fresh, g, out double x, out double y, out double w, out double h, out double rot);
-                var near = FindPartNear(x, y, 0.2) ?? FindPartCoveringAt(x, y);
-                if (near != null)
-                {
-                    near.Selected = true;
-                    continue;
-                }
-                var p = new BoardPart
-                {
-                    Refdes = "",
-                    X = x,
-                    Y = y,
-                    W = Math.Max(w, 0.2),
-                    H = Math.Max(h, 0.2),
-                    Rot = rot,
-                    Pads = g.Count,
-                    Match = "框选",
-                };
-                if (!string.IsNullOrEmpty(_side))
-                    p.Extra["side"] = _side;
-                p.Selected = true;
-                _board.Parts.Add(p);
-                added++;
+                var mapped = new List<int>(g.Count);
+                foreach (int j in g)
+                    mapped.Add(boxed[j]);
+                groups.Add(mapped);
             }
+        }
+        var boxedSet = new HashSet<int>(boxed);
+        int added = 0;
+        foreach (var g in groups)
+        {
+            if (g.Count > 0 && padsPer == 0)
+                padsPer = g.Count;
+            PadCluster.Bounds(layer, g, out double x, out double y, out double w, out double h, out double rot);
+            var near = FindPartNear(x, y, 0.2) ?? FindPartCoveringAt(x, y);
+            bool inBox = false;
+            foreach (int i in g)
+            {
+                if (boxedSet.Contains(i))
+                {
+                    inBox = true;
+                    break;
+                }
+            }
+            if (near != null)
+            {
+                if (inBox)
+                    near.Selected = true;
+                continue;
+            }
+            var p = new BoardPart
+            {
+                Refdes = "",
+                X = x,
+                Y = y,
+                W = Math.Max(w, 0.2),
+                H = Math.Max(h, 0.2),
+                Rot = rot,
+                Pads = g.Count,
+                Match = "框选",
+            };
+            if (!string.IsNullOrEmpty(_side))
+                p.Extra["side"] = _side;
+            p.Selected = inBox;
+            _board.Parts.Add(p);
+            added++;
         }
         if (added > 0)
         {

@@ -74,11 +74,12 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert 'vk == "paste"' in grab
     assert "IsPasteGrabName" in grab
     flash = main[main.find("void OnToolFlash") : main.find("void PreviewSide")]
-    assert "ExtractSelectedGraphics()" in flash
-    assert "已提取焊盘" in flash
+    assert "ExtractSelectedGraphics(" in flash
+    assert "已提取 " in flash
     extract = main[main.find("int ExtractSelectedGraphics") : main.find("void DeleteSelParts")]
     assert 'Match = "框选"' in extract
     assert "FindPartNear" in extract
+    assert "PadCluster.ExtractSame" in extract
     assert "PadCluster.Group" in extract
     assert "ShowLabels = false" in extract
     assert "GraphicMode = false" in extract

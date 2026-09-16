@@ -76,6 +76,7 @@ sealed class BoardPanel : Panel
     }
     public double PxPerMm => Scale;
     public bool Panning => _panning;
+    public bool RightDragged => _panShifted;
     public Point CrossLocation => _last;
     public Point MouseMovePos => _last;
     public const double SelectCrossMm = 0.2;
@@ -2240,6 +2241,26 @@ sealed class BoardPanel : Panel
         Vcx = (minX + maxX) / 2.0;
         Vcy = (minY + maxY) / 2.0;
         DropFrame();
+        Invalidate();
+        ViewIdle?.Invoke();
+    }
+
+    public void SetScaleKeepCenter(double scale)
+    {
+        if (ClientSize.Width < 8)
+            return;
+        Point client = new Point(ClientSize.Width / 2, ClientSize.Height / 2);
+        ScreenToWorld(client.X, client.Y, out double wx, out double wy);
+        if (_frame != null && (!_frameCamValid || Math.Abs(Scale - _frameScale) <= 1e-4))
+            CaptureFrameCamera();
+        double next = Math.Min(600.0, Math.Max(0.02, scale));
+        if (Math.Abs(next - Scale) < 1e-9)
+            return;
+        Scale = next;
+        HideCross();
+        _userZoom = true;
+        _panShifted = false;
+        KeepWorldUnderClient(wx, wy, client);
         Invalidate();
         ViewIdle?.Invoke();
     }
