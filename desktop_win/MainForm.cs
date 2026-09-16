@@ -304,6 +304,10 @@ sealed class MainForm : Form
         themeDrop(view);
         bar.Items.Add(view);
 
+        var ocr = top(Gv.OcrMenu);
+        ocr.Click += (_, _) => OpenOcrForm();
+        bar.Items.Add(ocr);
+
         _board.ContextMenuStrip = BoardContext();
         return bar;
     }
@@ -327,6 +331,7 @@ sealed class MainForm : Form
             m.Items.Add(it);
             return it;
         }
+        var extract = add(Gv.ExtractPads, ExtractPadsFromSelection);
         add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
         var del = add(Gv.DeleteSel, DeleteSelParts);
         var keep = add(Gv.KeepOnePanel, KeepSelParts);
@@ -347,6 +352,15 @@ sealed class MainForm : Form
                 any = true;
                 break;
             }
+            bool pads = false;
+            foreach (var gp in _board.GraphicPads)
+            {
+                if (!gp.Selected)
+                    continue;
+                pads = true;
+                break;
+            }
+            extract.Enabled = pads;
             del.Enabled = any;
             keep.Enabled = any;
         };
@@ -362,11 +376,7 @@ sealed class MainForm : Form
         {
             int n = 0;
             int.TryParse(msg.Substring("boxed-pads:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out n);
-            int added = ExtractSelectedGraphics(out int per, out int boxedN);
-            if (added > 0)
-                Flash("已提取 " + added + " 只（框选 " + boxedN + " 颗同尺寸焊盘，每只 " + per + "）。" + Gv.ExtractedThenOcr);
-            else
-                Flash(Gv.BoxedPads + " " + n);
+            Flash(Gv.BoxedPads + " " + n + "，右键「" + Gv.ExtractPads + "」");
         }
         else if (msg == "pick-layer") Flash(Gv.PickLayerFirst);
         else if (msg == "layer-hidden") Flash(Gv.LayerHiddenPick);
@@ -1879,6 +1889,32 @@ sealed class MainForm : Form
         return null;
     }
 
+    void ExtractPadsFromSelection()
+    {
+        int boxed = 0;
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (gp.Selected)
+                boxed++;
+        }
+        if (boxed == 0)
+        {
+            Flash(Gv.NeedBoxPads);
+            return;
+        }
+        int added = ExtractSelectedGraphics(out int per, out int boxedN);
+        int marked = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (p.Selected)
+                marked++;
+        }
+        if (added > 0 || marked > 0)
+            Flash("已提取 " + (added > 0 ? added : marked) + " 只（框选 " + boxedN + " 颗同尺寸焊盘，每只 " + per + "）。" + Gv.ExtractedThenOcr);
+        else
+            Flash(Gv.MarqueeMissPads);
+    }
+
     int ExtractSelectedGraphics() => ExtractSelectedGraphics(out _, out _);
 
     int ExtractSelectedGraphics(out int padsPer, out int boxedN)
@@ -1910,7 +1946,18 @@ sealed class MainForm : Form
                 groups.Add(mapped);
             }
         }
-        var boxedSet = new HashSet<int>(boxed);
+        foreach (var gp in _board.GraphicPads)
+            gp.Selected = false;
+        var hitPads = new HashSet<GraphicPad>();
+        foreach (var g in groups)
+        {
+            foreach (int i in g)
+                hitPads.Add(layer[i]);
+        }
+        foreach (var gp in hitPads)
+            gp.Selected = true;
+        foreach (var p in _board.Parts)
+            p.Selected = false;
         int added = 0;
         foreach (var g in groups)
         {
@@ -1918,19 +1965,9 @@ sealed class MainForm : Form
                 padsPer = g.Count;
             PadCluster.Bounds(layer, g, out double x, out double y, out double w, out double h, out double rot);
             var near = FindPartNear(x, y, 0.2) ?? FindPartCoveringAt(x, y);
-            bool inBox = false;
-            foreach (int i in g)
-            {
-                if (boxedSet.Contains(i))
-                {
-                    inBox = true;
-                    break;
-                }
-            }
             if (near != null)
             {
-                if (inBox)
-                    near.Selected = true;
+                near.Selected = true;
                 continue;
             }
             var p = new BoardPart
@@ -1946,11 +1983,11 @@ sealed class MainForm : Form
             };
             if (!string.IsNullOrEmpty(_side))
                 p.Extra["side"] = _side;
-            p.Selected = inBox;
+            p.Selected = true;
             _board.Parts.Add(p);
             added++;
         }
-        if (added > 0)
+        if (groups.Count > 0)
         {
             ApplyCoordLayerVisible(true);
             _board.ShowLabels = false;
@@ -1958,6 +1995,7 @@ sealed class MainForm : Form
             _board.ClickTool = "pick";
             RefreshCoordList();
             SyncCoordLayerRow();
+            _board.InvalidateOverlay();
         }
         else
             RefreshCoordList();
@@ -2000,6 +2038,7 @@ sealed class MainForm : Form
         EnsureSilkLayerVisible();
         ApplyCoordLayerVisible(true);
         using var dlg = new OcrForm(_board, StartSilkOcr);
+        dlg.BeginOcr();
         dlg.ShowDialog(this);
         RefreshCoordList();
         _board.InvalidateOverlay();
@@ -2037,6 +2076,19 @@ sealed class MainForm : Form
             _board.ShowLabels = true;
             RefreshCoordList();
             PresentCoordOcrStatus();
+        }, live: msg =>
+        {
+            if (string.IsNullOrEmpty(msg) || !msg.StartsWith("stage=ocr", StringComparison.Ordinal))
+                return;
+            if (File.Exists(outp))
+                ApplyPlcLive(outp);
+            _board.ShowLabels = true;
+            RefreshCoordList();
+            string rest = msg.Substring("stage=".Length);
+            int colon = rest.IndexOf(':');
+            string label = colon > 0 ? rest.Substring(colon + 1) : "";
+            PresentCoordOcrLive(label);
+            progress?.Invoke(string.IsNullOrEmpty(label) ? Gv.Recognizing : label);
         }, finished: done);
         return true;
     }

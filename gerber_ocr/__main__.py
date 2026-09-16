@@ -162,8 +162,21 @@ def cmd_silk_ocr(args: argparse.Namespace) -> int:
         if files:
             roles = guess_roles(files)
             silk = [parse_gerber(p) for p in (roles.get("silk") or [])]
-    rows, notes = ocr_existing_placements(placements, silk)
     dest = Path(args.out)
+
+    def _emit_ocr_stage(rows, phase: str) -> None:
+        dump_plc(rows, dest)
+        named = sum(1 for p in rows if p.refdes)
+        tag = {"selected": "选中", "rest": "其余", "all": "识别"}.get(phase, phase)
+        label = "{0} {1}/{2}".format(tag, named, len(rows))
+        sys.stdout.write("stage=ocr:{0}\n".format(label))
+        sys.stdout.flush()
+
+    rows, notes = ocr_existing_placements(
+        placements,
+        silk,
+        on_progress=lambda rows, _notes, phase: _emit_ocr_stage(rows, phase),
+    )
     dump_plc(rows, dest)
     dest.with_suffix(".notes").write_text("\n".join(notes) + "\n", encoding="utf-8")
     named = sum(1 for p in rows if p.refdes)

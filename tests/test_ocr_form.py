@@ -40,6 +40,8 @@ def test_ocr_form_matches_yuhua_dialog():
 
 def test_auto_mark_runs_silk_ocr_on_existing_coords():
     assert "item(file, Gv.OcrMenu, OpenOcrForm)" in MAIN
+    assert "bar.Items.Add(ocr)" in MAIN
+    assert "ocr.Click" in MAIN
     assert "void OpenOcrForm()" in MAIN
     assert "bool StartSilkOcr" in MAIN
     assert "finished?.Invoke()" in MAIN
@@ -47,8 +49,16 @@ def test_auto_mark_runs_silk_ocr_on_existing_coords():
     open_ocr = MAIN[MAIN.find("void OpenOcrForm") : MAIN.find("bool StartSilkOcr")]
     assert "Gv.NeedExtract" in open_ocr
     assert "_board.Parts.Count == 0" in open_ocr
+    assert "dlg.BeginOcr()" in open_ocr
+    assert open_ocr.find("BeginOcr") < open_ocr.find("ShowDialog")
+    silk = MAIN[MAIN.find("bool StartSilkOcr") : MAIN.find("void PaintLayerSubItem")]
+    assert "stage=ocr" in silk
+    assert "ApplyPlcLive" in silk
+    assert "live:" in silk
     kick = OCR[OCR.find("void KickOcr") : OCR.find("void OnAutoChanged")]
     assert "_startAutoOcr" in kick
+    assert "SyncListNames" in kick
+    assert "public void BeginOcr()" in OCR
     auto = OCR[OCR.find("void OnAutoChanged") : OCR.find("void OnViewSel")]
     assert "ShowLabels = _auto.Checked" in auto
     assert "_src.ShowLabels = _auto.Checked" in auto
@@ -62,12 +72,17 @@ def test_keep_one_panel_and_delete_selected():
     assert "Parts.RemoveAll(p => !p.Selected)" in BOARD
     assert "Gv.DeleteSel" in MAIN
     assert "Gv.KeepOnePanel" in MAIN
+    assert "Gv.ExtractPads" in MAIN
     assert "只保留选中拼板" in STRINGS
-    assert "框选一块拼板后右键" in STRINGS
+    assert "选焊盘提坐标" in STRINGS
+    assert "框选一块拼板" in STRINGS
     assert "void DeleteSelParts()" in MAIN
     assert "void KeepSelParts()" in MAIN
+    assert "void ExtractPadsFromSelection()" in MAIN
     assert "Keys.Delete" in MAIN[MAIN.find("ProcessCmdKey") :]
-    assert "m.Opening" in MAIN[MAIN.find("ContextMenuStrip BoardContext") : MAIN.find("void OnToolFlash")]
+    ctx = MAIN[MAIN.find("ContextMenuStrip BoardContext") : MAIN.find("void OnToolFlash")]
+    assert "m.Opening" in ctx
+    assert "Gv.ExtractPads" in ctx
     assert "RightDragged" in MAIN
     assert "public bool RightDragged" in BOARD
 

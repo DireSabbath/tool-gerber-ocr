@@ -614,29 +614,43 @@ def placements_to_components(placements: list[Placement]) -> list[Component]:
     return comps
 
 
-def ocr_existing_placements(
+def placement_selected(p: Placement) -> bool:
+    extra = getattr(p, "extra", None) or {}
+    v = str(extra.get("sel") or extra.get("selected") or "").strip().lower()
+    return v in {"1", "true", "yes", "y"}
+
+
+def _xy_key(p) -> tuple[float, float]:
+    return (round(float(p.x), 3), round(float(p.y), 3))
+
+
+def _ocr_note(notes: list[str], msg: str) -> None:
+    if msg not in notes:
+        notes.append(msg)
+
+
+def _ocr_placements_pass(
     placements: list[Placement],
     silk: list[GerberLayer],
+    focus: list[Placement],
     *,
-    roi_ocr: bool = True,
-) -> tuple[list[Placement], list[str]]:
-    """Append silkscreen OCR onto existing coords. Does not recluster pads."""
-    notes: list[str] = []
-    if not placements:
-        notes.append("没有零件，无法追加丝印识别")
-        return list(placements), notes
-    comps = placements_to_components(placements)
+    roi_ocr: bool,
+    notes: list[str],
+) -> list[Placement]:
+    if not focus:
+        return list(placements)
+    comps = placements_to_components(focus)
     hits = []
     readable = [sl for sl in (silk or []) if has_stroke_silk(sl)]
     if silk and not readable:
-        notes.append("未检测到笔画丝印，跳过整板 OCR")
+        _ocr_note(notes, "未检测到笔画丝印，跳过整板 OCR")
     for sl in readable:
         hits.extend(ocr_silk_layer(sl, bounds=ocr_focus_bounds(comps)))
     if readable and not hits:
         from .ocr import _rapidocr
 
         if _rapidocr() is None:
-            notes.append("未加载 RapidOCR，丝印识别为空（请安装 rapidocr-onnxruntime）")
+            _ocr_note(notes, "未加载 RapidOCR，丝印识别为空（请安装 rapidocr-onnxruntime）")
     if roi_ocr and comps and readable:
         _append_roi_ocr(readable[0], comps, hits, notes)
     matched = match_hits_to_components(comps, hits, fill=False)
@@ -666,6 +680,37 @@ def ocr_existing_placements(
             )
         )
     notes.append("丝印识别 {0}/{1}".format(named, len(out)))
+    return out
+
+
+def ocr_existing_placements(
+    placements: list[Placement],
+    silk: list[GerberLayer],
+    *,
+    roi_ocr: bool = True,
+    on_progress=None,
+) -> tuple[list[Placement], list[str]]:
+    """Append silkscreen OCR onto existing coords. Does not recluster pads.
+
+    Selected placements (plc extra sel=1) are recognized first with a cropped
+    silk window so the dialog can show names while the rest of the board runs.
+    """
+    notes: list[str] = []
+    if not placements:
+        notes.append("没有零件，无法追加丝印识别")
+        return list(placements), notes
+    selected = [p for p in placements if placement_selected(p)]
+    focus = selected if selected else list(placements)
+    out = _ocr_placements_pass(placements, silk, focus, roi_ocr=roi_ocr, notes=notes)
+    if on_progress is not None:
+        on_progress(out, notes, "selected" if selected else "all")
+    if selected and len(selected) < len(placements):
+        focus_xy = {_xy_key(p) for p in selected}
+        unnamed_rest = [p for p in out if _xy_key(p) not in focus_xy and not p.refdes]
+        if unnamed_rest:
+            out = _ocr_placements_pass(out, silk, unnamed_rest, roi_ocr=roi_ocr, notes=notes)
+            if on_progress is not None:
+                on_progress(out, notes, "rest")
     return out, notes
 
 

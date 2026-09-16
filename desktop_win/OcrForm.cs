@@ -176,6 +176,8 @@ sealed class OcrForm : Form
             _view.Parts.Add(p);
     }
 
+    public void BeginOcr() => KickOcr();
+
     void KickOcr()
     {
         if (_ocrStarted)
@@ -188,6 +190,8 @@ sealed class OcrForm : Form
             if (IsDisposed)
                 return;
             _hint.Text = string.IsNullOrEmpty(msg) ? Gv.Recognizing : msg;
+            SyncListNames();
+            _view.InvalidateOverlay();
         }, () =>
         {
             if (IsDisposed)
@@ -213,6 +217,30 @@ sealed class OcrForm : Form
             _auto.Enabled = true;
             _hint.Text = Gv.NeedExtract;
         }
+    }
+
+    void SyncListNames()
+    {
+        _sync = true;
+        try
+        {
+            while (_list.Items.Count < _src.Parts.Count)
+                _list.Items.Add(Gv.EmptyRef);
+            while (_list.Items.Count > _src.Parts.Count)
+                _list.Items.RemoveAt(_list.Items.Count - 1);
+            for (int i = 0; i < _src.Parts.Count; i++)
+            {
+                string t = string.IsNullOrEmpty(_src.Parts[i].Refdes) ? Gv.EmptyRef : _src.Parts[i].Refdes;
+                if (!Equals(_list.Items[i], t))
+                    _list.Items[i] = t;
+            }
+        }
+        finally
+        {
+            _sync = false;
+        }
+        if (_i >= 0 && _i < _src.Parts.Count)
+            _ref.Text = _src.Parts[_i].Refdes;
     }
 
     void OnAutoChanged(object? sender, EventArgs e)

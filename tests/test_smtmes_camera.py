@@ -322,6 +322,8 @@ def test_import_loads_layers_ocr_is_dialog():
     assert 'Btn("识别",' not in bar
     assert "Gv.SilkOcr" not in bar
     assert "item(file, Gv.OcrMenu, OpenOcrForm)" in bar
+    assert "bar.Items.Add(ocr)" in bar
+    assert "ocr.Click" in bar
     assert 'Btn("导出"' not in bar
     assert 'Btn("打开文件"' not in bar
     assert "static ToolStripButton Btn" not in MAIN
