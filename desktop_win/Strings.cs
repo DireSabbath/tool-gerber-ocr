@@ -47,11 +47,13 @@ static class Gv
     public const string RefdesLabel = "位号";
     public const string EmptyRef = "(空)";
     public const string NeedExtract = "请先框选焊盘提取坐标";
-    public const string ImportHint = "请确认板向并勾选图层，再框选相同焊盘提取坐标";
+    public const string ImportHint = "请确认板向并勾选图层，框选相同焊盘后右键「选焊盘提坐标」";
     public const string DeleteSel = "删除选中元件";
     public const string KeepOnePanel = "只保留选中拼板";
     public const string DeletedComp = "已删除选中元件";
     public const string KeepPanelDone = "已只保留选中拼板";
     public const string NeedSelect = "请先选中元件";
-    public const string ExtractedThenOcr = "框选一块拼板后右键「只保留选中拼板」，再打开 文件→位号OCR";
+    public const string ExtractPads = "选焊盘提坐标";
+    public const string NeedBoxPads = "请先框选相同焊盘";
+    public const string ExtractedThenOcr = "相同焊盘已选中标注。框选一块拼板可优先识别，右键「只保留选中拼板」后点工具栏「位号OCR」";
 }

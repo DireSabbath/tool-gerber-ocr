@@ -74,8 +74,14 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert 'vk == "paste"' in grab
     assert "IsPasteGrabName" in grab
     flash = main[main.find("void OnToolFlash") : main.find("void PreviewSide")]
-    assert "ExtractSelectedGraphics(" in flash
-    assert "已提取 " in flash
+    assert "ExtractSelectedGraphics(" not in flash
+    assert "已提取 " not in flash
+    assert "Gv.BoxedPads" in flash
+    assert "Gv.ExtractPads" in flash
+    grab_extract = main[main.find("void ExtractPadsFromSelection") : main.find("int ExtractSelectedGraphics")]
+    assert "ExtractSelectedGraphics(" in grab_extract
+    assert "已提取 " in grab_extract
+    assert "Gv.NeedBoxPads" in grab_extract
     extract = main[main.find("int ExtractSelectedGraphics") : main.find("void DeleteSelParts")]
     assert 'Match = "框选"' in extract
     assert "FindPartNear" in extract
@@ -83,6 +89,10 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "PadCluster.Group" in extract
     assert "ShowLabels = false" in extract
     assert "GraphicMode = false" in extract
+    assert "p.Selected = true" in extract
+    assert "near.Selected = true" in extract
+    assert "gp.Selected = true" in extract
+    assert "inBox" not in extract
     assert "Math.Hypot" not in extract
     assert "Math.Sqrt" in main[main.find("BoardPart? FindPartNear") : main.find("int ExtractSelectedGraphics")]
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]

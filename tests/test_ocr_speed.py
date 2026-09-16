@@ -143,6 +143,97 @@ def test_ocr_existing_crops_and_skips_named_roi(monkeypatch):
     assert any("丝印识别" in n for n in notes)
     assert "ocr_silk_layer(sl, bounds=ocr_focus_bounds(comps))" in PIPE_PY
     assert "_append_roi_ocr(" in PIPE_PY
+    assert "def placement_selected" in PIPE_PY
+    assert "on_progress" in PIPE_PY
+    assert "_ocr_placements_pass" in PIPE_PY
+
+
+def test_ocr_existing_selected_first(monkeypatch):
+    silk = GerberLayer("silk.gto", "mm", 4, {}, [], [], [])
+    rows = [
+        Placement(
+            refdes="",
+            x=10.0,
+            y=20.0,
+            rotation=0,
+            pad_count=2,
+            width=1.6,
+            height=0.8,
+            score=0.0,
+            match="extract",
+            extra={"sel": "1"},
+        ),
+        Placement(
+            refdes="",
+            x=80.0,
+            y=10.0,
+            rotation=0,
+            pad_count=2,
+            width=1.0,
+            height=0.5,
+            score=0.0,
+            match="extract",
+        ),
+    ]
+    order: list = []
+    phases: list[str] = []
+
+    def fake_silk(_layer, **kw):
+        order.append(("silk", kw.get("bounds")))
+        bounds = kw.get("bounds") or (0, 0, 0, 0)
+        if bounds[2] < 50:
+            return [
+                OcrHit(
+                    text="R12",
+                    x=10.05,
+                    y=20.02,
+                    width=1.0,
+                    height=0.8,
+                    score=0.98,
+                    rotation=0.0,
+                    source="silk-ocr",
+                )
+            ]
+        return [
+            OcrHit(
+                text="C3",
+                x=80.02,
+                y=10.01,
+                width=1.0,
+                height=0.8,
+                score=0.97,
+                rotation=0.0,
+                source="silk-ocr",
+            )
+        ]
+
+    def fake_roi(_silk, comps, **kw):
+        order.append(("roi", [c.x for c in comps]))
+        return []
+
+    def on_progress(out, _notes, phase):
+        phases.append(phase)
+        named = [p.refdes for p in out]
+        if phase == "selected":
+            assert named[0] == "R12"
+            assert named[1] == ""
+
+    monkeypatch.setattr("gerber_ocr.pipeline.has_stroke_silk", lambda _sl: True)
+    monkeypatch.setattr("gerber_ocr.pipeline.ocr_silk_layer", fake_silk)
+    monkeypatch.setattr("gerber_ocr.pipeline.ocr_component_rois", fake_roi)
+    out, notes = ocr_existing_placements(rows, [silk], on_progress=on_progress)
+    silk_bounds = [b for kind, b in order if kind == "silk"]
+    assert len(silk_bounds) >= 2
+    assert silk_bounds[0] is not None
+    assert silk_bounds[0][0] <= 10.0
+    assert silk_bounds[0][2] >= 10.0
+    assert silk_bounds[0][2] < 80.0 - 5.0
+    assert silk_bounds[1][0] <= 80.0
+    assert silk_bounds[1][2] >= 80.0
+    assert phases == ["selected", "rest"]
+    assert out[0].refdes == "R12"
+    assert out[1].refdes == "C3"
+    assert any("丝印识别" in n for n in notes)
 
 
 def test_ocr_silk_layer_clips_requested_bounds(monkeypatch):
