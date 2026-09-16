@@ -39,4 +39,19 @@ static class Gv
     public const string AllSides = "全部面";
     public const string TopSideOnly = "仅T面";
     public const string BotSideOnly = "仅B面";
+    public const string OcrTitle = "位号OCR实时校正";
+    public const string OcrMenu = "位号OCR";
+    public const string PrevF1 = "上一个(F1)";
+    public const string NextF2 = "下一个(F2)";
+    public const string AutoMark = "自动标注";
+    public const string RefdesLabel = "位号";
+    public const string EmptyRef = "(空)";
+    public const string NeedExtract = "请先框选焊盘提取坐标";
+    public const string ImportHint = "请确认板向并勾选图层，再框选相同焊盘提取坐标";
+    public const string DeleteSel = "删除选中元件";
+    public const string KeepOnePanel = "只保留选中拼板";
+    public const string DeletedComp = "已删除选中元件";
+    public const string KeepPanelDone = "已只保留选中拼板";
+    public const string NeedSelect = "请先选中元件";
+    public const string ExtractedThenOcr = "删除多余拼板后，打开 文件→位号OCR";
 }

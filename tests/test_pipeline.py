@@ -130,12 +130,12 @@ def test_desktop_window_strings():
     assert "def pick_char_at" in ocr_src
     root = Path(__file__).resolve().parents[1]
     cs = "\n".join(p.read_text(encoding="utf-8") for p in (root / "desktop_win").glob("*.cs"))
-    assert "位号OCR实时校正" not in cs
-    assert "上一个(F1)" not in cs
-    assert "下一个(F2)" not in cs
+    assert "位号OCR实时校正" in cs
+    assert "上一个(F1)" in cs
+    assert "下一个(F2)" in cs
     assert "请选择坐标所属面别" in cs
     assert 'Btn("抓坐标"' not in cs
-    assert "自动标注" not in cs
+    assert "自动标注" in cs
     assert "文件导入" in cs
     assert "RS274X 或 DXF 文件" not in cs
     assert "RS-274X Gerber" in cs
@@ -143,7 +143,9 @@ def test_desktop_window_strings():
     assert "坐标层" in cs
     assert "正片" in cs and "负片" in cs
     assert "选择颜色" not in cs
-    assert "OcrForm" not in cs
+    assert "class OcrForm" in cs
+    assert "Gv.AutoMark" in cs
+    assert "item(file, Gv.OcrMenu" in cs
 
 
 @pytest.mark.slow

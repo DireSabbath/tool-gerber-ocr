@@ -265,7 +265,7 @@ def test_winforms_project_is_gerview_stack():
     assert "add_parser(\"silk-ocr\"" in main_py or "add_parser('silk-ocr'" in main_py
     assert "gerber_ocr tile" in src
     assert "gerber_ocr job" not in src
-    assert "gerber_ocr silk-ocr" not in src
+    assert "gerber_ocr silk-ocr" in src
     assert "--ocr" in src
     assert not (ROOT / "gerber_ocr" / "job_cli.py").exists()
     banned = (
@@ -323,8 +323,10 @@ def test_winforms_project_is_gerview_stack():
     assert "_crossY" not in src
     assert "OnLayerDoubleClick" in src
     assert "void SilkOcr()" not in src
-    assert "ocr: true, after: AfterGerberImport" in src
+    assert "ocr: false, after: AfterGerberImport" in src
     assert "void AfterSilkOcr()" not in src
+    assert "void OpenOcrForm()" in src
+    assert "bool StartSilkOcr" in src
     assert "void Unload()" in (ROOT / "desktop_win" / "BoardPanel.cs").read_text(encoding="utf-8")
     assert "void LocateSelected()" in src
     assert "item(file, Gv.ImportOrcad" not in src

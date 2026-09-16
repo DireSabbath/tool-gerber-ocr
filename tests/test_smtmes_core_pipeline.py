@@ -201,15 +201,17 @@ def test_desktop_chain_is_import_ocr_export() -> None:
     main = (root / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
     preview = (root / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
     open_g = main[main.find("void OpenGerber") : main.find("void ClearBoard")]
-    assert "ocr: true, after: AfterGerberImport" in open_g
-    assert "extract: true" in open_g
-    after = main[main.find("void AfterGerberImport") : main.find("void StartPreview")]
-    assert "识别完成" in after
-    assert "位号已写入坐标栏" in after
-    assert "EnsureSilkLayerVisible" in after
+    assert "ocr: false, after: AfterGerberImport" in open_g
+    assert "extract: false" in open_g
+    after = main[main.find("void AfterGerberImport") : main.find("void PresentCoordOcrStatus")]
+    assert "Gv.ImportHint" in after
+    assert "ShowLabels = false" in after
+    assert "EnsureSilkLayerVisible" not in after
     assert "GraphicMode = _board.Parts.Count == 0" not in after
     assert "SyncGraphicLayer()" in after
     assert "GraphicMode = LayerCanGrabPads(name)" in main
+    assert "void OpenOcrForm()" in main
+    assert "bool StartSilkOcr" in main
     assert "void SilkOcr()" not in main
     assert "_queuedJob" not in main
     assert "silk-ocr" in (root / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")

@@ -140,6 +140,8 @@ sealed class BoardPanel : Panel
     public event Action<string>? ToolFlash;
     public event Action<RectangleF>? MarqueeDone;
     public event Action? ViewIdle;
+    public event Action? SelectionChanged;
+    bool _borrowedPreview;
 
     public void CadWorld(BoardPart p, out double x, out double y)
     {
@@ -297,11 +299,59 @@ sealed class BoardPanel : Panel
         Origin = new double[] { 0, 0, 1, 1 };
         var old = _board;
         _board = null;
-        old?.Dispose();
+        if (!_borrowedPreview)
+            old?.Dispose();
         _userZoom = false;
         FitView();
         if (IsHandleCreated)
             Invalidate();
+    }
+
+    /// <summary>
+    /// Share Gerber prims / preview bitmap with another panel (OCR dialog).
+    /// Does not take ownership; call DetachBorrowed before dispose.
+    /// </summary>
+    public void BorrowPreview(BoardPanel src)
+    {
+        DetachBorrowed();
+        _borrowedPreview = true;
+        _gerberLayers = src._gerberLayers;
+        _board = src._board;
+        Origin = (double[])src.Origin.Clone();
+        Ppm = src.Ppm;
+        PcbW = src.PcbW;
+        PcbH = src.PcbH;
+        PcbOx = src.PcbOx;
+        PcbOy = src.PcbOy;
+        Scale = src.Scale;
+        Vcx = src.Vcx;
+        Vcy = src.Vcy;
+        Negative = src.Negative;
+        AllowPreviewPng = src.AllowPreviewPng;
+        CadScale = src.CadScale;
+        CadMx = src.CadMx;
+        CadMy = src.CadMy;
+        CadRot = src.CadRot;
+        CadOffX = src.CadOffX;
+        CadOffY = src.CadOffY;
+        CoordLayerOn = true;
+        DropAa();
+        DropFrame();
+        if (IsHandleCreated)
+            Invalidate();
+    }
+
+    public void DetachBorrowed()
+    {
+        if (!_borrowedPreview)
+            return;
+        _borrowedPreview = false;
+        _board = null;
+        _gerberLayers = null;
+        DropAa();
+        DropFrame();
+        DropPrimScratch();
+        Parts.Clear();
     }
 
     public void SetBoard(Bitmap? bmp, bool keepMarks = false)
@@ -311,7 +361,8 @@ sealed class BoardPanel : Panel
         DropFrame();
         var old = _board;
         _board = bmp;
-        old?.Dispose();
+        if (!_borrowedPreview)
+            old?.Dispose();
         if (bmp == null)
         {
             ClearGerberGeom();
@@ -1706,6 +1757,7 @@ sealed class BoardPanel : Panel
                 gp.Selected = ghit != null && ReferenceEquals(gp, ghit);
             if (ghit == null)
                 ToolFlash?.Invoke("pad-miss");
+            SelectionChanged?.Invoke();
             return;
         }
         SelectPartAt(client, x, y);
@@ -1723,6 +1775,7 @@ sealed class BoardPanel : Panel
         }
         foreach (var p in Parts)
             p.Selected = hit != null && ReferenceEquals(p, hit);
+        SelectionChanged?.Invoke();
         return hit != null;
     }
 
@@ -1791,6 +1844,7 @@ sealed class BoardPanel : Panel
         }
         if (hitParts == 0)
             ToolFlash?.Invoke("marquee-miss");
+        SelectionChanged?.Invoke();
     }
 
     PointF[] ScreenPoly(GraphicPad gp)
@@ -2100,6 +2154,32 @@ sealed class BoardPanel : Panel
     {
         GraphicPads.RemoveAll(gp => gp.Selected);
         Invalidate();
+    }
+
+    public int DeleteSelectedParts()
+    {
+        int n = Parts.RemoveAll(p => p.Selected);
+        if (n > 0)
+            Invalidate();
+        return n;
+    }
+
+    public int KeepSelectedParts()
+    {
+        int sel = 0;
+        foreach (var p in Parts)
+        {
+            if (p.Selected)
+                sel++;
+        }
+        if (sel == 0)
+            return 0;
+        int before = Parts.Count;
+        Parts.RemoveAll(p => !p.Selected);
+        int n = before - Parts.Count;
+        if (n > 0)
+            Invalidate();
+        return n;
     }
 
     public void CenterOnMm(double x, double y)

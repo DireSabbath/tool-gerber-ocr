@@ -312,14 +312,16 @@ def test_yuhua_overlays_are_client_w2s_not_baked_into_pan_frame():
     assert abs(sy1 - (sy0 + sdy)) < 1e-9
 
 
-def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
-    assert "OcrForm" not in MAIN
-    assert "OcrForm" not in BOARD
+def test_import_loads_layers_ocr_is_dialog():
+    assert "class OcrForm" not in MAIN
+    assert "class OcrForm" not in BOARD
+    assert "void OpenOcrForm()" in MAIN
+    assert "new OcrForm" in MAIN
     bar = MAIN[MAIN.find("MenuStrip BuildChrome") : MAIN.find("ContextMenuStrip BoardContext")]
     assert 'Btn("抓坐标"' not in bar
     assert 'Btn("识别",' not in bar
     assert "Gv.SilkOcr" not in bar
-    assert "SilkOcr" not in bar
+    assert "item(file, Gv.OcrMenu, OpenOcrForm)" in bar
     assert 'Btn("导出"' not in bar
     assert 'Btn("打开文件"' not in bar
     assert "static ToolStripButton Btn" not in MAIN
@@ -333,24 +335,32 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "item(file, Gv.ImportGerber" not in MAIN
     assert "item(view, Gv.CrossFollow" not in MAIN
     open_g = MAIN[MAIN.find("void OpenGerber") : MAIN.find("void ClearBoard")]
-    assert "ocr: true, after: AfterGerberImport" in open_g
-    assert "extract: true" in open_g
+    assert "ocr: false, after: AfterGerberImport" in open_g
+    assert "extract: false" in open_g
     drop = MAIN[MAIN.find("void pcbImagePanel_DragDrop") : MAIN.find("OpenFileDialog ExplorerOpen")]
-    assert "ocr: true, after: AfterGerberImport" in drop
-    after = MAIN[MAIN.find("void AfterGerberImport") : MAIN.find("void StartPreview")]
+    assert "ocr: false, after: AfterGerberImport" in drop
+    after = MAIN[MAIN.find("void AfterGerberImport") : MAIN.find("void PresentCoordOcrStatus")]
     assert "ApplyCoordLayerVisible" in after
-    assert "ShowLabels = false" not in after
-    assert "识别完成" in after
-    assert "位号已写入坐标栏" in after
+    assert "ShowLabels = false" in after
+    assert "Gv.ImportHint" in after
+    assert "识别完成" not in after
     assert "GraphicMode = _board.Parts.Count == 0" not in after
     assert "SyncGraphicLayer()" in after
     assert "GraphicMode = LayerCanGrabPads(name)" in MAIN
-    assert "EnsureSilkLayerVisible" in after
+    assert "EnsureSilkLayerVisible" not in after
+    assert "void OpenOcrForm()" in MAIN
+    assert "bool StartSilkOcr" in MAIN
     assert "void SilkOcr()" not in MAIN
     assert "void AfterSilkOcr()" not in MAIN
     assert "ShowCoordTab" not in MAIN
     assert "_queuedJob" not in MAIN
     assert "void DarkTab" not in MAIN
+    ocr = MAIN[MAIN.find("void OpenOcrForm") : MAIN.find("bool StartSilkOcr")]
+    assert "EnsureSilkLayerVisible" in ocr
+    assert "new OcrForm" in ocr
+    silk = MAIN[MAIN.find("bool StartSilkOcr") : MAIN.find("void PaintLayerSubItem")]
+    assert "gerber_ocr silk-ocr" in silk
+    assert "_board.ShowLabels = true" in silk
     ctor = MAIN[MAIN.find("StyleList(_coords)") : MAIN.find("var left")]
     assert 'Columns.Add("位号", 120)' in ctor
     assert 'Columns.Add("X(mm)"' in ctor
@@ -414,7 +424,7 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert 'products=("plc", "meta")' in PREVIEW
     assert "void MergeGerber" not in MAIN
     auto = MAIN[MAIN.find("void Autoload") : MAIN.find("string? GuessSampleGerber")]
-    assert "ocr: true, after: AfterGerberImport" in auto
+    assert "ocr: false, after: AfterGerberImport" in auto
     assert "Gv.Recognizing" in MAIN
     stage = MAIN[MAIN.find("void ApplyPreviewStage") : MAIN.find("void StartPython")]
     assert 'kind == "layer"' in stage
@@ -454,7 +464,8 @@ def test_import_runs_extract_and_silk_ocr_without_manual_buttons():
     assert "IsCoordLayerName" in tog
     assert "ApplyCoordLayerVisible" in tog
     assert "RunCam" not in tog
-    assert "ShowLabels = on" in MAIN[MAIN.find("void ApplyCoordLayerVisible") : MAIN.find("void ResetCadOverlay")]
+    assert "ShowLabels = false" in MAIN[MAIN.find("void ApplyCoordLayerVisible") : MAIN.find("void ResetCadOverlay")]
+    assert "ShowLabels = on" not in MAIN[MAIN.find("void ApplyCoordLayerVisible") : MAIN.find("void ResetCadOverlay")]
     sched = MAIN[MAIN.find("void ScheduleAaTile") : MAIN.find("void RequestAaTile")]
     assert "_aaFastTimer.Start()" not in sched
     assert "_aaTimer.Start()" in sched

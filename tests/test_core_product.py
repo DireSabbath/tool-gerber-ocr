@@ -109,7 +109,6 @@ def test_mainform_has_no_smt_menus() -> None:
     for needle in (
         "\u5143\u4ef6\u5e93",
         "\u98de\u8fbe",
-        "\u62fc\u677f",
         "\u6863\u6848",
         "\u673a\u53f0",
         "HomeForm",
@@ -127,6 +126,8 @@ def test_mainform_has_no_smt_menus() -> None:
         "\u5bfc\u51fa",
         "\u6e05\u7a7a\u56fe\u5c42",
         "\u6587\u4ef6\u5bfc\u5165",
+        "\u4f4d\u53f7OCR",
+        "\u81ea\u52a8\u6807\u6ce8",
     ):
         assert needle in src
     assert "\u8bc6\u522b\u4e1d\u5370" not in src

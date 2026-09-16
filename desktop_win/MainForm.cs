@@ -285,6 +285,7 @@ sealed class MainForm : Form
         var file = top("文件");
         item(file, Gv.OpenFile, OpenGerber);
         item(file, Gv.ClearLayers, ClearBoard);
+        item(file, Gv.OcrMenu, OpenOcrForm);
         item(file, Gv.Export, ExportAll);
         item(file, Gv.ToClip, CopyCoords);
         themeDrop(file);
@@ -326,6 +327,9 @@ sealed class MainForm : Form
             m.Items.Add(it);
         }
         add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
+        add(Gv.DeleteSel, DeleteSelParts);
+        add(Gv.KeepOnePanel, KeepSelParts);
+        add(Gv.OcrMenu, OpenOcrForm);
         add(Gv.ToClip, CopyCoords);
         return m;
     }
@@ -341,7 +345,7 @@ sealed class MainForm : Form
             int.TryParse(msg.Substring("boxed-pads:".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out n);
             int added = ExtractSelectedGraphics();
             if (added > 0)
-                Flash("已提取焊盘 " + added + "（框选 " + n + "）");
+                Flash("已提取焊盘 " + added + "（框选 " + n + "）。" + Gv.ExtractedThenOcr);
             else
                 Flash(Gv.BoxedPads + " " + n);
         }
@@ -376,7 +380,7 @@ sealed class MainForm : Form
             return;
         if (dlg.FileNames == null || dlg.FileNames.Length == 0)
             return;
-        StartPreview(dlg.FileNames, ocr: true, after: AfterGerberImport, extract: true);
+        StartPreview(dlg.FileNames, ocr: false, after: AfterGerberImport, extract: false);
     }
 
     void ClearBoard()
@@ -1009,7 +1013,7 @@ sealed class MainForm : Form
     {
         if (e.Data?.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
             return;
-        StartPreview(files, ocr: true, after: AfterGerberImport, extract: true);
+        StartPreview(files, ocr: false, after: AfterGerberImport, extract: false);
     }
 
     OpenFileDialog ExplorerOpen(string title, string filter, bool multi = false)
@@ -1032,7 +1036,7 @@ sealed class MainForm : Form
         string? sample = GuessSampleGerber();
         if (!string.IsNullOrEmpty(sample))
         {
-            StartPreview(new[] { sample! }, ocr: true, after: AfterGerberImport, extract: true);
+            StartPreview(new[] { sample! }, ocr: false, after: AfterGerberImport, extract: false);
         }
     }
 
@@ -1212,13 +1216,13 @@ sealed class MainForm : Form
 
     void AfterGerberImport()
     {
-        EnsureSilkLayerVisible();
         ApplyCoordLayerVisible(_board.Parts.Count > 0 || _board.PcbW > 0.01);
         _board.ShowMarkers = _board.Parts.Count > 0;
-        _board.ShowLabels = _board.Parts.Count > 0;
+        _board.ShowLabels = false;
         SyncGraphicLayer();
         RefreshCoordList();
-        PresentCoordOcrStatus();
+        _meta.Text = Gv.ImportHint;
+        LayoutStatusBar();
     }
 
     void PresentCoordOcrStatus()
@@ -1365,7 +1369,7 @@ sealed class MainForm : Form
         }
     }
 
-    void StartPython(string arguments, string busyText, Action? after, Action<string>? live = null)
+    void StartPython(string arguments, string busyText, Action? after, Action<string>? live = null, Action? finished = null)
     {
         if (_busy)
         {
@@ -1426,6 +1430,7 @@ sealed class MainForm : Form
             }
             finally
             {
+                finished?.Invoke();
                 if (_aaPending)
                     ScheduleAaTile();
             }
@@ -1839,44 +1844,156 @@ sealed class MainForm : Form
         return best;
     }
 
+    BoardPart? FindPartCovering(GraphicPad gp) => FindPartCoveringAt(gp.X, gp.Y);
+
+    BoardPart? FindPartCoveringAt(double x, double y)
+    {
+        foreach (var p in _board.Parts)
+        {
+            _board.CadWorld(p, out double px, out double py);
+            _board.CadBodySize(p, out double pw, out double ph);
+            double hw = Math.Max(Math.Abs(pw), 0.4) / 2.0 + 0.25;
+            double hh = Math.Max(Math.Abs(ph), 0.4) / 2.0 + 0.25;
+            if (Math.Abs(x - px) <= hw && Math.Abs(y - py) <= hh)
+                return p;
+        }
+        return null;
+    }
+
     int ExtractSelectedGraphics()
     {
-        int added = 0;
+        var fresh = new List<GraphicPad>();
         foreach (var gp in _board.GraphicPads)
         {
             if (!gp.Selected)
                 continue;
-            var near = FindPartNear(gp.X, gp.Y, 0.2);
+            var near = FindPartNear(gp.X, gp.Y, 0.2) ?? FindPartCovering(gp);
             if (near != null)
             {
                 near.Selected = true;
                 continue;
             }
-            var p = new BoardPart
+            fresh.Add(gp);
+        }
+        int added = 0;
+        if (fresh.Count > 0)
+        {
+            foreach (var g in PadCluster.Group(fresh))
             {
-                Refdes = "P" + (_board.Parts.Count + 1).ToString(CultureInfo.InvariantCulture),
-                X = gp.X,
-                Y = gp.Y,
-                W = Math.Max(Math.Abs(gp.W), 0.2),
-                H = Math.Max(Math.Abs(gp.H), 0.2),
-                Pads = 1,
-                Match = "框选",
-            };
-            if (!string.IsNullOrEmpty(_side))
-                p.Extra["side"] = _side;
-            p.Selected = true;
-            _board.Parts.Add(p);
-            added++;
+                PadCluster.Bounds(fresh, g, out double x, out double y, out double w, out double h, out double rot);
+                var near = FindPartNear(x, y, 0.2) ?? FindPartCoveringAt(x, y);
+                if (near != null)
+                {
+                    near.Selected = true;
+                    continue;
+                }
+                var p = new BoardPart
+                {
+                    Refdes = "",
+                    X = x,
+                    Y = y,
+                    W = Math.Max(w, 0.2),
+                    H = Math.Max(h, 0.2),
+                    Rot = rot,
+                    Pads = g.Count,
+                    Match = "框选",
+                };
+                if (!string.IsNullOrEmpty(_side))
+                    p.Extra["side"] = _side;
+                p.Selected = true;
+                _board.Parts.Add(p);
+                added++;
+            }
         }
         if (added > 0)
         {
             ApplyCoordLayerVisible(true);
+            _board.ShowLabels = false;
+            _board.GraphicMode = false;
+            _board.ClickTool = "pick";
             RefreshCoordList();
             SyncCoordLayerRow();
         }
         else
             RefreshCoordList();
         return added;
+    }
+
+    void DeleteSelParts()
+    {
+        int n = _board.DeleteSelectedParts();
+        if (n == 0)
+        {
+            Flash(Gv.NeedSelect);
+            return;
+        }
+        RefreshCoordList();
+        SyncCoordLayerRow();
+        Flash(Gv.DeletedComp + " " + n);
+    }
+
+    void KeepSelParts()
+    {
+        int n = _board.KeepSelectedParts();
+        if (n == 0)
+        {
+            Flash(Gv.NeedSelect);
+            return;
+        }
+        RefreshCoordList();
+        SyncCoordLayerRow();
+        Flash(Gv.KeepPanelDone);
+    }
+
+    void OpenOcrForm()
+    {
+        if (_board.Parts.Count == 0)
+        {
+            Flash(Gv.NeedExtract);
+            return;
+        }
+        EnsureSilkLayerVisible();
+        ApplyCoordLayerVisible(true);
+        using var dlg = new OcrForm(_board, StartSilkOcr);
+        dlg.ShowDialog(this);
+        RefreshCoordList();
+        _board.InvalidateOverlay();
+    }
+
+    bool StartSilkOcr(Action<string>? progress, Action? done)
+    {
+        if (_board.Parts.Count == 0)
+        {
+            Flash(Gv.NeedExtract);
+            return false;
+        }
+        if (string.IsNullOrEmpty(_source))
+        {
+            Flash(Gv.NoGerber);
+            return false;
+        }
+        if (_busy)
+        {
+            Flash(Gv.Recognizing + "（请稍候）");
+            return false;
+        }
+        string plc = Path.Combine(Path.GetTempPath(), "gerber-ocr-export.plc");
+        WritePartsPlc(plc);
+        string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-extract.plc");
+        var sb = new StringBuilder("-m gerber_ocr silk-ocr --plc ");
+        sb.Append(Q(plc)).Append(" -o ").Append(Q(outp)).Append(PreviewCacheArg());
+        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
+            sb.Append(" --gerber ").Append(Q(_source!));
+        progress?.Invoke(Gv.Recognizing);
+        StartPython(sb.ToString(), Gv.Recognizing, () =>
+        {
+            if (File.Exists(outp))
+                ApplyPlcLive(outp);
+            _board.ShowLabels = true;
+            RefreshCoordList();
+            PresentCoordOcrStatus();
+        }, finished: done);
+        return true;
     }
 
     void PaintLayerSubItem(object? sender, DrawListViewSubItemEventArgs e)
@@ -1934,7 +2051,8 @@ sealed class MainForm : Form
     {
         _board.CoordLayerOn = on;
         _board.ShowMarkers = on;
-        _board.ShowLabels = on;
+        if (!on)
+            _board.ShowLabels = false;
         SyncCoordLayerRow();
         if (_board.IsHandleCreated)
             _board.Invalidate();
@@ -2546,9 +2664,14 @@ sealed class MainForm : Form
 
     void RunExport(bool pdfOnly)
     {
-        if (_board.Parts.Count == 0)
+        if (string.IsNullOrEmpty(_source) && _board.Parts.Count == 0)
         {
             _meta.Text = "请先导入 Gerber";
+            return;
+        }
+        if (_board.Parts.Count == 0)
+        {
+            _meta.Text = Gv.NeedExtract;
             return;
         }
         using var sideDlg = new ExportSideForm();
@@ -2596,6 +2719,11 @@ sealed class MainForm : Form
         if (keyData == (Keys.C | Keys.Control))
         {
             CopyCoords();
+            return true;
+        }
+        if (keyData == Keys.Delete && !_coords.Focused && !_layers.Focused)
+        {
+            DeleteSelParts();
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);

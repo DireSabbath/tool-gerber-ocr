@@ -60,7 +60,7 @@ def test_graphic_layer_empty_is_not_all_layers() -> None:
 def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     main = Path("desktop_win/MainForm.cs").read_text(encoding="utf-8")
     src = Path("desktop_win/BoardPanel.cs").read_text(encoding="utf-8")
-    after = main[main.find("void AfterGerberImport") : main.find("void StartPreview")]
+    after = main[main.find("void AfterGerberImport") : main.find("void PresentCoordOcrStatus")]
     assert "GraphicMode = _board.Parts.Count == 0" not in after
     assert "SyncGraphicLayer()" in after
     stage = main[main.find("void ApplyPreviewStage") : main.find("void StartPython")]
@@ -76,9 +76,12 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     flash = main[main.find("void OnToolFlash") : main.find("void PreviewSide")]
     assert "ExtractSelectedGraphics()" in flash
     assert "已提取焊盘" in flash
-    extract = main[main.find("int ExtractSelectedGraphics") : main.find("void PaintLayerSubItem")]
+    extract = main[main.find("int ExtractSelectedGraphics") : main.find("void DeleteSelParts")]
     assert 'Match = "框选"' in extract
     assert "FindPartNear" in extract
+    assert "PadCluster.Group" in extract
+    assert "ShowLabels = false" in extract
+    assert "GraphicMode = false" in extract
     assert "Math.Hypot" not in extract
     assert "Math.Sqrt" in main[main.find("BoardPart? FindPartNear") : main.find("int ExtractSelectedGraphics")]
     move = src[src.find("void PcbImagePanel_MouseMove") : src.find("void pcbImagePanel_MouseLeave")]
