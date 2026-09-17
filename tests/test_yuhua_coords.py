@@ -1,0 +1,172 @@
+"""YuHua extract coords: flash pads only, AABB center, auto origin lower-left."""
+
+from pathlib import Path
+
+import pytest
+
+from gerber_ocr.pad_geom import pads_obb
+from gerber_ocr.pads import _component_from_pads
+
+ROOT = Path(__file__).resolve().parents[1]
+MAIN = (ROOT / "desktop_win" / "MainForm.cs").read_text(encoding="utf-8")
+CLUSTER = (ROOT / "desktop_win" / "PadCluster.cs").read_text(encoding="utf-8")
+PREVIEW = (ROOT / "gerber_ocr" / "winforms_preview.py").read_text(encoding="utf-8")
+
+
+class _Pad:
+    def __init__(self, x, y, w, h, kind="C"):
+        self.X, self.Y, self.W, self.H = x, y, w, h
+        self.Kind = kind
+        self.Pts = []
+
+
+def _aabb_center(pads):
+    """Mirror PadCluster.PadsObb XY (extent AABB, not centroid)."""
+    min_x = min_y = 1e18
+    max_x = max_y = -1e18
+    for p in pads:
+        hw = max(abs(p.W), 0.05) / 2.0
+        hh = max(abs(p.H), 0.05) / 2.0
+        min_x = min(min_x, p.X - hw)
+        min_y = min(min_y, p.Y - hh)
+        max_x = max(max_x, p.X + hw)
+        max_y = max(max_y, p.Y + hh)
+    return (min_x + max_x) / 2.0, (min_y + max_y) / 2.0
+
+
+def _auto_origin(parts):
+    """YuHua ??????=?? of selected part centers."""
+    return min(p[0] for p in parts), min(p[1] for p in parts)
+
+
+def test_winforms_uses_aabb_center_not_centroid() -> None:
+    assert "sx / idx.Count" not in CLUSTER
+    assert "(minX + maxX) / 2.0" in CLUSTER
+    assert "(minY + maxY) / 2.0" in CLUSTER
+    assert "void PadsObb(" in CLUSTER
+    pads = [
+        _Pad(0.0, 0.0, 1.0, 1.0),
+        _Pad(2.0, 1.0, 1.0, 1.0),
+        _Pad(2.0, -1.0, 1.0, 1.0),
+    ]
+    ax, ay = _aabb_center(pads)
+    cx = sum(p.X for p in pads) / 3.0
+    cy = sum(p.Y for p in pads) / 3.0
+    assert abs(ax - 1.0) < 0.2
+    assert abs(ay - 0.0) < 0.2
+    assert abs(ax - cx) > 0.2 or abs(ay - cy) > 0.01
+    ox, oy, _w, _h, _a = pads_obb([(p.X, p.Y, p.W, p.H) for p in pads])
+    assert abs(ax - ox) < 1e-9
+    assert abs(ay - oy) < 1e-9
+
+
+def test_auto_origin_lower_left_of_selected() -> None:
+    assert "void SetAutoOriginFromSelected()" in MAIN
+    assert "_cadOx = minX" in MAIN
+    assert "_cadOy = minY" in MAIN
+    parts = [(11.72, 9.93), (0.0, 23.07), (9.55, 0.0), (91.605, 19.08)]
+    ox, oy = _auto_origin(parts)
+    assert ox == 0.0
+    assert oy == 0.0
+    rel = [(round(x - ox, 3), round(y - oy, 3)) for x, y in parts]
+    assert (0.0, 23.07) in rel
+    assert (9.55, 0.0) in rel
+
+
+def test_extract_skips_trace_pads_and_sets_origin() -> None:
+    extract = MAIN[MAIN.find("int ExtractSelectedGraphics") : MAIN.find("void DeleteSelParts")]
+    assert "IsTracePad" in extract
+    assert "skip_path=True" in PREVIEW or "skip_path=True" in PREVIEW.replace(" ", "")
+    assert 'pad_overlay_prims(parsed_layer, skip_path=True)' in PREVIEW
+    assert "SetAutoOriginFromSelected" in extract
+    pads = [_Pad(0, 0, 0.8, 0.8, "C"), _Pad(1.2, 0, 0.8, 0.8, "path"), _Pad(1.2, 0, 0.8, 0.8, "C")]
+    kept = [p for p in pads if p.Kind.lower() != "path"]
+    assert len(kept) == 2
+    ax, ay = _aabb_center(kept)
+    assert abs(ax - 0.6) < 1e-9
+    assert abs(ay - 0.0) < 1e-9
+
+
+def test_preview_pads_drop_draw_strokes(tmp_path: Path) -> None:
+    from gerber_ocr.winforms_preview import write_preview
+
+    gbx = tmp_path / "mix.gtp"
+    gbx.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.800*%\n%ADD11C,0.400*%\n"
+        "D10*\nX0Y0D03*\nX1500000Y0D03*\n"
+        "D11*\nX0Y0D02*\nX400000Y0D01*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "board.png"
+    write_preview(gbx, png, dpi=40)
+    rows = [ln.split("\t") for ln in png.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:] if ln.strip()]
+    kinds = {r[6] for r in rows if len(r) > 6}
+    assert "path" not in kinds
+    assert "C" in kinds
+    assert len(rows) == 2
+
+
+def test_layer_list_shows_yuhua_names_in_sidecar(tmp_path: Path) -> None:
+    from gerber_ocr.winforms_preview import write_preview
+
+    gtp = tmp_path / "board.gtp"
+    gto = tmp_path / "board.gto"
+    gtp.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.8*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    gto.write_text(
+        "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,0.2*%\nD10*\nX0Y0D03*\nM02*\n",
+        encoding="ascii",
+    )
+    png = tmp_path / "preview.png"
+    write_preview([str(gtp), str(gto)], png, dpi=40)
+    rows = {}
+    for raw in png.with_suffix(".layers").read_text(encoding="utf-8").splitlines():
+        cols = raw.split("\t")
+        rows[cols[0]] = cols
+    assert rows["board.gtp"][4] == "\u9876\u5c42\u9521\u818f"
+    assert rows["board.gto"][4] == "\u9876\u5c42\u4e1d\u5370"
+    assert 'cols.Length > 4 && cols[4].Length > 0 ? cols[4] : key' in MAIN
+
+
+def test_hud_relative_uses_cad_origin_after_extract() -> None:
+    hud = MAIN[MAIN.find("void OnCross") : MAIN.find("bool IsCoordLayerName")]
+    assert "_cadOx" in hud
+    assert "x - ox" in hud
+    assert "y - oy" in hud
+
+
+def test_component_from_pads_matches_aabb() -> None:
+    pads = [(0.0, 0.0, 2.0, 1.0), (4.0, 0.0, 1.0, 1.0)]
+    ox, oy, _w, _h, _a = pads_obb(pads)
+    comp = _component_from_pads(pads, "paste")
+    assert abs(comp.x - ox) < 1e-9
+    assert abs(comp.y - oy) < 1e-9
+    cx = (pads[0][0] + pads[1][0]) / 2.0
+    assert abs(ox - cx) > 0.2
+
+
+@pytest.mark.gerber_data
+def test_ds2_preview_pads_are_flashes_and_layers_use_yuhua_names(tmp_path: Path) -> None:
+    from gerber_ocr.pipeline import collect_job_gerbers
+    from gerber_ocr.winforms_preview import write_preview
+
+    files = collect_job_gerbers(ROOT / "DS2L02196A")
+    png = tmp_path / "ds2.png"
+    write_preview(files, png, dpi=24)
+    kinds = {
+        ln.split("\t")[6]
+        for ln in png.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:]
+        if ln.strip() and len(ln.split("\t")) > 6
+    }
+    assert "path" not in kinds
+    blob = png.with_suffix(".layers").read_text(encoding="utf-8")
+    assert "\u710a\u76d8" in blob or "\u9521\u818f" in blob
+    assert "\u4e1d\u5370" in blob
+    assert "\u7ebf\u8def" in blob
+    rows = [ln.split("\t") for ln in png.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:] if ln.strip()]
+    tp = [r for r in rows if "TP" in r[4]]
+    assert tp
+    assert all(len(r) < 7 or r[6] != "path" for r in tp)
+    assert 300 <= len(tp) <= 400

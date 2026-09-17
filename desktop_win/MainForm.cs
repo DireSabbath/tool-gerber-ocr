@@ -46,6 +46,8 @@ sealed class MainForm : Form
     bool _sideLaidOut;
     bool _statusLayout;
     readonly Dictionary<string, string> _layerViewKind = new(StringComparer.OrdinalIgnoreCase);
+    readonly Dictionary<string, Color> _layerColor = new(StringComparer.OrdinalIgnoreCase);
+    const int LayerVisHit = 16;
     double _cadOx;
     double _cadOy;
     int _jobEpoch;
@@ -427,6 +429,7 @@ sealed class MainForm : Form
         _coordSide = "";
         _layers.Items.Clear();
         _layerViewKind.Clear();
+        _layerColor.Clear();
         _coords.Items.Clear();
         _layerName.Text = "";
         _board.Unload();
@@ -484,14 +487,14 @@ sealed class MainForm : Form
         var widths = new int[n];
         for (int i = 0; i < n; i++)
         {
-            int pad = i == 0 && checkboxPad ? 30 : 12;
+            int pad = i == 0 && checkboxPad ? 48 : 12;
             widths[i] = Math.Max(36, MeasureColText(lv.Columns[i].Text ?? "", lv.Font) + pad);
         }
         foreach (ListViewItem it in lv.Items)
         {
             for (int i = 0; i < n && i < it.SubItems.Count; i++)
             {
-                int pad = i == 0 && checkboxPad ? 30 : 12;
+                int pad = i == 0 && checkboxPad ? 48 : 12;
                 int w = MeasureColText(it.SubItems[i].Text ?? "", lv.Font) + pad;
                 if (w > widths[i])
                     widths[i] = w;
@@ -561,7 +564,7 @@ sealed class MainForm : Form
     {
         if (col < 0 || col >= lv.Columns.Count)
             return;
-        int pad = col == 0 && checkboxPad ? 30 : 12;
+        int pad = col == 0 && checkboxPad ? 48 : 12;
         int w = Math.Max(36, MeasureColText(lv.Columns[col].Text ?? "", lv.Font) + pad);
         foreach (ListViewItem it in lv.Items)
         {
@@ -846,12 +849,14 @@ sealed class MainForm : Form
     {
         panel.MmAtClient(p, out double x, out double y);
         panel.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
+        double ox = _board.Parts.Count > 0 ? _cadOx : panel.Origin[0];
+        double oy = _board.Parts.Count > 0 ? _cadOy : panel.Origin[1];
         string rel = panel.AbsStatus
             ? string.Format(CultureInfo.InvariantCulture, "绝对坐标: ({0:0.000}, {1:0.000})", x, y)
             : string.Format(
             CultureInfo.InvariantCulture,
             "相对坐标: ({0:0.000}, {1:0.000}) [基准（{2:0.000},{3:0.000}）]",
-            x, y, panel.Origin[0], panel.Origin[1]);
+            x - ox, y - oy, ox, oy);
         if (_rel.Text != rel)
             _rel.Text = rel;
         string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", panel.PxPerMm);
@@ -1736,6 +1741,7 @@ sealed class MainForm : Form
         string keepLayer = _layers.SelectedItems.Count > 0 ? LayerKey(_layers.SelectedItems[0]) : "";
         _layers.Items.Clear();
         _layerViewKind.Clear();
+        _layerColor.Clear();
         if (File.Exists(path))
         {
             foreach (var raw in File.ReadAllLines(path, Encoding.UTF8))
@@ -1746,7 +1752,9 @@ sealed class MainForm : Form
                 string key = cols[0];
                 if (cols.Length > 5 && cols[5].Length > 0)
                     _layerViewKind[key] = cols[5];
-                string shown = key;
+                if (cols.Length > 6 && TryParseHtmlColor(cols[6], out Color swatch))
+                    _layerColor[key] = swatch;
+                string shown = cols.Length > 4 && cols[4].Length > 0 ? cols[4] : key;
                 var item = new ListViewItem(new[] { shown, cols[1] });
                 item.Name = key;
                 bool vis = !IsCoordLayerName(key) || (cols.Length >= 4 && cols[3] != "0");
@@ -1815,6 +1823,7 @@ sealed class MainForm : Form
 
     void SyncGraphicLayer()
     {
+        string prev = _board.GraphicLayer ?? "";
         string name = SelectedLayerName();
         _board.GraphicLayer = name;
         bool vis = true;
@@ -1830,7 +1839,11 @@ sealed class MainForm : Form
         {
             if (!_board.PassesGraphicLayer(gp)) gp.Selected = false;
         }
-        if (_board.IsHandleCreated)
+        if (!_board.IsHandleCreated)
+            return;
+        if (!string.Equals(prev, name, StringComparison.OrdinalIgnoreCase))
+            _board.InvalidateVectorFrame();
+        else
             _board.Invalidate();
     }
 
@@ -1927,6 +1940,8 @@ sealed class MainForm : Form
         {
             if (!_board.PassesGraphicLayer(gp))
                 continue;
+            if (IsTracePad(gp))
+                continue;
             if (gp.Selected)
                 boxed.Add(layer.Count);
             layer.Add(gp);
@@ -1989,6 +2004,7 @@ sealed class MainForm : Form
         }
         if (groups.Count > 0)
         {
+            SetAutoOriginFromSelected();
             ApplyCoordLayerVisible(true);
             _board.ShowLabels = false;
             _board.GraphicMode = false;
@@ -2000,6 +2016,29 @@ sealed class MainForm : Form
         else
             RefreshCoordList();
         return added;
+    }
+
+    static bool IsTracePad(GraphicPad gp) =>
+        string.Equals(gp.Kind, "path", StringComparison.OrdinalIgnoreCase);
+
+    void SetAutoOriginFromSelected()
+    {
+        // YuHua 自动原点条件=选择的焊盘, 自动原点位置=左下, 设置原点坐标不跟随.
+        double minX = 1e18, minY = 1e18;
+        int n = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected)
+                continue;
+            _board.CadWorld(p, out double wx, out double wy);
+            minX = Math.Min(minX, wx);
+            minY = Math.Min(minY, wy);
+            n++;
+        }
+        if (n == 0)
+            return;
+        _cadOx = minX;
+        _cadOy = minY;
     }
 
     void DeleteSelParts()
@@ -2110,7 +2149,11 @@ sealed class MainForm : Form
                 using var fill = new SolidBrush(UiChrome.Yellow);
                 e.Graphics.FillRectangle(fill, box.X + 2, box.Y + 2, 8, 8);
             }
-            var textBounds = new Rectangle(e.Bounds.X + 18, e.Bounds.Y, Math.Max(8, e.Bounds.Width - 18), e.Bounds.Height);
+            var swatch = new Rectangle(e.Bounds.X + 18, e.Bounds.Y + 4, 12, 12);
+            using (var sw = new SolidBrush(LayerSwatchColor(e.Item)))
+                e.Graphics.FillRectangle(sw, swatch);
+            e.Graphics.DrawRectangle(pen, swatch);
+            var textBounds = new Rectangle(e.Bounds.X + 34, e.Bounds.Y, Math.Max(8, e.Bounds.Width - 34), e.Bounds.Height);
             TextRenderer.DrawText(
                 e.Graphics,
                 e.SubItem?.Text ?? "",
@@ -2129,12 +2172,38 @@ sealed class MainForm : Form
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 
+    Color LayerSwatchColor(ListViewItem it)
+    {
+        string key = LayerKey(it);
+        if (IsCoordLayerName(key))
+            return Color.Red;
+        if (_layerColor.TryGetValue(key, out Color named))
+            return named;
+        if (_board.TryGerberLayerRgb(key, out int r, out int g, out int b))
+            return Color.FromArgb(r, g, b);
+        return Color.White;
+    }
+
+    static bool TryParseHtmlColor(string s, out Color color)
+    {
+        color = Color.White;
+        if (string.IsNullOrEmpty(s))
+            return false;
+        s = s.Trim();
+        if (s.Length != 7 || s[0] != '#')
+            return false;
+        if (!int.TryParse(s.Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
+            return false;
+        color = Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        return true;
+    }
+
     void OnLayerMouseClick(object? sender, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left) return;
         var hit = _layers.HitTest(e.Location);
         if (hit.Item == null) return;
-        if (e.X > hit.Item.Bounds.Left + 18) return;
+        if (e.X > hit.Item.Bounds.Left + LayerVisHit) return;
         ToggleLayerVisible(hit.Item);
     }
 
@@ -2448,6 +2517,8 @@ sealed class MainForm : Form
                 if (pts.Count >= 3) gp.Pts = pts.ToArray();
             }
             if (c.Length > 6) gp.Kind = c[6];
+            if (IsTracePad(gp))
+                continue;
             if (keepSel.Contains(GraphicPadKey(gp))) gp.Selected = true;
             _board.GraphicPads.Add(gp);
         }
@@ -2805,7 +2876,7 @@ sealed class MainForm : Form
     {
         var hit = _layers.HitTest(e.Location);
         if (hit.Item == null) return;
-        if (e.X <= hit.Item.Bounds.Left + 18) return;
+        if (e.X <= hit.Item.Bounds.Left + LayerVisHit) return;
         _layers.SelectedIndices.Clear();
         hit.Item.Selected = true;
         SyncGraphicLayer();

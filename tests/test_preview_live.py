@@ -106,14 +106,21 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     assert rows["top.gtl"][5] == "copper"
     assert rows["silk.gto"][5] == "silk"
     assert rows["mask.gts"][5] == "mask"
+    assert rows["paste.gtp"][6] == "#c100e0"
+    assert rows["silk.gto"][6] == "#ff7f73"
+    assert rows["top.gtl"][6] == "#ff7f73"
+    assert rows["mask.gts"][6] == "#c100e0"
+    assert rows["paste.gtp"][4] == "\u9876\u5c42\u9521\u818f"
+    assert rows["top.gtl"][4] == "\u9876\u5c42\u7ebf\u8def"
+    assert rows["silk.gto"][4] == "\u9876\u5c42\u4e1d\u5370"
+    assert rows["mask.gts"][4] == "\u9876\u5c42\u963b\u710a"
     for name in ("paste.gtp", "top.gtl", "silk.gto", "mask.gts"):
         assert rows[name][3] == "1"
-        assert rows[name][4] == ""
         assert rows[name][0] == name
     blob = out.with_suffix(".layers").read_text(encoding="utf-8")
-    assert "顶层" not in blob
-    assert "底层" not in blob
-    assert "阻焊" not in blob
+    assert "\u9876\u5c42\u9521\u818f" in blob
+    assert "\u9876\u5c42\u7ebf\u8def" in blob
+    assert "\u9876\u5c42\u963b\u710a" in blob
     pad_layers = {
         ln.split("\t")[4]
         for ln in out.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:]
@@ -123,4 +130,32 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     assert "top.gtl" in pad_layers
     assert "silk.gto" not in pad_layers
     assert "mask.gts" not in pad_layers
+
+
+def test_import_preview_puts_paste_on_top_of_silk(tmp_path: Path) -> None:
+    import numpy as np
+    from PIL import Image
+
+    body = "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n"
+    gto = tmp_path / "silk.gto"
+    gtp = tmp_path / "paste.gtp"
+    gto.write_text(body, encoding="ascii")
+    gtp.write_text(body, encoding="ascii")
+    out = tmp_path / "preview.png"
+    write_preview([str(gto), str(gtp)], out, dpi=80)
+    rows = {}
+    for raw in out.with_suffix(".layers").read_text(encoding="utf-8").splitlines():
+        cols = raw.split("\t")
+        rows[cols[0]] = cols
+    assert rows["paste.gtp"][6] == "#c100e0"
+    assert rows["silk.gto"][6] == "#ff7f73"
+    geom = out.with_suffix(".geom").read_text(encoding="utf-8")
+    headers = [ln for ln in geom.splitlines() if ln.startswith("L\t")]
+    assert headers[-1].split("\t")[1] == "paste.gtp"
+    arr = np.array(Image.open(out).convert("RGB"))
+    lit = arr.reshape(-1, 3)
+    colors = {tuple(int(x) for x in c) for c in np.unique(lit, axis=0)}
+    # paste α177 over silk, not silk-last peach (218, 88, 127)
+    assert (188, 27, 180) in colors
+    assert (218, 88, 127) not in colors
 

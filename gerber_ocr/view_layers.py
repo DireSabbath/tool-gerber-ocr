@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -199,6 +200,29 @@ def layer_display_name(name: str, view_kind: str = "", *, kind: str = "") -> str
     return by_kind.get(vk, "")
 
 
+def layer_panel_labels(layers) -> list[str]:
+    """YuHua layer list: 顶层锡膏 / 丝印 / 线路, filename only to break ties."""
+    raw: list[str] = []
+    names: list[str] = []
+    for layer in layers or []:
+        kind = str(getattr(layer, "kind", "") or "")
+        name = str(getattr(layer, "name", "") or "")
+        names.append(name)
+        if kind == "coord" or name == COORD_NAME:
+            raw.append(COORD_NAME)
+            continue
+        lab = layer_display_name(name, str(getattr(layer, "view_kind", "") or ""), kind=kind)
+        raw.append(lab or name)
+    counts = Counter(raw)
+    out: list[str] = []
+    for lab, name in zip(raw, names):
+        if counts[lab] > 1 and lab != name and name:
+            out.append("{0} · {1}".format(lab, name))
+        else:
+            out.append(lab)
+    return out
+
+
 def prefer_pad_layer_name(names: list[str]) -> str:
     """YuHua grab layer: paste/TP 焊盘, else copper. Never silk, mask, outline, coord."""
     paste = ""
@@ -342,7 +366,7 @@ def build_view_layers(
         if callable(progress):
             progress(i, n, Path(path).name)
         suf = Path(path).suffix.lower()
-        if suf in IMAGE_SUFFIXES:
+        if suf in IMAGE_SUFFIXES or suf in {".csv", ".txt", ".xlsx", ".xls", ".pdf", ".json", ".zip", ".plc"}:
             continue
         g = parsed.get(path)
         if g is None:
@@ -419,18 +443,39 @@ def stub_board_image(origin, ppm: float, *, max_edge: int = 2048):
     return Image.new("RGB", (w, h), BG), float(ppm)
 
 
-def _paint_layers(layers: list[ViewLayer]) -> list[ViewLayer]:
+def _layer_names_of(layer: ViewLayer) -> tuple[str, ...]:
+    name = str(getattr(layer, "name", "") or "")
+    key = str(getattr(layer, "key", "") or "")
+    return (name, key, Path(name).name, Path(key).name)
+
+
+def _is_front_layer(layer: ViewLayer, front: str) -> bool:
+    want = str(front or "").strip()
+    if not want:
+        return False
+    names = _layer_names_of(layer)
+    return want in names or Path(want).name in names
+
+
+def _paint_layers(layers: list[ViewLayer], front: str = "") -> list[ViewLayer]:
+    """Role stack, then YuHua current layer last (clicking a row draws it on top)."""
     gerbers = [L for L in layers if L.kind == "gerber"]
-    return sorted(gerbers, key=lambda L: _COMPOSE_ORDER.get(str(L.view_kind or "unknown"), 2))
+    ordered = sorted(gerbers, key=lambda L: _COMPOSE_ORDER.get(str(L.view_kind or "unknown"), 2))
+    want = str(front or "").strip()
+    if not want:
+        return ordered
+    rest = [L for L in ordered if not _is_front_layer(L, want)]
+    top = [L for L in ordered if _is_front_layer(L, want)]
+    return rest + top
 
 
-def compose_view(layers: list[ViewLayer], *, negative: bool = False) -> Image.Image:
+def compose_view(layers: list[ViewLayer], *, negative: bool = False, front: str = "") -> Image.Image:
     masks = [L.display_mask() for L in layers if L.kind == "gerber" and L.mask is not None]
     if not masks:
         return Image.new("RGB", (8, 8), BG)
     h, w = masks[0].shape
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
-    for layer in _paint_layers(layers):
+    for layer in _paint_layers(layers, front=front):
         if not layer.visible:
             continue
         m = layer.display_mask()
@@ -516,6 +561,7 @@ def compose_window(
     src_px: tuple[int, int, int, int] | None = None,
     size: tuple[int, int] | None = None,
     fast: bool = False,
+    front: str = "",
 ) -> Image.Image:
     """smt-mes redraw: Image.new(W,H) then primitives at current px/mm.
 
@@ -540,7 +586,7 @@ def compose_window(
         w = max(8, int(round((xmax - xmin) * ppm)))
         h = max(8, int(round((ymax - ymin) * ppm)))
     rgb = np.zeros((h, w, 3), dtype=np.uint8)
-    for layer in _paint_layers(layers):
+    for layer in _paint_layers(layers, front=front):
         if not layer.visible:
             continue
         if layer_vector_window(layer):
@@ -584,10 +630,13 @@ def compose_window(
     return Image.fromarray(rgb, "RGB")
 
 
-def gerview_geom_text(layers: list[ViewLayer]) -> str:
+def gerview_geom_text(layers: list[ViewLayer], *, front: str = "") -> str:
     """Sidecar for pcbImagePanel GerberDraw: flashes/regions/strokes, GerberVS colors."""
     lines: list[str] = []
-    for layer in _paint_layers(layers):
+    want = str(front or "").strip() or prefer_pad_layer_name(
+        [str(getattr(L, "name", "") or "") for L in layers or []]
+    )
+    for layer in _paint_layers(layers, front=want):
         parsed = getattr(layer, "parsed", None)
         if parsed is None:
             continue

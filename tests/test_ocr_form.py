@@ -96,6 +96,10 @@ def test_pad_cluster_groups_nearby_same_size():
     assert "PadCluster.ExtractSame" in MAIN
     assert "0.05" in CLUSTER
     assert "ExtractSame" in CLUSTER
+    assert "sx / idx.Count" not in CLUSTER
+    assert "(minX + maxX) / 2.0" in CLUSTER
+    assert "void PadsObb(" in CLUSTER
+    assert "PadsMainAngle" in CLUSTER
 
     pads = [
         _Pad(0.0, 0.0, 0.6, 0.7),

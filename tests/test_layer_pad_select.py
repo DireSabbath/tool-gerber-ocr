@@ -33,6 +33,9 @@ def test_winforms_pad_select_source() -> None:
     assert "PtInPoly" in hit_pt
     draw = src[src.find("void DrawParts") : src.find("protected override void OnMouseWheel")]
     assert "if (!PassesGraphicLayer(gp)) continue;" in draw
+    prims = src[src.find("void DrawGerberPrims") : src.find("void DrawOneGerberPrim")]
+    assert "PaintGerberLayers" in prims
+    assert "GraphicLayer" in prims
 
 
 def _hits_graphic_point(x, y, w, h, px, py) -> bool:
@@ -68,6 +71,7 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "SyncGraphicLayer()" in stage
     sync = main[main.find("void SyncGraphicLayer") : main.find("bool LayerCanGrabPads")]
     assert "GraphicMode = LayerCanGrabPads(name)" in sync
+    assert "InvalidateVectorFrame" in sync
     grab = main[main.find("bool LayerCanGrabPads") : main.find("BoardPart? FindPartNear")]
     assert 'vk == "silk"' in grab
     assert "IsSilkOrOutlineGrabName" in grab
@@ -92,6 +96,8 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "p.Selected = true" in extract
     assert "near.Selected = true" in extract
     assert "gp.Selected = true" in extract
+    assert "IsTracePad" in extract
+    assert "SetAutoOriginFromSelected" in extract
     assert "inBox" not in extract
     assert "Math.Hypot" not in extract
     assert "Math.Sqrt" in main[main.find("BoardPart? FindPartNear") : main.find("int ExtractSelectedGraphics")]
