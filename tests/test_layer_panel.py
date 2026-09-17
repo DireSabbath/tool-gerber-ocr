@@ -12,7 +12,8 @@ def test_winforms_layer_panel_source() -> None:
     assert "_layers.HeaderStyle = ColumnHeaderStyle.None" not in src
     assert "AllowColumnReorder = false" in src
     load = src[src.find("void LoadLayers") : src.find("void ApplyListLayerVisibility")]
-    assert "string shown = key;" in load
+    assert 'cols.Length > 4 && cols[4].Length > 0 ? cols[4] : key' in load
+    assert "string shown = key;" not in load
     assert 'label + "  " + key' not in load
     assert "!IsCoordLayerName(key)" in load
     assert "void ApplyListLayerVisibility" in src

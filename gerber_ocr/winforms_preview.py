@@ -317,7 +317,7 @@ def save_preview_outputs(
 ) -> dict:
     from .export import dump_plc
     from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, overlay_draw_kind, pad_overlay_prims
-    from .view_layers import COORD_NAME, compose_view, gerview_geom_text
+    from .view_layers import COORD_NAME, compose_view, gerview_geom_text, layer_panel_labels
 
     wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
     if "layers" in wanted:
@@ -328,7 +328,8 @@ def save_preview_outputs(
     origin_l = [float(x) for x in origin]
     layer_rows = []
     n_parts = len(placements)
-    for layer in layers:
+    labels = layer_panel_labels(layers)
+    for layer, label in zip(layers, labels):
         kind = getattr(layer, "kind", "")
         is_coord = kind == "coord" or getattr(layer, "name", "") == COORD_NAME
         count = n_parts if is_coord else int(getattr(layer, "count", 0) or 0)
@@ -341,7 +342,7 @@ def save_preview_outputs(
                 "count": count,
                 "kind": kind,
                 "visible": visible,
-                "label": "",
+                "label": "" if is_coord else label,
                 "view_kind": "" if is_coord else str(getattr(layer, "view_kind", "") or ""),
             }
         )
@@ -399,7 +400,7 @@ def save_preview_outputs(
             role = str(getattr(layer, "view_kind", "") or getattr(layer, "kind", "") or "").lower()
             if role in ("outline", "coord", "silk", "mask") or getattr(layer, "kind", "") == "coord":
                 continue
-            for prim in pad_overlay_prims(parsed_layer):
+            for prim in pad_overlay_prims(parsed_layer, skip_path=True):
                 ring = prim.poly[:PAD_OVERLAY_OUTLINE_MAX]
                 pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in ring)
                 pad_lines.append(

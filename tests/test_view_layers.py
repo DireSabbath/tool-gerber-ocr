@@ -3,10 +3,17 @@ from pathlib import Path
 
 import numpy as np
 
+from gerber_ocr.pipeline import is_gerber_suffix
 from gerber_ocr.view_layers import COORD_KEY, COORD_NAME, build_view_layers, compose_view
 
 SAMPLES = Path("/workspace")
 LV = SAMPLES / "111"
+
+
+def _gerber_files(folder: Path) -> list[str]:
+    return sorted(
+        str(p) for p in folder.iterdir() if p.is_file() and is_gerber_suffix(p.suffix)
+    )
 
 
 def test_lv46260_lists_coord_then_each_file():
@@ -45,7 +52,7 @@ def test_hiding_one_file_changes_composite():
 
 def test_coord_layer_stays_first_after_compose():
     folder = SAMPLES / "DS2L02196A"
-    files = sorted(str(p) for p in folder.iterdir() if p.is_file())
+    files = _gerber_files(folder)
     layers, _, _ = build_view_layers(files, dpi=60)
     assert layers[0].name == "坐标层"
     assert len(layers) == 1 + len(files)
@@ -194,7 +201,11 @@ def test_stencil_sy_is_silk_not_paste():
     ds2 = SAMPLES / "DS2L02196A"
     sy = next(ds2.glob("*SY*"))
     tp = next(ds2.glob("*TP*"))
-    copper = next(p for p in ds2.iterdir() if p.is_file() and "SY" not in p.name and "TP" not in p.name)
+    copper = next(
+        p
+        for p in ds2.iterdir()
+        if p.is_file() and is_gerber_suffix(p.suffix) and "SY" not in p.name and "TP" not in p.name
+    )
     assert view_kind_for(str(sy)) == "silk"
     assert view_kind_for(str(tp)) == "paste"
     assert view_kind_for(str(copper)) == "copper"
@@ -234,7 +245,7 @@ def test_ds2_compose_uses_gerview_palette_not_magenta():
         gerview_over_black,
     )
 
-    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    files = _gerber_files(SAMPLES / "DS2L02196A")
     layers, _, _ = build_view_layers(files, dpi=60, full_masks=True)
     kinds = {L.view_kind: L.color for L in layers if L.kind == "gerber"}
     assert kinds["silk"] == GERVIEW_COPPER
@@ -277,7 +288,7 @@ def test_ds2_window_matches_yuhua_brick_red_and_blue_purple():
         gerview_over_black,
     )
 
-    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    files = _gerber_files(SAMPLES / "DS2L02196A")
     layers, origin, _ = build_view_layers(files, dpi=80, full_masks=True)
     cx = (origin[0] + origin[2]) / 2.0
     cy = (origin[1] + origin[3]) / 2.0
@@ -332,6 +343,33 @@ def test_layer_display_name_roles():
     assert layer_display_name("holes.drl") == "\u94bb\u5b54"
 
 
+def test_layer_panel_labels_match_yuhua_roles():
+    from types import SimpleNamespace
+
+    from gerber_ocr.view_layers import COORD_NAME, layer_panel_labels
+
+    layers = [
+        SimpleNamespace(name=COORD_NAME, kind="coord", view_kind="coord"),
+        SimpleNamespace(name="top.gtp", kind="gerber", view_kind="paste"),
+        SimpleNamespace(name="silk.gto", kind="gerber", view_kind="silk"),
+        SimpleNamespace(name="top.gtl", kind="gerber", view_kind="copper"),
+    ]
+    assert layer_panel_labels(layers) == [
+        COORD_NAME,
+        "\u9876\u5c42\u9521\u818f",
+        "\u9876\u5c42\u4e1d\u5370",
+        "\u9876\u5c42\u7ebf\u8def",
+    ]
+    tied = [
+        SimpleNamespace(name="a.gbr", kind="gerber", view_kind="copper"),
+        SimpleNamespace(name="b.gbr", kind="gerber", view_kind="copper"),
+    ]
+    labs = layer_panel_labels(tied)
+    assert labs[0].startswith("\u7ebf\u8def")
+    assert "a.gbr" in labs[0]
+    assert "b.gbr" in labs[1]
+
+
 def test_ds2_gerview_geom_exports_all_native_prims():
     from gerber_ocr.view_layers import (
         GERVIEW_ALPHA,
@@ -341,7 +379,7 @@ def test_ds2_gerview_geom_exports_all_native_prims():
         gerview_geom_text,
     )
 
-    files = sorted(str(p) for p in (SAMPLES / "DS2L02196A").iterdir() if p.is_file())
+    files = _gerber_files(SAMPLES / "DS2L02196A")
     layers, _, _ = build_view_layers(files, dpi=40, full_masks=False)
     text = gerview_geom_text(layers)
     assert text.startswith("L\t")

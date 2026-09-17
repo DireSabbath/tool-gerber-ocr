@@ -846,12 +846,14 @@ sealed class MainForm : Form
     {
         panel.MmAtClient(p, out double x, out double y);
         panel.HudText = string.Format(CultureInfo.InvariantCulture, "({0:0.00}, {1:0.00})", x, y);
+        double ox = _board.Parts.Count > 0 ? _cadOx : panel.Origin[0];
+        double oy = _board.Parts.Count > 0 ? _cadOy : panel.Origin[1];
         string rel = panel.AbsStatus
             ? string.Format(CultureInfo.InvariantCulture, "绝对坐标: ({0:0.000}, {1:0.000})", x, y)
             : string.Format(
             CultureInfo.InvariantCulture,
             "相对坐标: ({0:0.000}, {1:0.000}) [基准（{2:0.000},{3:0.000}）]",
-            x, y, panel.Origin[0], panel.Origin[1]);
+            x - ox, y - oy, ox, oy);
         if (_rel.Text != rel)
             _rel.Text = rel;
         string scale = string.Format(CultureInfo.InvariantCulture, "缩放 {0:0.00} px/mm", panel.PxPerMm);
@@ -1746,7 +1748,7 @@ sealed class MainForm : Form
                 string key = cols[0];
                 if (cols.Length > 5 && cols[5].Length > 0)
                     _layerViewKind[key] = cols[5];
-                string shown = key;
+                string shown = cols.Length > 4 && cols[4].Length > 0 ? cols[4] : key;
                 var item = new ListViewItem(new[] { shown, cols[1] });
                 item.Name = key;
                 bool vis = !IsCoordLayerName(key) || (cols.Length >= 4 && cols[3] != "0");
@@ -1927,6 +1929,8 @@ sealed class MainForm : Form
         {
             if (!_board.PassesGraphicLayer(gp))
                 continue;
+            if (IsTracePad(gp))
+                continue;
             if (gp.Selected)
                 boxed.Add(layer.Count);
             layer.Add(gp);
@@ -1989,6 +1993,7 @@ sealed class MainForm : Form
         }
         if (groups.Count > 0)
         {
+            SetAutoOriginFromSelected();
             ApplyCoordLayerVisible(true);
             _board.ShowLabels = false;
             _board.GraphicMode = false;
@@ -2000,6 +2005,29 @@ sealed class MainForm : Form
         else
             RefreshCoordList();
         return added;
+    }
+
+    static bool IsTracePad(GraphicPad gp) =>
+        string.Equals(gp.Kind, "path", StringComparison.OrdinalIgnoreCase);
+
+    void SetAutoOriginFromSelected()
+    {
+        // YuHua 自动原点条件=选择的焊盘, 自动原点位置=左下, 设置原点坐标不跟随.
+        double minX = 1e18, minY = 1e18;
+        int n = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected)
+                continue;
+            _board.CadWorld(p, out double wx, out double wy);
+            minX = Math.Min(minX, wx);
+            minY = Math.Min(minY, wy);
+            n++;
+        }
+        if (n == 0)
+            return;
+        _cadOx = minX;
+        _cadOy = minY;
     }
 
     void DeleteSelParts()
@@ -2448,6 +2476,8 @@ sealed class MainForm : Form
                 if (pts.Count >= 3) gp.Pts = pts.ToArray();
             }
             if (c.Length > 6) gp.Kind = c[6];
+            if (IsTracePad(gp))
+                continue;
             if (keepSel.Contains(GraphicPadKey(gp))) gp.Selected = true;
             _board.GraphicPads.Add(gp);
         }

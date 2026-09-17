@@ -106,14 +106,17 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     assert rows["top.gtl"][5] == "copper"
     assert rows["silk.gto"][5] == "silk"
     assert rows["mask.gts"][5] == "mask"
+    assert rows["paste.gtp"][4] == "\u9876\u5c42\u9521\u818f"
+    assert rows["top.gtl"][4] == "\u9876\u5c42\u7ebf\u8def"
+    assert rows["silk.gto"][4] == "\u9876\u5c42\u4e1d\u5370"
+    assert rows["mask.gts"][4] == "\u9876\u5c42\u963b\u710a"
     for name in ("paste.gtp", "top.gtl", "silk.gto", "mask.gts"):
         assert rows[name][3] == "1"
-        assert rows[name][4] == ""
         assert rows[name][0] == name
     blob = out.with_suffix(".layers").read_text(encoding="utf-8")
-    assert "顶层" not in blob
-    assert "底层" not in blob
-    assert "阻焊" not in blob
+    assert "\u9876\u5c42\u9521\u818f" in blob
+    assert "\u9876\u5c42\u7ebf\u8def" in blob
+    assert "\u9876\u5c42\u963b\u710a" in blob
     pad_layers = {
         ln.split("\t")[4]
         for ln in out.with_suffix(".pads").read_text(encoding="utf-8").splitlines()[1:]

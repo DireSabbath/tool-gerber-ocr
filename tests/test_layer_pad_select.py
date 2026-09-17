@@ -92,6 +92,8 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "p.Selected = true" in extract
     assert "near.Selected = true" in extract
     assert "gp.Selected = true" in extract
+    assert "IsTracePad" in extract
+    assert "SetAutoOriginFromSelected" in extract
     assert "inBox" not in extract
     assert "Math.Hypot" not in extract
     assert "Math.Sqrt" in main[main.find("BoardPart? FindPartNear") : main.find("int ExtractSelectedGraphics")]

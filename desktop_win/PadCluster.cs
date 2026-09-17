@@ -4,9 +4,10 @@ using System.Collections.Generic;
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// YuHua / SMT-MES 框选相同焊盘：用框里的封装当样板，按相同材料焊盘
-/// （W/H 0.05mm 量化）在整层上每 N 颗一组提取坐标。邻近聚类阈值对齐
-/// gerber_ocr.pads.cluster_pads，用来从框选推断每只元件的焊盘数。
+/// YuHua / SMT-MES 框选相同焊盘：只用闪烁/区域焊盘（不要走线），用框里的
+/// 封装当样板，按相同材料焊盘（算法3：W/H 0.05mm 量化）在整层上每 N 颗
+/// 一组提取坐标。中心为焊盘外形 AABB（应用焊盘中心坐标）。邻近聚类阈值
+/// 对齐 gerber_ocr.pads.cluster_pads，用来从框选推断每只元件的焊盘数。
 /// </summary>
 static class PadCluster
 {
@@ -123,6 +124,23 @@ static class PadCluster
         out double h,
         out double rot)
     {
+        PadsObb(pads, idx, out x, out y, out w, out h, out rot);
+        rot = PackageRot(idx.Count, w, h, rot);
+    }
+
+    /// <summary>
+    /// YuHua「应用焊盘中心坐标」: AABB of pad extents, not centroid of
+    /// flash centers. Angle is PCA of pad centers (pads_obb / pads_main_angle).
+    /// </summary>
+    public static void PadsObb(
+        IList<GraphicPad> pads,
+        IList<int> idx,
+        out double x,
+        out double y,
+        out double w,
+        out double h,
+        out double rot)
+    {
         x = 0;
         y = 0;
         w = 0.4;
@@ -130,33 +148,179 @@ static class PadCluster
         rot = 0;
         if (idx.Count == 0)
             return;
+        if (idx.Count == 1)
+        {
+            var p = pads[idx[0]];
+            if (p.Pts == null || p.Pts.Length < 3)
+            {
+                x = p.X;
+                y = p.Y;
+                w = Math.Max(Math.Abs(p.W), 0.05);
+                h = Math.Max(Math.Abs(p.H), 0.05);
+                rot = PadsMainAngle(pads, idx);
+                return;
+            }
+        }
         double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
-        double sx = 0, sy = 0;
+        var corners = new List<PointD>();
         foreach (int i in idx)
         {
             var p = pads[i];
-            sx += p.X;
-            sy += p.Y;
-            double hw = Math.Max(Math.Abs(p.W), 0.05) / 2.0;
-            double hh = Math.Max(Math.Abs(p.H), 0.05) / 2.0;
-            minX = Math.Min(minX, p.X - hw);
-            minY = Math.Min(minY, p.Y - hh);
-            maxX = Math.Max(maxX, p.X + hw);
-            maxY = Math.Max(maxY, p.Y + hh);
+            if (p.Pts != null && p.Pts.Length >= 3)
+            {
+                foreach (var pt in p.Pts)
+                    corners.Add(pt);
+            }
+            else
+            {
+                double hw = Math.Max(Math.Abs(p.W), 0.05) / 2.0;
+                double hh = Math.Max(Math.Abs(p.H), 0.05) / 2.0;
+                corners.Add(new PointD(p.X - hw, p.Y - hh));
+                corners.Add(new PointD(p.X + hw, p.Y - hh));
+                corners.Add(new PointD(p.X + hw, p.Y + hh));
+                corners.Add(new PointD(p.X - hw, p.Y + hh));
+            }
         }
-        x = sx / idx.Count;
-        y = sy / idx.Count;
-        w = Math.Max(maxX - minX, 0.2);
-        h = Math.Max(maxY - minY, 0.2);
-        if (idx.Count == 2)
+        foreach (var c in corners)
         {
-            var a = pads[idx[0]];
-            var b = pads[idx[1]];
-            rot = Math.Atan2(b.Y - a.Y, b.X - a.X) * 180.0 / Math.PI;
-            if (rot < 0)
-                rot += 360;
+            minX = Math.Min(minX, c.X);
+            minY = Math.Min(minY, c.Y);
+            maxX = Math.Max(maxX, c.X);
+            maxY = Math.Max(maxY, c.Y);
         }
-        rot = PackageRot(idx.Count, w, h, rot);
+        x = (minX + maxX) / 2.0;
+        y = (minY + maxY) / 2.0;
+        rot = PadsMainAngle(pads, idx);
+        double rad = rot * Math.PI / 180.0;
+        double ca = Math.Cos(rad), sa = Math.Sin(rad);
+        double rminX = 1e18, rminY = 1e18, rmaxX = -1e18, rmaxY = -1e18;
+        foreach (var c in corners)
+        {
+            double rx = (c.X - x) * ca + (c.Y - y) * sa;
+            double ry = -(c.X - x) * sa + (c.Y - y) * ca;
+            rminX = Math.Min(rminX, rx);
+            rminY = Math.Min(rminY, ry);
+            rmaxX = Math.Max(rmaxX, rx);
+            rmaxY = Math.Max(rmaxY, ry);
+        }
+        w = Math.Max(rmaxX - rminX, 0.05);
+        h = Math.Max(rmaxY - rminY, 0.05);
+    }
+
+    static double PadsMainAngle(IList<GraphicPad> pads, IList<int> idx)
+    {
+        int n = idx.Count;
+        if (n < 2)
+        {
+            if (n == 1)
+            {
+                var p = pads[idx[0]];
+                double pw = Math.Abs(p.W), ph = Math.Abs(p.H);
+                if (Math.Abs(pw - ph) < 1e-6)
+                    return 0;
+                return pw >= ph ? 0 : 90;
+            }
+            return 0;
+        }
+        double cx = 0, cy = 0;
+        foreach (int i in idx)
+        {
+            cx += pads[i].X;
+            cy += pads[i].Y;
+        }
+        cx /= n;
+        cy /= n;
+        double sxx = 0, syy = 0, sxy = 0;
+        double xmin = pads[idx[0]].X, xmax = xmin, ymin = pads[idx[0]].Y, ymax = ymin;
+        foreach (int i in idx)
+        {
+            double px = pads[i].X, py = pads[i].Y;
+            double dx = px - cx, dy = py - cy;
+            sxx += dx * dx;
+            syy += dy * dy;
+            sxy += dx * dy;
+            xmin = Math.Min(xmin, px);
+            xmax = Math.Max(xmax, px);
+            ymin = Math.Min(ymin, py);
+            ymax = Math.Max(ymax, py);
+        }
+        double denom = Math.Max(Math.Max(sxx, syy), 1e-12);
+        double ang;
+        if (Math.Abs(sxx - syy) / denom < 0.2 && Math.Abs(sxy) < 0.2 * denom)
+            ang = (xmax - xmin) >= (ymax - ymin) ? 0.0 : 90.0;
+        else
+        {
+            ang = 0.5 * Math.Atan2(2.0 * sxy, sxx - syy) * 180.0 / Math.PI;
+            ang %= 180.0;
+            if (ang < 0)
+                ang += 180.0;
+        }
+        double obbCx = (xmin + xmax) / 2.0;
+        double obbCy = (ymin + ymax) / 2.0;
+        double aMainPos = 0, aMainNeg = 0, aPerpPos = 0, aPerpNeg = 0, aTlBr = 0, aTrBl = 0;
+        double rad = ang * Math.PI / 180.0;
+        double ca = Math.Cos(rad), sa = Math.Sin(rad);
+        double scale = Math.Max(Math.Max(Math.Abs(xmax), Math.Abs(xmin)), Math.Max(Math.Abs(ymax), Math.Abs(ymin)));
+        scale = Math.Max(scale, 1.0);
+        double projTol = scale * 1e-12;
+        foreach (int i in idx)
+        {
+            var p = pads[i];
+            double area = Math.Abs(p.W) * Math.Abs(p.H);
+            double dx = p.X - cx, dy = p.Y - cy;
+            double projMain = dx * ca + dy * sa;
+            if (projMain > projTol)
+                aMainPos += area;
+            else if (projMain < -projTol)
+                aMainNeg += area;
+            double projPerp = -dx * sa + dy * ca;
+            if (projPerp > projTol)
+                aPerpPos += area;
+            else if (projPerp < -projTol)
+                aPerpNeg += area;
+            if (n == 4)
+            {
+                bool isLeft = p.X < obbCx;
+                bool isTop = p.Y > obbCy;
+                if ((isLeft && isTop) || (!isLeft && !isTop))
+                    aTlBr += area;
+                else
+                    aTrBl += area;
+            }
+        }
+        double offset = 0;
+        bool hasAsym = false;
+        if (aMainPos < aMainNeg)
+        {
+            offset = 180;
+            hasAsym = true;
+        }
+        else if (aMainPos > aMainNeg)
+            hasAsym = true;
+        else if (aPerpPos < aPerpNeg)
+        {
+            offset = 180;
+            hasAsym = true;
+        }
+        else if (aPerpNeg < aPerpPos)
+            hasAsym = true;
+        else if (aMainPos == aMainNeg && n == 4 && aTlBr != aTrBl)
+        {
+            offset = 180;
+            hasAsym = true;
+        }
+        if (offset == 0 && !hasAsym)
+        {
+            if (Math.Abs(ang) > 10 && Math.Abs(ang - 90) > 10 && Math.Abs(ang - 180) > 10)
+                offset = 180;
+        }
+        if (offset != 0)
+        {
+            ang = (ang + offset) % 360.0;
+            if (ang < 0)
+                ang += 360.0;
+        }
+        return ang;
     }
 
     public static long MaterialId(double w, double h)

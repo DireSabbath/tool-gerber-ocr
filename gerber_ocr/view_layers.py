@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -199,6 +200,29 @@ def layer_display_name(name: str, view_kind: str = "", *, kind: str = "") -> str
     return by_kind.get(vk, "")
 
 
+def layer_panel_labels(layers) -> list[str]:
+    """YuHua layer list: 顶层锡膏 / 丝印 / 线路, filename only to break ties."""
+    raw: list[str] = []
+    names: list[str] = []
+    for layer in layers or []:
+        kind = str(getattr(layer, "kind", "") or "")
+        name = str(getattr(layer, "name", "") or "")
+        names.append(name)
+        if kind == "coord" or name == COORD_NAME:
+            raw.append(COORD_NAME)
+            continue
+        lab = layer_display_name(name, str(getattr(layer, "view_kind", "") or ""), kind=kind)
+        raw.append(lab or name)
+    counts = Counter(raw)
+    out: list[str] = []
+    for lab, name in zip(raw, names):
+        if counts[lab] > 1 and lab != name and name:
+            out.append("{0} · {1}".format(lab, name))
+        else:
+            out.append(lab)
+    return out
+
+
 def prefer_pad_layer_name(names: list[str]) -> str:
     """YuHua grab layer: paste/TP 焊盘, else copper. Never silk, mask, outline, coord."""
     paste = ""
@@ -342,7 +366,7 @@ def build_view_layers(
         if callable(progress):
             progress(i, n, Path(path).name)
         suf = Path(path).suffix.lower()
-        if suf in IMAGE_SUFFIXES:
+        if suf in IMAGE_SUFFIXES or suf in {".csv", ".txt", ".xlsx", ".xls", ".pdf", ".json", ".zip", ".plc"}:
             continue
         g = parsed.get(path)
         if g is None:
