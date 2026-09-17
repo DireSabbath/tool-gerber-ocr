@@ -170,3 +170,36 @@ def test_ds2_preview_pads_are_flashes_and_layers_use_yuhua_names(tmp_path: Path)
     assert tp
     assert all(len(r) < 7 or r[6] != "path" for r in tp)
     assert 300 <= len(tp) <= 400
+
+
+def test_ds2_notched_copper_extract_same_is_two_pin() -> None:
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr.pad_geom import pad_overlay_prims
+    from gerber_ocr.pipeline import collect_job_gerbers
+    from gerber_ocr.view_layers import view_kind_for
+
+    from tests.test_ocr_form import _Pad, _extract_same
+
+    copper = next(
+        f for f in collect_job_gerbers(ROOT / "DS2L02196A") if view_kind_for(f) == "copper"
+    )
+    prims = [
+        p
+        for p in pad_overlay_prims(parse_gerber(copper), skip_path=True)
+        if abs(p.w - 1.3) < 0.05 and abs(p.h - 0.9) < 0.05
+    ]
+    assert len(prims) == 84
+    pads = [_Pad(p.x, p.y, p.w, p.h) for p in prims]
+    boxed = [0]
+    for j in range(1, len(pads)):
+        dx = pads[0].X - pads[j].X
+        dy = pads[0].Y - pads[j].Y
+        d = (dx * dx + dy * dy) ** 0.5
+        if 1.7 < d < 2.1:
+            boxed = [0, j]
+            break
+    assert len(boxed) == 2
+    groups = _extract_same(pads, boxed=boxed)
+    assert groups
+    assert all(len(g) == 2 for g in groups)
+    assert len(groups) == 42

@@ -12,6 +12,8 @@ PRIM_TOL_MM = 0.02
 INCLUDE_SAMPLES = True
 AM_SAMPLE_COUNT = 16
 SAME_MATERIAL_PAD_ALGO = 3
+# YHBomCad.ini CoordinateRange: max mm to treat two same-size pads as one part.
+COORDINATE_RANGE_MM = 4.0
 
 
 def is_chip_refdes(text: str) -> bool:
