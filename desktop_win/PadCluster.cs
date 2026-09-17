@@ -11,6 +11,8 @@ namespace GerberOcr.Desktop;
 /// </summary>
 static class PadCluster
 {
+    /// <summary>YHBomCad.ini CoordinateRange: max mm for two same-size pads of one part.</summary>
+    public const double CoordRangeMm = 4.0;
     public static List<List<int>> Group(IList<GraphicPad> pads)
     {
         int n = pads.Count;
@@ -82,7 +84,7 @@ static class PadCluster
                             continue;
                         var b = pads[j];
                         double dist = Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
-                        if (dist > 2.55)
+                        if (dist > CoordRangeMm)
                             continue;
                         double aj = Math.Max(Math.Abs(b.W) * Math.Abs(b.H), 1e-6);
                         bool similar =
@@ -90,9 +92,9 @@ static class PadCluster
                              && Math.Min(Math.Abs(a.H), Math.Abs(b.H)) / Math.Max(Math.Abs(a.H), Math.Abs(b.H)) > 0.55)
                             || (Math.Min(ai, aj) / Math.Max(ai, aj) > 0.45);
                         double maxdim = Math.Max(Math.Max(Math.Abs(a.W), Math.Abs(a.H)), Math.Max(Math.Abs(b.W), Math.Abs(b.H)));
-                        double thresh = 1.75;
+                        double thresh = 1.15;
                         if (similar)
-                            thresh = Math.Max(1.75, Math.Min(2.45, maxdim * 1.12 + 0.28));
+                            thresh = Math.Min(CoordRangeMm, Math.Max(1.75, maxdim * 1.6 + 0.35));
                         if (dist <= (similar ? thresh : 1.15))
                             Union(i, j);
                     }
@@ -363,7 +365,7 @@ static class PadCluster
         foreach (int i in sameBoxed)
             boxedPads.Add(layer[i]);
         var local = Group(boxedPads);
-        int n = InferPadCount(local, sameBoxed.Count);
+        int n = InferPadCount(local, boxedPads);
         var template = TemplatePads(boxedPads, local, n);
         var pool = new List<int>();
         for (int i = 0; i < layer.Count; i++)
@@ -465,28 +467,60 @@ static class PadCluster
         return bestI;
     }
 
-    static int InferPadCount(List<List<int>> local, int boxedCount)
+    static int InferPadCount(List<List<int>> local, IList<GraphicPad> boxedPads)
     {
-        if (local.Count == 0)
-            return Math.Max(1, boxedCount);
-        if (local.Count == 1)
-            return Math.Max(1, local[0].Count);
-        var freq = new Dictionary<int, int>();
-        int best = local[0].Count;
+        int boxedCount = boxedPads == null ? 0 : boxedPads.Count;
+        int best = 1;
         int bestN = 0;
-        foreach (var g in local)
+        if (local != null && local.Count > 0)
         {
-            int k = g.Count;
-            freq.TryGetValue(k, out int n);
-            n++;
-            freq[k] = n;
-            if (n > bestN || (n == bestN && k < best))
+            if (local.Count == 1)
+                best = Math.Max(1, local[0].Count);
+            else
             {
-                bestN = n;
-                best = k;
+                var freq = new Dictionary<int, int>();
+                best = local[0].Count;
+                foreach (var g in local)
+                {
+                    int k = g.Count;
+                    freq.TryGetValue(k, out int n);
+                    n++;
+                    freq[k] = n;
+                    if (n > bestN || (n == bestN && k < best))
+                    {
+                        bestN = n;
+                        best = k;
+                    }
+                }
             }
         }
+        else if (boxedCount > 0)
+            best = boxedCount;
+        if (best <= 1 && boxedCount >= 2 && boxedCount <= 4 && CompactFootprint(boxedPads))
+            return boxedCount;
         return Math.Max(1, best);
+    }
+
+    static bool CompactFootprint(IList<GraphicPad> pads)
+    {
+        if (pads == null || pads.Count < 2)
+            return false;
+        double maxd = 0;
+        double maxdim = 0;
+        for (int i = 0; i < pads.Count; i++)
+        {
+            var a = pads[i];
+            maxdim = Math.Max(maxdim, Math.Max(Math.Abs(a.W), Math.Abs(a.H)));
+            for (int j = i + 1; j < pads.Count; j++)
+            {
+                var b = pads[j];
+                double d = Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+                if (d > maxd)
+                    maxd = d;
+            }
+        }
+        double limit = Math.Min(CoordRangeMm, Math.Max(2.2, maxdim * 2.2));
+        return maxd <= limit + 1e-6;
     }
 
     static List<GraphicPad> TemplatePads(List<GraphicPad> boxedPads, List<List<int>> local, int n)

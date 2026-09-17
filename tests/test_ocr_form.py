@@ -89,7 +89,9 @@ def test_keep_one_panel_and_delete_selected():
 
 def test_pad_cluster_groups_nearby_same_size():
     assert "static class PadCluster" in CLUSTER
-    assert "dist > 2.55" in CLUSTER
+    assert "CoordRangeMm = 4.0" in CLUSTER
+    assert "dist > CoordRangeMm" in CLUSTER
+    assert "maxdim * 1.6 + 0.35" in CLUSTER
     assert "similar ? thresh : 1.15" in CLUSTER
     assert "PadCluster.Group" in MAIN
     assert "PadCluster.Bounds" in MAIN
@@ -100,6 +102,7 @@ def test_pad_cluster_groups_nearby_same_size():
     assert "(minX + maxX) / 2.0" in CLUSTER
     assert "void PadsObb(" in CLUSTER
     assert "PadsMainAngle" in CLUSTER
+    assert "CompactFootprint" in CLUSTER
 
     pads = [
         _Pad(0.0, 0.0, 0.6, 0.7),
@@ -109,6 +112,21 @@ def test_pad_cluster_groups_nearby_same_size():
     groups = _group(pads)
     sizes = sorted(len(g) for g in groups)
     assert sizes == [1, 2]
+
+
+def test_notched_chip_pads_pair_at_190mm():
+    """YuHua blue box: 1.3×0.9 notched pads 1.90mm apart are one 2-pin part."""
+    pads = [
+        _Pad(0.0, 0.0, 1.3, 0.9),
+        _Pad(0.0, 1.90, 1.3, 0.9),
+        _Pad(20.0, 0.0, 1.3, 0.9),
+        _Pad(20.0, 1.90, 1.3, 0.9),
+    ]
+    groups = _group(pads)
+    assert sorted(len(g) for g in groups) == [2, 2]
+    same = _extract_same(pads, boxed=[0, 1])
+    assert len(same) == 2
+    assert all(len(g) == 2 for g in same)
 
 
 class _Pad:
@@ -137,7 +155,7 @@ def _group(pads):
         for j in range(i + 1, n):
             b = pads[j]
             dist = ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5
-            if dist > 2.55:
+            if dist > 4.0:
                 continue
             aj = max(abs(b.W) * abs(b.H), 1e-6)
             similar = (
@@ -145,9 +163,9 @@ def _group(pads):
                 and min(abs(a.H), abs(b.H)) / max(abs(a.H), abs(b.H)) > 0.55
             ) or (min(ai, aj) / max(ai, aj) > 0.45)
             maxdim = max(abs(a.W), abs(a.H), abs(b.W), abs(b.H))
-            thresh = 1.75
+            thresh = 1.15
             if similar:
-                thresh = max(1.75, min(2.45, maxdim * 1.12 + 0.28))
+                thresh = min(4.0, max(1.75, maxdim * 1.6 + 0.35))
             if dist <= (thresh if similar else 1.15):
                 union(i, j)
     groups = {}
@@ -208,6 +226,15 @@ def _extract_same(pads, boxed):
     else:
         sizes = [len(g) for g in local]
         n = min(set(sizes), key=lambda k: (-sizes.count(k), k))
+    if n <= 1 and 2 <= len(boxed_pads) <= 4:
+        maxd = 0.0
+        maxdim = 0.0
+        for i, a in enumerate(boxed_pads):
+            maxdim = max(maxdim, abs(a.W), abs(a.H))
+            for b in boxed_pads[i + 1 :]:
+                maxd = max(maxd, ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5)
+        if maxd <= min(4.0, max(2.2, maxdim * 2.2)) + 1e-6:
+            n = len(boxed_pads)
     pool = [i for i, p in enumerate(pads) if _material_id(p.W, p.H) == best_key]
     return _group_same_size(pads, pool, n)
 

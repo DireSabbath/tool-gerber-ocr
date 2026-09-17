@@ -2,6 +2,7 @@ from gerber_ocr.gerview import (
     ANGLE_ERROR_DEG,
     ARRAY_ANGLE_ERROR_DEG,
     CHIP_PREFIX,
+    COORDINATE_RANGE_MM,
     PACKAGE_OPTIMIZE_LED_FIRST,
     SAME_MATERIAL_PAD_ALGO,
     array_angle_ok,
@@ -17,6 +18,7 @@ def test_gerview_config_constants():
     assert CHIP_PREFIX == "LCR"
     assert PACKAGE_OPTIMIZE_LED_FIRST is True
     assert SAME_MATERIAL_PAD_ALGO == 3
+    assert COORDINATE_RANGE_MM == 4.0
     assert ANGLE_ERROR_DEG == 0.02
     assert ARRAY_ANGLE_ERROR_DEG == 0.002
     assert array_angle_ok(0.001)
