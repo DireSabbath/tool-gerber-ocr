@@ -317,7 +317,7 @@ def save_preview_outputs(
 ) -> dict:
     from .export import dump_plc
     from .pad_geom import PAD_OVERLAY_OUTLINE_MAX, overlay_draw_kind, pad_overlay_prims
-    from .view_layers import COORD_NAME, compose_view, gerview_geom_text, layer_panel_labels
+    from .view_layers import COORD_NAME, compose_view, gerview_geom_text, layer_panel_labels, prefer_pad_layer_name
 
     wanted = set(products) if products else {"png", "meta", "layers", "plc", "pads", "cache", "faces"}
     if "layers" in wanted:
@@ -336,6 +336,7 @@ def save_preview_outputs(
         visible = bool(getattr(layer, "visible", True))
         if is_coord:
             visible = bool(getattr(layer, "visible", False))
+        color = str(getattr(layer, "hex_color", "") or "")
         layer_rows.append(
             {
                 "name": layer.name,
@@ -344,8 +345,10 @@ def save_preview_outputs(
                 "visible": visible,
                 "label": "" if is_coord else label,
                 "view_kind": "" if is_coord else str(getattr(layer, "view_kind", "") or ""),
+                "color": color,
             }
         )
+    front = prefer_pad_layer_name([row["name"] for row in layer_rows])
     meta = {
         "ppm": float(ppm),
         "origin": origin_l,
@@ -357,7 +360,7 @@ def save_preview_outputs(
         "notes": list(notes or []),
     }
     if "png" in wanted:
-        _atomic_png(compose_view(layers), out_png)
+        _atomic_png(compose_view(layers, front=front), out_png)
     if "meta" in wanted:
         out_png.with_suffix(".json").write_text(
             json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -376,18 +379,19 @@ def save_preview_outputs(
         layer_txt = []
         for row in layer_rows:
             layer_txt.append(
-                "{0}\t{1}\t{2}\t{3}\t{4}\t{5}".format(
+                "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}".format(
                     row["name"],
                     row["count"],
                     row["kind"],
                     1 if row["visible"] else 0,
                     row.get("label") or "",
                     row.get("view_kind") or "",
+                    row.get("color") or "",
                 )
             )
         _atomic_text(out_png.with_suffix(".layers"), "\n".join(layer_txt) + "\n")
     if "geom" in wanted:
-        _atomic_text(out_png.with_suffix(".geom"), gerview_geom_text(layers))
+        _atomic_text(out_png.with_suffix(".geom"), gerview_geom_text(layers, front=front))
     if "plc" in wanted:
         dump_plc(placements, out_png.with_suffix(".plc"))
     if "pads" in wanted:
@@ -566,7 +570,7 @@ def write_aa_tile(
 
     from PIL import Image
 
-    from .view_layers import compose_window, layer_vector_window
+    from .view_layers import compose_window, layer_vector_window, prefer_pad_layer_name
 
     dw = max(1, int(dest_size[0]))
     dh = max(1, int(dest_size[1]))
@@ -653,6 +657,9 @@ def write_aa_tile(
                 src_px=(ix0, iy0, ix1, iy1),
                 size=(dw, dh),
                 fast=bool(fast),
+                front=prefer_pad_layer_name(
+                    [str(getattr(L, "name", "") or "") for L in layers]
+                ),
             )
             if tile.size == (8, 8) and (dw > 8 or dh > 8):
                 raise RuntimeError("aa-vector-empty")

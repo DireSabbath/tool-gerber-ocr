@@ -106,6 +106,10 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     assert rows["top.gtl"][5] == "copper"
     assert rows["silk.gto"][5] == "silk"
     assert rows["mask.gts"][5] == "mask"
+    assert rows["paste.gtp"][6] == "#c100e0"
+    assert rows["silk.gto"][6] == "#ff7f73"
+    assert rows["top.gtl"][6] == "#ff7f73"
+    assert rows["mask.gts"][6] == "#c100e0"
     assert rows["paste.gtp"][4] == "\u9876\u5c42\u9521\u818f"
     assert rows["top.gtl"][4] == "\u9876\u5c42\u7ebf\u8def"
     assert rows["silk.gto"][4] == "\u9876\u5c42\u4e1d\u5370"
@@ -126,4 +130,31 @@ def test_layers_sidecar_view_kind_and_pads_skip_silk(tmp_path: Path) -> None:
     assert "top.gtl" in pad_layers
     assert "silk.gto" not in pad_layers
     assert "mask.gts" not in pad_layers
+
+
+def test_import_preview_puts_paste_on_top_of_silk(tmp_path: Path) -> None:
+    import numpy as np
+    from PIL import Image
+
+    body = "%FSLAX26Y26*%\n%MOMM*%\n%ADD10C,2.0*%\nD10*\nX0Y0D03*\nM02*\n"
+    gto = tmp_path / "silk.gto"
+    gtp = tmp_path / "paste.gtp"
+    gto.write_text(body, encoding="ascii")
+    gtp.write_text(body, encoding="ascii")
+    out = tmp_path / "preview.png"
+    write_preview([str(gto), str(gtp)], out, dpi=80)
+    rows = {}
+    for raw in out.with_suffix(".layers").read_text(encoding="utf-8").splitlines():
+        cols = raw.split("\t")
+        rows[cols[0]] = cols
+    assert rows["paste.gtp"][6] == "#c100e0"
+    assert rows["silk.gto"][6] == "#ff7f73"
+    geom = out.with_suffix(".geom").read_text(encoding="utf-8")
+    headers = [ln for ln in geom.splitlines() if ln.startswith("L\t")]
+    assert headers[-1].split("\t")[1] == "paste.gtp"
+    arr = np.array(Image.open(out).convert("RGB"))
+    salmon = int(((arr[:, :, 0] > arr[:, :, 2] + 10) & (arr[:, :, 0] > 80)).sum())
+    purple = int(((arr[:, :, 2] > arr[:, :, 0] + 10) & (arr[:, :, 2] > 80)).sum())
+    assert purple > salmon
+    assert purple > 20
 

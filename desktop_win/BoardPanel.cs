@@ -1179,10 +1179,8 @@ sealed class BoardPanel : Panel
         dest.CompositingMode = CompositingMode.SourceOver;
         dest.InterpolationMode = InterpolationMode.NearestNeighbor;
         dest.PixelOffsetMode = PixelOffsetMode.None;
-        foreach (var layer in _gerberLayers)
+        foreach (var layer in PaintGerberLayers())
         {
-            if (!layer.Visible || layer.Prims.Count == 0)
-                continue;
             using (var tg = Graphics.FromImage(_primScratch))
             {
                 tg.Clear(Color.Transparent);
@@ -1213,6 +1211,46 @@ sealed class BoardPanel : Panel
         dest.CompositingMode = oldComp;
         dest.InterpolationMode = oldInterp;
         dest.SmoothingMode = oldSmooth;
+    }
+
+    List<GerberDrawLayer> PaintGerberLayers()
+    {
+        var ordered = new List<GerberDrawLayer>();
+        if (_gerberLayers == null)
+            return ordered;
+        GerberDrawLayer? front = null;
+        foreach (var layer in _gerberLayers)
+        {
+            if (!layer.Visible || layer.Prims.Count == 0)
+                continue;
+            if (!string.IsNullOrEmpty(GraphicLayer)
+                && string.Equals(layer.Name, GraphicLayer, StringComparison.OrdinalIgnoreCase))
+            {
+                front = layer;
+                continue;
+            }
+            ordered.Add(layer);
+        }
+        if (front != null)
+            ordered.Add(front);
+        return ordered;
+    }
+
+    public bool TryGerberLayerRgb(string name, out int r, out int g, out int b)
+    {
+        r = g = b = 0;
+        if (_gerberLayers == null || string.IsNullOrEmpty(name))
+            return false;
+        foreach (var layer in _gerberLayers)
+        {
+            if (!string.Equals(layer.Name, name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            r = layer.R;
+            g = layer.G;
+            b = layer.B;
+            return true;
+        }
+        return false;
     }
 
     void DrawOneGerberPrim(Graphics g, GerberPrim p, float ox, float oy, int w, int h, Brush brush, Pen pen)

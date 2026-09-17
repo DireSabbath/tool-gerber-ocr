@@ -373,7 +373,6 @@ def test_layer_panel_labels_match_yuhua_roles():
 def test_ds2_gerview_geom_exports_all_native_prims():
     from gerber_ocr.view_layers import (
         GERVIEW_ALPHA,
-        GERVIEW_COPPER,
         GERVIEW_PASTE,
         build_view_layers,
         gerview_geom_text,
@@ -386,9 +385,10 @@ def test_ds2_gerview_geom_exports_all_native_prims():
     headers = [ln for ln in text.splitlines() if ln.startswith("L\t")]
     assert len(headers) == 3
     last = headers[-1].split("\t")
-    assert int(last[2]) == GERVIEW_COPPER[0]
-    assert int(last[3]) == GERVIEW_COPPER[1]
-    assert int(last[4]) == GERVIEW_COPPER[2]
+    assert "TP" in last[1]
+    assert int(last[2]) == GERVIEW_PASTE[0]
+    assert int(last[3]) == GERVIEW_PASTE[1]
+    assert int(last[4]) == GERVIEW_PASTE[2]
     assert int(last[5]) == GERVIEW_ALPHA
     silk = next(L for L in layers if L.view_kind == "silk")
     paste = next(L for L in layers if L.view_kind == "paste")
@@ -411,6 +411,35 @@ def test_ds2_gerview_geom_exports_all_native_prims():
     names = [h.split("\t")[1] for h in headers]
     assert any("SY" in n for n in names)
     assert any("TP" in n for n in names)
+    assert names[-1].endswith("TP.GBR") or "TP" in names[-1]
+
+
+def test_yuhua_current_layer_paints_on_top():
+    from gerber_ocr.view_layers import (
+        GERVIEW_PASTE,
+        GERVIEW_SILK,
+        ViewLayer,
+        compose_view,
+        prefer_pad_layer_name,
+    )
+
+    h, w = 20, 20
+    silk_m = np.zeros((h, w), dtype=bool)
+    silk_m[2:12, 2:12] = True
+    paste_m = np.zeros((h, w), dtype=bool)
+    paste_m[8:18, 8:18] = True
+    silk = ViewLayer("s", "silk.gto", "gerber", GERVIEW_SILK, mask=silk_m, view_kind="silk", alpha=255)
+    paste = ViewLayer("p", "paste.gtp", "gerber", GERVIEW_PASTE, mask=paste_m, view_kind="paste", alpha=255)
+    layers = [silk, paste]
+    covered = np.array(compose_view(layers, front=""))
+    assert tuple(int(x) for x in covered[10, 10]) == GERVIEW_SILK
+    imported = np.array(compose_view(layers, front=prefer_pad_layer_name(["silk.gto", "paste.gtp"])))
+    assert prefer_pad_layer_name(["silk.gto", "paste.gtp"]) == "paste.gtp"
+    assert tuple(int(x) for x in imported[10, 10]) == GERVIEW_PASTE
+    silk_front = np.array(compose_view(layers, front="silk.gto"))
+    assert tuple(int(x) for x in silk_front[10, 10]) == GERVIEW_SILK
+    assert tuple(int(x) for x in imported[15, 15]) == GERVIEW_PASTE
+    assert tuple(int(x) for x in imported[3, 3]) == GERVIEW_SILK
 
 
 def test_gerview_geom_circle_flash_is_c_not_polygon():
