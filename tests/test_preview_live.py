@@ -153,8 +153,9 @@ def test_import_preview_puts_paste_on_top_of_silk(tmp_path: Path) -> None:
     headers = [ln for ln in geom.splitlines() if ln.startswith("L\t")]
     assert headers[-1].split("\t")[1] == "paste.gtp"
     arr = np.array(Image.open(out).convert("RGB"))
-    salmon = int(((arr[:, :, 0] > arr[:, :, 2] + 10) & (arr[:, :, 0] > 80)).sum())
-    purple = int(((arr[:, :, 2] > arr[:, :, 0] + 10) & (arr[:, :, 2] > 80)).sum())
-    assert purple > salmon
-    assert purple > 20
+    lit = arr.reshape(-1, 3)
+    colors = {tuple(int(x) for x in c) for c in np.unique(lit, axis=0)}
+    # paste α177 over silk, not silk-last peach (218, 88, 127)
+    assert (188, 27, 180) in colors
+    assert (218, 88, 127) not in colors
 
