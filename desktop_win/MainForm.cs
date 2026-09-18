@@ -2013,6 +2013,7 @@ sealed class MainForm : Form
         var layer = new List<GraphicPad>();
         var boxed = new List<int>();
         var src = new List<GraphicPad>();
+        var boxedGps = new List<GraphicPad>();
         foreach (var gp in _board.GraphicPads)
         {
             if (!_board.PassesGraphicLayer(gp))
@@ -2022,7 +2023,10 @@ sealed class MainForm : Form
             if (_board.HasCrop && !_board.PassesCrop(gp.X, gp.Y))
                 continue;
             if (gp.Selected)
+            {
                 boxed.Add(layer.Count);
+                boxedGps.Add(gp);
+            }
             layer.Add(DisplayPad(gp));
             src.Add(gp);
         }
@@ -2086,7 +2090,8 @@ sealed class MainForm : Form
         }
         if (groups.Count > 0)
         {
-            SetAutoOriginFromSelected();
+            // YuHua 自动原点条件=选择的焊盘: the boxed nets, not every later match.
+            SetAutoOriginFromGraphicPads(boxedGps);
             ApplyCoordLayerVisible(true);
             _board.ShowLabels = false;
             _board.GraphicMode = LayerCanGrabPads(SelectedLayerName());
@@ -2103,7 +2108,8 @@ sealed class MainForm : Form
     GraphicPad DisplayPad(GraphicPad gp)
     {
         _board.PadDisplayXY(gp, out double x, out double y);
-        if (Math.Abs(x - gp.X) < 1e-12 && Math.Abs(y - gp.Y) < 1e-12)
+        bool sameXy = Math.Abs(x - gp.X) < 1e-12 && Math.Abs(y - gp.Y) < 1e-12;
+        if (sameXy)
             return gp;
         var copy = new GraphicPad
         {
@@ -2127,6 +2133,7 @@ sealed class MainForm : Form
                 pts[i] = new PointD(px, py);
             }
             copy.Pts = pts;
+            BoardPanel.PadLocalCenter(copy, out copy.X, out copy.Y);
         }
         return copy;
     }
@@ -2211,31 +2218,46 @@ sealed class MainForm : Form
     void SetAutoOriginFromSelected()
     {
         // YuHua 自动原点条件=选择的焊盘, 自动原点位置=左下, 设置原点坐标不跟随.
-        double minX = 1e18, minY = 1e18;
-        int n = 0;
+        var pads = new List<GraphicPad>();
         foreach (var gp in _board.GraphicPads)
         {
-            if (!gp.Selected)
+            if (gp.Selected)
+                pads.Add(gp);
+        }
+        if (pads.Count > 0)
+        {
+            SetAutoOriginFromGraphicPads(pads);
+            return;
+        }
+        double minX = 1e18, minY = 1e18;
+        int n = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected)
                 continue;
-            _board.PadDisplayXY(gp, out double wx, out double wy);
-            double hw = Math.Max(Math.Abs(gp.W), 0.05) / 2.0;
-            double hh = Math.Max(Math.Abs(gp.H), 0.05) / 2.0;
-            minX = Math.Min(minX, wx - hw);
-            minY = Math.Min(minY, wy - hh);
+            _board.CadWorld(p, out double wx, out double wy);
+            _board.CadBodySize(p, out double pw, out double ph);
+            minX = Math.Min(minX, wx - Math.Abs(pw) / 2.0);
+            minY = Math.Min(minY, wy - Math.Abs(ph) / 2.0);
             n++;
         }
         if (n == 0)
+            return;
+        _cadOx = minX;
+        _cadOy = minY;
+        LayoutStatusBar();
+    }
+
+    void SetAutoOriginFromGraphicPads(IList<GraphicPad> pads)
+    {
+        double minX = 1e18, minY = 1e18;
+        int n = 0;
+        foreach (var gp in pads)
         {
-            foreach (var p in _board.Parts)
-            {
-                if (!p.Selected)
-                    continue;
-                _board.CadWorld(p, out double wx, out double wy);
-                _board.CadBodySize(p, out double pw, out double ph);
-                minX = Math.Min(minX, wx - Math.Abs(pw) / 2.0);
-                minY = Math.Min(minY, wy - Math.Abs(ph) / 2.0);
-                n++;
-            }
+            _board.PadWorldExtent(gp, out double left, out double bottom, out _, out _);
+            minX = Math.Min(minX, left);
+            minY = Math.Min(minY, bottom);
+            n++;
         }
         if (n == 0)
             return;
@@ -2344,13 +2366,11 @@ sealed class MainForm : Form
         {
             if (!gp.Selected)
                 continue;
-            _board.PadDisplayXY(gp, out double wx, out double wy);
-            double hw = Math.Max(Math.Abs(gp.W), 0.05) / 2.0;
-            double hh = Math.Max(Math.Abs(gp.H), 0.05) / 2.0;
-            xmin = Math.Min(xmin, wx - hw);
-            ymin = Math.Min(ymin, wy - hh);
-            xmax = Math.Max(xmax, wx + hw);
-            ymax = Math.Max(ymax, wy + hh);
+            _board.PadWorldExtent(gp, out double left, out double bottom, out double right, out double top);
+            xmin = Math.Min(xmin, left);
+            ymin = Math.Min(ymin, bottom);
+            xmax = Math.Max(xmax, right);
+            ymax = Math.Max(ymax, top);
             n++;
         }
         return n > 0 && xmax - xmin > 0.05 && ymax - ymin > 0.05;
@@ -2937,7 +2957,12 @@ sealed class MainForm : Form
                     if (!double.TryParse(xy[1], NumberStyles.Float, CultureInfo.InvariantCulture, out py)) continue;
                     pts.Add(new PointD(px, py));
                 }
-                if (pts.Count >= 3) gp.Pts = pts.ToArray();
+                if (pts.Count >= 3)
+                {
+                    gp.Pts = pts.ToArray();
+                    // YuHua GerberNet.BoundingBox.ToCenter(), not D03 flash XY.
+                    BoardPanel.PadLocalCenter(gp, out gp.X, out gp.Y);
+                }
             }
             if (c.Length > 6) gp.Kind = c[6];
             if (IsTracePad(gp))

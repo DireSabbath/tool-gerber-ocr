@@ -8,11 +8,13 @@ def test_winforms_pad_select_source() -> None:
     assert "tkinter" not in src
     assert "GraphicLayer" in src
     assert "PassesGraphicLayer" in src
-    assert "gp.X >= mm.Left && gp.X <= mm.Right" in src
+    assert "gp.X >= mm.Left && gp.X <= mm.Right" not in src
+    assert "GraphicHitsMarquee" in src
     assert "marquee-miss" in src
     assert "pad-miss" in src
     hit = src[src.find("public static bool HitsGraphic") : src.find("static bool IsArrayCopy")]
-    assert "gp.Pts" not in hit
+    assert "ExtentHitsMarquee" in hit
+    assert "PadLocalExtent" in hit
     assert "HitsPad" not in hit
     main = Path("desktop_win/MainForm.cs").read_text(encoding="utf-8")
     assert "void SyncGraphicLayer" in main
@@ -101,7 +103,8 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "near.Selected = true" in extract
     assert "src[i].Selected = true" in extract
     assert "IsTracePad" in extract
-    assert "SetAutoOriginFromSelected" in extract
+    assert "SetAutoOriginFromGraphicPads" in extract
+    assert "boxedGps" in extract
     assert "inBox" not in extract
     assert "Math.Hypot" not in extract
     assert "Math.Sqrt" in main[main.find("BoardPart? FindPartNear") : main.find("int ExtractSelectedGraphics")]
@@ -117,20 +120,30 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     sel = src[src.find("public void SelectInMm") : src.find("PointF[] ScreenPoly")]
     assert 'ToolFlash?.Invoke("marquee-miss")' in sel
     assert 'ToolFlash?.Invoke("boxed-pads:"' in sel
+    assert "GraphicHitsMarquee" in sel
     hit = src[src.find("public static bool HitsGraphic") : src.find("static bool IsArrayCopy")]
-    assert "gp.X >= mm.Left && gp.X <= mm.Right && gp.Y >= mm.Top && gp.Y <= mm.Bottom" in hit
-    assert "HitsPad" not in hit
-    assert "gp.Pts" not in hit
+    assert "ExtentHitsMarquee" in hit
+    assert "PadLocalExtent" in hit
+    assert "gp.Pts" in src[src.find("public static void PadLocalExtent") : src.find("public static void PadLocalCenter")]
+    assert "gp.X >= mm.Left && gp.X <= mm.Right && gp.Y >= mm.Top && gp.Y <= mm.Bottom" not in hit
 
 
-def _hits_graphic_center(x, y, left, top, right, bottom) -> bool:
-    return left <= x <= right and top <= y <= bottom
+def _hits_graphic_bbox(x, y, w, h, left, top, right, bottom) -> bool:
+    """Mirror BoardPanel.HitsGraphic: YuHua BoundingBox ∩ marquee."""
+    min_x = x - abs(w) / 2.0
+    max_x = x + abs(w) / 2.0
+    min_y = y - abs(h) / 2.0
+    max_y = y + abs(h) / 2.0
+    return min_x <= right and max_x >= left and min_y <= bottom and max_y >= top
 
 
-def test_graphic_marquee_extracts_center_inside_box_only() -> None:
-    # Same rule as BoardPanel.HitsGraphic: only the pad center counts.
-    assert _hits_graphic_center(10.0, 10.0, 9.5, 9.5, 10.5, 10.5)
-    assert not _hits_graphic_center(10.0, 10.0, 11.0, 9.0, 14.0, 12.0)
+def test_graphic_marquee_hits_pad_bbox_not_center_only() -> None:
+    # 2x2mm pad at (10,10). A box that only clips the right edge still counts,
+    # matching YuHua Graphics.IsVisible(BoundingBox). A box that misses the body
+    # does not, even if it is nearby.
+    assert _hits_graphic_bbox(10.0, 10.0, 2.0, 2.0, 11.0, 9.0, 14.0, 12.0)
+    assert not _hits_graphic_bbox(10.0, 10.0, 2.0, 2.0, 11.05, 9.0, 14.0, 12.0)
+    assert _hits_graphic_bbox(10.0, 10.0, 2.0, 2.0, 9.5, 9.5, 10.5, 10.5)
 
 
 def _extract_selected(pads, existing, max_mm=0.2):

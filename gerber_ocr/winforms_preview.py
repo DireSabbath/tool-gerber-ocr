@@ -407,10 +407,17 @@ def save_preview_outputs(
             for prim in pad_overlay_prims(parsed_layer, skip_path=True):
                 ring = prim.poly[:PAD_OVERLAY_OUTLINE_MAX]
                 pts = ";".join("{0:.4f},{1:.4f}".format(x, y) for x, y in ring)
+                if ring:
+                    xs = [p[0] for p in ring]
+                    ys = [p[1] for p in ring]
+                    cx = (min(xs) + max(xs)) / 2.0
+                    cy = (min(ys) + max(ys)) / 2.0
+                else:
+                    cx, cy = prim.x, prim.y
                 pad_lines.append(
                     "{0:.4f}\t{1:.4f}\t{2:.4f}\t{3:.4f}\t{4}\t{5}\t{6}".format(
-                        prim.x,
-                        prim.y,
+                        cx,
+                        cy,
                         prim.w,
                         prim.h,
                         layer.name,

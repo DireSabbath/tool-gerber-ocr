@@ -66,11 +66,31 @@ def test_auto_origin_lower_left_of_selected() -> None:
     assert "void SetAutoOriginFromSelected()" in MAIN
     assert "_cadOx = minX" in MAIN
     assert "_cadOy = minY" in MAIN
-    assert "PadDisplayXY" in MAIN[MAIN.find("void SetAutoOriginFromSelected") : MAIN.find("void DeleteSelParts")]
+    origin = MAIN[MAIN.find("void SetAutoOriginFromSelected") : MAIN.find("void DeleteSelParts")]
+    assert "SetAutoOriginFromGraphicPads" in origin
+    assert "PadWorldExtent" in origin
     pads = [_Pad(11.72, 9.93, 1.0, 1.0), _Pad(0.0, 23.07, 1.0, 1.0), _Pad(9.55, 0.0, 1.0, 1.0)]
     ox, oy = _auto_origin_pads(pads)
     assert abs(ox - (0.0 - 0.5)) < 1e-9
     assert abs(oy - (0.0 - 0.5)) < 1e-9
+
+
+def test_extract_origin_uses_boxed_pads_not_all_matches() -> None:
+    """YuHua 自动原点条件=选择的焊盘: boxed nets, not every later same-size hit."""
+    extract = MAIN[MAIN.find("int ExtractSelectedGraphics") : MAIN.find("GraphicPad DisplayPad")]
+    assert "boxedGps" in extract
+    assert "SetAutoOriginFromGraphicPads(boxedGps)" in extract
+    assert "SetAutoOriginFromSelected();" not in extract
+    boxed = [_Pad(10.0, 10.0, 1.0, 1.0), _Pad(11.9, 10.0, 1.0, 1.0)]
+    matches = boxed + [_Pad(10.0, -90.0, 1.0, 1.0), _Pad(11.9, -90.0, 1.0, 1.0)]
+    ox, oy = _auto_origin_pads(boxed)
+    all_ox, all_oy = _auto_origin_pads(matches)
+    assert abs(ox - 9.5) < 1e-9
+    assert abs(oy - 9.5) < 1e-9
+    assert all_oy < oy - 50
+    ax, ay = _aabb_center(boxed)
+    assert abs((ax - ox) - 1.45) < 1e-9
+    assert abs((ay - oy) - 0.5) < 1e-9
 
 
 def test_extract_skips_trace_pads_and_sets_origin() -> None:
@@ -78,7 +98,7 @@ def test_extract_skips_trace_pads_and_sets_origin() -> None:
     assert "IsTracePad" in extract
     assert "skip_path=True" in PREVIEW or "skip_path=True" in PREVIEW.replace(" ", "")
     assert 'pad_overlay_prims(parsed_layer, skip_path=True)' in PREVIEW
-    assert "SetAutoOriginFromSelected" in extract
+    assert "SetAutoOriginFromGraphicPads" in extract
     pads = [_Pad(0, 0, 0.8, 0.8, "C"), _Pad(1.2, 0, 0.8, 0.8, "path"), _Pad(1.2, 0, 0.8, 0.8, "C")]
     kept = [p for p in pads if p.Kind.lower() != "path"]
     assert len(kept) == 2
@@ -128,6 +148,12 @@ def test_layer_list_shows_yuhua_names_in_sidecar(tmp_path: Path) -> None:
     assert rows["board.gtp"][4] == "\u9876\u5c42\u9521\u818f"
     assert rows["board.gto"][4] == "\u9876\u5c42\u4e1d\u5370"
     assert 'cols.Length > 4 && cols[4].Length > 0 ? cols[4] : key' in MAIN
+
+
+def test_load_graphics_uses_bbox_tocenter() -> None:
+    load = MAIN[MAIN.find("void LoadGraphics") : MAIN.find("static string GraphicPadKey")]
+    assert "PadLocalCenter" in load
+    assert "ToCenter" in load
 
 
 def test_hud_relative_uses_cad_origin_after_extract() -> None:

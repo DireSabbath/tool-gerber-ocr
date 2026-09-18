@@ -2044,8 +2044,7 @@ sealed class BoardPanel : Panel
                     if (!add) gp.Selected = false;
                     continue;
                 }
-                PadDisplayXY(gp, out double px, out double py);
-                bool hit = px >= mm.Left && px <= mm.Right && py >= mm.Top && py <= mm.Bottom;
+                bool hit = GraphicHitsMarquee(gp, mm);
                 gp.Selected = hit || (add && gp.Selected);
                 if (hit) n++;
                 if (gp.Selected) total++;
@@ -2203,11 +2202,103 @@ sealed class BoardPanel : Panel
     }
 
     /// <summary>
-    /// smt-mes: left-drag marquee hits a pad only when its center is inside the box.
+    /// YuHua / GerberVS BoundingBox of a pad: outline AABB, else aperture around flash XY.
+    /// ToCenter = midpoint of this box.
+    /// </summary>
+    public static void PadLocalExtent(
+        GraphicPad gp,
+        out double minX,
+        out double minY,
+        out double maxX,
+        out double maxY)
+    {
+        if (gp.Pts != null && gp.Pts.Length >= 3)
+        {
+            minX = maxX = gp.Pts[0].X;
+            minY = maxY = gp.Pts[0].Y;
+            for (int i = 1; i < gp.Pts.Length; i++)
+            {
+                double x = gp.Pts[i].X, y = gp.Pts[i].Y;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+            return;
+        }
+        double hw = Math.Max(Math.Abs(gp.W), 0.05) / 2.0;
+        double hh = Math.Max(Math.Abs(gp.H), 0.05) / 2.0;
+        minX = gp.X - hw;
+        maxX = gp.X + hw;
+        minY = gp.Y - hh;
+        maxY = gp.Y + hh;
+    }
+
+    /// <summary>YuHua BoundingBox.ToCenter: AABB midpoint, not D03 flash XY.</summary>
+    public static void PadLocalCenter(GraphicPad gp, out double x, out double y)
+    {
+        PadLocalExtent(gp, out double minX, out double minY, out double maxX, out double maxY);
+        x = (minX + maxX) / 2.0;
+        y = (minY + maxY) / 2.0;
+    }
+
+    public void PadWorldExtent(
+        GraphicPad gp,
+        out double minX,
+        out double minY,
+        out double maxX,
+        out double maxY)
+    {
+        var xf = LayerXformOf(gp.Layer);
+        if (gp.Pts != null && gp.Pts.Length >= 3)
+        {
+            minX = minY = 1e18;
+            maxX = maxY = -1e18;
+            for (int i = 0; i < gp.Pts.Length; i++)
+            {
+                double wx = gp.Pts[i].X, wy = gp.Pts[i].Y;
+                XformWorld(xf, ref wx, ref wy);
+                if (wx < minX) minX = wx;
+                if (wx > maxX) maxX = wx;
+                if (wy < minY) minY = wy;
+                if (wy > maxY) maxY = wy;
+            }
+            return;
+        }
+        PadDisplayXY(gp, out double x, out double y);
+        double hw = Math.Max(Math.Abs(gp.W), 0.05) / 2.0;
+        double hh = Math.Max(Math.Abs(gp.H), 0.05) / 2.0;
+        minX = x - hw;
+        maxX = x + hw;
+        minY = y - hh;
+        maxY = y + hh;
+    }
+
+    static bool ExtentHitsMarquee(
+        double minX,
+        double minY,
+        double maxX,
+        double maxY,
+        RectangleF mm)
+    {
+        // YuHua ObjectInSelectedRegion(..., IsSpecialPad=true): Graphics.IsVisible
+        // on BoundingBox.ToRectangle — AABB ∩ marquee, not flash-center-only.
+        return minX <= mm.Right && maxX >= mm.Left && minY <= mm.Bottom && maxY >= mm.Top;
+    }
+
+    public bool GraphicHitsMarquee(GraphicPad gp, RectangleF mm)
+    {
+        PadWorldExtent(gp, out double minX, out double minY, out double maxX, out double maxY);
+        return ExtentHitsMarquee(minX, minY, maxX, maxY, mm);
+    }
+
+    /// <summary>
+    /// YuHua ObjectInSelectedRegion IsSpecialPad: pad BoundingBox intersects the box.
     /// </summary>
     public static bool HitsGraphic(GraphicPad gp, RectangleF mm)
     {
-        return gp.X >= mm.Left && gp.X <= mm.Right && gp.Y >= mm.Top && gp.Y <= mm.Bottom;
+        PadLocalExtent(gp, out double minX, out double minY, out double maxX, out double maxY);
+        return ExtentHitsMarquee(minX, minY, maxX, maxY, mm);
     }
 
     static bool IsArrayCopy(string name)

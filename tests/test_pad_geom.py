@@ -157,12 +157,14 @@ def test_layer_prims_include_flash_poly_and_path():
     assert prim_hits_rect(flash, 0.9, 0.9, 1.1, 1.1)
 
 
-def test_prim_marquee_is_center_only():
+def test_prim_marquee_uses_bbox_intersection():
     from gerber_ocr.pad_geom import LayerPrim, rect_poly
 
     flash = LayerPrim("flash", 0.0, 0.0, 2.0, 0.6, rect_poly(0.0, 0.0, 2.0, 0.6))
-    assert not prim_hits_rect(flash, 0.4, -0.4, 1.1, 0.4)
+    # Right-edge clip: center is outside, BoundingBox still overlaps.
+    assert prim_hits_rect(flash, 0.4, -0.4, 1.1, 0.4)
     assert prim_hits_rect(flash, -0.1, -0.1, 0.1, 0.1)
+    assert not prim_hits_rect(flash, 1.01, -0.4, 1.4, 0.4)
 
 
 def test_long_draw_is_not_a_pad_prim():
