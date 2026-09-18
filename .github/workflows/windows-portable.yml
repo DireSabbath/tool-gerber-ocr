@@ -2,11 +2,10 @@ name: windows-portable
 
 permissions:
   contents: write
-  actions: write
 
-# Agent branches used to pack on every push and burn Windows minutes.
-# When the Actions spending limit is hit, those jobs fail to start and turn the
-# PR red. Pack only on main or a manual run; restore billing then "Run workflow".
+# Merge to main republishes GerberOCR-windows.zip. Linux already cross-builds
+# the Windows portable tree (same as pack/publish_rolling.py on a cloud agent).
+# the Actions spending limit is hit. Agent branches are excluded on purpose.
 on:
   workflow_dispatch:
   push:
@@ -21,22 +20,8 @@ on:
 # GitHub Release asset instead: tag windows-portable.
 
 jobs:
-  reclaim:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Delete other artifacts and completed workflow runs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python pack/purge_github_artifacts.py
-
   pack:
-    needs: reclaim
-    if: always() && needs.reclaim.result != 'cancelled'
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -46,24 +31,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - name: Publish WinForms viewer
-        run: dotnet publish desktop_win/GerberOcr.Desktop.csproj -c Release -o desktop_win/publish
-      - name: Build portable folder
-        run: python pack/build_windows_portable.py
-      - name: Confirm zip exists
-        shell: pwsh
-        run: |
-          if (-not (Test-Path dist/GerberOCR-windows.zip)) { throw "missing zip" }
-      - name: Smoke with bundled python.exe (no system Python)
-        working-directory: dist/GerberOCR-windows
-        shell: cmd
-        run: |
-          set "PATH=%SystemRoot%\system32;%SystemRoot%"
-          set "PYTHONHOME="
-          set "PYTHONPATH="
-          where python 2>nul || echo no-system-python
-          GerberOCR-smoke.cmd
-      - name: Publish zip to rolling GitHub Release
+      - name: Build and publish rolling zip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python pack/publish_github_release.py dist/GerberOCR-windows.zip
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+        run: python pack/publish_rolling.py

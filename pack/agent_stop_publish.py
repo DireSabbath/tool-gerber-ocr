@@ -1,9 +1,10 @@
-"""Cursor ``stop`` hook: cloud agents publish the rolling Windows zip.
+"""Publish the rolling Windows zip after main moves, not at task end.
 
-GitHub Actions ``windows-portable`` is limited to ``main`` and currently fails
-when the Windows runner quota is exhausted. Cloud agents already have
-``python pack/publish_rolling.py``; this hook asks them to run it when a turn
-ends with unpublished desktop/pack changes.
+GitHub Actions ``windows-portable`` runs ``python pack/publish_rolling.py``
+on every product push to ``main`` (Linux cross-build). Private-repo spending
+limits often kill that job before a runner starts. Cloud agents then pack
+``origin/main`` via this hook: ``sessionStart`` injects context, ``stop``
+queues a follow-up so the zip matches the merged commit.
 """
 
 from __future__ import annotations
@@ -33,10 +34,11 @@ PRODUCT_FILES = {
 }
 
 FOLLOWUP = (
-    "云端收尾自动打包：在仓库根目录运行 python pack/publish_rolling.py，"
-    "把 dist/GerberOCR-windows.zip 覆盖到 GitHub Release 标签 windows-portable。"
-    "不要改功能。若 gerber_ocr/desktop_win/pack 还有未提交改动，先 commit 并 push 再打包。"
-    "不要走 GitHub Actions windows-portable。成功后只汇报 Release 链接。"
+    "main 已有未发布的产品提交。立刻在仓库根目录运行 "
+    "python pack/publish_rolling.py --ref origin/main ，"
+    "把合进 main 的 dist/GerberOCR-windows.zip 覆盖到 GitHub Release 标签 windows-portable。"
+    "不要改功能，不要等任务再结束一次。"
+    "不要走 GitHub Actions windows-portable（额度经常起不来）。成功后只汇报 Release 链接。"
 )
 
 
@@ -85,37 +87,43 @@ def asked_for_head(asked: str, head: str, conversation_id: str) -> bool:
     return _same_sha(text, head)
 
 
+def hook_event_name(payload: dict) -> str:
+    return str(payload.get("hook_event_name") or payload.get("event") or "").strip()
+
+
 def decide(
     *,
     status: str,
     loop_count: int,
     cloud: bool,
-    head: str,
+    main_sha: str,
     published_sha: str,
     asked_sha: str,
     product_changed: bool,
     unmerged: bool,
     conversation_id: str = "",
+    event: str = "",
 ) -> dict:
-    """Return the stop-hook JSON object (possibly with followup_message)."""
+    """Return hook JSON (followup_message or additional_context)."""
     if not cloud:
         return {}
-    if status != "completed":
+    if status in {"aborted", "error"}:
         return {}
     if unmerged:
         return {}
     if loop_count >= 10:
         return {}
-    head = (head or "").strip()
-    if not head:
+    main_sha = (main_sha or "").strip()
+    if not main_sha:
         return {}
-    if _same_sha(head, published_sha):
+    if _same_sha(main_sha, published_sha):
         return {}
-    if asked_for_head(asked_sha, head, conversation_id) and loop_count >= 2:
+    if asked_for_head(asked_sha, main_sha, conversation_id) and loop_count >= 2:
         return {}
     if not product_changed:
         return {}
-    return {"followup_message": FOLLOWUP}
+    key = "additional_context" if event == "sessionStart" else "followup_message"
+    return {key: FOLLOWUP}
 
 
 def _git(args: list[str]) -> str:
@@ -127,13 +135,6 @@ def _git(args: list[str]) -> str:
     ).strip()
 
 
-def git_head() -> str:
-    try:
-        return _git(["rev-parse", "HEAD"])
-    except (OSError, subprocess.CalledProcessError):
-        return ""
-
-
 def git_unmerged() -> bool:
     try:
         return bool(_git(["diff", "--name-only", "--diff-filter=U"]))
@@ -141,41 +142,38 @@ def git_unmerged() -> bool:
         return False
 
 
-def git_changed_names(*rev: str) -> list[str]:
+def git_changed_names(*rev: str) -> list[str] | None:
     args = ["diff", "--name-only", *rev]
     try:
         out = _git(args)
     except (OSError, subprocess.CalledProcessError):
-        return []
+        return None
     return [ln.strip() for ln in out.splitlines() if ln.strip()]
 
 
-def git_dirty_names() -> list[str]:
+def git_origin_main() -> str:
     try:
-        out = _git(["status", "--porcelain"])
+        _git(["fetch", "origin", "main"])
     except (OSError, subprocess.CalledProcessError):
-        return []
-    names = []
-    for ln in out.splitlines():
-        if len(ln) < 4:
-            continue
-        path = ln[3:].strip()
-        if " -> " in path:
-            path = path.split(" -> ", 1)[1]
-        names.append(path)
-    return names
+        pass
+    try:
+        return _git(["rev-parse", "origin/main"])
+    except (OSError, subprocess.CalledProcessError):
+        return ""
 
 
-def product_changed(head: str, published_sha: str) -> bool:
-    names: list[str] = []
-    names.extend(git_dirty_names())
-    if published_sha:
-        names.extend(git_changed_names(published_sha, head))
-    else:
-        for base in ("origin/main", "main"):
-            names.extend(git_changed_names(base, head))
-            if names:
-                break
+def product_changed(main_sha: str, published_sha: str) -> bool:
+    main_sha = (main_sha or "").strip()
+    published_sha = (published_sha or "").strip()
+    if not main_sha:
+        return False
+    if not published_sha:
+        return True
+    if _same_sha(main_sha, published_sha):
+        return False
+    names = git_changed_names(published_sha, main_sha)
+    if names is None:
+        return True
     return any(is_product_path(n) for n in names)
 
 
@@ -216,7 +214,8 @@ def hook_output(payload: dict) -> dict:
         loop_count = int(payload.get("loop_count") or 0)
     except (TypeError, ValueError):
         loop_count = 0
-    head = git_head()
+    event = hook_event_name(payload)
+    main_sha = git_origin_main()
     published = read_published_sha()
     asked = read_stamp(ASKED_STAMP)
     conv = str(os.environ.get("CURSOR_CONVERSATION_ID") or "").strip()
@@ -224,15 +223,16 @@ def hook_output(payload: dict) -> dict:
         status=status,
         loop_count=loop_count,
         cloud=is_cloud_agent(),
-        head=head,
+        main_sha=main_sha,
         published_sha=published,
         asked_sha=asked,
-        product_changed=product_changed(head, published),
+        product_changed=product_changed(main_sha, published),
         unmerged=git_unmerged(),
         conversation_id=conv,
+        event=event,
     )
-    if out.get("followup_message") and head:
-        write_stamp(ASKED_STAMP, f"{conv} {head}".strip())
+    if (out.get("followup_message") or out.get("additional_context")) and main_sha:
+        write_stamp(ASKED_STAMP, f"{conv} {main_sha}".strip())
     return out
 
 
