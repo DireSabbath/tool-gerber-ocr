@@ -18,6 +18,8 @@ static class PadCluster
     /// so a 1.78mm row neighbor is not treated as the 1.90mm pin pitch.
     /// </summary>
     public const double PairTolMm = 0.10;
+    /// <summary>GerViewConfig 斜角度误差 0.02°.</summary>
+    public const double AngleErrorDeg = 0.02;
     public static List<List<int>> Group(IList<GraphicPad> pads)
     {
         int n = pads.Count;
@@ -379,6 +381,209 @@ static class PadCluster
                 pool.Add(i);
         }
         return GroupSameSize(layer, pool, n, template);
+    }
+
+    /// <summary>
+    /// YuHua「选择相同焊盘」: highlight every pad that ExtractSame would group,
+    /// without creating coordinates.
+    /// </summary>
+    public static List<int> SelectSame(IList<GraphicPad> layer, IList<int> boxed)
+    {
+        var hit = new List<int>();
+        foreach (var g in ExtractSame(layer, boxed))
+        {
+            foreach (int i in g)
+            {
+                if (!hit.Contains(i))
+                    hit.Add(i);
+            }
+        }
+        if (hit.Count > 0)
+            return hit;
+        if (layer == null || boxed == null || boxed.Count == 0)
+            return hit;
+        int seed = DominantBoxed(layer, boxed);
+        if (seed < 0)
+            return hit;
+        long key = MaterialId(layer[seed].W, layer[seed].H);
+        for (int i = 0; i < layer.Count; i++)
+        {
+            if (MaterialId(layer[i].W, layer[i].H) == key)
+                hit.Add(i);
+        }
+        return hit;
+    }
+
+    /// <summary>
+    /// YuHua 提取斜角度相同焊盘坐标. algo=1: 90° multiples of the boxed
+    /// template (0/90/180/270). algo=2: any rotation that maps the template
+    /// onto unused same-size pads (斜角度误差 0.02° when snapping).
+    /// </summary>
+    public static List<List<int>> ExtractOblique(IList<GraphicPad> layer, IList<int> boxed, int algo)
+    {
+        var outg = new List<List<int>>();
+        if (layer == null || boxed == null || boxed.Count == 0 || layer.Count == 0)
+            return outg;
+        int seed = DominantBoxed(layer, boxed);
+        if (seed < 0)
+            return outg;
+        long key = MaterialId(layer[seed].W, layer[seed].H);
+        var sameBoxed = new List<int>();
+        foreach (int i in boxed)
+        {
+            if (i < 0 || i >= layer.Count)
+                continue;
+            if (MaterialId(layer[i].W, layer[i].H) == key)
+                sameBoxed.Add(i);
+        }
+        if (sameBoxed.Count == 0)
+            return outg;
+        var boxedPads = new List<GraphicPad>(sameBoxed.Count);
+        foreach (int i in sameBoxed)
+            boxedPads.Add(layer[i]);
+        var local = Group(boxedPads);
+        int n = InferPadCount(local, boxedPads);
+        var template = TemplatePads(boxedPads, local, n);
+        var pool = new List<int>();
+        for (int i = 0; i < layer.Count; i++)
+        {
+            if (MaterialId(layer[i].W, layer[i].H) == key)
+                pool.Add(i);
+        }
+        if (n <= 1)
+            return GroupSameSize(layer, pool, n, template);
+        if (template == null || template.Count != n)
+            return GroupSameSize(layer, pool, n, template);
+        return GroupByOblique(layer, pool, n, template, algo <= 1 ? 1 : 2);
+    }
+
+    static List<List<int>> GroupByOblique(
+        IList<GraphicPad> pads,
+        IList<int> idxs,
+        int n,
+        IList<GraphicPad> template,
+        int algo)
+    {
+        var groups = new List<List<int>>();
+        var used = new HashSet<int>();
+        var origin = template[0];
+        var offsets = new PointD[n - 1];
+        for (int k = 1; k < n; k++)
+            offsets[k - 1] = new PointD(template[k].X - origin.X, template[k].Y - origin.Y);
+        if (algo == 1)
+        {
+            foreach (int seed in idxs)
+            {
+                if (used.Contains(seed))
+                    continue;
+                var g = MatchTemplateTurns(pads, idxs, used, seed, offsets, n, 4);
+                if (g == null)
+                    continue;
+                foreach (int i in g)
+                    used.Add(i);
+                groups.Add(g);
+            }
+            return groups;
+        }
+        foreach (int seed in idxs)
+        {
+            if (used.Contains(seed))
+                continue;
+            var g = MatchTemplateAnyAngle(pads, idxs, used, seed, offsets, n);
+            if (g == null)
+                continue;
+            foreach (int i in g)
+                used.Add(i);
+            groups.Add(g);
+        }
+        return groups;
+    }
+
+    static List<int>? MatchTemplateTurns(
+        IList<GraphicPad> pads,
+        IList<int> idxs,
+        HashSet<int> used,
+        int seed,
+        PointD[] offsets,
+        int n,
+        int turns)
+    {
+        for (int t = 0; t < turns; t++)
+        {
+            double ca = 0, sa = 0;
+            if (t == 0) { ca = 1; sa = 0; }
+            else if (t == 1) { ca = 0; sa = 1; }
+            else if (t == 2) { ca = -1; sa = 0; }
+            else { ca = 0; sa = -1; }
+            var g = new List<int>(n) { seed };
+            var taken = new HashSet<int> { seed };
+            bool ok = true;
+            foreach (var o in offsets)
+            {
+                double tx = pads[seed].X + ca * o.X - sa * o.Y;
+                double ty = pads[seed].Y + sa * o.X + ca * o.Y;
+                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm);
+                if (hit < 0)
+                {
+                    ok = false;
+                    break;
+                }
+                g.Add(hit);
+                taken.Add(hit);
+            }
+            if (ok)
+                return g;
+        }
+        return null;
+    }
+
+    static List<int>? MatchTemplateAnyAngle(
+        IList<GraphicPad> pads,
+        IList<int> idxs,
+        HashSet<int> used,
+        int seed,
+        PointD[] offsets,
+        int n)
+    {
+        if (offsets.Length == 0)
+            return new List<int> { seed };
+        var o0 = offsets[0];
+        double tmplLen = Math.Sqrt(o0.X * o0.X + o0.Y * o0.Y);
+        if (tmplLen < 1e-9)
+            return MatchTemplateTurns(pads, idxs, used, seed, offsets, n, 4);
+        double tmplAng = Math.Atan2(o0.Y, o0.X);
+        foreach (int j in idxs)
+        {
+            if (j == seed || used.Contains(j))
+                continue;
+            double dx = pads[j].X - pads[seed].X;
+            double dy = pads[j].Y - pads[seed].Y;
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (Math.Abs(len - tmplLen) > PairTolMm)
+                continue;
+            double ang = Math.Atan2(dy, dx) - tmplAng;
+            double ca = Math.Cos(ang), sa = Math.Sin(ang);
+            var g = new List<int>(n) { seed, j };
+            var taken = new HashSet<int> { seed, j };
+            bool ok = true;
+            for (int k = 1; k < offsets.Length; k++)
+            {
+                var o = offsets[k];
+                double tx = pads[seed].X + ca * o.X - sa * o.Y;
+                double ty = pads[seed].Y + sa * o.X + ca * o.Y;
+                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm);
+                if (hit < 0)
+                {
+                    ok = false;
+                    break;
+                }
+                g.Add(hit);
+                taken.Add(hit);
+            }
+            if (ok)
+                return g;
+        }
+        return MatchTemplateTurns(pads, idxs, used, seed, offsets, n, 4);
     }
 
     public static List<List<int>> GroupSameSize(

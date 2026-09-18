@@ -220,8 +220,7 @@ def write_launchers(folder: Path) -> None:
         "  4. \u70b9\u300c\u5bfc\u51fa\u300d\uff0c\u9762\u522b\u9009 T\uff0c\u9009\u4e00\u4e2a\u6587\u4ef6\u5939\uff0c\u5f97\u5230 CSV / Excel / \u4f4d\u53f7\u56fe PDF\u3002\r\n"
         "\r\n"
         "\u6362\u677f\uff1a\u70b9\u300c\u6253\u5f00\u6587\u4ef6\u300d\u9009\u53e6\u4e00\u5957 Gerber\u3002\r\n"
-        "\u547d\u4ee4\u884c\uff08\u5728\u672c\u6587\u4ef6\u5939\u6253\u5f00 cmd\uff09\uff1a\r\n"
-        "  runtime\\python.exe -m gerber_ocr run DS2L02196A -o out\r\n"
+        "\u53ea\u6709\u684c\u9762\u7a97\u53e3\uff0c\u6ca1\u6709\u7528\u6237\u9762\u547d\u4ee4\u884c\u6279\u5904\u7406\u3002\r\n"
     )
     (folder / README_NAME).write_bytes(b"\xef\xbb\xbf" + readme.encode("utf-8"))
 

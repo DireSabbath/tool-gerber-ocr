@@ -257,7 +257,7 @@ def match_char(bin_img: np.ndarray) -> tuple[str, float]:
 _tls = threading.local()
 _OCR_EXEC: ThreadPoolExecutor | None = None
 _OCR_EXEC_LOCK = threading.Lock()
-_OCR_WORKERS = max(1, min(8, os.cpu_count() or 2))
+_OCR_WORKERS = max(1, min(12, os.cpu_count() or 2))
 
 
 def _ocr_workers() -> int:
@@ -364,6 +364,76 @@ def _rapid_detect_many(images: list[np.ndarray]) -> list[list[tuple[str, float, 
 SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0, 270.0)
 
 
+def _prep_ocr_gray(gray: np.ndarray) -> np.ndarray:
+    """Contrast + unsharp so RapidOCR beats YuHua's stock rec on thin silk."""
+    if gray.size == 0 or int(gray.max()) == 0:
+        return gray
+    g = gray if gray.dtype == np.uint8 else np.clip(gray, 0, 255).astype(np.uint8)
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    g = clahe.apply(g)
+    blur = cv2.GaussianBlur(g, (0, 0), 1.0)
+    sharp = cv2.addWeighted(g, 1.6, blur, -0.6, 0)
+    return np.clip(sharp, 0, 255).astype(np.uint8)
+
+
+def _angle_delta(a: float, b: float) -> float:
+    d = abs((float(a) - float(b) + 180.0) % 360.0 - 180.0)
+    return d
+
+
+def _silk_oblique_angles(silk) -> list[float]:
+    extra: list[float] = []
+    regions = list(getattr(silk, "regions", ()) or ())
+    flashes = list(getattr(silk, "flashes", ()) or ())
+    blobs = []
+    for r in regions:
+        pts = getattr(r, "points", None) or ()
+        if len(pts) >= 2:
+            blobs.append(pts)
+    for f in flashes:
+        outline = getattr(f, "outline", None) or ()
+        if len(outline) >= 2:
+            x = float(getattr(f, "x", 0.0) or 0.0)
+            y = float(getattr(f, "y", 0.0) or 0.0)
+            blobs.append([(x + float(p[0]), y + float(p[1])) for p in outline])
+    for pts in blobs:
+        best = 0.0
+        ang = 0.0
+        n = len(pts)
+        for i in range(n):
+            x0, y0 = float(pts[i][0]), float(pts[i][1])
+            x1, y1 = float(pts[(i + 1) % n][0]), float(pts[(i + 1) % n][1])
+            d = (x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)
+            if d > best:
+                best = d
+                ang = (np.degrees(np.arctan2(y1 - y0, x1 - x0)) + 360.0) % 180.0
+        if best < 0.16:
+            continue
+        if min(_angle_delta(ang, 0.0), _angle_delta(ang, 90.0)) <= 8.0:
+            continue
+        extra.append(float(ang))
+        extra.append(float((ang + 180.0) % 360.0))
+    uniq: list[float] = []
+    for a in extra:
+        if all(_angle_delta(a, b) > 8.0 for b in uniq):
+            uniq.append(a)
+    return uniq[:8]
+
+
+def silk_preferred_angles(silk=None) -> tuple[float, ...]:
+    """Cardinal always; skip 15° when silk geometry is axis-aligned; add real oblique."""
+    out = [0.0, 90.0, 180.0, 270.0]
+    extra = _silk_oblique_angles(silk) if silk is not None else [15.0]
+    if silk is None:
+        extra = [15.0]
+    elif not extra:
+        extra = []
+    for a in extra:
+        if all(_angle_delta(a, b) > 8.0 for b in out):
+            out.append(float(a))
+    return tuple(out)
+
+
 def _rotate_gray(gray: np.ndarray, angle: float) -> tuple[np.ndarray, np.ndarray | None]:
     """逆时针旋转白底图。90° 倍数用无损 rot90，其余仿射并扩展画布。"""
     ang = float(angle) % 360.0
@@ -427,7 +497,7 @@ def _tokens_from_rapid(
 ) -> list[tuple[str, float, float, float, float, float, float]]:
     out: list[tuple[str, float, float, float, float, float, float]] = []
     for text, score, box in rec:
-        if score < 0.42:
+        if score < 0.38:
             continue
         xs = [p[0] for p in box]
         ys = [p[1] for p in box]
@@ -464,6 +534,7 @@ def _enqueue_gray_angles(
 ) -> tuple[list[np.ndarray], list[tuple]]:
     if gray.size == 0 or gray.max() == 0:
         return [], []
+    gray = _prep_ocr_gray(gray)
     src_h, src_w = gray.shape[:2]
     images: list[np.ndarray] = []
     meta: list[tuple] = []
@@ -680,13 +751,19 @@ def ocr_silk_layer(
     meta: list[tuple] = []
     tiles_origin: list[tuple[int, int]] = []
     tile_slices: list[tuple[int, int]] = []
+    angles = silk_preferred_angles(silk)
     for x0, y0, x1, y1 in _tiles(h, w):
         crop = arr[y0:y1, x0:x1]
         if crop.max() == 0:
             continue
         gray = 255 - crop
+        scale = 1.0
+        gh, gw = gray.shape[:2]
+        if max(gh, gw) <= 900:
+            gray = cv2.resize(gray, (gw * 2, gh * 2), interpolation=cv2.INTER_CUBIC)
+            scale = 2.0
         start = len(images)
-        ims, m = _enqueue_gray_angles(gray, SILK_OCR_ANGLES)
+        ims, m = _enqueue_gray_angles(gray, angles, scale=scale)
         images.extend(ims)
         meta.extend(m)
         tiles_origin.append((x0, y0))

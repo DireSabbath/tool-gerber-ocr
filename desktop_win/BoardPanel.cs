@@ -118,6 +118,11 @@ sealed class BoardPanel : Panel
     public bool GraphicMode;
     public string GraphicLayer = "";
     public bool GraphicLayerVisible = true;
+    public RectangleF LastMarqueeMm;
+    public bool HasLastMarquee;
+    public bool HasCrop;
+    public double CropMinX, CropMinY, CropMaxX, CropMaxY;
+    readonly Dictionary<string, LayerXform> _layerXf = new(StringComparer.OrdinalIgnoreCase);
     public bool FollowRot;
     public bool AdditiveMarquee;
     public bool CoordLayerOn = false;
@@ -293,6 +298,8 @@ sealed class BoardPanel : Panel
         GraphicLayer = "";
         GraphicLayerVisible = true;
         AllowPreviewPng = true;
+        ClearLayerXforms();
+        ClearCrop();
         PcbW = 0;
         PcbH = 0;
         PcbOx = 0;
@@ -1057,7 +1064,119 @@ sealed class BoardPanel : Panel
         if (layers.Count == 0)
             return;
         _gerberLayers = layers;
+        ApplyStoredLayerXforms();
         DropAa();
+    }
+
+    void ApplyStoredLayerXforms()
+    {
+        if (_gerberLayers == null)
+            return;
+        foreach (var layer in _gerberLayers)
+        {
+            if (!_layerXf.TryGetValue(layer.Name, out var xf))
+                continue;
+            layer.Xf = xf;
+        }
+    }
+
+    public LayerXform LayerXformOf(string name)
+    {
+        if (string.IsNullOrEmpty(name))
+            return new LayerXform();
+        if (_layerXf.TryGetValue(name, out var xf))
+            return xf;
+        xf = new LayerXform();
+        _layerXf[name] = xf;
+        if (_gerberLayers != null)
+        {
+            foreach (var layer in _gerberLayers)
+            {
+                if (string.Equals(layer.Name, name, StringComparison.OrdinalIgnoreCase))
+                    layer.Xf = xf;
+            }
+        }
+        return xf;
+    }
+
+    public void TouchLayerXform(string name)
+    {
+        var xf = LayerXformOf(name);
+        if (_gerberLayers != null)
+        {
+            foreach (var layer in _gerberLayers)
+            {
+                if (string.Equals(layer.Name, name, StringComparison.OrdinalIgnoreCase))
+                    layer.Xf = xf;
+            }
+        }
+        InvalidateVectorFrame();
+    }
+
+    public void ClearLayerXforms()
+    {
+        _layerXf.Clear();
+        if (_gerberLayers == null)
+            return;
+        foreach (var layer in _gerberLayers)
+            layer.Xf = new LayerXform();
+    }
+
+    public IEnumerable<KeyValuePair<string, LayerXform>> LayerXforms()
+    {
+        return _layerXf;
+    }
+
+    public void SetCropWorld(double xmin, double ymin, double xmax, double ymax)
+    {
+        if (xmax < xmin)
+        {
+            double t = xmin;
+            xmin = xmax;
+            xmax = t;
+        }
+        if (ymax < ymin)
+        {
+            double t = ymin;
+            ymin = ymax;
+            ymax = t;
+        }
+        if (xmax - xmin < 0.2 || ymax - ymin < 0.2)
+            return;
+        HasCrop = true;
+        CropMinX = xmin;
+        CropMinY = ymin;
+        CropMaxX = xmax;
+        CropMaxY = ymax;
+        Origin = new[] { xmin, ymin, xmax, ymax };
+        _userZoom = false;
+        FitView();
+        InvalidateVectorFrame();
+    }
+
+    public void ClearCrop()
+    {
+        HasCrop = false;
+        HasLastMarquee = false;
+    }
+
+    public bool PassesCrop(double x, double y)
+    {
+        if (!HasCrop)
+            return true;
+        return x >= CropMinX && x <= CropMaxX && y >= CropMinY && y <= CropMaxY;
+    }
+
+    public int FilterPadsToCrop()
+    {
+        if (!HasCrop)
+            return 0;
+        int before = GraphicPads.Count;
+        GraphicPads.RemoveAll(gp => !PassesCrop(gp.X, gp.Y));
+        int n = before - GraphicPads.Count;
+        if (n > 0)
+            Invalidate();
+        return n;
     }
 
     void ClearGerberGeom()
@@ -1179,6 +1298,15 @@ sealed class BoardPanel : Panel
         dest.CompositingMode = CompositingMode.SourceOver;
         dest.InterpolationMode = InterpolationMode.NearestNeighbor;
         dest.PixelOffsetMode = PixelOffsetMode.None;
+        var oldDestClip = dest.Clip;
+        if (HasCrop)
+        {
+            WorldToScreen(CropMinX, CropMaxY, out float x0, out float y0);
+            WorldToScreen(CropMaxX, CropMinY, out float x1, out float y1);
+            float l = Math.Min(x0, x1);
+            float t = Math.Min(y0, y1);
+            dest.SetClip(new RectangleF(l, t, Math.Max(Math.Abs(x1 - x0), 1), Math.Max(Math.Abs(y1 - y0), 1)), CombineMode.Intersect);
+        }
         foreach (var layer in PaintGerberLayers())
         {
             using (var tg = Graphics.FromImage(_primScratch))
@@ -1204,10 +1332,14 @@ sealed class BoardPanel : Panel
                     LineJoin = LineJoin.Round,
                 };
                 foreach (var p in layer.Prims)
-                    DrawOneGerberPrim(tg, p, ox, oy, w, h, p.Clear ? clearBrush : darkBrush, p.Clear ? clearPen : darkPen);
+                {
+                    bool dark = layer.Xf.Positive ? !p.Clear : p.Clear;
+                    DrawOneGerberPrim(tg, layer, p, ox, oy, w, h, dark ? darkBrush : clearBrush, dark ? darkPen : clearPen);
+                }
             }
             dest.DrawImageUnscaled(_primScratch, clip.X, clip.Y);
         }
+        dest.Clip = oldDestClip;
         dest.CompositingMode = oldComp;
         dest.InterpolationMode = oldInterp;
         dest.SmoothingMode = oldSmooth;
@@ -1253,12 +1385,15 @@ sealed class BoardPanel : Panel
         return false;
     }
 
-    void DrawOneGerberPrim(Graphics g, GerberPrim p, float ox, float oy, int w, int h, Brush brush, Pen pen)
+    void DrawOneGerberPrim(Graphics g, GerberDrawLayer layer, GerberPrim p, float ox, float oy, int w, int h, Brush brush, Pen pen)
     {
         float sc = (float)Math.Max(Scale, 1e-12);
+        var xf = layer.Xf;
         if (p.Kind == 'C')
         {
-            WorldToScreen(p.X, p.Y, out float cx, out float cy);
+            double wx = p.X, wy = p.Y;
+            XformWorld(xf, ref wx, ref wy);
+            WorldToScreen(wx, wy, out float cx, out float cy);
             cx -= ox;
             cy -= oy;
             float rx = Math.Max(0.4f, p.Rad * sc);
@@ -1271,8 +1406,25 @@ sealed class BoardPanel : Panel
         {
             float hw = Math.Abs(p.W) * 0.5f;
             float hh = Math.Abs(p.H) * 0.5f;
-            WorldToScreen(p.X - hw, p.Y + hh, out float x0, out float y0);
-            WorldToScreen(p.X + hw, p.Y - hh, out float x1, out float y1);
+            if (xf.NeedsPoly)
+            {
+                var box = new PointF[]
+                {
+                    new((float)(p.X - hw), (float)(p.Y - hh)),
+                    new((float)(p.X + hw), (float)(p.Y - hh)),
+                    new((float)(p.X + hw), (float)(p.Y + hh)),
+                    new((float)(p.X - hw), (float)(p.Y + hh)),
+                };
+                var pts = MapPoints(box, ox, oy, xf);
+                if (pts.Length >= 3 && PolyHits(pts, w, h))
+                    g.FillPolygon(brush, pts, FillMode.Winding);
+                return;
+            }
+            double x0w = p.X - hw, y0w = p.Y + hh, x1w = p.X + hw, y1w = p.Y - hh;
+            XformWorld(xf, ref x0w, ref y0w);
+            XformWorld(xf, ref x1w, ref y1w);
+            WorldToScreen(x0w, y0w, out float x0, out float y0);
+            WorldToScreen(x1w, y1w, out float x1, out float y1);
             x0 -= ox;
             y0 -= oy;
             x1 -= ox;
@@ -1288,7 +1440,7 @@ sealed class BoardPanel : Panel
         }
         if (p.Kind == 'P')
         {
-            var pts = MapPoints(p.Pts, ox, oy);
+            var pts = MapPoints(p.Pts, ox, oy, xf);
             if (pts.Length < 3)
                 return;
             if (!PolyHits(pts, w, h))
@@ -1298,7 +1450,7 @@ sealed class BoardPanel : Panel
         }
         if (p.Kind == 'S')
         {
-            var pts = MapPoints(p.Pts, ox, oy);
+            var pts = MapPoints(p.Pts, ox, oy, xf);
             if (pts.Length < 2)
                 return;
             float pw = Math.Max(0.6f, p.Width * sc);
@@ -1312,15 +1464,42 @@ sealed class BoardPanel : Panel
         }
     }
 
-    PointF[] MapPoints(PointF[] world, float ox, float oy)
+    PointF[] MapPoints(PointF[] world, float ox, float oy, LayerXform? xf = null)
     {
         var pts = new PointF[world.Length];
         for (int i = 0; i < world.Length; i++)
         {
-            WorldToScreen(world[i].X, world[i].Y, out float sx, out float sy);
+            double wx = world[i].X, wy = world[i].Y;
+            XformWorld(xf, ref wx, ref wy);
+            WorldToScreen(wx, wy, out float sx, out float sy);
             pts[i] = new PointF(sx - ox, sy - oy);
         }
         return pts;
+    }
+
+    void XformWorld(LayerXform? xf, ref double x, ref double y)
+    {
+        if (xf == null || xf.IsIdentity)
+            return;
+        double cx = (Origin[0] + Origin[2]) * 0.5;
+        double cy = (Origin[1] + Origin[3]) * 0.5;
+        xf.Apply(ref x, ref y, cx, cy);
+    }
+
+    void InverseWorld(LayerXform? xf, ref double x, ref double y)
+    {
+        if (xf == null || xf.IsIdentity)
+            return;
+        double cx = (Origin[0] + Origin[2]) * 0.5;
+        double cy = (Origin[1] + Origin[3]) * 0.5;
+        xf.Inverse(ref x, ref y, cx, cy);
+    }
+
+    public void PadDisplayXY(GraphicPad gp, out double x, out double y)
+    {
+        x = gp.X;
+        y = gp.Y;
+        XformWorld(LayerXformOf(gp.Layer), ref x, ref y);
     }
 
     static bool PolyHits(PointF[] pts, int w, int h)
@@ -1357,6 +1536,7 @@ sealed class BoardPanel : Panel
         public string Name = "";
         public int R, G, B, A = 177;
         public bool Visible = true;
+        public LayerXform Xf = new();
         public readonly List<GerberPrim> Prims = new();
     }
 
@@ -1426,6 +1606,7 @@ sealed class BoardPanel : Panel
         g.CompositingMode = CompositingMode.SourceCopy;
         g.FillRectangle(Brushes.White, 0, _last.Y, ClientSize.Width, 1);
         g.FillRectangle(Brushes.White, _last.X, 0, 1, ClientSize.Height);
+        g.FillRectangle(Brushes.Red, _last.X - 1, _last.Y - 1, 3, 3);
         g.SmoothingMode = oldSmooth;
         g.PixelOffsetMode = oldOffset;
         g.CompositingMode = oldComp;
@@ -1456,7 +1637,8 @@ sealed class BoardPanel : Panel
             }
             else
             {
-                PointF[] box = WorldBoxScreen(gp.X, gp.Y, Math.Max(gp.W, 0.2), Math.Max(gp.H, 0.2), 0);
+                PadDisplayXY(gp, out double px, out double py);
+                PointF[] box = WorldBoxScreen(px, py, Math.Max(gp.W, 0.2), Math.Max(gp.H, 0.2), 0);
                 if (!PolyHits(box, cw, ch)) continue;
                 g.FillPolygon(glowPad, box, FillMode.Winding);
                 g.DrawPolygon(sel, box);
@@ -1646,6 +1828,8 @@ sealed class BoardPanel : Panel
             if (dragged)
             {
                 RectangleF mm = ClientToMmRect(_marqueeA, e.Location);
+                LastMarqueeMm = mm;
+                HasLastMarquee = mm.Width > 0.05 && mm.Height > 0.05;
                 SelectInMm(mm);
                 MarqueeDone?.Invoke(mm);
             }
@@ -1784,8 +1968,10 @@ sealed class BoardPanel : Panel
             foreach (var gp in GraphicPads)
             {
                 if (!PassesGraphicLayer(gp)) continue;
-                if (!HitsGraphicPoint(gp, x, y)) continue;
-                double d = (gp.X - x) * (gp.X - x) + (gp.Y - y) * (gp.Y - y);
+                double lx = x, ly = y;
+                InverseWorld(LayerXformOf(gp.Layer), ref lx, ref ly);
+                if (!HitsGraphicPoint(gp, lx, ly)) continue;
+                double d = (gp.X - lx) * (gp.X - lx) + (gp.Y - ly) * (gp.Y - ly);
                 if (d < best)
                 {
                     best = d;
@@ -1856,7 +2042,8 @@ sealed class BoardPanel : Panel
                     if (!add) gp.Selected = false;
                     continue;
                 }
-                bool hit = HitsGraphic(gp, mm);
+                PadDisplayXY(gp, out double px, out double py);
+                bool hit = px >= mm.Left && px <= mm.Right && py >= mm.Top && py <= mm.Bottom;
                 gp.Selected = hit || (add && gp.Selected);
                 if (hit) n++;
             }
@@ -1890,10 +2077,13 @@ sealed class BoardPanel : Panel
     {
         if (gp.Pts == null || gp.Pts.Length < 3)
             return new PointF[0];
+        var xf = LayerXformOf(gp.Layer);
         var pts = new PointF[gp.Pts.Length];
         for (int i = 0; i < gp.Pts.Length; i++)
         {
-            WorldToScreen(gp.Pts[i].X, gp.Pts[i].Y, out float sx, out float sy);
+            double wx = gp.Pts[i].X, wy = gp.Pts[i].Y;
+            XformWorld(xf, ref wx, ref wy);
+            WorldToScreen(wx, wy, out float sx, out float sy);
             pts[i] = new PointF(sx, sy);
         }
         return pts;
@@ -2539,6 +2729,86 @@ sealed class BoardPanel : Panel
             ShowCrossAt(client);
         else
             HideCross();
+    }
+}
+
+sealed class LayerXform
+{
+    public bool Positive = true;
+    public bool FlipX;
+    public bool FlipY;
+    public bool Rot180;
+    public double Angle;
+    public double OffX;
+    public double OffY;
+
+    public bool IsIdentity =>
+        Positive
+        && !FlipX
+        && !FlipY
+        && !Rot180
+        && Math.Abs(Angle) < 1e-9
+        && Math.Abs(OffX) < 1e-12
+        && Math.Abs(OffY) < 1e-12;
+
+    public bool NeedsPoly =>
+        Math.Abs(Angle) > 1e-6 || (FlipX && FlipY && !Rot180 && Math.Abs(Angle) > 1e-6);
+
+    public void CopyFrom(LayerXform other)
+    {
+        Positive = other.Positive;
+        FlipX = other.FlipX;
+        FlipY = other.FlipY;
+        Rot180 = other.Rot180;
+        Angle = other.Angle;
+        OffX = other.OffX;
+        OffY = other.OffY;
+    }
+
+    public void Apply(ref double x, ref double y, double cx, double cy)
+    {
+        if (FlipX)
+            x = 2.0 * cx - x;
+        if (FlipY)
+            y = 2.0 * cy - y;
+        if (Rot180)
+        {
+            x = 2.0 * cx - x;
+            y = 2.0 * cy - y;
+        }
+        if (Math.Abs(Angle) > 1e-9)
+        {
+            double rad = Angle * Math.PI / 180.0;
+            double dx = x - cx, dy = y - cy;
+            double c = Math.Cos(rad), s = Math.Sin(rad);
+            x = cx + dx * c - dy * s;
+            y = cy + dx * s + dy * c;
+        }
+        x += OffX;
+        y += OffY;
+    }
+
+    public void Inverse(ref double x, ref double y, double cx, double cy)
+    {
+        x -= OffX;
+        y -= OffY;
+        if (Math.Abs(Angle) > 1e-9)
+        {
+            double rad = -Angle * Math.PI / 180.0;
+            double dx = x - cx, dy = y - cy;
+            double c = Math.Cos(rad), s = Math.Sin(rad);
+            x = cx + dx * c - dy * s;
+            y = cy + dx * s + dy * c;
+        }
+        if (Rot180)
+        {
+            x = 2.0 * cx - x;
+            y = 2.0 * cy - y;
+        }
+        if (FlipY)
+            y = 2.0 * cy - y;
+        if (FlipX)
+            x = 2.0 * cx - x;
     }
 }
 
