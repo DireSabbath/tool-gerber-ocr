@@ -88,14 +88,16 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "WinForms" in readme
 
 
-def test_windows_portable_workflow_skips_agent_branches():
-    """Agent-branch packs burned Windows minutes and fail to start at the spending limit."""
+def test_windows_portable_workflow_packs_on_main_merge():
+    """Merge to main republishes on ubuntu (Linux already cross-builds the Windows zip)."""
     yml = Path(".github/workflows/windows-portable.yml").read_text(encoding="utf-8")
     on = yml[yml.find("\non:") : yml.find("\njobs:")]
     assert "cursor/" not in on
     assert "workflow_dispatch:" in on
     assert "branches: [main]" in on
-    assert "windows-latest" in yml
+    assert "ubuntu-latest" in yml
+    assert "windows-latest" not in yml
+    assert "python pack/publish_rolling.py" in yml
     assert "pull_request:" not in on
 
 

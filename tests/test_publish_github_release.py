@@ -46,6 +46,8 @@ def test_rolling_pack_is_one_local_command():
     assert "from pack.build_windows_portable import build" in rolling
     assert "ensure_dotnet" in rolling
     assert "--skip-build" in rolling
+    assert "--ref" in rolling
+    assert "prepare_tree" in rolling
     assert "sys.path.insert" in rolling
     assert "def resolve_token" in pub
     assert "def write_published_stamp" in pub
@@ -54,9 +56,12 @@ def test_rolling_pack_is_one_local_command():
     assert "def repo_from_remote" in pub
     assert "need GH_TOKEN/GITHUB_TOKEN and GITHUB_REPOSITORY" not in pub
     yml = Path(".github/workflows/windows-portable.yml").read_text(encoding="utf-8")
-    assert "python pack/publish_github_release.py dist/GerberOCR-windows.zip" in yml
+    assert "python pack/publish_rolling.py" in yml
+    assert "ubuntu-latest" in yml
+    assert "windows-latest" not in yml
     hook = Path(".cursor/hooks.json").read_text(encoding="utf-8")
     assert "pack/agent_stop_publish.py" in hook
+    assert '"sessionStart"' in hook
     stop = Path("pack/agent_stop_publish.py").read_text(encoding="utf-8")
-    assert "python pack/publish_rolling.py" in stop
+    assert "python pack/publish_rolling.py --ref origin/main" in stop
     assert "windows-portable" in stop
