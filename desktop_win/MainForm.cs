@@ -2089,8 +2089,9 @@ sealed class MainForm : Form
             SetAutoOriginFromSelected();
             ApplyCoordLayerVisible(true);
             _board.ShowLabels = false;
-            _board.GraphicMode = false;
-            _board.ClickTool = "pick";
+            _board.GraphicMode = LayerCanGrabPads(SelectedLayerName());
+            _board.ClickTool = "select";
+            _board.MarqueeReplaceNext = true;
             RefreshCoordList();
             SyncCoordLayerRow();
             _board.InvalidateOverlay();
