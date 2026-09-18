@@ -58,7 +58,10 @@ def test_rolling_pack_is_one_local_command():
     assert not Path(".github/workflows/windows-portable.yml").exists()
     hook = Path(".cursor/hooks.json").read_text(encoding="utf-8")
     assert "pack/agent_stop_publish.py" in hook
-    assert '"sessionStart"' in hook
+    assert '"stop"' in hook
+    assert '"afterAgentResponse"' in hook
+    assert '"timeout": 600' in hook
     stop = Path("pack/agent_stop_publish.py").read_text(encoding="utf-8")
     assert "python pack/publish_rolling.py --ref origin/main" in stop
+    assert "def run_pack" in stop
     assert "windows-portable" in stop
