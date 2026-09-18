@@ -124,10 +124,6 @@ sealed class BoardPanel : Panel
     public double CropMinX, CropMinY, CropMaxX, CropMaxY;
     readonly Dictionary<string, LayerXform> _layerXf = new(StringComparer.OrdinalIgnoreCase);
     public bool FollowRot;
-    /// <summary>YuHua 连框连选：后续框选累加，不覆盖上一框。Shift 减去。</summary>
-    public bool AdditiveMarquee = true;
-    /// <summary>After extract, the next marquee starts a new template.</summary>
-    public bool MarqueeReplaceNext;
     public bool CoordLayerOn = false;
     public bool AllowPreviewPng = true;
     public string ClickTool = "select";
@@ -2024,15 +2020,9 @@ sealed class BoardPanel : Panel
 
     public void SelectInMm(RectangleF mm)
     {
-        bool shift = (Control.ModifierKeys & Keys.Shift) != 0;
-        bool ctrl = (Control.ModifierKeys & Keys.Control) != 0;
-        bool add = !shift && (AdditiveMarquee || ctrl);
-        if (MarqueeReplaceNext)
-        {
-            if (!shift && !ctrl)
-                add = false;
-            MarqueeReplaceNext = false;
-        }
+        // 羽华 ObjectInSelectedRegion(..., IsSpecialPad=true, IsCtrl=false)：
+        // 默认替换当前框；Ctrl 连框连选。无 Shift 减去。
+        bool add = (Control.ModifierKeys & Keys.Control) != 0;
         if (GraphicMode)
         {
             if (string.IsNullOrEmpty(GraphicLayer))
@@ -2051,17 +2041,12 @@ sealed class BoardPanel : Panel
             {
                 if (!PassesGraphicLayer(gp))
                 {
-                    if (!add && !shift) gp.Selected = false;
+                    if (!add) gp.Selected = false;
                     continue;
                 }
                 PadDisplayXY(gp, out double px, out double py);
                 bool hit = px >= mm.Left && px <= mm.Right && py >= mm.Top && py <= mm.Bottom;
-                if (shift)
-                {
-                    if (hit) gp.Selected = false;
-                }
-                else
-                    gp.Selected = hit || (add && gp.Selected);
+                gp.Selected = hit || (add && gp.Selected);
                 if (hit) n++;
                 if (gp.Selected) total++;
             }
@@ -2079,11 +2064,7 @@ sealed class BoardPanel : Panel
             CadDrawSize(p, out double pw, out double ph);
             var box = new BoardPart { X = px, Y = py, W = pw, H = ph };
             bool hit = HitsMarquee(box, mm);
-            if (shift)
-            {
-                if (hit) p.Selected = false;
-            }
-            else if (hit)
+            if (hit)
             {
                 p.Selected = true;
                 hitParts++;
@@ -2091,7 +2072,7 @@ sealed class BoardPanel : Panel
             else if (!add)
                 p.Selected = false;
         }
-        if (hitParts == 0 && !shift)
+        if (hitParts == 0)
             ToolFlash?.Invoke("marquee-miss");
         SelectionChanged?.Invoke();
     }

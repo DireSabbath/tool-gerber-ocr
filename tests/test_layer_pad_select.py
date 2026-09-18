@@ -94,7 +94,7 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "ShowLabels = false" in extract
     assert "GraphicMode = LayerCanGrabPads" in extract
     assert "GraphicMode = false" not in extract
-    assert "MarqueeReplaceNext = true" in extract
+    assert "MarqueeReplaceNext" not in extract
     assert "ClickTool = \"select\"" in extract
     assert "ClickTool = \"pick\"" not in extract
     assert "p.Selected = true" in extract
@@ -189,31 +189,28 @@ def test_layer_can_grab_pads_paste_after_ocr_not_silk() -> None:
     assert not _layer_can_grab_pads("")
 
 
-def _chain_box(selected, hits, *, add=True, shift=False, replace_next=False):
-    """Mirror BoardPanel.SelectInMm additive / Shift / MarqueeReplaceNext."""
-    if replace_next and not shift:
-        add = False
-    out = []
-    for sel, hit in zip(selected, hits):
-        if shift:
-            out.append(False if hit else sel)
-        else:
-            out.append(bool(hit or (add and sel)))
-    return out
+def _chain_box(selected, hits, *, add=False):
+    """Mirror BoardPanel.SelectInMm: YuHua default replace, Ctrl 连框连选."""
+    return [bool(hit or (add and sel)) for sel, hit in zip(selected, hits)]
 
 
-def test_chain_boxes_accumulate_pads() -> None:
+def test_chain_boxes_yuhua_ctrl_add_default_replace() -> None:
     src = Path("desktop_win/BoardPanel.cs").read_text(encoding="utf-8")
-    assert "AdditiveMarquee = true" in src
-    assert "MarqueeReplaceNext" in src
+    strings = Path("desktop_win/Strings.cs").read_text(encoding="utf-8")
+    assert "Ctrl 再框可累加" in strings
+    assert "可继续框选累加" not in strings
+    assert "AdditiveMarquee" not in src
+    assert "MarqueeReplaceNext" not in src
     sel = src[src.find("public void SelectInMm") : src.find("PointF[] ScreenPoly")]
-    assert "Keys.Shift" in sel
+    assert "Keys.Control" in sel
+    assert "Keys.Shift" not in sel
     assert "add && gp.Selected" in sel
     pads = [False, False, False]
-    pads = _chain_box(pads, [True, False, False], add=True)
-    pads = _chain_box(pads, [False, True, False], add=True)
-    assert pads == [True, True, False]
-    pads = _chain_box(pads, [False, True, False], add=True, shift=True)
+    pads = _chain_box(pads, [True, False, False], add=False)
     assert pads == [True, False, False]
-    pads = _chain_box(pads, [False, False, True], add=True, replace_next=True)
-    assert pads == [False, False, True]
+    pads = _chain_box(pads, [False, True, False], add=False)
+    assert pads == [False, True, False]
+    pads = _chain_box(pads, [False, False, True], add=True)
+    assert pads == [False, True, True]
+    pads = _chain_box(pads, [False, False, False], add=False)
+    assert pads == [False, False, False]

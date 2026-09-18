@@ -31,7 +31,7 @@ static class Gv
     public const string Rs274 = "RS-274X Gerber";
     public const string LayerHidden = "图层已隐藏";
     public const string LayerShown = "图层已显示";
-    public const string BoxedPads = "已框选焊盘，可继续框选累加";
+    public const string BoxedPads = "已框选焊盘（Ctrl 再框可累加）";
     public const string MarqueeMissPads = "框选范围内没有焊盘（需框住焊盘中心）";
     public const string ClickMissPad = "未点中焊盘（可点击焊盘位置，或按住左键框选）";
     public const string PickLayerFirst = "请先点击左侧图层名选中图层，再选择焊盘";

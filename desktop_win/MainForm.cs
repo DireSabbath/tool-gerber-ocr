@@ -2091,7 +2091,6 @@ sealed class MainForm : Form
             _board.ShowLabels = false;
             _board.GraphicMode = LayerCanGrabPads(SelectedLayerName());
             _board.ClickTool = "select";
-            _board.MarqueeReplaceNext = true;
             RefreshCoordList();
             SyncCoordLayerRow();
             _board.InvalidateOverlay();
