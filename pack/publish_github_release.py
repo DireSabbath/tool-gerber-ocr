@@ -23,6 +23,26 @@ API_VERSION = "2022-11-28"
 TAG = "windows-portable"
 ASSET_NAME = "GerberOCR-windows.zip"
 RELEASE_NAME = "Windows portable (latest)"
+PUBLISHED_STAMP = ROOT / "pack" / "_cache" / "published-sha"
+
+
+def published_stamp_path() -> Path:
+    return PUBLISHED_STAMP
+
+
+def read_published_stamp() -> str:
+    try:
+        return PUBLISHED_STAMP.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def write_published_stamp(sha: str) -> None:
+    text = (sha or "").strip()
+    if not text:
+        return
+    PUBLISHED_STAMP.parent.mkdir(parents=True, exist_ok=True)
+    PUBLISHED_STAMP.write_text(text + "\n", encoding="utf-8")
 
 
 def find_named_asset(assets: list[dict], name: str) -> dict | None:
@@ -232,6 +252,7 @@ def publish(
         f"url={uploaded.get('browser_download_url') or html}"
     )
     print(f"release {html}")
+    write_published_stamp(sha)
     return html
 
 

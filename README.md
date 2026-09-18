@@ -113,6 +113,8 @@ gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 python pack/publish_rolling.py
 ```
 
+云端 agent **任务结束会自动跑这条命令**：`.cursor/hooks.json` 的 `stop` 钩子在本轮改了 `gerber_ocr` / `desktop_win` / 打包脚本且尚未按当前 commit 发布时，会补发 `python pack/publish_rolling.py`，覆盖同一个 `windows-portable` zip。同一 commit 打过包则跳过。不依赖 GitHub Actions 的 Windows runner。
+
 得到 `dist/GerberOCR-windows/` 和 `dist/GerberOCR-windows.zip`，并上传到 [windows-portable](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/windows-portable) 覆盖同名 zip。只构建不发布：
 
 ```bash

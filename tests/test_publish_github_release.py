@@ -48,9 +48,15 @@ def test_rolling_pack_is_one_local_command():
     assert "--skip-build" in rolling
     assert "sys.path.insert" in rolling
     assert "def resolve_token" in pub
+    assert "def write_published_stamp" in pub
     assert '["gh", "auth", "token"]' in pub
     assert "rev-parse" in pub
     assert "def repo_from_remote" in pub
     assert "need GH_TOKEN/GITHUB_TOKEN and GITHUB_REPOSITORY" not in pub
     yml = Path(".github/workflows/windows-portable.yml").read_text(encoding="utf-8")
     assert "python pack/publish_github_release.py dist/GerberOCR-windows.zip" in yml
+    hook = Path(".cursor/hooks.json").read_text(encoding="utf-8")
+    assert "pack/agent_stop_publish.py" in hook
+    stop = Path("pack/agent_stop_publish.py").read_text(encoding="utf-8")
+    assert "python pack/publish_rolling.py" in stop
+    assert "windows-portable" in stop
