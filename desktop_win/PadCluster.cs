@@ -4,15 +4,20 @@ using System.Collections.Generic;
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// YuHua / SMT-MES 框选相同焊盘：只用闪烁/区域焊盘（不要走线），用框里的
-/// 封装当样板，按相同材料焊盘（算法3：W/H 0.05mm 量化）在整层上每 N 颗
-/// 一组提取坐标。中心为焊盘外形 AABB（应用焊盘中心坐标）。邻近聚类阈值
-/// 对齐 gerber_ocr.pads.cluster_pads，用来从框选推断每只元件的焊盘数。
+/// YuHua 框选相同焊盘：只用闪烁/区域焊盘（不要走线），用框里的封装当样板，
+/// 按相同材料焊盘（算法3：W/H 0.05mm 量化）在整层上按样板相对位置提取坐标。
+/// 对齐 GerView「提取选择的相同焊盘坐标」：平移 + 180°，不把横向配对转成纵向
+/// （90°/斜角度走「提取斜角度相同焊盘」）。中心为焊盘外形 AABB。
 /// </summary>
 static class PadCluster
 {
     /// <summary>YHBomCad.ini CoordinateRange: max mm for two same-size pads of one part.</summary>
     public const double CoordRangeMm = 4.0;
+    /// <summary>
+    /// Position slop when placing the boxed template. Tighter than AllowableValue=0.2
+    /// so a 1.78mm row neighbor is not treated as the 1.90mm pin pitch.
+    /// </summary>
+    public const double PairTolMm = 0.10;
     public static List<List<int>> Group(IList<GraphicPad> pads)
     {
         int n = pads.Count;
@@ -391,6 +396,8 @@ static class PadCluster
                 groups.Add(new List<int> { i });
             return groups;
         }
+        if (template != null && template.Count == n)
+            return GroupByTemplate(pads, idxs, n, template);
         var pool = new List<int>(idxs);
         while (pool.Count >= n)
         {
@@ -418,20 +425,96 @@ static class PadCluster
             }
             pool = next;
         }
-        if (template != null && template.Count == n)
+        return groups;
+    }
+
+    /// <summary>
+    /// YuHua 提取选择的相同焊盘坐标: place the boxed footprint by translation
+    /// and 180°, never 90°. Nearest-neighbour grouping turns a horizontal 1.90mm
+    /// pair into a vertical neighbour of the same pitch.
+    /// </summary>
+    static List<List<int>> GroupByTemplate(
+        IList<GraphicPad> pads,
+        IList<int> idxs,
+        int n,
+        IList<GraphicPad> template)
+    {
+        var groups = new List<List<int>>();
+        var used = new HashSet<int>();
+        var origin = template[0];
+        var offsets = new PointD[n - 1];
+        for (int k = 1; k < n; k++)
+            offsets[k - 1] = new PointD(template[k].X - origin.X, template[k].Y - origin.Y);
+        foreach (int seed in idxs)
         {
-            var kept = new List<List<int>>();
-            foreach (var g in groups)
-            {
-                var cand = new List<GraphicPad>(n);
-                foreach (int i in g)
-                    cand.Add(pads[i]);
-                if (MatchPadRotation(template, cand, 0.05))
-                    kept.Add(g);
-            }
-            return kept;
+            if (used.Contains(seed))
+                continue;
+            var g = MatchTemplate(pads, idxs, used, seed, offsets, n);
+            if (g == null)
+                continue;
+            foreach (int i in g)
+                used.Add(i);
+            groups.Add(g);
         }
         return groups;
+    }
+
+    static List<int>? MatchTemplate(
+        IList<GraphicPad> pads,
+        IList<int> idxs,
+        HashSet<int> used,
+        int seed,
+        PointD[] offsets,
+        int n)
+    {
+        foreach (double rot in new[] { 1.0, -1.0 })
+        {
+            var g = new List<int>(n) { seed };
+            var taken = new HashSet<int> { seed };
+            bool ok = true;
+            foreach (var o in offsets)
+            {
+                double tx = pads[seed].X + rot * o.X;
+                double ty = pads[seed].Y + rot * o.Y;
+                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm);
+                if (hit < 0)
+                {
+                    ok = false;
+                    break;
+                }
+                g.Add(hit);
+                taken.Add(hit);
+            }
+            if (ok)
+                return g;
+        }
+        return null;
+    }
+
+    static int NearestUnused(
+        IList<GraphicPad> pads,
+        IList<int> idxs,
+        HashSet<int> used,
+        HashSet<int> taken,
+        double tx,
+        double ty,
+        double tol)
+    {
+        int best = -1;
+        double bestD = tol;
+        foreach (int j in idxs)
+        {
+            if (used.Contains(j) || taken.Contains(j))
+                continue;
+            double dx = pads[j].X - tx, dy = pads[j].Y - ty;
+            double d = Math.Sqrt(dx * dx + dy * dy);
+            if (d <= bestD)
+            {
+                bestD = d;
+                best = j;
+            }
+        }
+        return best;
     }
 
     static int DominantBoxed(IList<GraphicPad> layer, IList<int> boxed)
@@ -561,22 +644,11 @@ static class PadCluster
         var b = SortPts(Fingerprint(pads2));
         if (PtsClose(a, b, tol))
             return true;
-        double ax0 = a[0].X, ay0 = a[0].Y;
-        double r0 = Math.Sqrt(ax0 * ax0 + ay0 * ay0);
-        for (int j = 0; j < n; j++)
-        {
-            double bx = b[j].X, by = b[j].Y;
-            if (Math.Abs(Math.Sqrt(bx * bx + by * by) - r0) > tol)
-                continue;
-            double th = Math.Atan2(by, bx) - Math.Atan2(ay0, ax0);
-            double ca = Math.Cos(th), sa = Math.Sin(th);
-            var rb = new PointD[n];
-            for (int i = 0; i < n; i++)
-                rb[i] = new PointD(b[i].X * ca + b[i].Y * sa, -b[i].X * sa + b[i].Y * ca);
-            if (PtsClose(a, SortPts(rb), tol))
-                return true;
-        }
-        return false;
+        // 180° only. 90° would turn a boxed horizontal pair into a vertical pair.
+        var flipped = new PointD[n];
+        for (int i = 0; i < n; i++)
+            flipped[i] = new PointD(-b[i].X, -b[i].Y);
+        return PtsClose(a, SortPts(flipped), tol);
     }
 
     static PointD[] Fingerprint(IList<GraphicPad> pads)

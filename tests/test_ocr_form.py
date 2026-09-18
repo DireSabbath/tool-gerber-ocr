@@ -103,6 +103,10 @@ def test_pad_cluster_groups_nearby_same_size():
     assert "void PadsObb(" in CLUSTER
     assert "PadsMainAngle" in CLUSTER
     assert "CompactFootprint" in CLUSTER
+    assert "PairTolMm = 0.10" in CLUSTER
+    assert "GroupByTemplate" in CLUSTER
+    assert "不把横向配对转成纵向" in CLUSTER
+    assert "never 90" in CLUSTER
 
     pads = [
         _Pad(0.0, 0.0, 0.6, 0.7),
@@ -127,6 +131,44 @@ def test_notched_chip_pads_pair_at_190mm():
     same = _extract_same(pads, boxed=[0, 1])
     assert len(same) == 2
     assert all(len(g) == 2 for g in same)
+    assert all(_pair_axis(pads, g) == "V" for g in same)
+
+
+def test_boxed_horizontal_pair_does_not_go_vertical():
+    """YuHua 提取选择的相同焊盘坐标: keep the boxed axis, do not 90°-pair."""
+    pads = [
+        _Pad(0.0, 0.0, 0.9, 1.3),
+        _Pad(1.90, 0.0, 0.9, 1.3),
+        _Pad(0.0, 4.0, 1.3, 0.9),
+        _Pad(0.0, 5.90, 1.3, 0.9),
+        _Pad(10.0, 0.0, 0.9, 1.3),
+        _Pad(11.90, 0.0, 0.9, 1.3),
+    ]
+    same = _extract_same(pads, boxed=[0, 1])
+    assert len(same) == 2
+    used = sorted(i for g in same for i in g)
+    assert used == [0, 1, 4, 5]
+    assert all(_pair_axis(pads, g) == "H" for g in same)
+
+
+def test_notched_2x2_follows_boxed_axis_not_nearest():
+    """Side-by-side vertical 1.3×0.9 chips: 1.78mm row is closer than 1.90mm pins."""
+    pads = [
+        _Pad(0.0, 0.0, 1.3, 0.9),
+        _Pad(0.0, 1.90, 1.3, 0.9),
+        _Pad(1.78, 0.0, 1.3, 0.9),
+        _Pad(1.78, 1.90, 1.3, 0.9),
+        _Pad(20.0, 0.0, 1.3, 0.9),
+        _Pad(20.0, 1.90, 1.3, 0.9),
+    ]
+    vert = _extract_same(pads, boxed=[0, 1])
+    assert len(vert) == 3
+    assert all(_pair_axis(pads, g) == "V" for g in vert)
+    horiz = _extract_same(pads, boxed=[0, 2])
+    assert len(horiz) == 2
+    assert all(_pair_axis(pads, g) == "H" for g in horiz)
+    used_h = sorted(i for g in horiz for i in g)
+    assert used_h == [0, 1, 2, 3]
 
 
 class _Pad:
@@ -181,12 +223,60 @@ def _material_id(w, h):
     return (round(a / 0.05), round(b / 0.05))
 
 
-def _group_same_size(pads, idxs, n):
-    """Mirror PadCluster.GroupSameSize without rotation template."""
+def _pair_axis(pads, g):
+    a, b = pads[g[0]], pads[g[1]]
+    return "H" if abs(a.X - b.X) >= abs(a.Y - b.Y) else "V"
+
+
+def _group_by_template(pads, idxs, n, template, pair_tol=0.10):
+    """Mirror PadCluster.GroupByTemplate: translation + 180°, never 90°."""
+    origin = template[0]
+    offsets = [(template[k].X - origin.X, template[k].Y - origin.Y) for k in range(1, n)]
+    used = set()
+    groups = []
+    for seed in idxs:
+        if seed in used:
+            continue
+        matched = None
+        for rot in (1.0, -1.0):
+            g = [seed]
+            taken = {seed}
+            ok = True
+            for ox, oy in offsets:
+                tx = pads[seed].X + rot * ox
+                ty = pads[seed].Y + rot * oy
+                hit = None
+                best = pair_tol
+                for j in idxs:
+                    if j in used or j in taken:
+                        continue
+                    d = ((pads[j].X - tx) ** 2 + (pads[j].Y - ty) ** 2) ** 0.5
+                    if d <= best:
+                        best = d
+                        hit = j
+                if hit is None:
+                    ok = False
+                    break
+                g.append(hit)
+                taken.add(hit)
+            if ok:
+                matched = g
+                break
+        if matched is None:
+            continue
+        used.update(matched)
+        groups.append(matched)
+    return groups
+
+
+def _group_same_size(pads, idxs, n, template=None):
+    """Mirror PadCluster.GroupSameSize: template placement, else nearest N."""
     if n <= 0 or not idxs:
         return []
     if n == 1:
         return [[i] for i in idxs]
+    if template is not None and len(template) == n:
+        return _group_by_template(pads, idxs, n, template)
     pool = list(idxs)
     groups = []
     while len(pool) >= n:
@@ -207,7 +297,7 @@ def _group_same_size(pads, idxs, n):
 
 
 def _extract_same(pads, boxed):
-    """Mirror PadCluster.ExtractSame: boxed pads set N, then whole layer groups."""
+    """Mirror PadCluster.ExtractSame: boxed pads set N and the placement template."""
     freq = {}
     seed = boxed[0]
     best = -1
@@ -236,7 +326,14 @@ def _extract_same(pads, boxed):
         if maxd <= min(4.0, max(2.2, maxdim * 2.2)) + 1e-6:
             n = len(boxed_pads)
     pool = [i for i, p in enumerate(pads) if _material_id(p.W, p.H) == best_key]
-    return _group_same_size(pads, pool, n)
+    template = None
+    for g in local:
+        if len(g) == n:
+            template = [boxed_pads[i] for i in g]
+            break
+    if template is None and len(boxed_pads) >= n:
+        template = boxed_pads[:n]
+    return _group_same_size(pads, pool, n, template)
 
 
 def test_extract_same_pads_fills_other_panel():
