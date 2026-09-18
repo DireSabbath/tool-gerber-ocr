@@ -18,9 +18,10 @@ OCR_PY = (ROOT / "gerber_ocr" / "ocr.py").read_text(encoding="utf-8")
 PIPE_PY = (ROOT / "gerber_ocr" / "pipeline.py").read_text(encoding="utf-8")
 
 
-def test_ocr_workers_are_capped():
-    assert 1 <= _ocr_workers() <= 12
-    assert "_OCR_WORKERS = max(1, min(12, os.cpu_count() or 2))" in OCR_PY
+def test_ocr_workers_use_all_cpus():
+    assert 1 <= _ocr_workers() <= 32
+    assert "_OCR_WORKERS = max(1, min(32, os.cpu_count() or 2))" in OCR_PY
+    assert "min(12, os.cpu_count()" not in OCR_PY
     assert "SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0, 270.0)" in OCR_PY
     assert 15.0 in SILK_OCR_ANGLES
     assert "def silk_preferred_angles" in OCR_PY
@@ -28,6 +29,10 @@ def test_ocr_workers_are_capped():
     assert "createCLAHE" in OCR_PY
     assert "use_cls=False" in OCR_PY
     assert "OMP_NUM_THREADS" in OCR_PY
+    silk_fn = OCR_PY[OCR_PY.find("def ocr_silk_layer") : OCR_PY.find("def _roi_token_keep")]
+    assert "if on_tile_hits is None:" not in silk_fn
+    roi_fn = OCR_PY[OCR_PY.find("def ocr_component_rois") : OCR_PY.find("def extract_char_boxes")]
+    assert "if on_comp_hits is None:" not in roi_fn or roi_fn.count("_rapid_detect_many(images)") == 1
 
 
 def test_roi_wanted_prefixes_by_footprint():

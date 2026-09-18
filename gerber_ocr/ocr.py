@@ -257,7 +257,7 @@ def match_char(bin_img: np.ndarray) -> tuple[str, float]:
 _tls = threading.local()
 _OCR_EXEC: ThreadPoolExecutor | None = None
 _OCR_EXEC_LOCK = threading.Lock()
-_OCR_WORKERS = max(1, min(12, os.cpu_count() or 2))
+_OCR_WORKERS = max(1, min(32, os.cpu_count() or 2))  # cap RAM, not quality; was 12
 
 
 def _ocr_workers() -> int:
@@ -803,16 +803,9 @@ def ocr_silk_layer(
             on_tile_hits(list(extra))
         return len(hits) >= max_words
 
-    if on_tile_hits is None:
-        recs = _rapid_detect_many(images)
-        for (x0, y0), (a, b) in zip(tiles_origin, tile_slices):
-            if _consume_tile(x0, y0, recs[a:b], meta[a:b]):
-                return hits
-        return hits
-
+    recs = _rapid_detect_many(images)
     for (x0, y0), (a, b) in zip(tiles_origin, tile_slices):
-        recs = _rapid_detect_many(images[a:b])
-        if _consume_tile(x0, y0, recs, meta[a:b]):
+        if _consume_tile(x0, y0, recs[a:b], meta[a:b]):
             return hits
     return hits
 
@@ -960,16 +953,15 @@ def ocr_component_rois(
         hits.extend(extra)
         return extra
 
+    recs = _rapid_detect_many(images)
     if on_comp_hits is None:
-        recs = _rapid_detect_many(images)
         for rec, item, (px0, py0) in zip(recs, meta, origins):
             _consume_rec(rec, item, px0, py0)
         return hits
 
     for px0, py0, a, b in job_slices:
-        recs = _rapid_detect_many(images[a:b])
         extra_all: list[OcrHit] = []
-        for rec, item in zip(recs, meta[a:b]):
+        for rec, item in zip(recs[a:b], meta[a:b]):
             extra_all.extend(_consume_rec(rec, item, px0, py0))
         if extra_all:
             on_comp_hits(list(extra_all))

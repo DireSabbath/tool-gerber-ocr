@@ -36,7 +36,7 @@ def test_ocr_silk_layer_streams_tiles(monkeypatch):
 
     detect_calls.clear()
     ocr_silk_layer(silk, on_tile_hits=lambda _hits: None)
-    assert len(detect_calls) == 2
+    assert len(detect_calls) == 1
 
 
 def test_run_pipeline_on_ocr_streams_placements(monkeypatch):

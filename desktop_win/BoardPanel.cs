@@ -124,7 +124,10 @@ sealed class BoardPanel : Panel
     public double CropMinX, CropMinY, CropMaxX, CropMaxY;
     readonly Dictionary<string, LayerXform> _layerXf = new(StringComparer.OrdinalIgnoreCase);
     public bool FollowRot;
-    public bool AdditiveMarquee;
+    /// <summary>YuHua 连框连选：后续框选累加，不覆盖上一框。Shift 减去。</summary>
+    public bool AdditiveMarquee = true;
+    /// <summary>After extract, the next marquee starts a new template.</summary>
+    public bool MarqueeReplaceNext;
     public bool CoordLayerOn = false;
     public bool AllowPreviewPng = true;
     public string ClickTool = "select";
@@ -2021,7 +2024,15 @@ sealed class BoardPanel : Panel
 
     public void SelectInMm(RectangleF mm)
     {
-        bool add = AdditiveMarquee || (Control.ModifierKeys & Keys.Control) != 0;
+        bool shift = (Control.ModifierKeys & Keys.Shift) != 0;
+        bool ctrl = (Control.ModifierKeys & Keys.Control) != 0;
+        bool add = !shift && (AdditiveMarquee || ctrl);
+        if (MarqueeReplaceNext)
+        {
+            if (!shift && !ctrl)
+                add = false;
+            MarqueeReplaceNext = false;
+        }
         if (GraphicMode)
         {
             if (string.IsNullOrEmpty(GraphicLayer))
@@ -2035,22 +2046,30 @@ sealed class BoardPanel : Panel
                 return;
             }
             int n = 0;
+            int total = 0;
             foreach (var gp in GraphicPads)
             {
                 if (!PassesGraphicLayer(gp))
                 {
-                    if (!add) gp.Selected = false;
+                    if (!add && !shift) gp.Selected = false;
                     continue;
                 }
                 PadDisplayXY(gp, out double px, out double py);
                 bool hit = px >= mm.Left && px <= mm.Right && py >= mm.Top && py <= mm.Bottom;
-                gp.Selected = hit || (add && gp.Selected);
+                if (shift)
+                {
+                    if (hit) gp.Selected = false;
+                }
+                else
+                    gp.Selected = hit || (add && gp.Selected);
                 if (hit) n++;
+                if (gp.Selected) total++;
             }
             if (n == 0)
                 ToolFlash?.Invoke("marquee-miss");
             else
-                ToolFlash?.Invoke("boxed-pads:" + n.ToString());
+                ToolFlash?.Invoke("boxed-pads:" + total.ToString());
+            SelectionChanged?.Invoke();
             return;
         }
         int hitParts = 0;
@@ -2060,7 +2079,11 @@ sealed class BoardPanel : Panel
             CadDrawSize(p, out double pw, out double ph);
             var box = new BoardPart { X = px, Y = py, W = pw, H = ph };
             bool hit = HitsMarquee(box, mm);
-            if (hit)
+            if (shift)
+            {
+                if (hit) p.Selected = false;
+            }
+            else if (hit)
             {
                 p.Selected = true;
                 hitParts++;
@@ -2068,7 +2091,7 @@ sealed class BoardPanel : Panel
             else if (!add)
                 p.Selected = false;
         }
-        if (hitParts == 0)
+        if (hitParts == 0 && !shift)
             ToolFlash?.Invoke("marquee-miss");
         SelectionChanged?.Invoke();
     }

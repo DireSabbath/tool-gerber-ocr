@@ -31,9 +31,9 @@ static class Gv
     public const string Rs274 = "RS-274X Gerber";
     public const string LayerHidden = "图层已隐藏";
     public const string LayerShown = "图层已显示";
+    public const string BoxedPads = "已框选焊盘，可继续框选累加";
     public const string MarqueeMissPads = "框选范围内没有焊盘（需框住焊盘中心）";
     public const string ClickMissPad = "未点中焊盘（可点击焊盘位置，或按住左键框选）";
-    public const string BoxedPads = "已框选焊盘";
     public const string PickLayerFirst = "请先点击左侧图层名选中图层，再选择焊盘";
     public const string LayerHiddenPick = "选中图层当前不可见，请勾选显示";
     public const string AllSides = "全部面";
@@ -55,7 +55,7 @@ static class Gv
     public const string NeedSelect = "请先选中元件";
     public const string ExtractPads = "选焊盘提坐标";
     public const string NeedBoxPads = "请先框选相同焊盘";
-    public const string ExtractedThenOcr = "相同焊盘已选中标注。框选一块拼板可优先识别，右键「只保留选中拼板」后点工具栏「位号OCR」";
+    public const string ExtractedThenOcr = "相同焊盘已选中标注。可继续框选其他焊盘再提取。框选一块拼板可优先识别，右键「只保留选中拼板」后点工具栏「位号OCR」";
     public const string LayersMenu = "图层";
     public const string LayerPositive = "单层正片";
     public const string LayerNegative = "单层负片";
