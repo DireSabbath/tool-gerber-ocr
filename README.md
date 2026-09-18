@@ -113,7 +113,7 @@ gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 python pack/publish_rolling.py
 ```
 
-**合进 `main` 之后就会重新发包**，只在云端环境里跑，不走 GitHub Actions：`.cursor/hooks.json` 的 `sessionStart` / `stop` 对照 **`origin/main`** 与当前滚动包 commit；main 上有未发布的产品改动就立刻跑 `python pack/publish_rolling.py --ref origin/main`。未合进 main 的功能分支不打包。同一 main commit 打过则跳过。
+**合进 `main` 之后就会重新发包**，只在云端环境里跑，不走 GitHub Actions。Cursor 托管的 Cloud Agent **不跑 `sessionStart`**，所以 `.cursor/hooks.json` 在 **`stop` 和 `afterAgentResponse`** 对照 **`origin/main`** 与当前滚动包 commit；main 上有未发布的产品改动时，钩子自己在这台机器上跑 `python pack/publish_rolling.py --ref origin/main`（超时 600 秒）。未合进 main 的功能分支不打包。同一 main commit 打过则跳过。打包日志走 stderr，钩子 stdout 只输出 JSON。
 
 得到 `dist/GerberOCR-windows/` 和 `dist/GerberOCR-windows.zip`，并上传到 [windows-portable](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/windows-portable) 覆盖同名 zip。只构建不发布：
 

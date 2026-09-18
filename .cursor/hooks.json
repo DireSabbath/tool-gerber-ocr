@@ -4,13 +4,19 @@
     "sessionStart": [
       {
         "command": "python3 pack/agent_stop_publish.py",
-        "timeout": 30
+        "timeout": 600
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": "python3 pack/agent_stop_publish.py",
+        "timeout": 600
       }
     ],
     "stop": [
       {
         "command": "python3 pack/agent_stop_publish.py",
-        "timeout": 30,
+        "timeout": 600,
         "loop_limit": 10
       }
     ]
