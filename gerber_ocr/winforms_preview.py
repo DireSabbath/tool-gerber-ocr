@@ -570,7 +570,7 @@ def write_aa_tile(
 
     from PIL import Image
 
-    from .view_layers import compose_window, layer_vector_window, prefer_pad_layer_name
+    from .view_layers import apply_view_sidecars, compose_window, intersect_crop, layer_vector_window, prefer_pad_layer_name
 
     dw = max(1, int(dest_size[0]))
     dh = max(1, int(dest_size[1]))
@@ -618,6 +618,14 @@ def write_aa_tile(
         except Exception as exc:
             sys.stderr.write("aa-gerber: {0}\n".format(exc))
             layers = None
+    crop = None
+    if layers:
+        from dataclasses import replace
+
+        layers = [replace(L) for L in layers]
+        crop = apply_view_sidecars(layers, src_png, ppm=ppm)
+        if bounds_mm is not None:
+            bounds_mm = intersect_crop(bounds_mm, crop)
     if bounds_mm is not None and origin is not None and ppm:
         ppm_f = float(ppm)
         ox0, _oy0, _ox1, oy1 = (float(v) for v in origin[:4])

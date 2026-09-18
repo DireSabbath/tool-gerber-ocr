@@ -82,16 +82,28 @@ def test_winforms_has_only_preview_forms() -> None:
     assert {"MainForm.cs", "BoardPanel.cs", "Program.cs", "UiChrome.cs"} <= names
 
 
-def test_cli_help_only_lists_core_commands() -> None:
+def test_cli_help_only_lists_desktop() -> None:
     help_text = subprocess.check_output(
         [sys.executable, "-m", "gerber_ocr", "--help"],
         cwd=ROOT,
         text=True,
     )
+    assert "run" not in help_text
+    assert "serve" in help_text
+    assert "打开独立程序窗口" in help_text
+    assert "preview" not in help_text
+    assert "silk-ocr" not in help_text
     choices = re.search(r"\{([^}]+)\}", help_text)
-    assert choices, help_text
-    names = {part.strip() for part in choices.group(1).split(",")}
-    assert names == {"run", "serve", "preview", "tile", "export", "silk-ocr"}
+    if choices:
+        names = {part.strip() for part in choices.group(1).split(",")}
+        assert names == {"serve"}
+    proc = subprocess.run(
+        [sys.executable, "-m", "gerber_ocr", "run", "x", "-o", "out"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode != 0
 
 
 def test_cli_unknown_job_command_fails() -> None:

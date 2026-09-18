@@ -97,6 +97,7 @@ sealed class OcrForm : Form
         _hint.Left = 470;
         _hint.Top = 10;
         _hint.ForeColor = Color.DimGray;
+        _hint.Text = "RapidOCR";
         bar.Controls.Add(refLbl);
         bar.Controls.Add(_ref);
         bar.Controls.Add(prev);

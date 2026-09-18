@@ -117,6 +117,7 @@ sealed class MainForm : Form
         _layers.MouseClick += OnLayerMouseClick;
         _layers.SelectedIndexChanged += (_, _) => SyncGraphicLayer();
         _layers.MouseDoubleClick += OnLayerDoubleClick;
+        _layers.ContextMenuStrip = LayerContext();
 
         StyleList(_coords);
         _coords.LabelEdit = true;
@@ -306,6 +307,29 @@ sealed class MainForm : Form
         themeDrop(view);
         bar.Items.Add(view);
 
+        var layers = top(Gv.LayersMenu);
+        item(layers, Gv.LayerPositive, () => SetLayerPolarity(true));
+        item(layers, Gv.LayerNegative, () => SetLayerPolarity(false));
+        item(layers, Gv.MirrorX, () => ToggleLayerMirror(x: true));
+        item(layers, Gv.MirrorY, () => ToggleLayerMirror(x: false));
+        item(layers, Gv.Rot90, () => RotateSelectedLayer(90));
+        item(layers, Gv.Rot180, () => RotateSelectedLayer(180));
+        item(layers, Gv.Nudge, NudgeSelectedLayer);
+        themeDrop(layers);
+        bar.Items.Add(layers);
+
+        var edit = top("编辑");
+        item(edit, Gv.SelectSamePads, SelectSamePads);
+        item(edit, Gv.ExtractPads, ExtractPadsFromSelection);
+        item(edit, Gv.ExtractOblique1, () => ExtractPadsFromSelection(1));
+        item(edit, Gv.ExtractOblique2, () => ExtractPadsFromSelection(2));
+        item(edit, Gv.ApplyPadCenter, ApplySameMaterialPadCenter);
+        item(edit, Gv.AutoOrigin, () => { SetAutoOriginFromSelected(); Flash(Gv.OriginSet); });
+        item(edit, Gv.CropLayer, CropLayers);
+        item(edit, Gv.PanelToBoard, PanelToWholeBoard);
+        themeDrop(edit);
+        bar.Items.Add(edit);
+
         var ocr = top(Gv.OcrMenu);
         ocr.Click += (_, _) => OpenOcrForm();
         bar.Items.Add(ocr);
@@ -334,9 +358,15 @@ sealed class MainForm : Form
             return it;
         }
         var extract = add(Gv.ExtractPads, ExtractPadsFromSelection);
+        add(Gv.SelectSamePads, SelectSamePads);
+        add(Gv.ExtractOblique1, () => ExtractPadsFromSelection(1));
+        add(Gv.ExtractOblique2, () => ExtractPadsFromSelection(2));
+        add(Gv.ApplyPadCenter, ApplySameMaterialPadCenter);
         add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
         var del = add(Gv.DeleteSel, DeleteSelParts);
         var keep = add(Gv.KeepOnePanel, KeepSelParts);
+        add(Gv.CropLayer, CropLayers);
+        add(Gv.PanelToBoard, PanelToWholeBoard);
         add(Gv.OcrMenu, OpenOcrForm);
         add(Gv.ToClip, CopyCoords);
         m.Opening += (_, e) =>
@@ -365,6 +395,47 @@ sealed class MainForm : Form
             extract.Enabled = pads;
             del.Enabled = any;
             keep.Enabled = any;
+        };
+        return m;
+    }
+
+    ContextMenuStrip LayerContext()
+    {
+        var m = new ContextMenuStrip
+        {
+            Renderer = new DarkToolStripRenderer(),
+            BackColor = UiChrome.Bar,
+            ForeColor = Color.White,
+        };
+        void add(string t, Action c)
+        {
+            var it = new ToolStripMenuItem(t)
+            {
+                ForeColor = Color.White,
+                BackColor = UiChrome.Bar,
+            };
+            it.Click += (_, _) => c();
+            m.Items.Add(it);
+        }
+        add(Gv.LayerPositive, () => SetLayerPolarity(true));
+        add(Gv.LayerNegative, () => SetLayerPolarity(false));
+        add(Gv.MirrorX, () => ToggleLayerMirror(x: true));
+        add(Gv.MirrorY, () => ToggleLayerMirror(x: false));
+        add(Gv.Rot90, () => RotateSelectedLayer(90));
+        add(Gv.Rot180, () => RotateSelectedLayer(180));
+        add(Gv.Nudge, NudgeSelectedLayer);
+        m.Opening += (_, e) =>
+        {
+            var pos = _layers.PointToClient(Cursor.Position);
+            var hit = _layers.HitTest(pos);
+            if (hit.Item == null)
+            {
+                e.Cancel = true;
+                return;
+            }
+            _layers.SelectedIndices.Clear();
+            hit.Item.Selected = true;
+            SyncGraphicLayer();
         };
         return m;
     }
@@ -1902,7 +1973,9 @@ sealed class MainForm : Form
         return null;
     }
 
-    void ExtractPadsFromSelection()
+    void ExtractPadsFromSelection() => ExtractPadsFromSelection(0);
+
+    void ExtractPadsFromSelection(int obliqueAlgo)
     {
         int boxed = 0;
         foreach (var gp in _board.GraphicPads)
@@ -1915,7 +1988,7 @@ sealed class MainForm : Form
             Flash(Gv.NeedBoxPads);
             return;
         }
-        int added = ExtractSelectedGraphics(out int per, out int boxedN);
+        int added = ExtractSelectedGraphics(out int per, out int boxedN, obliqueAlgo);
         int marked = 0;
         foreach (var p in _board.Parts)
         {
@@ -1928,26 +2001,35 @@ sealed class MainForm : Form
             Flash(Gv.MarqueeMissPads);
     }
 
-    int ExtractSelectedGraphics() => ExtractSelectedGraphics(out _, out _);
+    int ExtractSelectedGraphics() => ExtractSelectedGraphics(out _, out _, 0);
 
-    int ExtractSelectedGraphics(out int padsPer, out int boxedN)
+    int ExtractSelectedGraphics(out int padsPer, out int boxedN) =>
+        ExtractSelectedGraphics(out padsPer, out boxedN, 0);
+
+    int ExtractSelectedGraphics(out int padsPer, out int boxedN, int obliqueAlgo)
     {
         padsPer = 0;
         boxedN = 0;
         var layer = new List<GraphicPad>();
         var boxed = new List<int>();
+        var src = new List<GraphicPad>();
         foreach (var gp in _board.GraphicPads)
         {
             if (!_board.PassesGraphicLayer(gp))
                 continue;
             if (IsTracePad(gp))
                 continue;
+            if (_board.HasCrop && !_board.PassesCrop(gp.X, gp.Y))
+                continue;
             if (gp.Selected)
                 boxed.Add(layer.Count);
-            layer.Add(gp);
+            layer.Add(DisplayPad(gp));
+            src.Add(gp);
         }
         boxedN = boxed.Count;
-        var groups = PadCluster.ExtractSame(layer, boxed);
+        var groups = obliqueAlgo > 0
+            ? PadCluster.ExtractOblique(layer, boxed, obliqueAlgo)
+            : PadCluster.ExtractSame(layer, boxed);
         if (groups.Count == 0 && boxed.Count > 0)
         {
             var fresh = new List<GraphicPad>();
@@ -1963,14 +2045,14 @@ sealed class MainForm : Form
         }
         foreach (var gp in _board.GraphicPads)
             gp.Selected = false;
-        var hitPads = new HashSet<GraphicPad>();
         foreach (var g in groups)
         {
             foreach (int i in g)
-                hitPads.Add(layer[i]);
+            {
+                if (i >= 0 && i < src.Count)
+                    src[i].Selected = true;
+            }
         }
-        foreach (var gp in hitPads)
-            gp.Selected = true;
         foreach (var p in _board.Parts)
             p.Selected = false;
         int added = 0;
@@ -1994,7 +2076,7 @@ sealed class MainForm : Form
                 H = Math.Max(h, 0.2),
                 Rot = rot,
                 Pads = g.Count,
-                Match = "框选",
+                Match = obliqueAlgo > 0 ? "斜角度" + obliqueAlgo : "框选",
             };
             if (!string.IsNullOrEmpty(_side))
                 p.Extra["side"] = _side;
@@ -2018,6 +2100,111 @@ sealed class MainForm : Form
         return added;
     }
 
+    GraphicPad DisplayPad(GraphicPad gp)
+    {
+        _board.PadDisplayXY(gp, out double x, out double y);
+        if (Math.Abs(x - gp.X) < 1e-12 && Math.Abs(y - gp.Y) < 1e-12)
+            return gp;
+        var copy = new GraphicPad
+        {
+            X = x,
+            Y = y,
+            W = gp.W,
+            H = gp.H,
+            Selected = gp.Selected,
+            Layer = gp.Layer,
+            Kind = gp.Kind,
+            Tint = gp.Tint,
+        };
+        if (gp.Pts != null && gp.Pts.Length >= 3)
+        {
+            var xf = _board.LayerXformOf(gp.Layer);
+            var pts = new PointD[gp.Pts.Length];
+            for (int i = 0; i < gp.Pts.Length; i++)
+            {
+                double px = gp.Pts[i].X, py = gp.Pts[i].Y;
+                xf.Apply(ref px, ref py, (_board.Origin[0] + _board.Origin[2]) * 0.5, (_board.Origin[1] + _board.Origin[3]) * 0.5);
+                pts[i] = new PointD(px, py);
+            }
+            copy.Pts = pts;
+        }
+        return copy;
+    }
+
+    void SelectSamePads()
+    {
+        var layer = new List<GraphicPad>();
+        var boxed = new List<int>();
+        var src = new List<GraphicPad>();
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!_board.PassesGraphicLayer(gp))
+                continue;
+            if (IsTracePad(gp))
+                continue;
+            if (gp.Selected)
+                boxed.Add(layer.Count);
+            layer.Add(DisplayPad(gp));
+            src.Add(gp);
+        }
+        if (boxed.Count == 0)
+        {
+            Flash(Gv.NeedBoxPads);
+            return;
+        }
+        var hit = PadCluster.SelectSame(layer, boxed);
+        foreach (var gp in _board.GraphicPads)
+            gp.Selected = false;
+        foreach (int i in hit)
+        {
+            if (i >= 0 && i < src.Count)
+                src[i].Selected = true;
+        }
+        _board.InvalidateOverlay();
+        Flash(Gv.SamePadsMarked + " " + hit.Count);
+    }
+
+    void ApplySameMaterialPadCenter()
+    {
+        int n = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected)
+                continue;
+            var idx = new List<int>();
+            var pads = new List<GraphicPad>();
+            foreach (var gp in _board.GraphicPads)
+            {
+                if (IsTracePad(gp))
+                    continue;
+                var world = DisplayPad(gp);
+                if (FindPartCoveringAt(world.X, world.Y) != p && FindPartCoveringAt(gp.X, gp.Y) != p)
+                    continue;
+                idx.Add(pads.Count);
+                pads.Add(world);
+            }
+            if (idx.Count == 0)
+                continue;
+            PadCluster.PadsObb(pads, idx, out double x, out double y, out double w, out double h, out double rot);
+            p.X = x;
+            p.Y = y;
+            p.W = Math.Max(w, 0.2);
+            p.H = Math.Max(h, 0.2);
+            p.Rot = PadCluster.PackageRot(idx.Count, w, h, rot);
+            p.Pads = idx.Count;
+            n++;
+        }
+        if (n == 0)
+        {
+            Flash(Gv.NeedSelect);
+            return;
+        }
+        SetAutoOriginFromSelected();
+        RefreshCoordList();
+        _board.InvalidateOverlay();
+        Flash(Gv.PadCenterApplied + " " + n);
+    }
+
     static bool IsTracePad(GraphicPad gp) =>
         string.Equals(gp.Kind, "path", StringComparison.OrdinalIgnoreCase);
 
@@ -2026,19 +2213,35 @@ sealed class MainForm : Form
         // YuHua 自动原点条件=选择的焊盘, 自动原点位置=左下, 设置原点坐标不跟随.
         double minX = 1e18, minY = 1e18;
         int n = 0;
-        foreach (var p in _board.Parts)
+        foreach (var gp in _board.GraphicPads)
         {
-            if (!p.Selected)
+            if (!gp.Selected)
                 continue;
-            _board.CadWorld(p, out double wx, out double wy);
-            minX = Math.Min(minX, wx);
-            minY = Math.Min(minY, wy);
+            _board.PadDisplayXY(gp, out double wx, out double wy);
+            double hw = Math.Max(Math.Abs(gp.W), 0.05) / 2.0;
+            double hh = Math.Max(Math.Abs(gp.H), 0.05) / 2.0;
+            minX = Math.Min(minX, wx - hw);
+            minY = Math.Min(minY, wy - hh);
             n++;
+        }
+        if (n == 0)
+        {
+            foreach (var p in _board.Parts)
+            {
+                if (!p.Selected)
+                    continue;
+                _board.CadWorld(p, out double wx, out double wy);
+                _board.CadBodySize(p, out double pw, out double ph);
+                minX = Math.Min(minX, wx - Math.Abs(pw) / 2.0);
+                minY = Math.Min(minY, wy - Math.Abs(ph) / 2.0);
+                n++;
+            }
         }
         if (n == 0)
             return;
         _cadOx = minX;
         _cadOy = minY;
+        LayoutStatusBar();
     }
 
     void DeleteSelParts()
@@ -2062,9 +2265,229 @@ sealed class MainForm : Form
             Flash(Gv.NeedSelect);
             return;
         }
+        if (TrySelectionBounds(out double xmin, out double ymin, out double xmax, out double ymax))
+        {
+            _board.SetCropWorld(xmin, ymin, xmax, ymax);
+            _board.FilterPadsToCrop();
+            WriteViewSidecars();
+        }
         RefreshCoordList();
         SyncCoordLayerRow();
         Flash(Gv.KeepPanelDone);
+    }
+
+    void CropLayers()
+    {
+        if (!TryCropBounds(out double xmin, out double ymin, out double xmax, out double ymax))
+        {
+            Flash(Gv.NeedBoxOrSel);
+            return;
+        }
+        _board.SetCropWorld(xmin - 0.4, ymin - 0.4, xmax + 0.4, ymax + 0.4);
+        _board.FilterPadsToCrop();
+        WriteViewSidecars();
+        Flash(Gv.CropDone);
+    }
+
+    void PanelToWholeBoard()
+    {
+        int kept = _board.KeepSelectedParts();
+        if (!TryCropBounds(out double xmin, out double ymin, out double xmax, out double ymax))
+        {
+            Flash(kept > 0 ? Gv.KeepPanelDone : Gv.NeedBoxOrSel);
+            return;
+        }
+        _board.SetCropWorld(xmin - 0.4, ymin - 0.4, xmax + 0.4, ymax + 0.4);
+        _board.FilterPadsToCrop();
+        SetAutoOriginFromSelected();
+        WriteViewSidecars();
+        RefreshCoordList();
+        SyncCoordLayerRow();
+        Flash(Gv.PanelBoardDone);
+    }
+
+    bool TryCropBounds(out double xmin, out double ymin, out double xmax, out double ymax)
+    {
+        if (TrySelectionBounds(out xmin, out ymin, out xmax, out ymax))
+            return true;
+        if (_board.HasLastMarquee)
+        {
+            var mm = _board.LastMarqueeMm;
+            xmin = mm.Left;
+            ymin = mm.Top;
+            xmax = mm.Right;
+            ymax = mm.Bottom;
+            return xmax - xmin > 0.2 && ymax - ymin > 0.2;
+        }
+        xmin = ymin = xmax = ymax = 0;
+        return false;
+    }
+
+    bool TrySelectionBounds(out double xmin, out double ymin, out double xmax, out double ymax)
+    {
+        xmin = ymin = 1e18;
+        xmax = ymax = -1e18;
+        int n = 0;
+        foreach (var p in _board.Parts)
+        {
+            if (!p.Selected)
+                continue;
+            _board.CadWorld(p, out double wx, out double wy);
+            _board.CadBodySize(p, out double pw, out double ph);
+            xmin = Math.Min(xmin, wx - Math.Abs(pw) / 2.0);
+            ymin = Math.Min(ymin, wy - Math.Abs(ph) / 2.0);
+            xmax = Math.Max(xmax, wx + Math.Abs(pw) / 2.0);
+            ymax = Math.Max(ymax, wy + Math.Abs(ph) / 2.0);
+            n++;
+        }
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!gp.Selected)
+                continue;
+            _board.PadDisplayXY(gp, out double wx, out double wy);
+            double hw = Math.Max(Math.Abs(gp.W), 0.05) / 2.0;
+            double hh = Math.Max(Math.Abs(gp.H), 0.05) / 2.0;
+            xmin = Math.Min(xmin, wx - hw);
+            ymin = Math.Min(ymin, wy - hh);
+            xmax = Math.Max(xmax, wx + hw);
+            ymax = Math.Max(ymax, wy + hh);
+            n++;
+        }
+        return n > 0 && xmax - xmin > 0.05 && ymax - ymin > 0.05;
+    }
+
+    string SelectedLayerKey()
+    {
+        if (_layers.SelectedItems.Count > 0)
+            return LayerKey(_layers.SelectedItems[0]);
+        return "";
+    }
+
+    bool RequireLayer(out string name)
+    {
+        name = SelectedLayerKey();
+        if (string.IsNullOrEmpty(name) || IsCoordLayerName(name))
+        {
+            Flash(Gv.NeedLayer);
+            return false;
+        }
+        return true;
+    }
+
+    void SetLayerPolarity(bool positive)
+    {
+        if (!RequireLayer(out string name))
+            return;
+        var xf = _board.LayerXformOf(name);
+        xf.Positive = positive;
+        _board.TouchLayerXform(name);
+        WriteViewSidecars();
+        Flash(positive ? Gv.LayerPositive : Gv.LayerNegative);
+    }
+
+    void ToggleLayerMirror(bool x)
+    {
+        if (!RequireLayer(out string name))
+            return;
+        var xf = _board.LayerXformOf(name);
+        if (x)
+            xf.FlipX = !xf.FlipX;
+        else
+            xf.FlipY = !xf.FlipY;
+        _board.TouchLayerXform(name);
+        WriteViewSidecars();
+        Flash(x ? Gv.MirrorX : Gv.MirrorY);
+    }
+
+    void RotateSelectedLayer(double deg)
+    {
+        if (!RequireLayer(out string name))
+            return;
+        var xf = _board.LayerXformOf(name);
+        if (Math.Abs(deg - 180) < 0.1 && Math.Abs(xf.Angle) < 1e-9)
+            xf.Rot180 = !xf.Rot180;
+        else
+        {
+            xf.Angle = (xf.Angle + deg) % 360.0;
+            if (xf.Angle < 0)
+                xf.Angle += 360.0;
+        }
+        _board.TouchLayerXform(name);
+        WriteViewSidecars();
+        Flash(Math.Abs(deg - 180) < 0.1 ? Gv.Rot180 : Gv.Rot90);
+    }
+
+    void NudgeSelectedLayer()
+    {
+        if (!RequireLayer(out string name))
+            return;
+        using var dlg = new NudgeForm();
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+            return;
+        NudgeLayer(name, dlg.Dx, dlg.Dy);
+    }
+
+    void NudgeLayer(string name, double dx, double dy)
+    {
+        if (string.IsNullOrEmpty(name) || IsCoordLayerName(name))
+            return;
+        var xf = _board.LayerXformOf(name);
+        xf.OffX += dx;
+        xf.OffY += dy;
+        _board.TouchLayerXform(name);
+        WriteViewSidecars();
+        Flash(Gv.NudgeDone + string.Format(CultureInfo.InvariantCulture, " ({0:0.###},{1:0.###})", xf.OffX, xf.OffY));
+    }
+
+    void WriteViewSidecars()
+    {
+        if (string.IsNullOrEmpty(_previewPng))
+            return;
+        try
+        {
+            var sb = new StringBuilder();
+            foreach (var pair in _board.LayerXforms())
+            {
+                var xf = pair.Value;
+                sb.AppendFormat(
+                    CultureInfo.InvariantCulture,
+                    "{0}\t{1}\t{2}\t{3}\t{4}\t{5}\t{6}\t{7}\n",
+                    pair.Key,
+                    xf.Positive ? 1 : 0,
+                    xf.FlipX ? 1 : 0,
+                    xf.FlipY ? 1 : 0,
+                    xf.Rot180 ? 1 : 0,
+                    xf.Angle,
+                    xf.OffX,
+                    xf.OffY);
+            }
+            File.WriteAllText(Path.ChangeExtension(_previewPng!, ".xform"), sb.ToString(), Encoding.UTF8);
+            if (_board.HasCrop)
+            {
+                File.WriteAllText(
+                    Path.ChangeExtension(_previewPng!, ".crop"),
+                    string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0},{1},{2},{3}\n",
+                        _board.CropMinX,
+                        _board.CropMinY,
+                        _board.CropMaxX,
+                        _board.CropMaxY),
+                    Encoding.UTF8);
+            }
+            else
+            {
+                string crop = Path.ChangeExtension(_previewPng!, ".crop");
+                if (File.Exists(crop))
+                    File.Delete(crop);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     void OpenOcrForm()
@@ -2894,6 +3317,39 @@ sealed class MainForm : Form
             DeleteSelParts();
             return true;
         }
+        if (_layers.Focused)
+        {
+            double step = 0.1;
+            if ((keyData & Keys.Control) == Keys.Control)
+                step = 1.0;
+            else if ((keyData & Keys.Shift) == Keys.Shift)
+                step = 0.01;
+            Keys k = keyData & Keys.KeyCode;
+            if (k == Keys.Left)
+            {
+                if (RequireLayer(out string name))
+                    NudgeLayer(name, -step, 0);
+                return true;
+            }
+            if (k == Keys.Right)
+            {
+                if (RequireLayer(out string name))
+                    NudgeLayer(name, step, 0);
+                return true;
+            }
+            if (k == Keys.Up)
+            {
+                if (RequireLayer(out string name))
+                    NudgeLayer(name, 0, step);
+                return true;
+            }
+            if (k == Keys.Down)
+            {
+                if (RequireLayer(out string name))
+                    NudgeLayer(name, 0, -step);
+                return true;
+            }
+        }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 }
@@ -2975,5 +3431,73 @@ sealed class ExportSideForm : Form
         };
         b.FlatAppearance.BorderColor = UiChrome.Border;
         return b;
+    }
+}
+
+sealed class NudgeForm : Form
+{
+    public double Dx { get; private set; }
+    public double Dy { get; private set; }
+
+    public NudgeForm()
+    {
+        Text = Gv.NudgeTitle;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MinimizeBox = false;
+        MaximizeBox = false;
+        ShowInTaskbar = false;
+        Width = 320;
+        Height = 170;
+        BackColor = UiChrome.Bar;
+        ForeColor = UiChrome.Text;
+        var lx = new Label { Text = "X (mm)", Left = 16, Top = 18, AutoSize = true, ForeColor = UiChrome.Text };
+        var ly = new Label { Text = "Y (mm)", Left = 16, Top = 50, AutoSize = true, ForeColor = UiChrome.Text };
+        var tx = new TextBox { Left = 90, Top = 14, Width = 180, Text = "0.1" };
+        var ty = new TextBox { Left = 90, Top = 46, Width = 180, Text = "0" };
+        var ok = new Button
+        {
+            Text = "确定",
+            Left = 90,
+            Top = 90,
+            Width = 80,
+            Height = 28,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = UiChrome.FlatBtn,
+            ForeColor = Color.White,
+        };
+        ok.FlatAppearance.BorderColor = UiChrome.Border;
+        ok.Click += (_, _) =>
+        {
+            if (!double.TryParse(tx.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double dx))
+                dx = 0;
+            if (!double.TryParse(ty.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double dy))
+                dy = 0;
+            Dx = dx;
+            Dy = dy;
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        var cancel = new Button
+        {
+            Text = "取消",
+            Left = 190,
+            Top = 90,
+            Width = 80,
+            Height = 28,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = UiChrome.FlatBtn,
+            ForeColor = Color.White,
+            DialogResult = DialogResult.Cancel,
+        };
+        cancel.FlatAppearance.BorderColor = UiChrome.Border;
+        Controls.Add(lx);
+        Controls.Add(ly);
+        Controls.Add(tx);
+        Controls.Add(ty);
+        Controls.Add(ok);
+        Controls.Add(cancel);
+        AcceptButton = ok;
+        CancelButton = cancel;
     }
 }

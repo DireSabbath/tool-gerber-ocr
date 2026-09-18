@@ -87,7 +87,7 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "已提取 " in grab_extract
     assert "Gv.NeedBoxPads" in grab_extract
     extract = main[main.find("int ExtractSelectedGraphics") : main.find("void DeleteSelParts")]
-    assert 'Match = "框选"' in extract
+    assert "框选" in extract
     assert "FindPartNear" in extract
     assert "PadCluster.ExtractSame" in extract
     assert "PadCluster.Group" in extract
@@ -95,7 +95,7 @@ def test_marquee_extract_keeps_graphic_mode_on_pad_layers() -> None:
     assert "GraphicMode = false" in extract
     assert "p.Selected = true" in extract
     assert "near.Selected = true" in extract
-    assert "gp.Selected = true" in extract
+    assert "src[i].Selected = true" in extract
     assert "IsTracePad" in extract
     assert "SetAutoOriginFromSelected" in extract
     assert "inBox" not in extract

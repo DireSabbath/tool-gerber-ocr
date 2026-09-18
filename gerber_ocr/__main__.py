@@ -1,4 +1,4 @@
-"""命令行：run / serve（独立窗口）/ preview / export。"""
+"""桌面入口：serve。preview / tile / silk-ocr / export 仅供窗口内部调用。"""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ def _configure_stdio() -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
+    """Internal batch path. Not registered as a user-facing command."""
     from .pipeline import export_all, run_pipeline
 
     src = Path(args.input)
@@ -197,66 +198,68 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _host_main(argv: list[str]) -> int:
+    """Desktop host: preview / tile / silk-ocr / export. Not listed in --help."""
+    p = argparse.ArgumentParser(prog="gerber-ocr", add_help=True)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    prev = sub.add_parser("preview")
+    prev.add_argument("input", nargs="+")
+    prev.add_argument("-o", "--out", required=True)
+    prev.add_argument("--extract", action="store_true")
+    prev.add_argument("--ocr", action="store_true")
+    prev.add_argument("--dpi", type=int, default=0)
+    prev.add_argument("--side", default="")
+    prev.set_defaults(func=cmd_preview)
+
+    tile = sub.add_parser("tile")
+    tile.add_argument("--image", default="")
+    tile.add_argument("-o", "--out", default="")
+    tile.add_argument("--src", default="")
+    tile.add_argument("--bounds", default="")
+    tile.add_argument("--size", default="")
+    tile.add_argument("--gerber", action="append", default=[])
+    tile.add_argument("--origin", default="")
+    tile.add_argument("--ppm", default="")
+    tile.add_argument("--cache", default="")
+    tile.add_argument("--fast", action="store_true")
+    tile.add_argument("--serve", action="store_true")
+    tile.set_defaults(func=cmd_tile)
+
+    exp = sub.add_parser("export")
+    exp.add_argument("--plc", required=True)
+    exp.add_argument("--out", required=True)
+    exp.add_argument("--stem", default="export")
+    exp.add_argument("--side", default="T")
+    exp.add_argument("--cache", default="")
+    exp.add_argument("--gerber", default="")
+    exp.add_argument("--pdf-only", action="store_true")
+    exp.set_defaults(func=cmd_export)
+
+    silk = sub.add_parser("silk-ocr")
+    silk.add_argument("--plc", required=True)
+    silk.add_argument("-o", "--out", required=True)
+    silk.add_argument("--cache", default="")
+    silk.add_argument("--gerber", default="")
+    silk.set_defaults(func=cmd_silk_ocr)
+
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_stdio()
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in {"preview", "tile", "export", "silk-ocr"}:
+        return _host_main(argv)
     p = argparse.ArgumentParser(
         prog="gerber-ocr",
-        description="导入 Gerber，抓取焊盘坐标，OCR 识别丝印位号并导出",
+        description="Gerber 位号识别桌面程序（导入 Gerber、提取坐标、丝印 OCR、导出）",
     )
     sub = p.add_subparsers(dest="cmd")
-
-    r = sub.add_parser("run", help="处理文件夹或 Gerber 文件")
-    r.add_argument("input", help="Gerber 文件夹或单个文件")
-    r.add_argument("-o", "--out", default="out", help="导出目录")
-    r.add_argument("--stem", default="", help="导出文件名前缀")
-    r.add_argument("--no-ocr", action="store_true", help="只抓坐标，不做 OCR")
-    r.add_argument("--no-roi", action="store_true", help="不做元件邻域 ROI OCR")
-    r.set_defaults(func=cmd_run)
-
     s = sub.add_parser("serve", help="打开独立程序窗口")
     s.add_argument("--samples", default=".", help="示例 Gerber 根目录")
     s.set_defaults(func=cmd_serve)
-
-    prev = sub.add_parser("preview", help="写出 WinForms 预览 PNG")
-    prev.add_argument("input", nargs="+", help="Gerber 文件夹或单个文件")
-    prev.add_argument("-o", "--out", required=True, help="预览 PNG 路径")
-    prev.add_argument("--extract", action="store_true", help="从焊盘聚类抓取坐标")
-    prev.add_argument("--ocr", action="store_true", help="在坐标上识别丝印位号（隐含 --extract）")
-    prev.add_argument("--dpi", type=int, default=0, help="preview DPI")
-    prev.add_argument("--side", default="", help="front/T or back/B")
-    prev.set_defaults(func=cmd_preview)
-
-    tile = sub.add_parser("tile", help="矢量覆盖抗锯齿可见窗口")
-    tile.add_argument("--image", default="", help="全板 PNG")
-    tile.add_argument("-o", "--out", default="", help="输出 PNG")
-    tile.add_argument("--src", default="", help="sx,sy,sw,sh 板图像素（无 --bounds 时）")
-    tile.add_argument("--bounds", default="", help="xmin,ymin,xmax,ymax 毫米视口")
-    tile.add_argument("--size", default="", help="dw,dh 客户区像素")
-    tile.add_argument("--gerber", action="append", default=[], help="Gerber 文件夹或文件（矢量重栅，可重复）")
-    tile.add_argument("--origin", default="", help="xmin,ymin,xmax,ymax")
-    tile.add_argument("--ppm", default="", help="板图像素/毫米")
-    tile.add_argument("--cache", default="", help="preview 写出的 job.pkl")
-    tile.add_argument("--fast", action="store_true", help="跳过小于 2.5px 的焊盘和细线")
-    tile.add_argument("--serve", action="store_true", help="stdin 一行一请求，保持进程与 cache")
-    tile.set_defaults(func=cmd_tile)
-
-    exp = sub.add_parser("export", help="从当前零件 plc 写出 CSV / Excel / 位号图 PDF")
-    exp.add_argument("--plc", required=True, help="WinForms 零件表 .plc")
-    exp.add_argument("--out", required=True, help="导出目录")
-    exp.add_argument("--stem", default="export", help="文件名前缀，含面别")
-    exp.add_argument("--side", default="T", help="面别 T 或 B")
-    exp.add_argument("--cache", default="", help="preview 写出的 job.pkl")
-    exp.add_argument("--gerber", default="", help="Gerber 文件夹或文件")
-    exp.add_argument("--pdf-only", action="store_true", help="只写位号图 PDF")
-    exp.set_defaults(func=cmd_export)
-
-    silk = sub.add_parser("silk-ocr", help="在已有坐标上追加丝印位号")
-    silk.add_argument("--plc", required=True, help="零件表 .plc")
-    silk.add_argument("-o", "--out", required=True, help="写出 .plc")
-    silk.add_argument("--cache", default="", help="preview 写出的 job.pkl")
-    silk.add_argument("--gerber", default="", help="Gerber 文件夹或文件")
-    silk.set_defaults(func=cmd_silk_ocr)
-
     args = p.parse_args(argv)
     if args.cmd is None:
         return cmd_serve(argparse.Namespace(samples="."))

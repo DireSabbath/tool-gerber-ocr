@@ -34,9 +34,11 @@ def _aabb_center(pads):
     return (min_x + max_x) / 2.0, (min_y + max_y) / 2.0
 
 
-def _auto_origin(parts):
-    """YuHua ??????=?? of selected part centers."""
-    return min(p[0] for p in parts), min(p[1] for p in parts)
+def _auto_origin_pads(pads):
+    """YuHua 自动原点=选中焊盘 AABB 左下."""
+    min_x = min(p.X - abs(p.W) / 2.0 for p in pads)
+    min_y = min(p.Y - abs(p.H) / 2.0 for p in pads)
+    return min_x, min_y
 
 
 def test_winforms_uses_aabb_center_not_centroid() -> None:
@@ -64,13 +66,11 @@ def test_auto_origin_lower_left_of_selected() -> None:
     assert "void SetAutoOriginFromSelected()" in MAIN
     assert "_cadOx = minX" in MAIN
     assert "_cadOy = minY" in MAIN
-    parts = [(11.72, 9.93), (0.0, 23.07), (9.55, 0.0), (91.605, 19.08)]
-    ox, oy = _auto_origin(parts)
-    assert ox == 0.0
-    assert oy == 0.0
-    rel = [(round(x - ox, 3), round(y - oy, 3)) for x, y in parts]
-    assert (0.0, 23.07) in rel
-    assert (9.55, 0.0) in rel
+    assert "PadDisplayXY" in MAIN[MAIN.find("void SetAutoOriginFromSelected") : MAIN.find("void DeleteSelParts")]
+    pads = [_Pad(11.72, 9.93, 1.0, 1.0), _Pad(0.0, 23.07, 1.0, 1.0), _Pad(9.55, 0.0, 1.0, 1.0)]
+    ox, oy = _auto_origin_pads(pads)
+    assert abs(ox - (0.0 - 0.5)) < 1e-9
+    assert abs(oy - (0.0 - 0.5)) < 1e-9
 
 
 def test_extract_skips_trace_pads_and_sets_origin() -> None:

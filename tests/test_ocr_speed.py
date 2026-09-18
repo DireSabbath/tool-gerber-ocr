@@ -19,10 +19,13 @@ PIPE_PY = (ROOT / "gerber_ocr" / "pipeline.py").read_text(encoding="utf-8")
 
 
 def test_ocr_workers_are_capped():
-    assert 1 <= _ocr_workers() <= 8
-    assert "_OCR_WORKERS = max(1, min(8, os.cpu_count() or 2))" in OCR_PY
+    assert 1 <= _ocr_workers() <= 12
+    assert "_OCR_WORKERS = max(1, min(12, os.cpu_count() or 2))" in OCR_PY
     assert "SILK_OCR_ANGLES = (0.0, 15.0, 90.0, 180.0, 270.0)" in OCR_PY
     assert 15.0 in SILK_OCR_ANGLES
+    assert "def silk_preferred_angles" in OCR_PY
+    assert "def _prep_ocr_gray" in OCR_PY
+    assert "createCLAHE" in OCR_PY
     assert "use_cls=False" in OCR_PY
     assert "OMP_NUM_THREADS" in OCR_PY
 

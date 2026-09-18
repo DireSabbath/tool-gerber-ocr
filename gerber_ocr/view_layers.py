@@ -750,7 +750,7 @@ def _shapes_from_gerber(layer: GerberLayer) -> list[tuple[float, float, tuple[tu
 
 
 def collect_pad_shapes(layers: list[ViewLayer]) -> list[tuple[float, float, tuple[tuple[float, float], ...]]]:
-    """焊盘真实轮廓（旋转矩形/开坣），供白框贴边。优先铜皮/锡膝，其次阻焊。"""
+    """焊盘真实轮廓（旋转矩形/开坣），供白框贴边。优先铜皮/锡膏，其次阻焊。"""
     for want in (("paste", "copper"), ("mask",)):
         acc: list[tuple[float, float, tuple[tuple[float, float], ...]]] = []
         for layer in layers:
@@ -762,3 +762,66 @@ def collect_pad_shapes(layers: list[ViewLayer]) -> list[tuple[float, float, tupl
         if acc:
             return acc
     return []
+
+
+def apply_view_sidecars(layers, base, *, ppm: float | None = None) -> tuple[float, float, float, float] | None:
+    """Apply desktop .xform / .crop next to the preview PNG (YuHua per-layer + 裁层)."""
+    from pathlib import Path
+
+    path = Path(base)
+    crop = None
+    crop_path = path.with_suffix(".crop")
+    if crop_path.is_file():
+        raw = crop_path.read_text(encoding="utf-8").strip().replace(" ", "").split(",")
+        if len(raw) >= 4:
+            try:
+                crop = (float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3]))
+            except ValueError:
+                crop = None
+    xform_path = path.with_suffix(".xform")
+    if not xform_path.is_file():
+        return crop
+    by_name: dict[str, list[str]] = {}
+    for line in xform_path.read_text(encoding="utf-8").splitlines():
+        cols = line.split("\t")
+        if len(cols) < 8:
+            continue
+        by_name[cols[0]] = cols
+    ppm_f = max(float(ppm or 1.0), 1e-9)
+    for layer in layers or []:
+        name = str(getattr(layer, "name", "") or "")
+        cols = by_name.get(name)
+        if cols is None:
+            continue
+        layer.positive = cols[1] != "0"
+        layer.flip_x = cols[2] != "0"
+        layer.flip_y = cols[3] != "0"
+        layer.rot180 = cols[4] != "0"
+        try:
+            layer.angle = float(cols[5] or 0.0)
+            ox_mm = float(cols[6] or 0.0)
+            oy_mm = float(cols[7] or 0.0)
+        except ValueError:
+            continue
+        layer.offset_x = ox_mm * ppm_f
+        layer.offset_y = -oy_mm * ppm_f
+        layer._mask_cache = None
+        layer._mask_cache_key = None
+    return crop
+
+
+def intersect_crop(
+    bounds: tuple[float, float, float, float] | None,
+    crop: tuple[float, float, float, float] | None,
+) -> tuple[float, float, float, float] | None:
+    if bounds is None:
+        return crop
+    if crop is None:
+        return bounds
+    x0 = max(bounds[0], min(crop[0], crop[2]))
+    y0 = max(bounds[1], min(crop[1], crop[3]))
+    x1 = min(bounds[2], max(crop[0], crop[2]))
+    y1 = min(bounds[3], max(crop[1], crop[3]))
+    if x1 - x0 < 0.05 or y1 - y0 < 0.05:
+        return bounds
+    return (x0, y0, x1, y1)
