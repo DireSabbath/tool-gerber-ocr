@@ -175,17 +175,25 @@ def test_ds2_preview_pads_are_flashes_and_layers_use_yuhua_names(tmp_path: Path)
 def test_ds2_notched_copper_extract_same_is_two_pin() -> None:
     from gerber_ocr.gerber import parse_gerber
     from gerber_ocr.pad_geom import pad_overlay_prims
-    from gerber_ocr.pipeline import collect_job_gerbers
-    from gerber_ocr.view_layers import view_kind_for
 
-    from tests.test_ocr_form import _Pad, _extract_same
+    from tests.conftest import SKIP_GERBER
+    from tests.test_ocr_form import _Pad, _extract_same, _pair_axis
 
     copper = next(
-        f for f in collect_job_gerbers(ROOT / "DS2L02196A") if view_kind_for(f) == "copper"
+        (
+            p
+            for p in (ROOT / "DS2L02196A").glob("*")
+            if p.is_file() and "SY" not in p.name.upper() and "TP" not in p.name.upper()
+            and p.suffix.lower() in {".gbr", ".gbx", ".gtl"}
+        ),
+        None,
     )
+    if copper is None or not copper.is_file():
+        pytest.skip(SKIP_GERBER)
+    all_prims = pad_overlay_prims(parse_gerber(copper), skip_path=True)
     prims = [
         p
-        for p in pad_overlay_prims(parse_gerber(copper), skip_path=True)
+        for p in all_prims
         if abs(p.w - 1.3) < 0.05 and abs(p.h - 0.9) < 0.05
     ]
     assert len(prims) == 84
@@ -203,3 +211,28 @@ def test_ds2_notched_copper_extract_same_is_two_pin() -> None:
     assert groups
     assert all(len(g) == 2 for g in groups)
     assert len(groups) == 42
+    dx = abs(pads[boxed[0]].X - pads[boxed[1]].X)
+    dy = abs(pads[boxed[0]].Y - pads[boxed[1]].Y)
+    boxed_axis = "H" if dx >= dy else "V"
+    assert all(_pair_axis(pads, g) == boxed_axis for g in groups)
+
+    portrait = [
+        p
+        for p in all_prims
+        if abs(p.w - 0.9) < 0.05 and abs(p.h - 1.3) < 0.05
+    ]
+    assert len(portrait) == 60
+    mixed = pads + [_Pad(p.x, p.y, p.w, p.h) for p in portrait]
+    h_boxed = [len(pads)]
+    a = mixed[h_boxed[0]]
+    for j in range(len(pads) + 1, len(mixed)):
+        hx = abs(a.X - mixed[j].X)
+        hy = abs(a.Y - mixed[j].Y)
+        d = (hx * hx + hy * hy) ** 0.5
+        if 1.7 < d < 2.1 and hx > hy:
+            h_boxed = [len(pads), j]
+            break
+    assert len(h_boxed) == 2
+    h_groups = _extract_same(mixed, boxed=h_boxed)
+    assert len(h_groups) == 30
+    assert all(_pair_axis(mixed, g) == "H" for g in h_groups)
