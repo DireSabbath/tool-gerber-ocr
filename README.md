@@ -113,10 +113,7 @@ gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 python pack/publish_rolling.py
 ```
 
-**合进 `main` 之后就会重新发包**，不等任务结束：
-
-- GitHub Actions `.github/workflows/windows-portable.yml` 在 **push 到 `main`**（合并）时于 `ubuntu-latest` 跑同一条 `python pack/publish_rolling.py`（Linux 交叉打出 Windows zip，不再用 Windows runner）。不跟 `cursor/**` agent 分支。
-- 私有仓库若撞上 Actions 额度、作业 5 秒起不来：云端 `.cursor/hooks.json` 的 `sessionStart` / `stop` 对照 **`origin/main`** 与当前滚动包 commit；main 上有未发布的产品改动就立刻补跑 `python pack/publish_rolling.py --ref origin/main`。未合进 main 的功能分支不打包。同一 main commit 打过则跳过。
+**合进 `main` 之后就会重新发包**，只在云端环境里跑，不走 GitHub Actions：`.cursor/hooks.json` 的 `sessionStart` / `stop` 对照 **`origin/main`** 与当前滚动包 commit；main 上有未发布的产品改动就立刻跑 `python pack/publish_rolling.py --ref origin/main`。未合进 main 的功能分支不打包。同一 main commit 打过则跳过。
 
 得到 `dist/GerberOCR-windows/` 和 `dist/GerberOCR-windows.zip`，并上传到 [windows-portable](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/windows-portable) 覆盖同名 zip。只构建不发布：
 
@@ -124,4 +121,4 @@ python pack/publish_rolling.py
 python pack/build_windows_portable.py
 ```
 
-Windows 上解压后双击 `GerberOCR.bat`。不要拆散 `runtime` 目录。不需要预装 Python、pip 或 Tesseract。成功后不上传 Actions 构件（该额度已满），改发到滚动预发布：页面上下载 `GerberOCR-windows.zip` 即可。每次成功打包会覆盖同一个文件。
+Windows 上解压后双击 `GerberOCR.bat`。不要拆散 `runtime` 目录。不需要预装 Python、pip 或 Tesseract。页面上下载 `GerberOCR-windows.zip` 即可。每次成功打包会覆盖同一个文件。

@@ -88,17 +88,13 @@ def test_windows_launchers_are_self_contained(tmp_path):
     assert "WinForms" in readme
 
 
-def test_windows_portable_workflow_packs_on_main_merge():
-    """Merge to main republishes on ubuntu (Linux already cross-builds the Windows zip)."""
-    yml = Path(".github/workflows/windows-portable.yml").read_text(encoding="utf-8")
-    on = yml[yml.find("\non:") : yml.find("\njobs:")]
-    assert "cursor/" not in on
-    assert "workflow_dispatch:" in on
-    assert "branches: [main]" in on
-    assert "ubuntu-latest" in yml
-    assert "windows-latest" not in yml
-    assert "python pack/publish_rolling.py" in yml
-    assert "pull_request:" not in on
+def test_windows_portable_has_no_actions_pack_job():
+    """Packing is cloud-agent only; GitHub Actions must not start a runner."""
+    assert not Path(".github/workflows/windows-portable.yml").exists()
+    workflows = Path(".github/workflows")
+    if workflows.is_dir():
+        ymls = list(workflows.glob("*.yml")) + list(workflows.glob("*.yaml"))
+        assert ymls == []
 
 
 def test_windows_cli_forces_utf8_stdio():
