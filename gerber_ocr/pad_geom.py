@@ -458,8 +458,19 @@ def prim_hits_rect(
     xmax: float,
     ymax: float,
 ) -> bool:
-    """smt-mes marquee: only the primitive center counts, not the outline."""
-    return _pt_in_rect(prim.x, prim.y, xmin, ymin, xmax, ymax)
+    """YuHua ObjectInSelectedRegion IsSpecialPad: BoundingBox ∩ marquee."""
+    if prim.poly and len(prim.poly) >= 3:
+        xs = [float(p[0]) for p in prim.poly]
+        ys = [float(p[1]) for p in prim.poly]
+        return min(xs) <= xmax and max(xs) >= xmin and min(ys) <= ymax and max(ys) >= ymin
+    hw = abs(float(prim.w)) / 2.0
+    hh = abs(float(prim.h)) / 2.0
+    return (
+        float(prim.x) - hw <= xmax
+        and float(prim.x) + hw >= xmin
+        and float(prim.y) - hh <= ymax
+        and float(prim.y) + hh >= ymin
+    )
 
 
 def item_hits_marquee_mm(

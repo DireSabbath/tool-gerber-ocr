@@ -865,15 +865,20 @@ def test_marquee_aabb_hits_body_not_just_center():
     assert not _hits_marquee_aabb(10, 10, 0, 0, 10.21, 9.9, 12, 11)
 
 
-def _hits_graphic_center(x, y, mm_left, mm_top, mm_right, mm_bottom):
-    """Mirror BoardPanel.HitsGraphic: pad center inside closed marquee."""
-    return mm_left <= x <= mm_right and mm_top <= y <= mm_bottom
+def _hits_graphic_bbox(x, y, w, h, mm_left, mm_top, mm_right, mm_bottom):
+    """Mirror BoardPanel.HitsGraphic: YuHua BoundingBox ∩ marquee."""
+    left = x - abs(w) * 0.5
+    right = x + abs(w) * 0.5
+    bottom = y - abs(h) * 0.5
+    top = y + abs(h) * 0.5
+    return left <= mm_right and right >= mm_left and bottom <= mm_bottom and top >= mm_top
 
 
 def test_graphic_marquee_hits_center_not_outline():
-    # 2x2mm pad at (10,10). A box that only clips the right edge must miss.
-    assert not _hits_graphic_center(10, 10, 11, 9, 14, 12)
-    assert _hits_graphic_center(10, 10, 9.5, 9.5, 10.5, 10.5)
+    # 2x2mm pad at (10,10). YuHua BoundingBox ∩ marquee: clipping the right edge hits.
+    assert _hits_graphic_bbox(10, 10, 2, 2, 11, 9, 14, 12)
+    assert not _hits_graphic_bbox(10, 10, 2, 2, 11.05, 9, 14, 12)
+    assert _hits_graphic_bbox(10, 10, 2, 2, 9.5, 9.5, 10.5, 10.5)
 
 
 def test_export_cli_from_preview_plc(tmp_path):
