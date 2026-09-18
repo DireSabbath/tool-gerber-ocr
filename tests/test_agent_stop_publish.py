@@ -19,11 +19,12 @@ def test_product_paths_are_desktop_and_pack_recipe() -> None:
     assert is_product_path("desktop_win/MainForm.cs")
     assert is_product_path("pack/build_windows_portable.py")
     assert is_product_path("pack/publish_rolling.py")
-    assert is_product_path(".github/workflows/windows-portable.yml")
+    assert is_product_path("pack/windows-requirements.txt")
     assert is_product_path("./gerber_ocr/ocr.py")
     assert not is_product_path("pack/agent_stop_publish.py")
     assert not is_product_path("README.md")
     assert not is_product_path(".cursor/hooks.json")
+    assert not is_product_path(".github/workflows/windows-portable.yml")
     assert not is_product_path("tests/test_yuhua_align.py")
 
 
@@ -97,7 +98,9 @@ def test_hooks_json_wires_stop_and_session_to_publish_main() -> None:
     assert '"sessionStart"' in text
     stop = Path("pack/agent_stop_publish.py").read_text(encoding="utf-8")
     assert "python pack/publish_rolling.py --ref origin/main" in stop
+    assert "不要走 GitHub Actions" in stop
     assert "git_origin_main" in stop
+    assert not Path(".github/workflows/windows-portable.yml").exists()
     rolling = Path("pack/publish_rolling.py").read_text(encoding="utf-8")
     assert "--ref" in rolling
     assert "origin/main" in rolling

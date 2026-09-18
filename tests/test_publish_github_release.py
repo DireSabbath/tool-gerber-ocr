@@ -55,10 +55,7 @@ def test_rolling_pack_is_one_local_command():
     assert "rev-parse" in pub
     assert "def repo_from_remote" in pub
     assert "need GH_TOKEN/GITHUB_TOKEN and GITHUB_REPOSITORY" not in pub
-    yml = Path(".github/workflows/windows-portable.yml").read_text(encoding="utf-8")
-    assert "python pack/publish_rolling.py" in yml
-    assert "ubuntu-latest" in yml
-    assert "windows-latest" not in yml
+    assert not Path(".github/workflows/windows-portable.yml").exists()
     hook = Path(".cursor/hooks.json").read_text(encoding="utf-8")
     assert "pack/agent_stop_publish.py" in hook
     assert '"sessionStart"' in hook

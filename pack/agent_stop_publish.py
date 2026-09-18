@@ -1,10 +1,9 @@
-"""Publish the rolling Windows zip after main moves, not at task end.
+"""Publish the rolling Windows zip after main moves.
 
-GitHub Actions ``windows-portable`` runs ``python pack/publish_rolling.py``
-on every product push to ``main`` (Linux cross-build). Private-repo spending
-limits often kill that job before a runner starts. Cloud agents then pack
-``origin/main`` via this hook: ``sessionStart`` injects context, ``stop``
-queues a follow-up so the zip matches the merged commit.
+Packing runs in the cloud-agent environment only
+(``python pack/publish_rolling.py --ref origin/main``). There is no GitHub
+Actions pack job. ``sessionStart`` injects context; ``stop`` queues a
+follow-up when ``origin/main`` is unpublished.
 """
 
 from __future__ import annotations
@@ -30,15 +29,14 @@ PRODUCT_FILES = {
     "pack/publish_rolling.py",
     "pack/publish_github_release.py",
     "pack/windows-requirements.txt",
-    ".github/workflows/windows-portable.yml",
 }
 
 FOLLOWUP = (
     "main 已有未发布的产品提交。立刻在仓库根目录运行 "
     "python pack/publish_rolling.py --ref origin/main ，"
     "把合进 main 的 dist/GerberOCR-windows.zip 覆盖到 GitHub Release 标签 windows-portable。"
-    "不要改功能，不要等任务再结束一次。"
-    "不要走 GitHub Actions windows-portable（额度经常起不来）。成功后只汇报 Release 链接。"
+    "不要改功能，不要等任务再结束一次，不要走 GitHub Actions。"
+    "成功后只汇报 Release 链接。"
 )
 
 
