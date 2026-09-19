@@ -318,12 +318,10 @@ def _extract_same(pads, boxed):
         n = min(set(sizes), key=lambda k: (-sizes.count(k), k))
     if n <= 1 and 2 <= len(boxed_pads) <= 4:
         maxd = 0.0
-        maxdim = 0.0
         for i, a in enumerate(boxed_pads):
-            maxdim = max(maxdim, abs(a.W), abs(a.H))
             for b in boxed_pads[i + 1 :]:
                 maxd = max(maxd, ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5)
-        if maxd <= min(4.0, max(2.2, maxdim * 2.2)) + 1e-6:
+        if maxd <= 4.0 + 1e-6:
             n = len(boxed_pads)
     pool = [i for i, p in enumerate(pads) if _material_id(p.W, p.H) == best_key]
     template = None
@@ -349,6 +347,33 @@ def test_extract_same_pads_fills_other_panel():
     assert all(len(g) == 2 for g in groups)
     used = sorted(i for g in groups for i in g)
     assert used == [0, 1, 2, 3]
+
+
+def test_boxed_085_pads_at_221mm_are_one_two_pin() -> None:
+    """YHBomCad CoordinateRange=4: DS2 0.85mm paste pads 2.21mm apart are one part."""
+    pads = [
+        _Pad(9.030, 11.374, 0.85, 0.85),
+        _Pad(7.430, 12.897, 0.85, 0.85),
+        _Pad(9.030, 31.374, 0.85, 0.85),
+        _Pad(7.430, 32.897, 0.85, 0.85),
+        _Pad(40.0, 40.0, 0.85, 0.85),
+    ]
+    groups = _extract_same(pads, boxed=[0, 1])
+    assert all(len(g) == 2 for g in groups)
+    used = sorted(i for g in groups for i in g)
+    assert used == [0, 1, 2, 3]
+
+
+def test_boxed_16mm_pads_at_355mm_are_one_two_pin() -> None:
+    pads = [
+        _Pad(0.0, 0.0, 1.6, 1.6),
+        _Pad(3.55, 0.0, 1.6, 1.6),
+        _Pad(20.0, 0.0, 1.6, 1.6),
+        _Pad(23.55, 0.0, 1.6, 1.6),
+    ]
+    groups = _extract_same(pads, boxed=[0, 1])
+    assert len(groups) == 2
+    assert all(len(g) == 2 for g in groups)
 
 
 def test_extract_same_ignores_other_pad_size():

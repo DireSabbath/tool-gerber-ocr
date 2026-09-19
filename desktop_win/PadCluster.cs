@@ -794,11 +794,9 @@ static class PadCluster
         if (pads == null || pads.Count < 2)
             return false;
         double maxd = 0;
-        double maxdim = 0;
         for (int i = 0; i < pads.Count; i++)
         {
             var a = pads[i];
-            maxdim = Math.Max(maxdim, Math.Max(Math.Abs(a.W), Math.Abs(a.H)));
             for (int j = i + 1; j < pads.Count; j++)
             {
                 var b = pads[j];
@@ -807,8 +805,10 @@ static class PadCluster
                     maxd = d;
             }
         }
-        double limit = Math.Min(CoordRangeMm, Math.Max(2.2, maxdim * 2.2));
-        return maxd <= limit + 1e-6;
+        // YHBomCad.ini CoordinateRange=4: two boxed same-size pads within 4mm
+        // are one footprint. The old 2.2mm / 2.2x-size cap dropped DS2 0.85mm
+        // pads at 2.21mm and 1.6mm pads at 3.55mm to N=1 (each pad a fake coord).
+        return maxd <= CoordRangeMm + 1e-6;
     }
 
     static List<GraphicPad> TemplatePads(List<GraphicPad> boxedPads, List<List<int>> local, int n)
