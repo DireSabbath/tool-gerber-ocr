@@ -163,6 +163,36 @@ def test_hud_relative_uses_cad_origin_after_extract() -> None:
     assert "y - oy" in hud
 
 
+def test_coord_list_is_absolute_tocenter_not_origin_relative() -> None:
+    """YuHua 设置原点坐标不跟随 + GerberNetCenterCoordinates default false."""
+    sync = MAIN[MAIN.find("void SyncCoordList") : MAIN.find("void LoadGraphics")]
+    assert "FormatPpNum(wx - _cadOx)" not in sync
+    assert "FormatPpNum(wy - _cadOy)" not in sync
+    assert "X = FormatPpNum(wx)" in sync
+    assert "Y = FormatPpNum(wy)" in sync
+    clip = MAIN[MAIN.find("void CopyCoords") : MAIN.find("void ToggleLayerVisible")]
+    assert "FormatPpNum(cx - _cadOx)" not in clip
+    assert "FormatPpNum(cx)" in clip
+    plc = MAIN[MAIN.find("void WritePartsPlc") : MAIN.find("static string SafePlc")]
+    assert "wx.ToString" in plc
+    assert "_cadOx" not in plc
+    # Boxed 0.8mm pad: list must be ToCenter, not half-size relative to LL origin.
+    pad = _Pad(9.030, 11.374, 0.85, 0.85)
+    ox, oy = _auto_origin_pads([pad])
+    assert abs((pad.X - ox) - 0.425) < 1e-9
+    assert abs((pad.Y - oy) - 0.425) < 1e-9
+    list_x, list_y = pad.X, pad.Y
+    assert abs(list_x - 9.030) < 1e-9
+    assert abs(list_y - 11.374) < 1e-9
+
+
+def test_compact_footprint_uses_coordinate_range_4mm() -> None:
+    cluster = CLUSTER[CLUSTER.find("static bool CompactFootprint") : CLUSTER.find("static List<GraphicPad> TemplatePads")]
+    assert "CoordRangeMm" in cluster
+    assert "maxdim * 2.2" not in cluster
+    assert "Math.Max(2.2" not in cluster
+
+
 def test_component_from_pads_matches_aabb() -> None:
     pads = [(0.0, 0.0, 2.0, 1.0), (4.0, 0.0, 1.0, 1.0)]
     ox, oy, _w, _h, _a = pads_obb(pads)
@@ -196,6 +226,42 @@ def test_ds2_preview_pads_are_flashes_and_layers_use_yuhua_names(tmp_path: Path)
     assert tp
     assert all(len(r) < 7 or r[6] != "path" for r in tp)
     assert 300 <= len(tp) <= 400
+
+
+def test_ds2_paste_085_at_221mm_extracts_two_pin() -> None:
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr.pad_geom import pad_overlay_prims, pad_size_key, pads_obb
+
+    from tests.conftest import SKIP_GERBER
+    from tests.test_ocr_form import _Pad, _extract_same
+
+    paste = ROOT / "DS2L02196A" / "DS2L02196A钢网-TP.GBR"
+    if not paste.is_file():
+        pytest.skip(SKIP_GERBER)
+    prims = [
+        p
+        for p in pad_overlay_prims(parse_gerber(paste), skip_path=True)
+        if pad_size_key(p.w, p.h) == (0.85, 0.85)
+    ]
+    assert len(prims) == 78
+    pads = [_Pad(p.x, p.y, p.w, p.h) for p in prims]
+    boxed = None
+    for i, a in enumerate(pads):
+        for j in range(i + 1, len(pads)):
+            d = ((a.X - pads[j].X) ** 2 + (a.Y - pads[j].Y) ** 2) ** 0.5
+            if 2.18 < d < 2.24:
+                boxed = [i, j]
+                break
+        if boxed:
+            break
+    assert boxed is not None
+    groups = _extract_same(pads, boxed=boxed)
+    assert groups
+    assert all(len(g) == 2 for g in groups)
+    g0 = next(g for g in groups if set(boxed) <= set(g))
+    ox, oy, _w, _h, _a = pads_obb([(pads[i].X, pads[i].Y, pads[i].W, pads[i].H) for i in g0])
+    assert abs(ox - (pads[boxed[0]].X + pads[boxed[1]].X) / 2.0) < 0.3
+    assert abs(oy - (pads[boxed[0]].Y + pads[boxed[1]].Y) / 2.0) < 0.3
 
 
 def test_ds2_notched_copper_extract_same_is_two_pin() -> None:

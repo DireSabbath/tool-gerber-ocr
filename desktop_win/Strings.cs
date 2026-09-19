@@ -32,7 +32,7 @@ static class Gv
     public const string LayerHidden = "图层已隐藏";
     public const string LayerShown = "图层已显示";
     public const string BoxedPads = "已框选焊盘（Ctrl 再框可累加）";
-    public const string MarqueeMissPads = "框选范围内没有焊盘（需框住焊盘中心）";
+    public const string MarqueeMissPads = "框选范围内没有焊盘（框到焊盘外形即可）";
     public const string ClickMissPad = "未点中焊盘（可点击焊盘位置，或按住左键框选）";
     public const string PickLayerFirst = "请先点击左侧图层名选中图层，再选择焊盘";
     public const string LayerHiddenPick = "选中图层当前不可见，请勾选显示";

@@ -2877,8 +2877,12 @@ sealed class MainForm : Form
             {
                 PartIndex = i,
                 Refdes = p.Refdes,
-                X = FormatPpNum(wx - _cadOx),
-                Y = FormatPpNum(wy - _cadOy),
+                // YuHua CadList: GerberNetCenterCoordinates(..., 是否以坐标原点获取=false).
+                // 设置原点坐标不跟随=true — auto-origin only moves the HUD 相对基准,
+                // not CoordinateX/Y. Subtracting boxed-pad LL made a 0.8mm pad
+                // list as (0.400, 0.400) instead of BoundingBox.ToCenter.
+                X = FormatPpNum(wx),
+                Y = FormatPpNum(wy),
                 Rot = FormatPpNum(p.Rot),
                 Layer = CoordLayerText(p),
                 Selected = p.Selected,
@@ -3240,7 +3244,7 @@ sealed class MainForm : Form
             _board.CadWorld(p, out double cx, out double cy);
             sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
                 "{0}\t{1}\t{2}\t{3}\t{4}",
-                p.Refdes, FormatPpNum(cx - _cadOx), FormatPpNum(cy - _cadOy), FormatPpNum(p.Rot), CoordLayerText(p)));
+                p.Refdes, FormatPpNum(cx), FormatPpNum(cy), FormatPpNum(p.Rot), CoordLayerText(p)));
         }
         Clipboard.SetText(sb.ToString());
         Flash(Gv.CopiedClip);
