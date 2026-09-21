@@ -189,6 +189,7 @@ def test_coord_list_is_absolute_tocenter_not_origin_relative() -> None:
 def test_compact_footprint_uses_coordinate_range_4mm() -> None:
     cluster = CLUSTER[CLUSTER.find("static bool CompactFootprint") : CLUSTER.find("static List<GraphicPad> TemplatePads")]
     assert "CoordRangeMm" in cluster
+    assert "IcSpanMm" in cluster
     assert "maxdim * 2.2" not in cluster
     assert "Math.Max(2.2" not in cluster
 

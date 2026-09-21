@@ -12,6 +12,7 @@ from tests.test_ocr_form import (
     _extract_same,
     _material_id,
     _pair_axis,
+    _roundish,
     _select_same,
 )
 
@@ -172,7 +173,7 @@ def test_select_same_keeps_boxed_3x4_grid() -> None:
         for c in range(3):
             pads.append(_Pad(c * 1.0, r * 1.0, 0.8, 1.1))
     boxed = list(range(16))
-    extract = _extract_same(pads, boxed=boxed)
+    extract = _extract_same(pads, boxed=[0, 1, 2, 3])
     extract_hit = sorted({i for g in extract for i in g})
     assert extract_hit == [0, 1, 2, 3]
     assert len(extract_hit) < 16
@@ -206,6 +207,50 @@ def test_expand_lamp_template_pairs_mixed_size() -> None:
     obl = _extract_oblique(pads, boxed=exp, algo=2)
     used = sorted(i for g in obl for i in g)
     assert used == [0, 1, 2, 3]
+
+
+def test_expand_lamp_skips_same_shape_decoy_circle() -> None:
+    """2mm round + 1mm round at 3.6mm used to win on copy-count; mate must be the rect."""
+    import math
+
+    ang = math.radians(45.0)
+    dx, dy = 3.95 * math.cos(ang), 3.95 * math.sin(ang)
+    pads = [
+        _Pad(0.0, 0.0, 2.0, 2.0),
+        _Pad(dx, dy, 1.17, 2.55),
+        _Pad(3.62, 0.0, 1.0, 1.0),
+        _Pad(30.0, 0.0, 2.0, 2.0),
+        _Pad(30.0 + dx, dy, 1.17, 2.55),
+        _Pad(33.62, 0.0, 1.0, 1.0),
+    ]
+    exp = _expand_lamp_template(pads, boxed=[0])
+    assert sorted(exp) == [0, 1]
+    many = _expand_lamp_template(pads, boxed=[0, 2, 3])
+    assert sorted(many) == [0, 1]
+
+
+def test_two_pin_lamp_center_and_oblique_angle() -> None:
+    """Coord at pad midpoint; 45° LED must not cardinal-snap to 0."""
+    import math
+
+    from gerber_ocr.gerview import snap_angle
+
+    dx, dy = 3.95 * math.cos(math.radians(45.0)), 3.95 * math.sin(math.radians(45.0))
+    pads = [
+        _Pad(0.0, 0.0, 2.0, 2.0),
+        _Pad(dx, dy, 1.17, 2.55),
+    ]
+    mx, my = dx / 2.0, dy / 2.0
+    pair = math.degrees(math.atan2(dy, dx)) % 180.0
+    pkg = CLUSTER[CLUSTER.find("public static double PackageRot") :]
+    assert "padCount == 2" in pkg
+    assert "SnapNearCardinal" in pkg.split("return Cardinal")[0]
+    snapped = snap_angle(pair)
+    assert abs((snapped % 180) - 45.0) < 1.0
+    assert abs(mx - 0.0) > 0.5 and abs(my - 0.0) > 0.5
+    cx, cy = (pads[0].X + pads[1].X) / 2.0, (pads[0].Y + pads[1].Y) / 2.0
+    assert abs(cx - mx) < 1e-9 and abs(cy - my) < 1e-9
+    assert "idx.Count == 2" in CLUSTER[CLUSTER.find("void PadsObb") : CLUSTER.find("static double PadsMainAngle")]
 
 
 def test_layer_rot90_transforms_pad_aabb_corners() -> None:
@@ -473,7 +518,7 @@ def test_lamp_board_mixed_led_extract_centers_between_pads() -> None:
 
 
 def test_lamp_board_one_pad_expands_to_all_angle_pairs() -> None:
-    """圆形灯板: box one 1mm LED pad, expand mate, extract every angle."""
+    """圆形灯板: box one 2mm round LED pad, pair the elongated pin, keep tilt."""
     import math
 
     import pytest
@@ -490,15 +535,29 @@ def test_lamp_board_one_pad_expands_to_all_angle_pairs() -> None:
         if max(w, h) > 8:
             continue
         pads.append(_Pad(f.x, f.y, w, h))
-    seed = next(i for i, p in enumerate(pads) if abs(p.W - 1.0) < 0.05 and abs(p.H - 1.0) < 0.05)
+    seed = next(
+        i
+        for i, p in enumerate(pads)
+        if abs(p.W - 2.0) < 0.05 and abs(p.H - 2.0) < 0.05
+    )
     exp = _expand_lamp_template(pads, boxed=[seed])
     assert len(exp) == 2
     assert seed in exp
     a, b = pads[exp[0]], pads[exp[1]]
-    assert math.hypot(a.X - b.X, a.Y - b.Y) <= 4.0 + 1e-6
-    assert _material_id(a.W, a.H) != _material_id(b.W, b.H)
+    assert math.hypot(a.X - b.X, a.Y - b.Y) <= 5.5 + 1e-6
+    assert _roundish(a) != _roundish(b)
     obl = _extract_oblique(pads, boxed=exp, algo=2)
     assert len(obl) >= 5
     assert all(len(g) == 2 for g in obl)
-    ones = sum(1 for p in pads if abs(p.W - 1.0) < 0.05 and abs(p.H - 1.0) < 0.05)
-    assert len(obl) < ones
+    rounds = sum(1 for p in pads if abs(p.W - 2.0) < 0.05 and abs(p.H - 2.0) < 0.05)
+    assert len(obl) <= rounds
+    angs = []
+    for grp in obl:
+        dx = pads[grp[1]].X - pads[grp[0]].X
+        dy = pads[grp[1]].Y - pads[grp[0]].Y
+        angs.append(math.degrees(math.atan2(dy, dx)) % 180.0)
+    tilted = [a for a in angs if min(abs(a - 0), abs(a - 90), abs(a - 180)) > 8]
+    assert tilted, angs
+    mx = (a.X + b.X) / 2.0
+    my = (a.Y + b.Y) / 2.0
+    assert math.hypot(mx - a.X, my - a.Y) > 0.8

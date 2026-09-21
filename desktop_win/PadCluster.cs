@@ -14,6 +14,18 @@ static class PadCluster
     /// <summary>YHBomCad.ini CoordinateRange: max mm for two same-size pads of one part.</summary>
     public const double CoordRangeMm = 4.0;
     /// <summary>
+    /// Mixed-size lamp LED pin pitch can sit just over CoordinateRange=4
+    /// (2mm round + rect ≈ 3.95–5mm). Same-size chips stay at 4mm.
+    /// </summary>
+    public const double LampPairRangeMm = 5.5;
+    /// <summary>
+    /// Boxed n≥3 IC/SOIC/button: YuHua uses every boxed net as the footprint.
+    /// DS2 SOIC-8 0.66×1.5 hex pads: row gap 5.50mm, max pairwise 6.66mm,
+    /// over CoordinateRange=4 so a 4mm cap split 8 pins into two 4-pad (or
+    /// 3-pad) CAD boxes and silk U5T never attached.
+    /// </summary>
+    public const double IcSpanMm = 16.0;
+    /// <summary>
     /// Position slop when placing the boxed template. Tighter than AllowableValue=0.2
     /// so a 1.78mm row neighbor is not treated as the 1.90mm pin pitch.
     /// </summary>
@@ -197,8 +209,17 @@ static class PadCluster
             maxX = Math.Max(maxX, c.X);
             maxY = Math.Max(maxY, c.Y);
         }
-        x = (minX + maxX) / 2.0;
-        y = (minY + maxY) / 2.0;
+        if (idx.Count == 2)
+        {
+            // 两脚灯珠坐标在两焊盘中点，不要落在较大圆盘 AABB 上。
+            x = (pads[idx[0]].X + pads[idx[1]].X) / 2.0;
+            y = (pads[idx[0]].Y + pads[idx[1]].Y) / 2.0;
+        }
+        else
+        {
+            x = (minX + maxX) / 2.0;
+            y = (minY + maxY) / 2.0;
+        }
         rot = PadsMainAngle(pads, idx);
         double rad = rot * Math.PI / 180.0;
         double ca = Math.Cos(rad), sa = Math.Sin(rad);
@@ -388,7 +409,10 @@ static class PadCluster
         if (layer == null || boxed == null || boxed.Count == 0 || layer.Count == 0)
             return outg;
         if (TryFootprintTemplate(layer, boxed, out var footprint, out var footPool))
-            return GroupByTemplate(layer, footPool, footprint.Count, footprint);
+        {
+            footprint = ExpandGullwingRow(layer, footPool, footprint);
+            return MergeSoicRows(layer, GroupByTemplate(layer, footPool, footprint.Count, footprint));
+        }
         int seed = DominantBoxed(layer, boxed);
         if (seed < 0)
             return outg;
@@ -415,7 +439,9 @@ static class PadCluster
             if (MaterialId(layer[i].W, layer[i].H) == key)
                 pool.Add(i);
         }
-        return GroupSameSize(layer, pool, n, template);
+        template = ExpandGullwingRow(layer, pool, template);
+        n = template == null ? n : template.Count;
+        return MergeSoicRows(layer, GroupSameSize(layer, pool, n, template));
     }
 
     /// <summary>
@@ -449,26 +475,50 @@ static class PadCluster
     }
 
     /// <summary>
-    /// YuHua「圆形灯板」: one boxed LED pad expands to its partner within
-    /// CoordinateRange (prefer mixed W/H anode/cathode that yields the most
-    /// any-angle copies), then ExtractOblique2.
+    /// YuHua「圆形灯板」: always a 2-pin LED template — round pad + elongated
+    /// pad. Boxing every 2mm circle used to ExtractOblique as N=1 (coord on
+    /// the circle, angle 0). Prefer opposite shape over max copy-count.
     /// </summary>
     public static List<int> ExpandLampTemplate(IList<GraphicPad> layer, IList<int> boxed)
     {
-        var exp = new List<int>();
+        var picked = new List<int>();
         if (layer == null || boxed == null)
-            return exp;
+            return picked;
         var seen = new HashSet<int>();
         foreach (int i in boxed)
         {
             if (i < 0 || i >= layer.Count || !seen.Add(i))
                 continue;
-            exp.Add(i);
+            picked.Add(i);
         }
-        if (exp.Count != 1)
-            return exp;
-        int seed = exp[0];
+        if (picked.Count == 0)
+            return picked;
+        if (picked.Count == 2 && LampMateShape(layer[picked[0]], layer[picked[1]]))
+        {
+            if (Dist(layer[picked[0]], layer[picked[1]]) <= LampPairRangeMm)
+                return picked;
+        }
+        int seed = -1;
+        foreach (int i in picked)
+        {
+            if (Roundish(layer[i]))
+            {
+                seed = i;
+                break;
+            }
+        }
+        if (seed < 0)
+            seed = picked[0];
+        int mate = BestLampMate(layer, seed);
+        if (mate < 0)
+            return new List<int> { seed };
+        return new List<int> { seed, mate };
+    }
+
+    static int BestLampMate(IList<GraphicPad> layer, int seed)
+    {
         var a = layer[seed];
+        bool wantRound = !Roundish(a);
         var cands = new List<int>();
         var dist = new Dictionary<int, double>();
         for (int j = 0; j < layer.Count; j++)
@@ -476,17 +526,32 @@ static class PadCluster
             if (j == seed)
                 continue;
             var b = layer[j];
-            double d = Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
-            if (d > CoordRangeMm)
+            double d = Dist(a, b);
+            if (d > LampPairRangeMm)
+                continue;
+            if (Roundish(b) != wantRound)
                 continue;
             cands.Add(j);
             dist[j] = d;
         }
         if (cands.Count == 0)
-            return exp;
+        {
+            for (int j = 0; j < layer.Count; j++)
+            {
+                if (j == seed)
+                    continue;
+                double d = Dist(a, layer[j]);
+                if (d > LampPairRangeMm)
+                    continue;
+                cands.Add(j);
+                dist[j] = d;
+            }
+        }
+        if (cands.Count == 0)
+            return -1;
         int best = -1;
         int bestN = -1;
-        double bestD = CoordRangeMm + 1;
+        double bestD = LampPairRangeMm + 1;
         bool bestMixed = false;
         foreach (int j in cands)
         {
@@ -508,10 +573,24 @@ static class PadCluster
             bestD = dist[j];
             bestMixed = mixed;
         }
-        if (best >= 0)
-            exp.Add(best);
-        return exp;
+        return best;
     }
+
+    static double Dist(GraphicPad a, GraphicPad b)
+    {
+        double dx = a.X - b.X, dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    static bool Roundish(GraphicPad p)
+    {
+        double a = Math.Abs(p.W), b = Math.Abs(p.H);
+        double mx = Math.Max(a, b), mn = Math.Max(Math.Min(a, b), 1e-9);
+        return mx / mn <= 1.12;
+    }
+
+    static bool LampMateShape(GraphicPad a, GraphicPad b) =>
+        Roundish(a) != Roundish(b);
 
     /// <summary>
     /// YuHua 提取斜角度相同焊盘坐标. algo=1: 90° multiples of the boxed
@@ -524,7 +603,12 @@ static class PadCluster
         if (layer == null || boxed == null || boxed.Count == 0 || layer.Count == 0)
             return outg;
         if (TryFootprintTemplate(layer, boxed, out var footprint, out var footPool))
-            return GroupByOblique(layer, footPool, footprint.Count, footprint, algo <= 1 ? 1 : 2);
+        {
+            footprint = ExpandGullwingRow(layer, footPool, footprint);
+            return MergeSoicRows(
+                layer,
+                GroupByOblique(layer, footPool, footprint.Count, footprint, algo <= 1 ? 1 : 2));
+        }
         int seed = DominantBoxed(layer, boxed);
         if (seed < 0)
             return outg;
@@ -551,11 +635,15 @@ static class PadCluster
             if (MaterialId(layer[i].W, layer[i].H) == key)
                 pool.Add(i);
         }
+        template = ExpandGullwingRow(layer, pool, template);
+        n = template == null ? n : template.Count;
         if (n <= 1)
             return GroupSameSize(layer, pool, n, template);
         if (template == null || template.Count != n)
-            return GroupSameSize(layer, pool, n, template);
-        return GroupByOblique(layer, pool, n, template, algo <= 1 ? 1 : 2);
+            return MergeSoicRows(layer, GroupSameSize(layer, pool, n, template));
+        return MergeSoicRows(
+            layer,
+            GroupByOblique(layer, pool, n, template, algo <= 1 ? 1 : 2));
     }
 
     static List<List<int>> GroupByOblique(
@@ -899,6 +987,235 @@ static class PadCluster
         return Math.Max(1, best);
     }
 
+    static bool Gullwing(GraphicPad p)
+    {
+        double w = Math.Abs(p.W), h = Math.Abs(p.H);
+        double mn = Math.Min(w, h), mx = Math.Max(w, h);
+        return mn <= 0.85 && mx / Math.Max(mn, 1e-6) >= 1.65;
+    }
+
+    static bool IsSoicRow(IList<GraphicPad> layer, IList<int> idx)
+    {
+        if (idx == null || idx.Count < 3 || idx.Count > 8)
+            return false;
+        double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
+        for (int k = 0; k < idx.Count; k++)
+        {
+            int i = idx[k];
+            if (i < 0 || i >= layer.Count || !Gullwing(layer[i]))
+                return false;
+            minX = Math.Min(minX, layer[i].X);
+            maxX = Math.Max(maxX, layer[i].X);
+            minY = Math.Min(minY, layer[i].Y);
+            maxY = Math.Max(maxY, layer[i].Y);
+        }
+        double spanx = maxX - minX, spany = maxY - minY;
+        return (spanx >= 2.8 && spany <= 1.8) || (spany >= 2.8 && spanx <= 1.8);
+    }
+
+    static bool RowIsHorizontal(IList<GraphicPad> layer, IList<int> idx)
+    {
+        double minX = 1e18, minY = 1e18, maxX = -1e18, maxY = -1e18;
+        for (int k = 0; k < idx.Count; k++)
+        {
+            int i = idx[k];
+            minX = Math.Min(minX, layer[i].X);
+            maxX = Math.Max(maxX, layer[i].X);
+            minY = Math.Min(minY, layer[i].Y);
+            maxY = Math.Max(maxY, layer[i].Y);
+        }
+        return (maxX - minX) >= (maxY - minY);
+    }
+
+    static double RowCenter(IList<GraphicPad> layer, IList<int> idx, bool alongX)
+    {
+        double s = 0;
+        for (int k = 0; k < idx.Count; k++)
+            s += alongX ? layer[idx[k]].X : layer[idx[k]].Y;
+        return s / idx.Count;
+    }
+
+    /// <summary>
+    /// One SOIC row boxed as 3 of 4 pins: add the same-pitch gull-wing on the
+    /// line so ExtractSame uses n=4, then MergeSoicRows folds the facing row.
+    /// Round 3-pin Q* pads are not gull-wing and stay n=3.
+    /// </summary>
+    static List<GraphicPad> ExpandGullwingRow(
+        IList<GraphicPad> layer,
+        IList<int> pool,
+        List<GraphicPad> template)
+    {
+        if (template == null || template.Count < 3 || template.Count >= 8)
+            return template;
+        for (int i = 0; i < template.Count; i++)
+        {
+            if (!Gullwing(template[i]))
+                return template;
+        }
+        double minX = template[0].X, maxX = minX, minY = template[0].Y, maxY = minY;
+        for (int i = 1; i < template.Count; i++)
+        {
+            minX = Math.Min(minX, template[i].X);
+            maxX = Math.Max(maxX, template[i].X);
+            minY = Math.Min(minY, template[i].Y);
+            maxY = Math.Max(maxY, template[i].Y);
+        }
+        bool horiz = (maxX - minX) >= (maxY - minY);
+        if (horiz && maxY - minY > 1.8)
+            return template;
+        if (!horiz && maxX - minX > 1.8)
+            return template;
+        var along = new List<double>(template.Count);
+        for (int i = 0; i < template.Count; i++)
+            along.Add(horiz ? template[i].X : template[i].Y);
+        along.Sort();
+        var gaps = new List<double>();
+        for (int i = 1; i < along.Count; i++)
+        {
+            double g = along[i] - along[i - 1];
+            if (g > 0.4)
+                gaps.Add(g);
+        }
+        if (gaps.Count == 0)
+            return template;
+        gaps.Sort();
+        double pitch = gaps[gaps.Count / 2];
+        if (pitch < 0.7 || pitch > 2.2)
+            return template;
+        double line = 0;
+        for (int i = 0; i < template.Count; i++)
+            line += horiz ? template[i].Y : template[i].X;
+        line /= template.Count;
+        var expanded = new List<GraphicPad>(template);
+        var used = new HashSet<int>();
+        foreach (var t in template)
+        {
+            int best = -1;
+            double bestD = 0.15;
+            foreach (int i in pool)
+            {
+                if (i < 0 || i >= layer.Count || used.Contains(i))
+                    continue;
+                double d = Dist(layer[i], t);
+                if (d < bestD)
+                {
+                    bestD = d;
+                    best = i;
+                }
+            }
+            if (best >= 0)
+                used.Add(best);
+        }
+        double start = along[0];
+        for (int k = 0; k < 8 && expanded.Count < 8; k++)
+        {
+            double pos = start + k * pitch;
+            bool have = false;
+            for (int t = 0; t < expanded.Count; t++)
+            {
+                double a = horiz ? expanded[t].X : expanded[t].Y;
+                if (Math.Abs(a - pos) <= 0.25)
+                {
+                    have = true;
+                    break;
+                }
+            }
+            if (have)
+                continue;
+            int hit = -1;
+            double hitD = 0.35;
+            foreach (int i in pool)
+            {
+                if (i < 0 || i >= layer.Count || used.Contains(i) || !Gullwing(layer[i]))
+                    continue;
+                if (!SameMaterial(layer[i], template[0]))
+                    continue;
+                double a = horiz ? layer[i].X : layer[i].Y;
+                double b = horiz ? layer[i].Y : layer[i].X;
+                if (Math.Abs(a - pos) > 0.25 || Math.Abs(b - line) > 0.40)
+                    continue;
+                double d = Math.Abs(a - pos);
+                if (d < hitD)
+                {
+                    hitD = d;
+                    hit = i;
+                }
+            }
+            if (hit < 0)
+                continue;
+            used.Add(hit);
+            expanded.Add(layer[hit]);
+        }
+        return expanded;
+    }
+
+    /// <summary>
+    /// Face-to-face gull-wing rows (gap 4.2–7.5mm) are one SOIC, matching
+    /// Python merge_soic_rows so U5T sits on 8 pins instead of two J/Q halves.
+    /// </summary>
+    public static List<List<int>> MergeSoicRows(IList<GraphicPad> layer, List<List<int>> groups)
+    {
+        if (layer == null || groups == null || groups.Count < 2)
+            return groups;
+        var rowAt = new List<int>();
+        var rest = new List<List<int>>();
+        for (int i = 0; i < groups.Count; i++)
+        {
+            if (IsSoicRow(layer, groups[i]))
+                rowAt.Add(i);
+            else
+                rest.Add(groups[i]);
+        }
+        if (rowAt.Count < 2)
+            return groups;
+        var used = new HashSet<int>();
+        var outg = new List<List<int>>();
+        for (int a = 0; a < rowAt.Count; a++)
+        {
+            if (used.Contains(a))
+                continue;
+            var ga = groups[rowAt[a]];
+            bool aH = RowIsHorizontal(layer, ga);
+            double aPerp = RowCenter(layer, ga, !aH);
+            double aAlong = RowCenter(layer, ga, aH);
+            int best = -1;
+            double bestGap = 9e9;
+            for (int b = a + 1; b < rowAt.Count; b++)
+            {
+                if (used.Contains(b))
+                    continue;
+                var gb = groups[rowAt[b]];
+                if (gb.Count != ga.Count)
+                    continue;
+                bool bH = RowIsHorizontal(layer, gb);
+                if (aH != bH)
+                    continue;
+                double gap = Math.Abs(aPerp - RowCenter(layer, gb, !bH));
+                double align = Math.Abs(aAlong - RowCenter(layer, gb, bH));
+                if (gap < 4.2 || gap > 7.5 || align > 1.2)
+                    continue;
+                if (gap < bestGap)
+                {
+                    bestGap = gap;
+                    best = b;
+                }
+            }
+            used.Add(a);
+            if (best < 0)
+            {
+                outg.Add(ga);
+                continue;
+            }
+            used.Add(best);
+            var merged = new List<int>(ga.Count + groups[rowAt[best]].Count);
+            merged.AddRange(ga);
+            merged.AddRange(groups[rowAt[best]]);
+            outg.Add(merged);
+        }
+        outg.AddRange(rest);
+        return outg;
+    }
+
     static bool CompactFootprint(IList<GraphicPad> pads)
     {
         if (pads == null || pads.Count < 2)
@@ -916,9 +1233,14 @@ static class PadCluster
             }
         }
         // YHBomCad.ini CoordinateRange=4: two boxed same-size pads within 4mm
-        // are one footprint. The old 2.2mm / 2.2x-size cap dropped DS2 0.85mm
-        // pads at 2.21mm and 1.6mm pads at 3.55mm to N=1 (each pad a fake coord).
-        return maxd <= CoordRangeMm + 1e-6;
+        // are one footprint. Mixed round+rect lamp LEDs sit at ~4–5.5mm.
+        // n≥3 (SOIC/QFP/button): YuHua boxed nets are the whole package.
+        double lim = CoordRangeMm;
+        if (pads.Count == 2 && !SameMaterial(pads[0], pads[1]))
+            lim = LampPairRangeMm;
+        else if (pads.Count >= 3)
+            lim = IcSpanMm;
+        return maxd <= lim + 1e-6;
     }
 
     static List<GraphicPad> TemplatePads(List<GraphicPad> boxedPads, List<List<int>> local, int n)
@@ -1011,8 +1333,11 @@ static class PadCluster
 
     public static double PackageRot(int padCount, double w, double h, double rot)
     {
-        if (LooksLikeLed(padCount, w, h) || LooksLikeLampQuad(padCount, w, h))
-            return SnapNearCardinal(rot, 0.02);
+        // 2-pin (chip or LED) and lamp quads keep true PCA angle; only snap
+        // within 斜角度误差 0.02°. LooksLikeLed ratio 0.55 dropped 2mm+rect
+        // OBB (~5.8×2.7, ratio 0.46) onto 0/90 while the pads sat at 45°.
+        if (padCount == 2 || LooksLikeLed(padCount, w, h) || LooksLikeLampQuad(padCount, w, h))
+            return SnapNearCardinal(rot, AngleErrorDeg);
         return Cardinal(rot);
     }
 

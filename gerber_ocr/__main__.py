@@ -164,6 +164,9 @@ def cmd_silk_ocr(args: argparse.Namespace) -> int:
             roles = guess_roles(files)
             silk = [parse_gerber(p) for p in (roles.get("silk") or [])]
     dest = Path(args.out)
+    extra_notes: list[str] = []
+    if not silk:
+        extra_notes.append("未找到丝印层（GTO / SY）")
 
     def _emit_ocr_stage(rows, phase: str) -> None:
         dump_plc(rows, dest)
@@ -178,6 +181,8 @@ def cmd_silk_ocr(args: argparse.Namespace) -> int:
         silk,
         on_progress=lambda rows, _notes, phase: _emit_ocr_stage(rows, phase),
     )
+    if extra_notes:
+        notes = extra_notes + list(notes)
     dump_plc(rows, dest)
     dest.with_suffix(".notes").write_text("\n".join(notes) + "\n", encoding="utf-8")
     named = sum(1 for p in rows if p.refdes)
