@@ -158,8 +158,11 @@ def test_winforms_zoom_uses_nearest_neighbor_and_frame():
     drawg = board[board.find("void DrawGerberPrims") : board.find("void DrawOneGerberPrim")]
     assert "SmoothingMode.AntiAlias" in drawg
     assert "PixelOffsetMode.HighQuality" in drawg
-    assert "Graphics.FromImage(_primScratch)" in drawg
-    assert "_primScratchG" not in board
+    assert "PrimHitsWorld" in drawg
+    assert "_primScratchG" in board
+    assert "RebuildLiveVectorFrame" in board
+    assert "ThreadPool.QueueUserWorkItem" in board
+    assert "skipPadGlow" in board
     down = board[board.find("void PcbImagePanel_MouseDown") : board.find("void PcbImagePanel_MouseUp")]
     assert "bool stale" in down
 

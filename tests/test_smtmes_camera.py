@@ -566,6 +566,68 @@ def test_yuhua_wheel_affine_follows_last_vector_frame():
     assert abs(oy - cy) < 1e-9
 
 
+def test_zoom_stutter_keeps_frame_and_rebuilds_off_ui():
+    """Wheel stays affine; idle GerberDraw is a worker and must not DropFrame first."""
+    wheel = BOARD[BOARD.find("void PcbImagePanel_MouseWheel") : BOARD.find("void PcbImagePanel_Resize")]
+    assert "HideCross" not in wheel
+    assert "DropFrame" not in wheel
+    assert "DropAa()" not in wheel
+    assert "_viewGen++" in wheel
+    assert "ViewIdle" in wheel
+    rebuild = BOARD[BOARD.find("void RebuildLiveVectorFrame") : BOARD.find("void SetGerberLayerVisible")]
+    assert "ThreadPool.QueueUserWorkItem" in rebuild
+    assert "DropFrame()" not in rebuild
+    assert "PrimHitsWorld" in BOARD
+    assert "float MinX" in BOARD
+    req = MAIN[MAIN.find("void RequestAaTile") : MAIN.find("string FacePng")]
+    assert "RebuildLiveVectorFrame" in req
+    assert "InvalidateVectorFrame" not in req
+    assert "Interval = 220" in MAIN
+    overlays = BOARD[BOARD.find("void DrawOverlays") : BOARD.find("bool ShouldDrawParts")]
+    assert "skipPadGlow: FrameZoomFollow" in overlays
+    affine = BOARD[BOARD.find("void PresentAffineFrame") : BOARD.find("void PaintBoard(Graphics g)")]
+    assert "bool covers" in affine
+
+
+def test_lamp_zoom_window_aabb_culls_most_polygons():
+    """灯板 macros have ~60 pts; idle draw must skip off-screen AABB before MapPoints."""
+    import pytest
+
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr.view_layers import ViewLayer, gerview_geom_text
+
+    lamp = Path("/tmp/gerber/灯板.gbx")
+    if not lamp.is_file():
+        lamp = Path("/workspace/灯板.gbx")
+    if not lamp.is_file():
+        pytest.skip("没有 灯板.gbx")
+    g = parse_gerber(lamp)
+    text = gerview_geom_text(
+        [ViewLayer(lamp.name, str(lamp), "gerber", (210, 32, 120), parsed=g, view_kind="pads")]
+    )
+    prims = []
+    for line in text.splitlines():
+        cols = line.split("\t")
+        if not cols:
+            continue
+        kind = cols[0]
+        if kind == "C" and len(cols) >= 5:
+            x, y, rad = float(cols[2]), float(cols[3]), float(cols[4])
+            prims.append((x - rad, y - rad, x + rad, y + rad, 1))
+        elif kind == "P" and len(cols) >= 3:
+            n = int(cols[2])
+            xs = [float(cols[3 + i * 2]) for i in range(n)]
+            ys = [float(cols[4 + i * 2]) for i in range(n)]
+            prims.append((min(xs), min(ys), max(xs), max(ys), n))
+    assert sum(n for *_, n in prims) > 80000
+    bx0, by0, bx1, by1 = g.bounds
+    cx, cy = (bx0 + bx1) / 2.0, (by0 + by1) / 2.0
+    xmin, ymin, xmax, ymax = cx - 20.0, cy - 15.0, cx + 20.0, cy + 15.0
+    hit = [p for p in prims if p[2] >= xmin and p[0] <= xmax and p[3] >= ymin and p[1] <= ymax]
+    assert len(hit) < len(prims) * 0.12
+    assert sum(n for *_, n in hit) < sum(n for *_, n in prims) * 0.12
+
+
 def test_affine_zoom_of_vector_tile_is_not_png_upsample(tmp_path):
     """Interactive zoom must scale the last vector canvas, not nearest-neighbor the preview PNG."""
     from PIL import Image

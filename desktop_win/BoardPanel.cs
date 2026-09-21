@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace GerberOcr.Desktop;
@@ -17,10 +18,12 @@ namespace GerberOcr.Desktop;
 /// Idle redraw: local GerberDraw of the .geom sidecar (RenderLayer SourceCopy
 /// then SourceOver, alpha 177). PNG/Python tile is only the no-geom fallback.
 /// Wheel is GerView: immediately DrawImage the last 1:1 vector frame around
-/// the cursor (bilinear). Right-drag is YuHua isPanning: shift that frame
-/// with the mouse (black at newly exposed edges). Pads/refdes overlay is
-/// painted in the same client DC via w2s — never baked into the frame.
-/// Never user32 scroll, never upsample the preview PNG.
+/// the cursor (bilinear). Idle rebuilds that 1:1 frame on a worker (never
+/// DropFrame first — that made the next wheel hit a full GerberDraw).
+/// Right-drag is YuHua isPanning: shift that frame with the mouse (black at
+/// newly exposed edges). Pads/refdes overlay is painted in the same client
+/// DC via w2s — never baked into the frame. Never user32 scroll, never
+/// upsample the preview PNG.
 /// </summary>
 sealed class BoardPanel : Panel
 {
@@ -31,7 +34,9 @@ sealed class BoardPanel : Panel
     Bitmap? _primScratch;
     Graphics? _frameG;
     Graphics? _scratchG;
+    Graphics? _primScratchG;
     List<GerberDrawLayer>? _gerberLayers;
+    int _viewGen;
     double _aaScale;
     double _aaVcx;
     double _aaVcy;
@@ -675,6 +680,7 @@ sealed class BoardPanel : Panel
             Vcx = Origin[0] + spanX / 2.0;
             Vcy = Origin[1] + spanY / 2.0;
             DropFrame();
+            _viewGen++;
         }
         finally
         {
@@ -812,9 +818,16 @@ sealed class BoardPanel : Panel
         dest.CompositingMode = CompositingMode.SourceCopy;
         dest.PixelOffsetMode = PixelOffsetMode.Half;
         dest.InterpolationMode = InterpolationMode.Bilinear;
-        using (var bg = new SolidBrush(Color.Black))
-            dest.FillRectangle(bg, clip);
-        dest.DrawImage(_frame, new RectangleF(left, top, (float)(w * k), (float)(h * k)));
+        float dw = (float)(w * k);
+        float dh = (float)(h * k);
+        bool covers = k >= 1.0 && left <= clip.X && top <= clip.Y
+            && left + dw >= clip.Right && top + dh >= clip.Bottom;
+        if (!covers)
+        {
+            using (var bg = new SolidBrush(Color.Black))
+                dest.FillRectangle(bg, clip);
+        }
+        dest.DrawImage(_frame, new RectangleF(left, top, dw, dh));
         dest.Clip = oldClip;
         dest.CompositingMode = oldComp;
         dest.InterpolationMode = oldInterp;
@@ -874,7 +887,7 @@ sealed class BoardPanel : Panel
         g.ResetTransform();
         g.SmoothingMode = SmoothingMode.None;
         g.PixelOffsetMode = PixelOffsetMode.None;
-        DrawParts(g);
+        DrawParts(g, skipPadGlow: FrameZoomFollow());
         g.Transform = oldT;
         g.SmoothingMode = oldSmooth;
         g.PixelOffsetMode = oldOffset;
@@ -1020,6 +1033,92 @@ sealed class BoardPanel : Panel
         DropFrame();
         if (IsHandleCreated)
             Invalidate();
+    }
+
+    /// <summary>
+    /// Rebuild the 1:1 Gerber frame at the live camera without dropping the
+    /// last presentable snapshot. Wheel/pan keep PresentAffineFrame until this
+    /// worker finishes. Stale cameras are discarded via _viewGen.
+    /// </summary>
+    public void RebuildLiveVectorFrame()
+    {
+        if (!HasGerberPrims)
+        {
+            if (IsHandleCreated)
+                Invalidate();
+            return;
+        }
+        if (FrameCameraLive())
+            return;
+        int cw = Math.Max(ClientSize.Width, 1);
+        int ch = Math.Max(ClientSize.Height, 1);
+        if (cw < 8 || ch < 8)
+            return;
+        var cam = ViewCam.Of(this);
+        var layers = PaintGerberLayers();
+        int gen = _viewGen;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Bitmap? bmp = null;
+            try
+            {
+                bmp = new Bitmap(cw, ch, PixelFormat.Format24bppRgb);
+                using var scratch = new Bitmap(cw, ch, PixelFormat.Format32bppArgb);
+                using var tg = Graphics.FromImage(scratch);
+                using var g = Graphics.FromImage(bmp);
+                g.Clear(Color.Black);
+                DrawGerberPrims(g, new Rectangle(0, 0, cw, ch), cam, scratch, tg, layers);
+            }
+            catch (Exception)
+            {
+                bmp?.Dispose();
+                return;
+            }
+            void apply()
+            {
+                if (bmp == null)
+                    return;
+                if (gen != _viewGen || !IsHandleCreated
+                    || ClientSize.Width != cw || ClientSize.Height != ch
+                    || Math.Abs(Scale - cam.Scale) > 1e-4
+                    || Math.Abs(Vcx - cam.Vcx) > 1e-4
+                    || Math.Abs(Vcy - cam.Vcy) > 1e-4)
+                {
+                    bmp.Dispose();
+                    return;
+                }
+                try
+                {
+                    EnsureFrame();
+                    if (_frameG == null || _frame == null)
+                    {
+                        bmp.Dispose();
+                        return;
+                    }
+                    _frameG.ResetClip();
+                    PrepBlit(_frameG);
+                    _frameG.DrawImageUnscaled(bmp, 0, 0);
+                    CaptureFrameCamera();
+                    _panShifted = false;
+                    Invalidate();
+                }
+                finally
+                {
+                    bmp.Dispose();
+                }
+            }
+            try
+            {
+                if (IsHandleCreated)
+                    BeginInvoke((Action)apply);
+                else
+                    bmp.Dispose();
+            }
+            catch (Exception)
+            {
+                bmp.Dispose();
+            }
+        });
     }
 
     public void SetGerberLayerVisible(string name, bool visible)
@@ -1186,9 +1285,51 @@ sealed class BoardPanel : Panel
 
     void DropPrimScratch()
     {
+        _primScratchG?.Dispose();
+        _primScratchG = null;
         var old = _primScratch;
         _primScratch = null;
         old?.Dispose();
+    }
+
+    static GerberPrim Bound(GerberPrim p)
+    {
+        if (p.Kind == 'C')
+        {
+            p.MinX = p.X - p.Rad;
+            p.MaxX = p.X + p.Rad;
+            p.MinY = p.Y - p.Rad;
+            p.MaxY = p.Y + p.Rad;
+            return p;
+        }
+        if (p.Kind == 'R')
+        {
+            float hw = Math.Abs(p.W) * 0.5f;
+            float hh = Math.Abs(p.H) * 0.5f;
+            p.MinX = p.X - hw;
+            p.MaxX = p.X + hw;
+            p.MinY = p.Y - hh;
+            p.MaxY = p.Y + hh;
+            return p;
+        }
+        if (p.Pts != null && p.Pts.Length > 0)
+        {
+            float pad = p.Kind == 'S' ? Math.Abs(p.Width) * 0.5f : 0f;
+            float minX = p.Pts[0].X, maxX = minX, minY = p.Pts[0].Y, maxY = minY;
+            for (int i = 1; i < p.Pts.Length; i++)
+            {
+                float x = p.Pts[i].X, y = p.Pts[i].Y;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+            p.MinX = minX - pad;
+            p.MaxX = maxX + pad;
+            p.MinY = minY - pad;
+            p.MaxY = maxY + pad;
+        }
+        return p;
     }
 
     static GerberDrawLayer? ParseGerberLayerHeader(string[] cols)
@@ -1216,14 +1357,14 @@ sealed class BoardPanel : Panel
         {
             if (!TryF(cols[2], out float x) || !TryF(cols[3], out float y) || !TryF(cols[4], out float rad))
                 return null;
-            return new GerberPrim { Kind = 'C', Clear = clear, X = x, Y = y, Rad = rad };
+            return Bound(new GerberPrim { Kind = 'C', Clear = clear, X = x, Y = y, Rad = rad });
         }
         if (kind == 'R' && cols.Length >= 6)
         {
             if (!TryF(cols[2], out float x) || !TryF(cols[3], out float y)
                 || !TryF(cols[4], out float w) || !TryF(cols[5], out float h))
                 return null;
-            return new GerberPrim { Kind = 'R', Clear = clear, X = x, Y = y, W = w, H = h };
+            return Bound(new GerberPrim { Kind = 'R', Clear = clear, X = x, Y = y, W = w, H = h });
         }
         if (kind == 'P' && cols.Length >= 3)
         {
@@ -1232,7 +1373,7 @@ sealed class BoardPanel : Panel
             var pts = ReadPoints(cols, 3, n);
             if (pts == null)
                 return null;
-            return new GerberPrim { Kind = 'P', Clear = clear, Pts = pts };
+            return Bound(new GerberPrim { Kind = 'P', Clear = clear, Pts = pts });
         }
         if (kind == 'S' && cols.Length >= 4)
         {
@@ -1243,7 +1384,7 @@ sealed class BoardPanel : Panel
             var pts = ReadPoints(cols, 4, n);
             if (pts == null)
                 return null;
-            return new GerberPrim { Kind = 'S', Clear = clear, Width = width, Pts = pts };
+            return Bound(new GerberPrim { Kind = 'S', Clear = clear, Width = width, Pts = pts });
         }
         return null;
     }
@@ -1269,10 +1410,12 @@ sealed class BoardPanel : Panel
 
     void EnsurePrimScratch(int w, int h)
     {
-        if (_primScratch != null && _primScratch.Width == w && _primScratch.Height == h)
+        if (_primScratch != null && _primScratchG != null
+            && _primScratch.Width == w && _primScratch.Height == h)
             return;
         DropPrimScratch();
         _primScratch = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        _primScratchG = Graphics.FromImage(_primScratch);
     }
 
     /// <summary>
@@ -1289,8 +1432,29 @@ sealed class BoardPanel : Panel
         int w = Math.Max(clip.Width, 1);
         int h = Math.Max(clip.Height, 1);
         EnsurePrimScratch(w, h);
+        if (_primScratch == null || _primScratchG == null)
+            return;
+        DrawGerberPrims(dest, clip, ViewCam.Of(this), _primScratch, _primScratchG, PaintGerberLayers());
+    }
+
+    void DrawGerberPrims(
+        Graphics dest,
+        Rectangle clip,
+        ViewCam cam,
+        Bitmap scratch,
+        Graphics tg,
+        List<GerberDrawLayer> layers)
+    {
+        int w = Math.Max(clip.Width, 1);
+        int h = Math.Max(clip.Height, 1);
         float ox = clip.X;
         float oy = clip.Y;
+        cam.ScreenToWorld(clip.Left, clip.Top, out double wx0, out double wy0);
+        cam.ScreenToWorld(clip.Right, clip.Bottom, out double wx1, out double wy1);
+        double xmin = Math.Min(wx0, wx1) - 1.25;
+        double xmax = Math.Max(wx0, wx1) + 1.25;
+        double ymin = Math.Min(wy0, wy1) - 1.25;
+        double ymax = Math.Max(wy0, wy1) + 1.25;
         var oldComp = dest.CompositingMode;
         var oldInterp = dest.InterpolationMode;
         var oldSmooth = dest.SmoothingMode;
@@ -1300,48 +1464,73 @@ sealed class BoardPanel : Panel
         var oldDestClip = dest.Clip;
         if (HasCrop)
         {
-            WorldToScreen(CropMinX, CropMaxY, out float x0, out float y0);
-            WorldToScreen(CropMaxX, CropMinY, out float x1, out float y1);
+            cam.WorldToScreen(CropMinX, CropMaxY, out float x0, out float y0);
+            cam.WorldToScreen(CropMaxX, CropMinY, out float x1, out float y1);
             float l = Math.Min(x0, x1);
             float t = Math.Min(y0, y1);
             dest.SetClip(new RectangleF(l, t, Math.Max(Math.Abs(x1 - x0), 1), Math.Max(Math.Abs(y1 - y0), 1)), CombineMode.Intersect);
         }
-        foreach (var layer in PaintGerberLayers())
+        foreach (var layer in layers)
         {
-            using (var tg = Graphics.FromImage(_primScratch))
+            tg.Clear(Color.Transparent);
+            tg.CompositingMode = CompositingMode.SourceCopy;
+            tg.SmoothingMode = SmoothingMode.AntiAlias;
+            tg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            var color = Color.FromArgb(Math.Max(0, Math.Min(255, layer.A)), layer.R, layer.G, layer.B);
+            var clear = Color.FromArgb(0, 0, 0, 0);
+            using var darkBrush = new SolidBrush(color);
+            using var clearBrush = new SolidBrush(clear);
+            using var darkPen = new Pen(color)
             {
-                tg.Clear(Color.Transparent);
-                tg.CompositingMode = CompositingMode.SourceCopy;
-                tg.SmoothingMode = SmoothingMode.AntiAlias;
-                tg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                var color = Color.FromArgb(Math.Max(0, Math.Min(255, layer.A)), layer.R, layer.G, layer.B);
-                var clear = Color.FromArgb(0, 0, 0, 0);
-                using var darkBrush = new SolidBrush(color);
-                using var clearBrush = new SolidBrush(clear);
-                using var darkPen = new Pen(color)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round,
-                    LineJoin = LineJoin.Round,
-                };
-                using var clearPen = new Pen(clear)
-                {
-                    StartCap = LineCap.Round,
-                    EndCap = LineCap.Round,
-                    LineJoin = LineJoin.Round,
-                };
-                foreach (var p in layer.Prims)
-                {
-                    bool dark = layer.Xf.Positive ? !p.Clear : p.Clear;
-                    DrawOneGerberPrim(tg, layer, p, ox, oy, w, h, dark ? darkBrush : clearBrush, dark ? darkPen : clearPen);
-                }
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            using var clearPen = new Pen(clear)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round,
+                LineJoin = LineJoin.Round,
+            };
+            var xf = layer.Xf;
+            foreach (var p in layer.Prims)
+            {
+                if (!PrimHitsWorld(p, xf, cam, xmin, ymin, xmax, ymax))
+                    continue;
+                bool dark = xf.Positive ? !p.Clear : p.Clear;
+                DrawOneGerberPrim(tg, p, xf, ox, oy, w, h, dark ? darkBrush : clearBrush, dark ? darkPen : clearPen, cam);
             }
-            dest.DrawImageUnscaled(_primScratch, clip.X, clip.Y);
+            dest.DrawImageUnscaled(scratch, clip.X, clip.Y);
         }
         dest.Clip = oldDestClip;
         dest.CompositingMode = oldComp;
         dest.InterpolationMode = oldInterp;
         dest.SmoothingMode = oldSmooth;
+    }
+
+    static bool PrimHitsWorld(
+        GerberPrim p,
+        LayerXform xf,
+        ViewCam cam,
+        double xmin,
+        double ymin,
+        double xmax,
+        double ymax)
+    {
+        double a = p.MinX, b = p.MinY, c = p.MaxX, d = p.MaxY;
+        if (xf != null && !xf.IsIdentity)
+        {
+            double x0 = a, y0 = b, x1 = c, y1 = b, x2 = c, y2 = d, x3 = a, y3 = d;
+            xf.Apply(ref x0, ref y0, cam.Cx, cam.Cy);
+            xf.Apply(ref x1, ref y1, cam.Cx, cam.Cy);
+            xf.Apply(ref x2, ref y2, cam.Cx, cam.Cy);
+            xf.Apply(ref x3, ref y3, cam.Cx, cam.Cy);
+            a = Math.Min(Math.Min(x0, x1), Math.Min(x2, x3));
+            c = Math.Max(Math.Max(x0, x1), Math.Max(x2, x3));
+            b = Math.Min(Math.Min(y0, y1), Math.Min(y2, y3));
+            d = Math.Max(Math.Max(y0, y1), Math.Max(y2, y3));
+        }
+        return c >= xmin && a <= xmax && d >= ymin && b <= ymax;
     }
 
     List<GerberDrawLayer> PaintGerberLayers()
@@ -1384,15 +1573,24 @@ sealed class BoardPanel : Panel
         return false;
     }
 
-    void DrawOneGerberPrim(Graphics g, GerberDrawLayer layer, GerberPrim p, float ox, float oy, int w, int h, Brush brush, Pen pen)
+    void DrawOneGerberPrim(
+        Graphics g,
+        GerberPrim p,
+        LayerXform xf,
+        float ox,
+        float oy,
+        int w,
+        int h,
+        Brush brush,
+        Pen pen,
+        ViewCam cam)
     {
-        float sc = (float)Math.Max(Scale, 1e-12);
-        var xf = layer.Xf;
+        float sc = (float)Math.Max(cam.Scale, 1e-12);
         if (p.Kind == 'C')
         {
             double wx = p.X, wy = p.Y;
-            XformWorld(xf, ref wx, ref wy);
-            WorldToScreen(wx, wy, out float cx, out float cy);
+            XformWorld(xf, ref wx, ref wy, cam);
+            cam.WorldToScreen(wx, wy, out float cx, out float cy);
             cx -= ox;
             cy -= oy;
             float rx = Math.Max(0.4f, p.Rad * sc);
@@ -1414,16 +1612,16 @@ sealed class BoardPanel : Panel
                     new((float)(p.X + hw), (float)(p.Y + hh)),
                     new((float)(p.X - hw), (float)(p.Y + hh)),
                 };
-                var pts = MapPoints(box, ox, oy, xf);
+                var pts = MapPoints(box, ox, oy, xf, cam);
                 if (pts.Length >= 3 && PolyHits(pts, w, h))
                     g.FillPolygon(brush, pts, FillMode.Winding);
                 return;
             }
             double x0w = p.X - hw, y0w = p.Y + hh, x1w = p.X + hw, y1w = p.Y - hh;
-            XformWorld(xf, ref x0w, ref y0w);
-            XformWorld(xf, ref x1w, ref y1w);
-            WorldToScreen(x0w, y0w, out float x0, out float y0);
-            WorldToScreen(x1w, y1w, out float x1, out float y1);
+            XformWorld(xf, ref x0w, ref y0w, cam);
+            XformWorld(xf, ref x1w, ref y1w, cam);
+            cam.WorldToScreen(x0w, y0w, out float x0, out float y0);
+            cam.WorldToScreen(x1w, y1w, out float x1, out float y1);
             x0 -= ox;
             y0 -= oy;
             x1 -= ox;
@@ -1439,7 +1637,7 @@ sealed class BoardPanel : Panel
         }
         if (p.Kind == 'P')
         {
-            var pts = MapPoints(p.Pts, ox, oy, xf);
+            var pts = MapPoints(p.Pts, ox, oy, xf, cam);
             if (pts.Length < 3)
                 return;
             if (!PolyHits(pts, w, h))
@@ -1449,7 +1647,7 @@ sealed class BoardPanel : Panel
         }
         if (p.Kind == 'S')
         {
-            var pts = MapPoints(p.Pts, ox, oy, xf);
+            var pts = MapPoints(p.Pts, ox, oy, xf, cam);
             if (pts.Length < 2)
                 return;
             float pw = Math.Max(0.6f, p.Width * sc);
@@ -1463,17 +1661,24 @@ sealed class BoardPanel : Panel
         }
     }
 
-    PointF[] MapPoints(PointF[] world, float ox, float oy, LayerXform? xf = null)
+    PointF[] MapPoints(PointF[] world, float ox, float oy, LayerXform? xf, ViewCam cam)
     {
         var pts = new PointF[world.Length];
         for (int i = 0; i < world.Length; i++)
         {
             double wx = world[i].X, wy = world[i].Y;
-            XformWorld(xf, ref wx, ref wy);
-            WorldToScreen(wx, wy, out float sx, out float sy);
+            XformWorld(xf, ref wx, ref wy, cam);
+            cam.WorldToScreen(wx, wy, out float sx, out float sy);
             pts[i] = new PointF(sx - ox, sy - oy);
         }
         return pts;
+    }
+
+    void XformWorld(LayerXform? xf, ref double x, ref double y, ViewCam cam)
+    {
+        if (xf == null || xf.IsIdentity)
+            return;
+        xf.Apply(ref x, ref y, cam.Cx, cam.Cy);
     }
 
     void XformWorld(LayerXform? xf, ref double x, ref double y)
@@ -1544,7 +1749,52 @@ sealed class BoardPanel : Panel
         public char Kind;
         public bool Clear;
         public float X, Y, W, H, Rad, Width;
+        public float MinX, MinY, MaxX, MaxY;
         public PointF[] Pts = new PointF[0];
+    }
+
+    readonly struct ViewCam
+    {
+        public readonly double Scale, Vcx, Vcy, Cx, Cy;
+        public readonly int W, H;
+
+        public static ViewCam Of(BoardPanel p)
+        {
+            var s = p.ClientSize;
+            return new ViewCam(
+                p.Scale,
+                p.Vcx,
+                p.Vcy,
+                (p.Origin[0] + p.Origin[2]) * 0.5,
+                (p.Origin[1] + p.Origin[3]) * 0.5,
+                Math.Max(s.Width, 1),
+                Math.Max(s.Height, 1));
+        }
+
+        public ViewCam(double scale, double vcx, double vcy, double cx, double cy, int w, int h)
+        {
+            Scale = scale;
+            Vcx = vcx;
+            Vcy = vcy;
+            Cx = cx;
+            Cy = cy;
+            W = w;
+            H = h;
+        }
+
+        public void WorldToScreen(double x, double y, out float sx, out float sy)
+        {
+            double sc = Scale < 1e-12 ? 1e-12 : Scale;
+            sx = (float)(W / 2.0 + (x - Vcx) * sc);
+            sy = (float)(H / 2.0 - (y - Vcy) * sc);
+        }
+
+        public void ScreenToWorld(double sx, double sy, out double x, out double y)
+        {
+            double sc = Scale < 1e-12 ? 1e-12 : Scale;
+            x = Vcx + (sx - W / 2.0) / sc;
+            y = Vcy + (H / 2.0 - sy) / sc;
+        }
     }
 
     bool PanByScrollWindow(int sdx, int sdy)
@@ -1611,7 +1861,7 @@ sealed class BoardPanel : Panel
         g.CompositingMode = oldComp;
     }
 
-    void DrawParts(Graphics g)
+    void DrawParts(Graphics g, bool skipPadGlow = false)
     {
         // YuHua coord layer: red @ 50 alpha. Never yellow CAD boxes/labels on the Gerber.
         using var coordFill = new SolidBrush(Color.FromArgb(50, 255, 0, 0));
@@ -1622,25 +1872,28 @@ sealed class BoardPanel : Panel
         int ch = Math.Max(ClientSize.Height, 1);
         if (ShowMarkers)
             DrawPcbFrame(g, 1f);
-        using var glowPad = new SolidBrush(Color.FromArgb(90, 255, 255, 255));
-        foreach (var gp in GraphicPads)
+        if (!skipPadGlow)
         {
-            if (!gp.Selected) continue;
-            if (!PassesGraphicLayer(gp)) continue;
-            var outline = ScreenPoly(gp);
-            if (outline.Length >= 3)
+            using var glowPad = new SolidBrush(Color.FromArgb(90, 255, 255, 255));
+            foreach (var gp in GraphicPads)
             {
-                if (!PolyHits(outline, cw, ch)) continue;
-                g.FillPolygon(glowPad, outline, FillMode.Winding);
-                g.DrawPolygon(sel, outline);
-            }
-            else
-            {
-                PadDisplayXY(gp, out double px, out double py);
-                PointF[] box = WorldBoxScreen(px, py, Math.Max(gp.W, 0.2), Math.Max(gp.H, 0.2), 0);
-                if (!PolyHits(box, cw, ch)) continue;
-                g.FillPolygon(glowPad, box, FillMode.Winding);
-                g.DrawPolygon(sel, box);
+                if (!gp.Selected) continue;
+                if (!PassesGraphicLayer(gp)) continue;
+                var outline = ScreenPoly(gp);
+                if (outline.Length >= 3)
+                {
+                    if (!PolyHits(outline, cw, ch)) continue;
+                    g.FillPolygon(glowPad, outline, FillMode.Winding);
+                    g.DrawPolygon(sel, outline);
+                }
+                else
+                {
+                    PadDisplayXY(gp, out double px, out double py);
+                    PointF[] box = WorldBoxScreen(px, py, Math.Max(gp.W, 0.2), Math.Max(gp.H, 0.2), 0);
+                    if (!PolyHits(box, cw, ch)) continue;
+                    g.FillPolygon(glowPad, box, FillMode.Winding);
+                    g.DrawPolygon(sel, box);
+                }
             }
         }
         if (!ShowMarkers)
@@ -1711,12 +1964,13 @@ sealed class BoardPanel : Panel
         double factor = Math.Pow(1.1, e.Delta / 120.0);
         double old = Scale;
         Scale = Math.Min(600.0, Math.Max(0.02, old * factor));
-        HideCross();
         _userZoom = true;
         _panShifted = false;
         KeepWorldUnderClient(wx, wy, client);
+        _last = client;
+        _crossOn = true;
+        _viewGen++;
         Invalidate();
-        ShowCrossAt(client);
         NotifyCross();
         ViewIdle?.Invoke();
     }
@@ -1733,6 +1987,7 @@ sealed class BoardPanel : Panel
         _lastClient = now;
         HideCross();
         DropFrame();
+        _viewGen++;
         HideScrollBars();
         if (!_userZoom)
             FitView();
@@ -1850,6 +2105,7 @@ sealed class BoardPanel : Panel
             int sdx = e.X - _panLast.X;
             int sdy = e.Y - _panLast.Y;
             _panLast = e.Location;
+            _viewGen++;
             if (IsHandleCreated && (sdx != 0 || sdy != 0))
             {
                 try
@@ -2564,6 +2820,7 @@ sealed class BoardPanel : Panel
         Vcx = (minX + maxX) / 2.0;
         Vcy = (minY + maxY) / 2.0;
         DropFrame();
+        _viewGen++;
         Invalidate();
         ViewIdle?.Invoke();
     }
@@ -2580,10 +2837,10 @@ sealed class BoardPanel : Panel
         if (Math.Abs(next - Scale) < 1e-9)
             return;
         Scale = next;
-        HideCross();
         _userZoom = true;
         _panShifted = false;
         KeepWorldUnderClient(wx, wy, client);
+        _viewGen++;
         Invalidate();
         ViewIdle?.Invoke();
     }

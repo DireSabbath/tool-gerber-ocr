@@ -170,7 +170,7 @@ def test_winforms_project_is_gerview_stack():
     assert "prefer" in src[src.find("string? GuessSampleGerber") : src.find("void EnsureSilkLayerVisible")] or "_layerName.Text" in src[src.find("string? GuessSampleGerber") : src.find("void EnsureSilkLayerVisible")]
     assert "抗锯齿跳过" in src
     assert "ScheduleAaTile" in src
-    assert "Interval = 120" in src
+    assert "Interval = 220" in src
     assert "Interval = 16" in src
     sched = src[src.find("void ScheduleAaTile") : src.find("void RequestAaTile")]
     assert "_aaFastTimer.Start()" not in sched
@@ -204,7 +204,7 @@ def test_winforms_project_is_gerview_stack():
     assert "AaCameraLive" in src
     assert "if (!fast && _board.AaCameraLive(dest))" in req
     assert "HasGerberPrims" in req
-    assert "InvalidateVectorFrame" in req
+    assert "RebuildLiveVectorFrame" in req
     assert "LoadGerberGeom" in src
     assert "DrawGerberPrims" in src
     assert "FrameCameraLive" in src
