@@ -7,7 +7,6 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace GerberOcr.Desktop;
@@ -1057,7 +1056,7 @@ sealed class BoardPanel : Panel
         var cam = ViewCam.Of(this);
         var layers = PaintGerberLayers();
         int gen = _viewGen;
-        ThreadPool.QueueUserWorkItem(_ =>
+        System.Threading.ThreadPool.QueueUserWorkItem(_ =>
         {
             Bitmap? bmp = null;
             try
