@@ -14,6 +14,11 @@ static class PadCluster
     /// <summary>YHBomCad.ini CoordinateRange: max mm for two same-size pads of one part.</summary>
     public const double CoordRangeMm = 4.0;
     /// <summary>
+    /// Mixed-size lamp LED pin pitch can sit just over CoordinateRange=4
+    /// (2mm round + rect ≈ 3.95–5mm). Same-size chips stay at 4mm.
+    /// </summary>
+    public const double LampPairRangeMm = 5.5;
+    /// <summary>
     /// Position slop when placing the boxed template. Tighter than AllowableValue=0.2
     /// so a 1.78mm row neighbor is not treated as the 1.90mm pin pitch.
     /// </summary>
@@ -197,8 +202,17 @@ static class PadCluster
             maxX = Math.Max(maxX, c.X);
             maxY = Math.Max(maxY, c.Y);
         }
-        x = (minX + maxX) / 2.0;
-        y = (minY + maxY) / 2.0;
+        if (idx.Count == 2)
+        {
+            // 两脚灯珠坐标在两焊盘中点，不要落在较大圆盘 AABB 上。
+            x = (pads[idx[0]].X + pads[idx[1]].X) / 2.0;
+            y = (pads[idx[0]].Y + pads[idx[1]].Y) / 2.0;
+        }
+        else
+        {
+            x = (minX + maxX) / 2.0;
+            y = (minY + maxY) / 2.0;
+        }
         rot = PadsMainAngle(pads, idx);
         double rad = rot * Math.PI / 180.0;
         double ca = Math.Cos(rad), sa = Math.Sin(rad);
@@ -449,26 +463,50 @@ static class PadCluster
     }
 
     /// <summary>
-    /// YuHua「圆形灯板」: one boxed LED pad expands to its partner within
-    /// CoordinateRange (prefer mixed W/H anode/cathode that yields the most
-    /// any-angle copies), then ExtractOblique2.
+    /// YuHua「圆形灯板」: always a 2-pin LED template — round pad + elongated
+    /// pad. Boxing every 2mm circle used to ExtractOblique as N=1 (coord on
+    /// the circle, angle 0). Prefer opposite shape over max copy-count.
     /// </summary>
     public static List<int> ExpandLampTemplate(IList<GraphicPad> layer, IList<int> boxed)
     {
-        var exp = new List<int>();
+        var picked = new List<int>();
         if (layer == null || boxed == null)
-            return exp;
+            return picked;
         var seen = new HashSet<int>();
         foreach (int i in boxed)
         {
             if (i < 0 || i >= layer.Count || !seen.Add(i))
                 continue;
-            exp.Add(i);
+            picked.Add(i);
         }
-        if (exp.Count != 1)
-            return exp;
-        int seed = exp[0];
+        if (picked.Count == 0)
+            return picked;
+        if (picked.Count == 2 && LampMateShape(layer[picked[0]], layer[picked[1]]))
+        {
+            if (Dist(layer[picked[0]], layer[picked[1]]) <= LampPairRangeMm)
+                return picked;
+        }
+        int seed = -1;
+        foreach (int i in picked)
+        {
+            if (Roundish(layer[i]))
+            {
+                seed = i;
+                break;
+            }
+        }
+        if (seed < 0)
+            seed = picked[0];
+        int mate = BestLampMate(layer, seed);
+        if (mate < 0)
+            return new List<int> { seed };
+        return new List<int> { seed, mate };
+    }
+
+    static int BestLampMate(IList<GraphicPad> layer, int seed)
+    {
         var a = layer[seed];
+        bool wantRound = !Roundish(a);
         var cands = new List<int>();
         var dist = new Dictionary<int, double>();
         for (int j = 0; j < layer.Count; j++)
@@ -476,17 +514,32 @@ static class PadCluster
             if (j == seed)
                 continue;
             var b = layer[j];
-            double d = Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
-            if (d > CoordRangeMm)
+            double d = Dist(a, b);
+            if (d > LampPairRangeMm)
+                continue;
+            if (Roundish(b) != wantRound)
                 continue;
             cands.Add(j);
             dist[j] = d;
         }
         if (cands.Count == 0)
-            return exp;
+        {
+            for (int j = 0; j < layer.Count; j++)
+            {
+                if (j == seed)
+                    continue;
+                double d = Dist(a, layer[j]);
+                if (d > LampPairRangeMm)
+                    continue;
+                cands.Add(j);
+                dist[j] = d;
+            }
+        }
+        if (cands.Count == 0)
+            return -1;
         int best = -1;
         int bestN = -1;
-        double bestD = CoordRangeMm + 1;
+        double bestD = LampPairRangeMm + 1;
         bool bestMixed = false;
         foreach (int j in cands)
         {
@@ -508,10 +561,24 @@ static class PadCluster
             bestD = dist[j];
             bestMixed = mixed;
         }
-        if (best >= 0)
-            exp.Add(best);
-        return exp;
+        return best;
     }
+
+    static double Dist(GraphicPad a, GraphicPad b)
+    {
+        double dx = a.X - b.X, dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    static bool Roundish(GraphicPad p)
+    {
+        double a = Math.Abs(p.W), b = Math.Abs(p.H);
+        double mx = Math.Max(a, b), mn = Math.Max(Math.Min(a, b), 1e-9);
+        return mx / mn <= 1.12;
+    }
+
+    static bool LampMateShape(GraphicPad a, GraphicPad b) =>
+        Roundish(a) != Roundish(b);
 
     /// <summary>
     /// YuHua 提取斜角度相同焊盘坐标. algo=1: 90° multiples of the boxed
@@ -916,9 +983,11 @@ static class PadCluster
             }
         }
         // YHBomCad.ini CoordinateRange=4: two boxed same-size pads within 4mm
-        // are one footprint. The old 2.2mm / 2.2x-size cap dropped DS2 0.85mm
-        // pads at 2.21mm and 1.6mm pads at 3.55mm to N=1 (each pad a fake coord).
-        return maxd <= CoordRangeMm + 1e-6;
+        // are one footprint. Mixed round+rect lamp LEDs sit at ~4–5.5mm.
+        double lim = CoordRangeMm;
+        if (pads.Count == 2 && !SameMaterial(pads[0], pads[1]))
+            lim = LampPairRangeMm;
+        return maxd <= lim + 1e-6;
     }
 
     static List<GraphicPad> TemplatePads(List<GraphicPad> boxedPads, List<List<int>> local, int n)
@@ -1011,8 +1080,11 @@ static class PadCluster
 
     public static double PackageRot(int padCount, double w, double h, double rot)
     {
-        if (LooksLikeLed(padCount, w, h) || LooksLikeLampQuad(padCount, w, h))
-            return SnapNearCardinal(rot, 0.02);
+        // 2-pin (chip or LED) and lamp quads keep true PCA angle; only snap
+        // within 斜角度误差 0.02°. LooksLikeLed ratio 0.55 dropped 2mm+rect
+        // OBB (~5.8×2.7, ratio 0.46) onto 0/90 while the pads sat at 45°.
+        if (padCount == 2 || LooksLikeLed(padCount, w, h) || LooksLikeLampQuad(padCount, w, h))
+            return SnapNearCardinal(rot, AngleErrorDeg);
         return Cardinal(rot);
     }
 

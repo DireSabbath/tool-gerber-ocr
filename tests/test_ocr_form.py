@@ -90,6 +90,8 @@ def test_keep_one_panel_and_delete_selected():
 def test_pad_cluster_groups_nearby_same_size():
     assert "static class PadCluster" in CLUSTER
     assert "CoordRangeMm = 4.0" in CLUSTER
+    assert "LampPairRangeMm = 5.5" in CLUSTER
+    assert "padCount == 2" in CLUSTER[CLUSTER.find("PackageRot") :]
     assert "dist > CoordRangeMm" in CLUSTER
     assert "maxdim * 1.6 + 0.35" in CLUSTER
     assert "similar ? thresh : 1.15" in CLUSTER
@@ -248,7 +250,10 @@ def _footprint_template(pads, boxed):
     for i, a in enumerate(tmpl):
         for b in tmpl[i + 1 :]:
             maxd = max(maxd, ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5)
-    if maxd > 4.0 + 1e-6:
+    lim = 4.0
+    if len(tmpl) == 2 and _material_id(tmpl[0].W, tmpl[0].H) != _material_id(tmpl[1].W, tmpl[1].H):
+        lim = 5.5
+    if maxd > lim + 1e-6:
         return None
     mats = {_material_id(p.W, p.H) for p in tmpl}
     pool = [i for i, p in enumerate(pads) if _material_id(p.W, p.H) in mats]
@@ -338,8 +343,13 @@ def _select_same(pads, boxed):
     return [i for i, p in enumerate(pads) if _material_id(p.W, p.H) in mats]
 
 
+def _roundish(p):
+    mx, mn = max(abs(p.W), abs(p.H)), max(min(abs(p.W), abs(p.H)), 1e-9)
+    return mx / mn <= 1.12
+
+
 def _expand_lamp_template(pads, boxed):
-    """Mirror PadCluster.ExpandLampTemplate: 1 pad → mate with most oblique2 copies."""
+    """Mirror PadCluster.ExpandLampTemplate: round↔elongated 2-pin LED."""
     from tests.test_yuhua_align import _extract_oblique
 
     seen = []
@@ -347,19 +357,34 @@ def _expand_lamp_template(pads, boxed):
         if i < 0 or i >= len(pads) or i in seen:
             continue
         seen.append(i)
-    if len(seen) != 1:
+    if not seen:
         return seen
-    seed = seen[0]
+    if len(seen) == 2 and _roundish(pads[seen[0]]) != _roundish(pads[seen[1]]):
+        a, b = pads[seen[0]], pads[seen[1]]
+        if ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5 <= 5.5:
+            return seen
+    seed = next((i for i in seen if _roundish(pads[i])), seen[0])
     a = pads[seed]
+    want_round = not _roundish(a)
     cands = []
     for j, b in enumerate(pads):
         if j == seed:
             continue
         d = ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5
-        if d <= 4.0:
-            cands.append((j, d, _material_id(a.W, a.H) != _material_id(b.W, b.H)))
+        if d > 5.5:
+            continue
+        if _roundish(b) != want_round:
+            continue
+        cands.append((j, d, _material_id(a.W, a.H) != _material_id(b.W, b.H)))
     if not cands:
-        return seen
+        for j, b in enumerate(pads):
+            if j == seed:
+                continue
+            d = ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5
+            if d <= 5.5:
+                cands.append((j, d, _material_id(a.W, a.H) != _material_id(b.W, b.H)))
+    if not cands:
+        return [seed]
     best = None
     best_n = -1
     best_d = 9e9
@@ -373,9 +398,9 @@ def _expand_lamp_template(pads, boxed):
         if not better:
             continue
         best, best_n, best_d, best_mixed = j, n, d, mixed
-    if best is not None:
-        seen.append(best)
-    return seen
+    if best is None:
+        return [seed]
+    return [seed, best]
 
 
 def _extract_same(pads, boxed):
