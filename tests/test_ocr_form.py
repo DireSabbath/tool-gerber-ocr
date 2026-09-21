@@ -55,9 +55,12 @@ def test_auto_mark_runs_silk_ocr_on_existing_coords():
     assert "stage=ocr" in silk
     assert "ApplyPlcLive" in silk
     assert "live:" in silk
+    assert "SilkOcrGerberPath" in MAIN
     kick = OCR[OCR.find("void KickOcr") : OCR.find("void OnAutoChanged")]
     assert "_startAutoOcr" in kick
     assert "SyncListNames" in kick
+    assert "失败" in kick
+    assert "未找到丝印层" in (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
     assert "public void BeginOcr()" in OCR
     auto = OCR[OCR.find("void OnAutoChanged") : OCR.find("void OnViewSel")]
     assert "ShowLabels = _auto.Checked" in auto
@@ -91,6 +94,11 @@ def test_pad_cluster_groups_nearby_same_size():
     assert "static class PadCluster" in CLUSTER
     assert "CoordRangeMm = 4.0" in CLUSTER
     assert "LampPairRangeMm = 5.5" in CLUSTER
+    assert "IcSpanMm = 16.0" in CLUSTER
+    assert "MergeSoicRows" in CLUSTER
+    assert "ExpandGullwingRow" in CLUSTER
+    assert "FormatPadsXy" in MAIN
+    assert "SilkOcrGerberPath" in MAIN
     assert "padCount == 2" in CLUSTER[CLUSTER.find("PackageRot") :]
     assert "dist > CoordRangeMm" in CLUSTER
     assert "maxdim * 1.6 + 0.35" in CLUSTER
@@ -253,6 +261,8 @@ def _footprint_template(pads, boxed):
     lim = 4.0
     if len(tmpl) == 2 and _material_id(tmpl[0].W, tmpl[0].H) != _material_id(tmpl[1].W, tmpl[1].H):
         lim = 5.5
+    elif len(tmpl) >= 3:
+        lim = 16.0
     if maxd > lim + 1e-6:
         return None
     mats = {_material_id(p.W, p.H) for p in tmpl}
@@ -403,12 +413,137 @@ def _expand_lamp_template(pads, boxed):
     return [seed, best]
 
 
+def _gullwing(p):
+    w, h = abs(p.W), abs(p.H)
+    mn, mx = min(w, h), max(w, h)
+    return mn <= 0.85 and mx / max(mn, 1e-6) >= 1.65
+
+
+def _expand_gullwing_row(pads, pool, template):
+    if template is None or not (3 <= len(template) < 8):
+        return template
+    if any(not _gullwing(p) for p in template):
+        return template
+    xs = [p.X for p in template]
+    ys = [p.Y for p in template]
+    horiz = (max(xs) - min(xs)) >= (max(ys) - min(ys))
+    if horiz and max(ys) - min(ys) > 1.8:
+        return template
+    if not horiz and max(xs) - min(xs) > 1.8:
+        return template
+    along = sorted(xs if horiz else ys)
+    gaps = [along[i] - along[i - 1] for i in range(1, len(along)) if along[i] - along[i - 1] > 0.4]
+    if not gaps:
+        return template
+    gaps.sort()
+    pitch = gaps[len(gaps) // 2]
+    if not (0.7 <= pitch <= 2.2):
+        return template
+    line = sum(ys if horiz else xs) / len(template)
+    expanded = list(template)
+    used = set()
+    for t in template:
+        best, best_d = None, 0.15
+        for i in pool:
+            if i in used:
+                continue
+            d = ((pads[i].X - t.X) ** 2 + (pads[i].Y - t.Y) ** 2) ** 0.5
+            if d < best_d:
+                best, best_d = i, d
+        if best is not None:
+            used.add(best)
+    start = along[0]
+    k = 0
+    while k < 8 and len(expanded) < 8:
+        pos = start + k * pitch
+        k += 1
+        if any(abs((p.X if horiz else p.Y) - pos) <= 0.25 for p in expanded):
+            continue
+        hit, hit_d = None, 0.35
+        for i in pool:
+            if i in used or not _gullwing(pads[i]):
+                continue
+            if _material_id(pads[i].W, pads[i].H) != _material_id(template[0].W, template[0].H):
+                continue
+            a = pads[i].X if horiz else pads[i].Y
+            b = pads[i].Y if horiz else pads[i].X
+            if abs(a - pos) > 0.25 or abs(b - line) > 0.40:
+                continue
+            d = abs(a - pos)
+            if d < hit_d:
+                hit, hit_d = i, d
+        if hit is None:
+            continue
+        used.add(hit)
+        expanded.append(pads[hit])
+    return expanded
+
+
+def _is_soic_row(pads, idx):
+    if not (3 <= len(idx) <= 8):
+        return False
+    if any(not _gullwing(pads[i]) for i in idx):
+        return False
+    xs = [pads[i].X for i in idx]
+    ys = [pads[i].Y for i in idx]
+    spanx, spany = max(xs) - min(xs), max(ys) - min(ys)
+    return (spanx >= 2.8 and spany <= 1.8) or (spany >= 2.8 and spanx <= 1.8)
+
+
+def _merge_soic_rows(pads, groups):
+    if not groups or len(groups) < 2:
+        return groups
+    rows, rest = [], []
+    for g in groups:
+        (rows if _is_soic_row(pads, g) else rest).append(g)
+    if len(rows) < 2:
+        return groups
+    used = set()
+    out = []
+    for i, ga in enumerate(rows):
+        if i in used:
+            continue
+        axs = [pads[k].X for k in ga]
+        ays = [pads[k].Y for k in ga]
+        a_h = max(axs) - min(axs) >= max(ays) - min(ays)
+        a_perp = sum(ays) / len(ays) if a_h else sum(axs) / len(axs)
+        a_along = sum(axs) / len(axs) if a_h else sum(ays) / len(ays)
+        best = None
+        for j in range(i + 1, len(rows)):
+            if j in used:
+                continue
+            gb = rows[j]
+            if len(gb) != len(ga):
+                continue
+            bxs = [pads[k].X for k in gb]
+            bys = [pads[k].Y for k in gb]
+            b_h = max(bxs) - min(bxs) >= max(bys) - min(bys)
+            if a_h != b_h:
+                continue
+            b_perp = sum(bys) / len(bys) if b_h else sum(bxs) / len(bxs)
+            b_along = sum(bxs) / len(bxs) if b_h else sum(bys) / len(bys)
+            gap, align = abs(a_perp - b_perp), abs(a_along - b_along)
+            if gap < 4.2 or gap > 7.5 or align > 1.2:
+                continue
+            if best is None or gap < best[0]:
+                best = (gap, j)
+        used.add(i)
+        if best is None:
+            out.append(ga)
+            continue
+        used.add(best[1])
+        out.append(ga + rows[best[1]])
+    out.extend(rest)
+    return out
+
+
 def _extract_same(pads, boxed):
     """Mirror PadCluster.ExtractSame: boxed nets are the footprint, mixed W/H ok."""
     foot = _footprint_template(pads, boxed)
     if foot is not None:
         template, pool = foot
-        return _group_by_template(pads, pool, len(template), template)
+        template = _expand_gullwing_row(pads, pool, template)
+        return _merge_soic_rows(pads, _group_by_template(pads, pool, len(template), template))
     freq = {}
     seed = boxed[0]
     best = -1
@@ -442,7 +577,10 @@ def _extract_same(pads, boxed):
             break
     if template is None and len(boxed_pads) >= n:
         template = boxed_pads[:n]
-    return _group_same_size(pads, pool, n, template)
+    if template is not None:
+        template = _expand_gullwing_row(pads, pool, template)
+        n = len(template)
+    return _merge_soic_rows(pads, _group_same_size(pads, pool, n, template))
 
 
 def test_extract_same_pads_fills_other_panel():
@@ -526,3 +664,54 @@ def test_extract_same_ignores_other_pad_size():
     ic = _extract_same(pads, boxed=[2, 3, 4, 5])
     assert len(ic) == 1
     assert sorted(ic[0]) == [2, 3, 4, 5]
+
+
+def _ds2_soic8(dx=0.0, dy=0.0):
+    xs = [5.95, 7.22, 8.49, 9.76]
+    top = [_Pad(x + dx, 27.28 + dy, 0.66, 1.5) for x in xs]
+    bot = [_Pad(x + dx, 21.82 + dy, 0.66, 1.5) for x in xs]
+    return top + bot
+
+
+def test_boxed_soic8_stays_eight_pads_not_two_rows():
+    """DS2 U5T: 0.66×1.5 hex, 1.27mm pitch, 5.50mm row gap. 4mm cap used to split 4+4."""
+    pads = _ds2_soic8() + _ds2_soic8(dx=97.5)
+    groups = _extract_same(pads, boxed=list(range(8)))
+    assert len(groups) == 2, groups
+    assert all(len(g) == 8 for g in groups), groups
+    used = sorted(i for g in groups for i in g)
+    assert used == list(range(16))
+
+
+def test_boxed_soic_one_row_merges_facing_row():
+    pads = _ds2_soic8() + _ds2_soic8(dx=97.5)
+    groups = _extract_same(pads, boxed=[0, 1, 2, 3])
+    assert all(len(g) == 8 for g in groups), groups
+    assert len(groups) == 2
+
+
+def test_boxed_soic_three_pads_expand_then_merge():
+    """Marquee 3 of 4 pins on a SOIC row still becomes the 8-pin package."""
+    pads = _ds2_soic8() + _ds2_soic8(dx=97.5)
+    groups = _extract_same(pads, boxed=[0, 1, 2])
+    assert all(len(g) == 8 for g in groups), groups
+
+
+def test_round_q3_rows_are_not_merged_as_soic():
+    pads = [
+        _Pad(0.0, 0.0, 0.8, 0.8),
+        _Pad(1.27, 0.0, 0.8, 0.8),
+        _Pad(2.54, 0.0, 0.8, 0.8),
+        _Pad(0.0, 5.5, 0.8, 0.8),
+        _Pad(1.27, 5.5, 0.8, 0.8),
+        _Pad(2.54, 5.5, 0.8, 0.8),
+        _Pad(20.0, 0.0, 0.8, 0.8),
+        _Pad(21.27, 0.0, 0.8, 0.8),
+        _Pad(22.54, 0.0, 0.8, 0.8),
+        _Pad(20.0, 5.5, 0.8, 0.8),
+        _Pad(21.27, 5.5, 0.8, 0.8),
+        _Pad(22.54, 5.5, 0.8, 0.8),
+    ]
+    groups = _extract_same(pads, boxed=[0, 1, 2])
+    assert all(len(g) == 3 for g in groups), groups
+    assert len(groups) == 4

@@ -1068,6 +1068,31 @@ sealed class MainForm : Form
         return " --cache " + Q(cache);
     }
 
+    string SilkOcrGerberPath()
+    {
+        if (_files != null && _files.Length > 0)
+        {
+            string dir = Path.GetDirectoryName(_files[0]) ?? "";
+            if (dir.Length > 0 && Directory.Exists(dir))
+                return dir;
+            if (File.Exists(_files[0]) || Directory.Exists(_files[0]))
+                return _files[0];
+        }
+        if (!string.IsNullOrEmpty(_source))
+        {
+            if (Directory.Exists(_source))
+                return _source!;
+            if (File.Exists(_source))
+            {
+                string dir = Path.GetDirectoryName(_source) ?? "";
+                if (dir.Length > 0 && Directory.Exists(dir))
+                    return dir;
+                return _source!;
+            }
+        }
+        return "";
+    }
+
     void SetPolarity(bool neg)
     {
         _board.Negative = neg;
@@ -1303,6 +1328,24 @@ sealed class MainForm : Form
         return (s ?? "").Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
     }
 
+    static string FormatPadsXy(IList<GraphicPad> layer, IList<int> g)
+    {
+        var sb = new StringBuilder();
+        foreach (int i in g)
+        {
+            if (i < 0 || i >= layer.Count)
+                continue;
+            var q = layer[i];
+            if (sb.Length > 0)
+                sb.Append(';');
+            sb.Append(q.X.ToString("0.0000", CultureInfo.InvariantCulture)).Append(',');
+            sb.Append(q.Y.ToString("0.0000", CultureInfo.InvariantCulture)).Append(',');
+            sb.Append(q.W.ToString("0.0000", CultureInfo.InvariantCulture)).Append(',');
+            sb.Append(q.H.ToString("0.0000", CultureInfo.InvariantCulture));
+        }
+        return sb.ToString();
+    }
+
     static string ExtraLine(BoardPart p)
     {
         var sb = new StringBuilder();
@@ -1521,12 +1564,15 @@ sealed class MainForm : Form
                 if (e.Error != null)
                 {
                     _meta.Text = "失败: " + e.Error.Message;
+                    live?.Invoke("stage=ocr:失败: " + e.Error.Message);
                     return;
                 }
                 var rc = e.Result as PyResult;
                 if (rc != null && rc.Code != 0)
                 {
-                    _meta.Text = "失败: " + (string.IsNullOrEmpty(rc.Error) ? ("exit " + rc.Code) : rc.Error);
+                    string err = string.IsNullOrEmpty(rc.Error) ? ("exit " + rc.Code) : rc.Error;
+                    _meta.Text = "失败: " + err;
+                    live?.Invoke("stage=ocr:失败: " + err);
                     return;
                 }
                 try
@@ -2120,6 +2166,7 @@ sealed class MainForm : Form
                 Rot = rot,
                 Pads = g.Count,
                 Match = obliqueAlgo > 0 ? "斜角度" + obliqueAlgo : "框选",
+                PadsXy = FormatPadsXy(layer, g),
             };
             if (!string.IsNullOrEmpty(_side))
                 p.Extra["side"] = _side;
@@ -2593,8 +2640,9 @@ sealed class MainForm : Form
         string outp = Path.Combine(Path.GetTempPath(), "gerber-ocr-extract.plc");
         var sb = new StringBuilder("-m gerber_ocr silk-ocr --plc ");
         sb.Append(Q(plc)).Append(" -o ").Append(Q(outp)).Append(PreviewCacheArg());
-        if (!string.IsNullOrEmpty(_source) && (File.Exists(_source) || Directory.Exists(_source)))
-            sb.Append(" --gerber ").Append(Q(_source!));
+        string gerber = SilkOcrGerberPath();
+        if (!string.IsNullOrEmpty(gerber) && (File.Exists(gerber) || Directory.Exists(gerber)))
+            sb.Append(" --gerber ").Append(Q(gerber));
         progress?.Invoke(Gv.Recognizing);
         StartPython(sb.ToString(), Gv.Recognizing, () =>
         {

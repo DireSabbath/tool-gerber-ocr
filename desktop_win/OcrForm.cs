@@ -209,7 +209,11 @@ sealed class OcrForm : Form
                 if (!string.IsNullOrEmpty(p.Refdes))
                     named++;
             }
-            _hint.Text = named == 0 ? Gv.SilkNone : ("识别 " + named + "/" + _src.Parts.Count);
+            string prev = _hint.Text ?? "";
+            if (named == 0 && prev.IndexOf("失败", StringComparison.Ordinal) >= 0)
+                _hint.Text = prev;
+            else
+                _hint.Text = named == 0 ? Gv.SilkNone : ("识别 " + named + "/" + _src.Parts.Count);
             ShowCurrent();
         });
         if (!ok)

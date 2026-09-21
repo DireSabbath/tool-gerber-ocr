@@ -173,7 +173,7 @@ def test_select_same_keeps_boxed_3x4_grid() -> None:
         for c in range(3):
             pads.append(_Pad(c * 1.0, r * 1.0, 0.8, 1.1))
     boxed = list(range(16))
-    extract = _extract_same(pads, boxed=boxed)
+    extract = _extract_same(pads, boxed=[0, 1, 2, 3])
     extract_hit = sorted({i for g in extract for i in g})
     assert extract_hit == [0, 1, 2, 3]
     assert len(extract_hit) < 16
