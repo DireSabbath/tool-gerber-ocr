@@ -98,6 +98,9 @@ def test_pad_cluster_groups_nearby_same_size():
     assert "PadCluster.ExtractSame" in MAIN
     assert "0.05" in CLUSTER
     assert "ExtractSame" in CLUSTER
+    assert "ExpandLampTemplate" in CLUSTER
+    assert "选择相同焊盘" in CLUSTER
+    assert "圆形灯板" in CLUSTER
     assert "sx / idx.Count" not in CLUSTER
     assert "(minX + maxX) / 2.0" in CLUSTER
     assert "void PadsObb(" in CLUSTER
@@ -327,6 +330,52 @@ def _group_same_size(pads, idxs, n, template=None):
         used = set(g)
         pool = [j for j in pool if j not in used]
     return groups
+
+
+def _select_same(pads, boxed):
+    """Mirror PadCluster.SelectSame: all pads matching any boxed MaterialId."""
+    mats = {_material_id(pads[i].W, pads[i].H) for i in boxed}
+    return [i for i, p in enumerate(pads) if _material_id(p.W, p.H) in mats]
+
+
+def _expand_lamp_template(pads, boxed):
+    """Mirror PadCluster.ExpandLampTemplate: 1 pad → mate with most oblique2 copies."""
+    from tests.test_yuhua_align import _extract_oblique
+
+    seen = []
+    for i in boxed:
+        if i < 0 or i >= len(pads) or i in seen:
+            continue
+        seen.append(i)
+    if len(seen) != 1:
+        return seen
+    seed = seen[0]
+    a = pads[seed]
+    cands = []
+    for j, b in enumerate(pads):
+        if j == seed:
+            continue
+        d = ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5
+        if d <= 4.0:
+            cands.append((j, d, _material_id(a.W, a.H) != _material_id(b.W, b.H)))
+    if not cands:
+        return seen
+    best = None
+    best_n = -1
+    best_d = 9e9
+    best_mixed = False
+    for j, d, mixed in cands:
+        trial = _extract_oblique(pads, boxed=[seed, j], algo=2)
+        n = sum(1 for g in trial if len(g) >= 2)
+        better = n > best_n or (n == best_n and mixed and not best_mixed) or (
+            n == best_n and mixed == best_mixed and d < best_d
+        )
+        if not better:
+            continue
+        best, best_n, best_d, best_mixed = j, n, d, mixed
+    if best is not None:
+        seen.append(best)
+    return seen
 
 
 def _extract_same(pads, boxed):

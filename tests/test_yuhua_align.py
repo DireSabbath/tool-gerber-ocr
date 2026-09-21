@@ -6,7 +6,14 @@ import numpy as np
 
 from gerber_ocr.ocr import silk_preferred_angles, _prep_ocr_gray, _angle_delta
 from gerber_ocr.view_layers import ViewLayer, apply_view_sidecars, intersect_crop
-from tests.test_ocr_form import _Pad, _extract_same, _pair_axis, _material_id
+from tests.test_ocr_form import (
+    _Pad,
+    _expand_lamp_template,
+    _extract_same,
+    _material_id,
+    _pair_axis,
+    _select_same,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +28,11 @@ MAIN_PY = (ROOT / "gerber_ocr" / "__main__.py").read_text(encoding="utf-8")
 def test_desktop_menus_cover_yuhua_gaps() -> None:
     for needle in (
         "选择相同焊盘",
+        "圆形灯板",
         "提取斜角度相同焊盘坐标1",
         "提取斜角度相同焊盘坐标2",
+        "旋转图层 90°",
+        "旋转 90°",
         "相同物料应用焊盘中心坐标",
         "自动原点：选中焊盘的左下",
         "裁层",
@@ -34,8 +44,13 @@ def test_desktop_menus_cover_yuhua_gaps() -> None:
         assert needle in STRINGS
         assert needle in MAIN or needle in STRINGS
     assert "Gv.SelectSamePads" in MAIN
+    assert "Gv.LampBoard" in MAIN
+    assert "Gv.Rot90Layer" in MAIN
     assert "Gv.ExtractOblique1" in MAIN
     assert "PadCluster.ExtractOblique" in MAIN
+    assert "void ExtractLampBoard()" in MAIN
+    assert "ExpandLampTemplate" in CLUSTER
+    assert "ScreenPadBox" in BOARD
     assert "void CropLayers()" in MAIN
     assert "void PanelToWholeBoard()" in MAIN
     assert "void WriteViewSidecars()" in MAIN
@@ -143,11 +158,63 @@ def test_select_same_returns_template_pool() -> None:
         _Pad(21.2, 0.0, 0.5, 0.4),
         _Pad(40.0, 0.0, 1.2, 1.2),
     ]
-    hit = []
-    for g in _extract_same(pads, boxed=[0, 1]):
-        hit.extend(g)
+    hit = _select_same(pads, boxed=[0, 1])
     assert sorted(hit) == [0, 1, 2, 3]
     assert _material_id(pads[4].W, pads[4].H) != _material_id(pads[0].W, pads[0].H)
+
+
+def test_select_same_keeps_boxed_3x4_grid() -> None:
+    """YuHua 选择相同焊盘 is size highlight, not ExtractSame leftover n=4/n=9."""
+    pads = []
+    for c in range(4):
+        pads.append(_Pad(c * 1.0, 8.0, 0.8, 1.1))
+    for r in range(4):
+        for c in range(3):
+            pads.append(_Pad(c * 1.0, r * 1.0, 0.8, 1.1))
+    boxed = list(range(16))
+    extract = _extract_same(pads, boxed=boxed)
+    extract_hit = sorted({i for g in extract for i in g})
+    assert extract_hit == [0, 1, 2, 3]
+    assert len(extract_hit) < 16
+    hit = _select_same(pads, boxed=boxed)
+    assert sorted(hit) == list(range(16))
+
+
+def test_select_same_mixed_led_keeps_both_pin_sizes() -> None:
+    pads = [
+        _Pad(0.0, 0.0, 1.2, 1.2),
+        _Pad(2.0, 0.0, 0.7, 0.7),
+        _Pad(20.0, 0.0, 1.2, 1.2),
+        _Pad(22.0, 0.0, 0.7, 0.7),
+        _Pad(40.0, 40.0, 1.2, 1.2),
+        _Pad(0.0, 40.0, 2.0, 2.0),
+    ]
+    hit = _select_same(pads, boxed=[0, 1])
+    assert sorted(hit) == [0, 1, 2, 3, 4]
+
+
+def test_expand_lamp_template_pairs_mixed_size() -> None:
+    pads = [
+        _Pad(0.0, 0.0, 1.0, 1.0),
+        _Pad(1.8, 0.0, 1.39, 2.56),
+        _Pad(20.0, 0.0, 1.0, 1.0),
+        _Pad(21.8, 0.0, 1.39, 2.56),
+        _Pad(40.0, 40.0, 5.0, 5.0),
+    ]
+    exp = _expand_lamp_template(pads, boxed=[0])
+    assert sorted(exp) == [0, 1]
+    obl = _extract_oblique(pads, boxed=exp, algo=2)
+    used = sorted(i for g in obl for i in g)
+    assert used == [0, 1, 2, 3]
+
+
+def test_layer_rot90_transforms_pad_aabb_corners() -> None:
+    assert "ScreenPadBox" in BOARD
+    assert "PadLocalExtent(gp, out double a" in BOARD
+    rot = MAIN[MAIN.find("void RotateSelectedLayer") : MAIN.find("void NudgeSelectedLayer")]
+    assert "xf.Angle = (xf.Angle + deg)" in rot
+    assert "_board.GraphicLayer" in rot
+    assert "Gv.Rot90Layer" in MAIN
 
 
 def test_apply_view_sidecars_and_crop(tmp_path: Path) -> None:
@@ -403,3 +470,35 @@ def test_lamp_board_mixed_led_extract_centers_between_pads() -> None:
     )
     d0 = min(math.hypot(pads[i].X - cx, pads[i].Y - cy) for i in obl[0])
     assert d0 > 0.35
+
+
+def test_lamp_board_one_pad_expands_to_all_angle_pairs() -> None:
+    """圆形灯板: box one 1mm LED pad, expand mate, extract every angle."""
+    import math
+
+    import pytest
+
+    from gerber_ocr.gerber import parse_gerber
+
+    lamp = _lamp_board_path()
+    if lamp is None:
+        pytest.skip("没有 灯板.gbx")
+    g = parse_gerber(lamp)
+    pads = []
+    for f in g.flashes:
+        w, h = abs(f.width), abs(f.height)
+        if max(w, h) > 8:
+            continue
+        pads.append(_Pad(f.x, f.y, w, h))
+    seed = next(i for i, p in enumerate(pads) if abs(p.W - 1.0) < 0.05 and abs(p.H - 1.0) < 0.05)
+    exp = _expand_lamp_template(pads, boxed=[seed])
+    assert len(exp) == 2
+    assert seed in exp
+    a, b = pads[exp[0]], pads[exp[1]]
+    assert math.hypot(a.X - b.X, a.Y - b.Y) <= 4.0 + 1e-6
+    assert _material_id(a.W, a.H) != _material_id(b.W, b.H)
+    obl = _extract_oblique(pads, boxed=exp, algo=2)
+    assert len(obl) >= 5
+    assert all(len(g) == 2 for g in obl)
+    ones = sum(1 for p in pads if abs(p.W - 1.0) < 0.05 and abs(p.H - 1.0) < 0.05)
+    assert len(obl) < ones
