@@ -30,7 +30,7 @@ sealed class MainForm : Form
     readonly ListView _layers = new();
     readonly ListView _coords = new();
     readonly Timer _aaFastTimer = new() { Interval = 16 };
-    readonly Timer _aaTimer = new() { Interval = 120 };
+    readonly Timer _aaTimer = new() { Interval = 220 };
     bool _busy;
     bool _previewLive;
     bool _tileBusy;
@@ -3071,7 +3071,7 @@ sealed class MainForm : Form
         {
             if (!fast && _board.FrameCameraLive())
                 return;
-            _board.InvalidateVectorFrame();
+            _board.RebuildLiveVectorFrame();
             return;
         }
         if (string.IsNullOrEmpty(_previewPng) || !File.Exists(_previewPng) || !_board.HasContent)

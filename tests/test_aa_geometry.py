@@ -274,11 +274,11 @@ def test_cs_paint_has_no_pad_aa_overlay():
     assert "CompositingMode.SourceOver" in board
     req = main[main.find("void RequestAaTile") : main.find("string FacePng")]
     assert "HasGerberPrims" in req
-    assert "InvalidateVectorFrame" in req
+    assert "RebuildLiveVectorFrame" in req
     assert "if (_board.Panning)" not in req
     assert "OverlayAa" in paint
     assert "DrawImageUnscaled(_aa" in board
-    assert "Interval = 120" in main
+    assert "Interval = 220" in main
     assert "Interval = 16" in main
     sched = main[main.find("void ScheduleAaTile") : main.find("void RequestAaTile")]
     assert "_aaFastTimer.Start()" not in sched

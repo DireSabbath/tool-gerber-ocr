@@ -37,7 +37,7 @@ def test_cs_viewport_is_whole_canvas_not_board_intersection():
     assert "DropAa()" not in wheel
     assert "PxPerMm" in board
     assert "px/mm" in main
-    assert "Interval = 120" in main
+    assert "Interval = 220" in main
 
 
 def test_join_draw_chains_connected_same_width():
