@@ -321,8 +321,10 @@ sealed class MainForm : Form
         var edit = top("编辑");
         item(edit, Gv.SelectSamePads, SelectSamePads);
         item(edit, Gv.ExtractPads, ExtractPadsFromSelection);
+        item(edit, Gv.LampBoard, ExtractLampBoard);
         item(edit, Gv.ExtractOblique1, () => ExtractPadsFromSelection(1));
         item(edit, Gv.ExtractOblique2, () => ExtractPadsFromSelection(2));
+        item(edit, Gv.Rot90Layer, () => RotateSelectedLayer(90));
         item(edit, Gv.ApplyPadCenter, ApplySameMaterialPadCenter);
         item(edit, Gv.AutoOrigin, () => { SetAutoOriginFromSelected(); Flash(Gv.OriginSet); });
         item(edit, Gv.CropLayer, CropLayers);
@@ -358,9 +360,11 @@ sealed class MainForm : Form
             return it;
         }
         var extract = add(Gv.ExtractPads, ExtractPadsFromSelection);
+        var lamp = add(Gv.LampBoard, ExtractLampBoard);
         add(Gv.SelectSamePads, SelectSamePads);
         add(Gv.ExtractOblique1, () => ExtractPadsFromSelection(1));
         add(Gv.ExtractOblique2, () => ExtractPadsFromSelection(2));
+        add(Gv.Rot90Layer, () => RotateSelectedLayer(90));
         add(Gv.ApplyPadCenter, ApplySameMaterialPadCenter);
         add(Gv.PickComp, () => { _board.ClickTool = "pick"; _board.GraphicMode = false; Flash(Gv.Selected); });
         var del = add(Gv.DeleteSel, DeleteSelParts);
@@ -393,6 +397,7 @@ sealed class MainForm : Form
                 break;
             }
             extract.Enabled = pads;
+            lamp.Enabled = pads;
             del.Enabled = any;
             keep.Enabled = any;
         };
@@ -1975,6 +1980,40 @@ sealed class MainForm : Form
 
     void ExtractPadsFromSelection() => ExtractPadsFromSelection(0);
 
+    void ExtractLampBoard()
+    {
+        var layer = new List<GraphicPad>();
+        var boxed = new List<int>();
+        var src = new List<GraphicPad>();
+        foreach (var gp in _board.GraphicPads)
+        {
+            if (!_board.PassesGraphicLayer(gp))
+                continue;
+            if (IsTracePad(gp))
+                continue;
+            if (_board.HasCrop && !_board.PassesCrop(gp.X, gp.Y))
+                continue;
+            if (gp.Selected)
+                boxed.Add(layer.Count);
+            layer.Add(DisplayPad(gp));
+            src.Add(gp);
+        }
+        if (boxed.Count == 0)
+        {
+            Flash(Gv.NeedBoxPads);
+            return;
+        }
+        var exp = PadCluster.ExpandLampTemplate(layer, boxed);
+        foreach (var gp in _board.GraphicPads)
+            gp.Selected = false;
+        foreach (int i in exp)
+        {
+            if (i >= 0 && i < src.Count)
+                src[i].Selected = true;
+        }
+        ExtractPadsFromSelection(2);
+    }
+
     void ExtractPadsFromSelection(int obliqueAlgo)
     {
         int boxed = 0;
@@ -2421,8 +2460,14 @@ sealed class MainForm : Form
 
     void RotateSelectedLayer(double deg)
     {
-        if (!RequireLayer(out string name))
+        string name = SelectedLayerKey();
+        if (string.IsNullOrEmpty(name) || IsCoordLayerName(name))
+            name = _board.GraphicLayer ?? "";
+        if (string.IsNullOrEmpty(name) || IsCoordLayerName(name))
+        {
+            Flash(Gv.NeedLayer);
             return;
+        }
         var xf = _board.LayerXformOf(name);
         if (Math.Abs(deg - 180) < 0.1 && Math.Abs(xf.Angle) < 1e-9)
             xf.Rot180 = !xf.Rot180;

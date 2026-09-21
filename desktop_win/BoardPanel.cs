@@ -1887,9 +1887,8 @@ sealed class BoardPanel : Panel
                 }
                 else
                 {
-                    PadDisplayXY(gp, out double px, out double py);
-                    PointF[] box = WorldBoxScreen(px, py, Math.Max(gp.W, 0.2), Math.Max(gp.H, 0.2), 0);
-                    if (!PolyHits(box, cw, ch)) continue;
+                    PointF[] box = ScreenPadBox(gp);
+                    if (box.Length < 3 || !PolyHits(box, cw, ch)) continue;
                     g.FillPolygon(glowPad, box, FillMode.Winding);
                     g.DrawPolygon(sel, box);
                 }
@@ -2347,6 +2346,23 @@ sealed class BoardPanel : Panel
         return pts;
     }
 
+    PointF[] ScreenPadBox(GraphicPad gp)
+    {
+        PadLocalExtent(gp, out double minX, out double minY, out double maxX, out double maxY);
+        var xf = LayerXformOf(gp.Layer);
+        double[] xs = { minX, maxX, maxX, minX };
+        double[] ys = { minY, minY, maxY, maxY };
+        var pts = new PointF[4];
+        for (int i = 0; i < 4; i++)
+        {
+            double wx = xs[i], wy = ys[i];
+            XformWorld(xf, ref wx, ref wy);
+            WorldToScreen(wx, wy, out float sx, out float sy);
+            pts[i] = new PointF(sx, sy);
+        }
+        return pts;
+    }
+
     PointF[] WorldBoxScreen(double cx, double cy, double w, double h, double deg)
     {
         double hw = Math.Max(w, 0.2) / 2.0;
@@ -2520,13 +2536,20 @@ sealed class BoardPanel : Panel
             }
             return;
         }
-        PadDisplayXY(gp, out double x, out double y);
-        double hw = Math.Max(Math.Abs(gp.W), 0.05) / 2.0;
-        double hh = Math.Max(Math.Abs(gp.H), 0.05) / 2.0;
-        minX = x - hw;
-        maxX = x + hw;
-        minY = y - hh;
-        maxY = y + hh;
+        PadLocalExtent(gp, out double a, out double b, out double c, out double d);
+        double[] xs = { a, c, c, a };
+        double[] ys = { b, b, d, d };
+        minX = minY = 1e18;
+        maxX = maxY = -1e18;
+        for (int i = 0; i < 4; i++)
+        {
+            double wx = xs[i], wy = ys[i];
+            XformWorld(xf, ref wx, ref wy);
+            if (wx < minX) minX = wx;
+            if (wx > maxX) maxX = wx;
+            if (wy < minY) minY = wy;
+            if (wy > maxY) maxY = wy;
+        }
     }
 
     static bool ExtentHitsMarquee(

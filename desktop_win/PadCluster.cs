@@ -419,34 +419,98 @@ static class PadCluster
     }
 
     /// <summary>
-    /// YuHua「选择相同焊盘」: highlight every pad that ExtractSame would group,
-    /// without creating coordinates.
+    /// YuHua「选择相同焊盘」: highlight every pad whose unordered W/H matches
+    /// any boxed pad (算法3 MaterialId). This is not ExtractSame — treating a
+    /// 3×4 grid as one footprint dropped a leftover column/row (12→9).
+    /// Boxed pads are always kept.
     /// </summary>
     public static List<int> SelectSame(IList<GraphicPad> layer, IList<int> boxed)
     {
         var hit = new List<int>();
-        foreach (var g in ExtractSame(layer, boxed))
+        if (layer == null || boxed == null || boxed.Count == 0 || layer.Count == 0)
+            return hit;
+        var mats = new HashSet<long>();
+        var keep = new HashSet<int>();
+        foreach (int i in boxed)
         {
-            foreach (int i in g)
-            {
-                if (!hit.Contains(i))
-                    hit.Add(i);
-            }
+            if (i < 0 || i >= layer.Count)
+                continue;
+            mats.Add(MaterialId(layer[i].W, layer[i].H));
+            keep.Add(i);
         }
-        if (hit.Count > 0)
+        if (mats.Count == 0)
             return hit;
-        if (layer == null || boxed == null || boxed.Count == 0)
-            return hit;
-        int seed = DominantBoxed(layer, boxed);
-        if (seed < 0)
-            return hit;
-        long key = MaterialId(layer[seed].W, layer[seed].H);
         for (int i = 0; i < layer.Count; i++)
         {
-            if (MaterialId(layer[i].W, layer[i].H) == key)
+            if (keep.Contains(i) || mats.Contains(MaterialId(layer[i].W, layer[i].H)))
                 hit.Add(i);
         }
         return hit;
+    }
+
+    /// <summary>
+    /// YuHua「圆形灯板」: one boxed LED pad expands to its partner within
+    /// CoordinateRange (prefer mixed W/H anode/cathode that yields the most
+    /// any-angle copies), then ExtractOblique2.
+    /// </summary>
+    public static List<int> ExpandLampTemplate(IList<GraphicPad> layer, IList<int> boxed)
+    {
+        var exp = new List<int>();
+        if (layer == null || boxed == null)
+            return exp;
+        var seen = new HashSet<int>();
+        foreach (int i in boxed)
+        {
+            if (i < 0 || i >= layer.Count || !seen.Add(i))
+                continue;
+            exp.Add(i);
+        }
+        if (exp.Count != 1)
+            return exp;
+        int seed = exp[0];
+        var a = layer[seed];
+        var cands = new List<int>();
+        var dist = new Dictionary<int, double>();
+        for (int j = 0; j < layer.Count; j++)
+        {
+            if (j == seed)
+                continue;
+            var b = layer[j];
+            double d = Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+            if (d > CoordRangeMm)
+                continue;
+            cands.Add(j);
+            dist[j] = d;
+        }
+        if (cands.Count == 0)
+            return exp;
+        int best = -1;
+        int bestN = -1;
+        double bestD = CoordRangeMm + 1;
+        bool bestMixed = false;
+        foreach (int j in cands)
+        {
+            bool mixed = !SameMaterial(a, layer[j]);
+            var trial = ExtractOblique(layer, new List<int> { seed, j }, 2);
+            int n = 0;
+            foreach (var g in trial)
+            {
+                if (g.Count >= 2)
+                    n++;
+            }
+            bool better = n > bestN
+                || (n == bestN && mixed && !bestMixed)
+                || (n == bestN && mixed == bestMixed && dist[j] < bestD);
+            if (!better)
+                continue;
+            best = j;
+            bestN = n;
+            bestD = dist[j];
+            bestMixed = mixed;
+        }
+        if (best >= 0)
+            exp.Add(best);
+        return exp;
     }
 
     /// <summary>

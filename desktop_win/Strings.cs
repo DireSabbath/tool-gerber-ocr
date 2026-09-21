@@ -63,9 +63,11 @@ static class Gv
     public const string MirrorY = "垂直镜像";
     public const string Rot90 = "旋转 90°";
     public const string Rot180 = "旋转 180°";
+    public const string Rot90Layer = "旋转图层 90°";
     public const string Nudge = "微移…";
     public const string NudgeTitle = "单层微移";
     public const string SelectSamePads = "选择相同焊盘";
+    public const string LampBoard = "圆形灯板";
     public const string ExtractOblique1 = "提取斜角度相同焊盘坐标1";
     public const string ExtractOblique2 = "提取斜角度相同焊盘坐标2";
     public const string ApplyPadCenter = "相同物料应用焊盘中心坐标";
