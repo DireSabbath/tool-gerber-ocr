@@ -91,6 +91,50 @@ def test_extract_oblique2_follows_rotated_template() -> None:
     assert 0 in used and 1 in used and 2 in used and 3 in used
 
 
+def test_polarized_led_oblique2_pairs_rotated_copies() -> None:
+    """YuHua 提取斜角度2: mixed anode/cathode is one footprint at any angle.
+
+    Default 提取选择的相同焊盘坐标 stays translation+180° so chips do not
+    flip axis. Radial 灯板 copies need 斜角度2, and must not fall back to
+    N=1 (a marker on every same-size pad).
+    """
+    import math
+
+    pads = []
+    boxed = None
+    for deg in (0, 30, 45, 90, 150, 180, 270):
+        rad = math.radians(deg)
+        x0, y0 = 20.0 * math.cos(rad), 20.0 * math.sin(rad)
+        x1 = x0 + 2.0 * math.cos(rad)
+        y1 = y0 + 2.0 * math.sin(rad)
+        i = len(pads)
+        pads.append(_Pad(x0, y0, 1.2, 1.2))
+        pads.append(_Pad(x1, y1, 0.7, 0.7))
+        if deg == 0:
+            boxed = [i, i + 1]
+    extra = len(pads)
+    pads.append(_Pad(0.0, 0.0, 1.2, 1.2))
+    same = _extract_same(pads, boxed=boxed)
+    assert all(len(g) == 2 for g in same)
+    used_same = sorted(i for g in same for i in g)
+    assert extra not in used_same
+    # 0° and 180° copies only (indices 0,1 and the 180° pair).
+    assert used_same == [0, 1, 10, 11]
+    obl = _extract_oblique(pads, boxed=boxed, algo=2)
+    assert len(obl) == 7
+    assert all(len(g) == 2 for g in obl)
+    used = {i for g in obl for i in g}
+    assert extra not in used
+    assert used == set(range(extra))
+    from gerber_ocr.pad_geom import pads_obb
+
+    cx, cy, _w, _h, _a = pads_obb(
+        [(pads[i].X, pads[i].Y, pads[i].W, pads[i].H) for i in obl[0]]
+    )
+    d0 = min(((pads[i].X - cx) ** 2 + (pads[i].Y - cy) ** 2) ** 0.5 for i in obl[0])
+    assert d0 > 0.4
+
+
 def test_select_same_returns_template_pool() -> None:
     pads = [
         _Pad(0.0, 0.0, 0.5, 0.4),
@@ -145,8 +189,13 @@ def _rot(ox, oy, ca, sa):
 
 def _extract_oblique(pads, boxed, algo):
     """Mirror PadCluster.ExtractOblique 1=90° turns, 2=any angle."""
-    from tests.test_ocr_form import _group, _group_same_size
+    from tests.test_ocr_form import _footprint_template, _group, _group_same_size, _material_id
 
+    foot = _footprint_template(pads, boxed)
+    if foot is not None:
+        template, pool = foot
+        n = len(template)
+        return _oblique_place(pads, pool, n, template, algo)
     freq = {}
     seed = boxed[0]
     best = -1
@@ -176,13 +225,21 @@ def _extract_oblique(pads, boxed, algo):
         template = boxed_pads[:n]
     if n <= 1 or template is None or len(template) != n:
         return _group_same_size(pads, pool, n, template)
+    return _oblique_place(pads, pool, n, template, algo)
+
+
+def _oblique_place(pads, pool, n, template, algo):
+    from tests.test_ocr_form import _material_id
+
     origin = template[0]
+    seed_mat = _material_id(origin.W, origin.H)
     offsets = [(template[k].X - origin.X, template[k].Y - origin.Y) for k in range(1, n)]
+    slot_mat = [_material_id(template[k].W, template[k].H) for k in range(1, n)]
     used = set()
     groups = []
     pair_tol = 0.10
     for seed_i in pool:
-        if seed_i in used:
+        if seed_i in used or _material_id(pads[seed_i].W, pads[seed_i].H) != seed_mat:
             continue
         matched = None
         if algo == 1:
@@ -190,13 +247,16 @@ def _extract_oblique(pads, boxed, algo):
                 g = [seed_i]
                 taken = {seed_i}
                 ok = True
-                for ox, oy in offsets:
+                for k, (ox, oy) in enumerate(offsets):
                     tx = pads[seed_i].X + ca * ox - sa * oy
                     ty = pads[seed_i].Y + sa * ox + ca * oy
                     hit = None
                     best_d = pair_tol
+                    want = slot_mat[k]
                     for j in pool:
                         if j in used or j in taken:
+                            continue
+                        if _material_id(pads[j].W, pads[j].H) != want:
                             continue
                         d = ((pads[j].X - tx) ** 2 + (pads[j].Y - ty) ** 2) ** 0.5
                         if d <= best_d:
@@ -217,31 +277,36 @@ def _extract_oblique(pads, boxed, algo):
                 o0x, o0y = offsets[0]
                 tmpl_len = (o0x * o0x + o0y * o0y) ** 0.5
                 tmpl_ang = np.arctan2(o0y, o0x)
+                want1 = slot_mat[0]
                 for j in pool:
-                    if j == seed_i or j in used:
+                    if j == seed_i or j in used or _material_id(pads[j].W, pads[j].H) != want1:
                         continue
                     dx = pads[j].X - pads[seed_i].X
                     dy = pads[j].Y - pads[seed_i].Y
-                    ln = (dx * dx + dy * dy) ** 0.5
-                    if abs(ln - tmpl_len) > pair_tol:
+                    length = (dx * dx + dy * dy) ** 0.5
+                    if abs(length - tmpl_len) > pair_tol:
                         continue
                     ang = np.arctan2(dy, dx) - tmpl_ang
-                    ca, sa = float(np.cos(ang)), float(np.sin(ang))
+                    ca, sa = np.cos(ang), np.sin(ang)
                     g = [seed_i, j]
                     taken = {seed_i, j}
                     ok = True
-                    for ox, oy in offsets[1:]:
+                    for k in range(1, len(offsets)):
+                        ox, oy = offsets[k]
                         tx = pads[seed_i].X + ca * ox - sa * oy
                         ty = pads[seed_i].Y + sa * ox + ca * oy
                         hit = None
                         best_d = pair_tol
-                        for k in pool:
-                            if k in used or k in taken:
+                        want = slot_mat[k]
+                        for u in pool:
+                            if u in used or u in taken:
                                 continue
-                            d = ((pads[k].X - tx) ** 2 + (pads[k].Y - ty) ** 2) ** 0.5
+                            if _material_id(pads[u].W, pads[u].H) != want:
+                                continue
+                            d = ((pads[u].X - tx) ** 2 + (pads[u].Y - ty) ** 2) ** 0.5
                             if d <= best_d:
                                 best_d = d
-                                hit = k
+                                hit = u
                         if hit is None:
                             ok = False
                             break
@@ -250,8 +315,91 @@ def _extract_oblique(pads, boxed, algo):
                     if ok:
                         matched = g
                         break
+        if matched is None and algo != 1:
+            # C# MatchTemplateAnyAngle falls back to 0/90/180/270 turns.
+            for ca, sa in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+                g = [seed_i]
+                taken = {seed_i}
+                ok = True
+                for k, (ox, oy) in enumerate(offsets):
+                    tx = pads[seed_i].X + ca * ox - sa * oy
+                    ty = pads[seed_i].Y + sa * ox + ca * oy
+                    hit = None
+                    best_d = pair_tol
+                    want = slot_mat[k]
+                    for j in pool:
+                        if j in used or j in taken:
+                            continue
+                        if _material_id(pads[j].W, pads[j].H) != want:
+                            continue
+                        d = ((pads[j].X - tx) ** 2 + (pads[j].Y - ty) ** 2) ** 0.5
+                        if d <= best_d:
+                            best_d = d
+                            hit = j
+                    if hit is None:
+                        ok = False
+                        break
+                    g.append(hit)
+                    taken.add(hit)
+                if ok:
+                    matched = g
+                    break
         if matched is None:
             continue
         used.update(matched)
         groups.append(matched)
     return groups
+
+
+def _lamp_board_path() -> Path | None:
+    for p in (ROOT / "灯板.gbx", Path("/tmp/gerber/灯板.gbx")):
+        if p.is_file():
+            return p
+    return None
+
+
+def test_lamp_board_mixed_led_extract_centers_between_pads() -> None:
+    """Customer 灯板: boxing a polarized LED must not mark every 1mm pad."""
+    import math
+
+    import pytest
+
+    from gerber_ocr.gerber import parse_gerber
+    from gerber_ocr.pad_geom import pads_obb
+
+    lamp = _lamp_board_path()
+    if lamp is None:
+        pytest.skip("没有 灯板.gbx")
+    g = parse_gerber(lamp)
+    pads = []
+    for f in g.flashes:
+        w, h = abs(f.width), abs(f.height)
+        if max(w, h) > 8:
+            continue
+        pads.append(_Pad(f.x, f.y, w, h))
+    boxed = None
+    for i, a in enumerate(pads):
+        if abs(a.W - 1.0) > 0.05 or abs(a.H - 1.0) > 0.05:
+            continue
+        for j, b in enumerate(pads):
+            if j == i:
+                continue
+            d = math.hypot(a.X - b.X, a.Y - b.Y)
+            if 1.6 < d < 2.4 and _material_id(a.W, a.H) != _material_id(b.W, b.H):
+                boxed = [i, j]
+                break
+        if boxed:
+            break
+    assert boxed is not None
+    same = _extract_same(pads, boxed=boxed)
+    obl = _extract_oblique(pads, boxed=boxed, algo=2)
+    assert same and all(len(g) == 2 for g in same)
+    assert obl and all(len(g) == 2 for g in obl)
+    assert len(obl) >= len(same)
+    ones = sum(1 for p in pads if abs(p.W - 1.0) < 0.05 and abs(p.H - 1.0) < 0.05)
+    assert len(same) < ones
+    cx, cy, _w, _h, _a = pads_obb(
+        [(pads[i].X, pads[i].Y, pads[i].W, pads[i].H) for i in obl[0]]
+    )
+    d0 = min(math.hypot(pads[i].X - cx, pads[i].Y - cy) for i in obl[0])
+    assert d0 > 0.35

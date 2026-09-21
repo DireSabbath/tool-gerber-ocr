@@ -1996,7 +1996,7 @@ sealed class MainForm : Form
                 marked++;
         }
         if (added > 0 || marked > 0)
-            Flash("已提取 " + (added > 0 ? added : marked) + " 只（框选 " + boxedN + " 颗同尺寸焊盘，每只 " + per + "）。" + Gv.ExtractedThenOcr);
+            Flash("已提取 " + (added > 0 ? added : marked) + " 只（框选 " + boxedN + " 颗焊盘，每只 " + per + "）。" + Gv.ExtractedThenOcr);
         else
             Flash(Gv.MarqueeMissPads);
     }

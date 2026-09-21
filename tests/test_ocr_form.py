@@ -105,6 +105,7 @@ def test_pad_cluster_groups_nearby_same_size():
     assert "CompactFootprint" in CLUSTER
     assert "PairTolMm = 0.10" in CLUSTER
     assert "GroupByTemplate" in CLUSTER
+    assert "TryFootprintTemplate" in CLUSTER
     assert "不把横向配对转成纵向" in CLUSTER
     assert "never 90" in CLUSTER
 
@@ -228,27 +229,59 @@ def _pair_axis(pads, g):
     return "H" if abs(a.X - b.X) >= abs(a.Y - b.Y) else "V"
 
 
+def _footprint_template(pads, boxed):
+    """YuHua extract: every boxed net is the footprint, mixed W/H allowed."""
+    seen = set()
+    idx = []
+    for i in boxed:
+        if i < 0 or i >= len(pads) or i in seen:
+            continue
+        seen.add(i)
+        idx.append(i)
+    tmpl = [pads[i] for i in idx]
+    if len(tmpl) < 2:
+        return None
+    maxd = 0.0
+    for i, a in enumerate(tmpl):
+        for b in tmpl[i + 1 :]:
+            maxd = max(maxd, ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5)
+    if maxd > 4.0 + 1e-6:
+        return None
+    mats = {_material_id(p.W, p.H) for p in tmpl}
+    pool = [i for i, p in enumerate(pads) if _material_id(p.W, p.H) in mats]
+    if len(pool) < len(tmpl):
+        return None
+    return tmpl, pool
+
+
 def _group_by_template(pads, idxs, n, template, pair_tol=0.10):
     """Mirror PadCluster.GroupByTemplate: translation + 180°, never 90°."""
     origin = template[0]
+    seed_mat = _material_id(origin.W, origin.H)
     offsets = [(template[k].X - origin.X, template[k].Y - origin.Y) for k in range(1, n)]
+    slot_mat = [_material_id(template[k].W, template[k].H) for k in range(1, n)]
     used = set()
     groups = []
     for seed in idxs:
         if seed in used:
+            continue
+        if _material_id(pads[seed].W, pads[seed].H) != seed_mat:
             continue
         matched = None
         for rot in (1.0, -1.0):
             g = [seed]
             taken = {seed}
             ok = True
-            for ox, oy in offsets:
+            for k, (ox, oy) in enumerate(offsets):
                 tx = pads[seed].X + rot * ox
                 ty = pads[seed].Y + rot * oy
                 hit = None
                 best = pair_tol
+                want = slot_mat[k]
                 for j in idxs:
                     if j in used or j in taken:
+                        continue
+                    if _material_id(pads[j].W, pads[j].H) != want:
                         continue
                     d = ((pads[j].X - tx) ** 2 + (pads[j].Y - ty) ** 2) ** 0.5
                     if d <= best:
@@ -297,7 +330,11 @@ def _group_same_size(pads, idxs, n, template=None):
 
 
 def _extract_same(pads, boxed):
-    """Mirror PadCluster.ExtractSame: boxed pads set N and the placement template."""
+    """Mirror PadCluster.ExtractSame: boxed nets are the footprint, mixed W/H ok."""
+    foot = _footprint_template(pads, boxed)
+    if foot is not None:
+        template, pool = foot
+        return _group_by_template(pads, pool, len(template), template)
     freq = {}
     seed = boxed[0]
     best = -1
@@ -374,6 +411,30 @@ def test_boxed_16mm_pads_at_355mm_are_one_two_pin() -> None:
     groups = _extract_same(pads, boxed=[0, 1])
     assert len(groups) == 2
     assert all(len(g) == 2 for g in groups)
+
+
+def test_polarized_led_mixed_pad_sizes_are_one_part() -> None:
+    """YuHua boxed nets are the footprint: LED anode/cathode may differ in size."""
+    pads = [
+        _Pad(0.0, 0.0, 1.2, 1.2),
+        _Pad(2.0, 0.0, 0.7, 0.7),
+        _Pad(20.0, 0.0, 1.2, 1.2),
+        _Pad(22.0, 0.0, 0.7, 0.7),
+        _Pad(0.0, 20.0, 1.2, 1.2),
+        _Pad(0.0, 22.0, 0.7, 0.7),
+        _Pad(40.0, 40.0, 1.2, 1.2),
+    ]
+    groups = _extract_same(pads, boxed=[0, 1])
+    assert all(len(g) == 2 for g in groups)
+    used = sorted(i for g in groups for i in g)
+    assert used == [0, 1, 2, 3]
+    from gerber_ocr.pad_geom import pads_obb
+
+    ox, oy, _w, _h, _a = pads_obb(
+        [(pads[i].X, pads[i].Y, pads[i].W, pads[i].H) for i in groups[0]]
+    )
+    assert abs(ox - 1.0) < 0.3
+    assert abs(oy - 0.0) < 0.3
 
 
 def test_extract_same_ignores_other_pad_size():

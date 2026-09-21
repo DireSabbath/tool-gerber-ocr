@@ -4,9 +4,9 @@ using System.Collections.Generic;
 namespace GerberOcr.Desktop;
 
 /// <summary>
-/// YuHua 框选相同焊盘：只用闪烁/区域焊盘（不要走线），用框里的封装当样板，
-/// 按相同材料焊盘（算法3：W/H 0.05mm 量化）在整层上按样板相对位置提取坐标。
-/// 对齐 GerView「提取选择的相同焊盘坐标」：平移 + 180°，不把横向配对转成纵向
+/// YuHua 框选相同焊盘：只用闪烁/区域焊盘（不要走线），用框里的整只封装当样板
+/// （极性灯珠两脚可以不同尺寸，不可按「相同物料」丢掉一脚），再在整层上按
+/// 样板相对位置提取。对齐「提取选择的相同焊盘坐标」：平移 + 180°，不把横向配对转成纵向
 /// （90°/斜角度走「提取斜角度相同焊盘」）。中心为焊盘外形 AABB。
 /// </summary>
 static class PadCluster
@@ -349,11 +349,46 @@ static class PadCluster
     public static bool SameMaterial(GraphicPad a, GraphicPad b) =>
         MaterialId(a.W, a.H) == MaterialId(b.W, b.H);
 
+    /// <summary>
+    /// YuHua extract uses every boxed net as the footprint. Polarized LED
+    /// anode/cathode often differ in W/H; dropping the smaller pad made N=1
+    /// and put a coordinate on every same-size pad instead of the pair center.
+    /// </summary>
+    static bool TryFootprintTemplate(
+        IList<GraphicPad> layer,
+        IList<int> boxed,
+        out List<GraphicPad> template,
+        out List<int> pool)
+    {
+        template = new List<GraphicPad>();
+        pool = new List<int>();
+        var seen = new HashSet<int>();
+        foreach (int i in boxed)
+        {
+            if (i < 0 || i >= layer.Count || !seen.Add(i))
+                continue;
+            template.Add(layer[i]);
+        }
+        if (template.Count < 2 || !CompactFootprint(template))
+            return false;
+        var mats = new HashSet<long>();
+        foreach (var p in template)
+            mats.Add(MaterialId(p.W, p.H));
+        for (int i = 0; i < layer.Count; i++)
+        {
+            if (mats.Contains(MaterialId(layer[i].W, layer[i].H)))
+                pool.Add(i);
+        }
+        return pool.Count >= template.Count;
+    }
+
     public static List<List<int>> ExtractSame(IList<GraphicPad> layer, IList<int> boxed)
     {
         var outg = new List<List<int>>();
         if (layer == null || boxed == null || boxed.Count == 0 || layer.Count == 0)
             return outg;
+        if (TryFootprintTemplate(layer, boxed, out var footprint, out var footPool))
+            return GroupByTemplate(layer, footPool, footprint.Count, footprint);
         int seed = DominantBoxed(layer, boxed);
         if (seed < 0)
             return outg;
@@ -424,6 +459,8 @@ static class PadCluster
         var outg = new List<List<int>>();
         if (layer == null || boxed == null || boxed.Count == 0 || layer.Count == 0)
             return outg;
+        if (TryFootprintTemplate(layer, boxed, out var footprint, out var footPool))
+            return GroupByOblique(layer, footPool, footprint.Count, footprint, algo <= 1 ? 1 : 2);
         int seed = DominantBoxed(layer, boxed);
         if (seed < 0)
             return outg;
@@ -474,9 +511,9 @@ static class PadCluster
         {
             foreach (int seed in idxs)
             {
-                if (used.Contains(seed))
+                if (used.Contains(seed) || !SameMaterial(pads[seed], origin))
                     continue;
-                var g = MatchTemplateTurns(pads, idxs, used, seed, offsets, n, 4);
+                var g = MatchTemplateTurns(pads, idxs, used, seed, offsets, template, 4);
                 if (g == null)
                     continue;
                 foreach (int i in g)
@@ -487,9 +524,9 @@ static class PadCluster
         }
         foreach (int seed in idxs)
         {
-            if (used.Contains(seed))
+            if (used.Contains(seed) || !SameMaterial(pads[seed], origin))
                 continue;
-            var g = MatchTemplateAnyAngle(pads, idxs, used, seed, offsets, n);
+            var g = MatchTemplateAnyAngle(pads, idxs, used, seed, offsets, template);
             if (g == null)
                 continue;
             foreach (int i in g)
@@ -505,9 +542,10 @@ static class PadCluster
         HashSet<int> used,
         int seed,
         PointD[] offsets,
-        int n,
+        IList<GraphicPad> template,
         int turns)
     {
+        int n = template.Count;
         for (int t = 0; t < turns; t++)
         {
             double ca = 0, sa = 0;
@@ -518,11 +556,12 @@ static class PadCluster
             var g = new List<int>(n) { seed };
             var taken = new HashSet<int> { seed };
             bool ok = true;
-            foreach (var o in offsets)
+            for (int k = 0; k < offsets.Length; k++)
             {
+                var o = offsets[k];
                 double tx = pads[seed].X + ca * o.X - sa * o.Y;
                 double ty = pads[seed].Y + sa * o.X + ca * o.Y;
-                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm);
+                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm, template[k + 1]);
                 if (hit < 0)
                 {
                     ok = false;
@@ -543,18 +582,20 @@ static class PadCluster
         HashSet<int> used,
         int seed,
         PointD[] offsets,
-        int n)
+        IList<GraphicPad> template)
     {
+        int n = template.Count;
         if (offsets.Length == 0)
             return new List<int> { seed };
         var o0 = offsets[0];
         double tmplLen = Math.Sqrt(o0.X * o0.X + o0.Y * o0.Y);
         if (tmplLen < 1e-9)
-            return MatchTemplateTurns(pads, idxs, used, seed, offsets, n, 4);
+            return MatchTemplateTurns(pads, idxs, used, seed, offsets, template, 4);
         double tmplAng = Math.Atan2(o0.Y, o0.X);
+        var slot1 = template[1];
         foreach (int j in idxs)
         {
-            if (j == seed || used.Contains(j))
+            if (j == seed || used.Contains(j) || !SameMaterial(pads[j], slot1))
                 continue;
             double dx = pads[j].X - pads[seed].X;
             double dy = pads[j].Y - pads[seed].Y;
@@ -571,7 +612,7 @@ static class PadCluster
                 var o = offsets[k];
                 double tx = pads[seed].X + ca * o.X - sa * o.Y;
                 double ty = pads[seed].Y + sa * o.X + ca * o.Y;
-                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm);
+                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm, template[k + 1]);
                 if (hit < 0)
                 {
                     ok = false;
@@ -583,7 +624,7 @@ static class PadCluster
             if (ok)
                 return g;
         }
-        return MatchTemplateTurns(pads, idxs, used, seed, offsets, n, 4);
+        return MatchTemplateTurns(pads, idxs, used, seed, offsets, template, 4);
     }
 
     public static List<List<int>> GroupSameSize(
@@ -652,9 +693,9 @@ static class PadCluster
             offsets[k - 1] = new PointD(template[k].X - origin.X, template[k].Y - origin.Y);
         foreach (int seed in idxs)
         {
-            if (used.Contains(seed))
+            if (used.Contains(seed) || !SameMaterial(pads[seed], origin))
                 continue;
-            var g = MatchTemplate(pads, idxs, used, seed, offsets, n);
+            var g = MatchTemplate(pads, idxs, used, seed, offsets, template);
             if (g == null)
                 continue;
             foreach (int i in g)
@@ -670,18 +711,20 @@ static class PadCluster
         HashSet<int> used,
         int seed,
         PointD[] offsets,
-        int n)
+        IList<GraphicPad> template)
     {
+        int n = template.Count;
         foreach (double rot in new[] { 1.0, -1.0 })
         {
             var g = new List<int>(n) { seed };
             var taken = new HashSet<int> { seed };
             bool ok = true;
-            foreach (var o in offsets)
+            for (int k = 0; k < offsets.Length; k++)
             {
+                var o = offsets[k];
                 double tx = pads[seed].X + rot * o.X;
                 double ty = pads[seed].Y + rot * o.Y;
-                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm);
+                int hit = NearestUnused(pads, idxs, used, taken, tx, ty, PairTolMm, template[k + 1]);
                 if (hit < 0)
                 {
                     ok = false;
@@ -703,13 +746,16 @@ static class PadCluster
         HashSet<int> taken,
         double tx,
         double ty,
-        double tol)
+        double tol,
+        GraphicPad? need = null)
     {
         int best = -1;
         double bestD = tol;
         foreach (int j in idxs)
         {
             if (used.Contains(j) || taken.Contains(j))
+                continue;
+            if (need != null && !SameMaterial(pads[j], need))
                 continue;
             double dx = pads[j].X - tx, dy = pads[j].Y - ty;
             double d = Math.Sqrt(dx * dx + dy * dy);
