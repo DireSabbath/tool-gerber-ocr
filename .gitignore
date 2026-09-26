@@ -16,6 +16,8 @@ date/config/*.ini
 # bulky reference / media — stored on GitHub Release tag refs-media
 # (do not re-commit; see README 「参考资料 / 大文件」)
 SMT生产管理系统/
+yuhua-smt-install.zip
+yuhua-ui.zip
 demo.mp4
 video/
 video/*.mp4

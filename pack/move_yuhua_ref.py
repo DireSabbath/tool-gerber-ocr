@@ -38,8 +38,7 @@ REFS_BODY = """\u53c2\u8003\u8d44\u6599\u4e0e\u6f14\u793a\u5927\u6587\u4ef6\uff0
 |------|--------|------|
 | `smt-mes.zip` | `SMT\u751f\u4ea7\u7ba1\u7406\u7cfb\u7edf/` | \u53c2\u8003\u7528 MES\uff08\u7ea6 41MB exe + \u5378\u8f7d\u5668\uff09\u3002\u4ec5\u73b0\u573a\u5bf9\u7167\uff0c**\u4e0d\u8981\u6253\u8fdb\u4ea7\u54c1\u4fbf\u643a\u5305**\u3002 |
 | `yuhua-smt-install.zip` | \u539f `yuhua-ref` | \u7fbd\u534e SMT \u5feb\u901f\u7f16\u7a0b\u7cfb\u7edf / GerView \u5b89\u88c5\u5305\uff08\u5e03\u5c40\u4e0e Gerber \u7ba1\u7ebf\u5bf9\u7167\uff09\u3002**\u4e0d\u662f\u4ea7\u54c1\uff0c\u4e0d\u8981\u6253\u8fdb\u4fbf\u643a\u5305\u3002** \u542b SQL \u914d\u7f6e\uff0c\u52ff\u628a ini \u63d0\u4ea4\u8fdb Git\u3002 |
-| `demo.mp4` | `demo.mp4` | \u6f14\u793a\u5f55\u50cf |
-| `video.zip` | `video/`\uff0828 \u4e2a mp4\uff0c\u539f Git LFS\uff09 | \u53c2\u8003\u6f14\u793a\u89c6\u9891 |
+| `yuhua-ui.zip` | \u4ece `yuhua-smt-install.zip` \u62c6\u51fa\u7684 GerView \u754c\u9762 | \u58f3\u7a0b\u5e8f\u3001GerView\u3001\u6807\u5c3a\u4e0e\u63a7\u4ef6\u5e93\u3001\u5de5\u5177\u680f\u56fe\u6807\u3001\u5750\u6807\u5c42\u989c\u8272\u3002**\u4e0d\u662f\u4ea7\u54c1\uff0c\u4e0d\u8981\u6253\u8fdb\u4fbf\u643a\u5305\u3002** \u4e0d\u542b SQL ini\u3002 |
 | `business-gerber-data.zip` | `111/`\u3001`DS2L02196A/`\u3001`\u706f\u677f.gbx` | \u4e1a\u52a1 Gerber \u6570\u636e\uff08\u4e00\u4e2a zip\uff09 |
 | `MANIFEST.txt` | - | \u539f\u8def\u5f84\u3001\u5b57\u8282\u6570\u3001SHA256 |
 
@@ -56,7 +55,7 @@ gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 unzip -o business-gerber-data.zip
 ```
 
-\u6d4b\u8bd5\u4e0e CI \u4e0d\u4f9d\u8d56\u8fd9\u4e9b\u6587\u4ef6\uff1b\u7f3a\u7701\u65f6\u76f8\u5173\u7528\u4f8b\u4f1a skip\u3002Git \u5386\u53f2\u672a\u6539\u5199\uff0c\u65e7\u63d0\u4ea4\u4ecd\u542b LFS \u5bf9\u8c61\u3002
+\u6d4b\u8bd5\u4e0e CI \u4e0d\u4f9d\u8d56\u8fd9\u4e9b\u6587\u4ef6\uff1b\u7f3a\u7701\u65f6\u76f8\u5173\u7528\u4f8b\u4f1a skip\u3002Git \u5386\u53f2\u672a\u6539\u5199\uff0c\u65e7\u63d0\u4ea4\u4ecd\u542b LFS \u5bf9\u8c61\u3002\n`demo.mp4` \u4e0e `video.zip` \u5df2\u4ece\u672c Release \u5220\u9664\uff0c\u8bf7\u52ff\u518d\u4e0a\u4f20\u3002
 """
 
 
@@ -117,10 +116,19 @@ def patch_manifest(old: str, *, size: int, digest: str) -> str:
 
 def _load_old_manifest(assets: list, token: str) -> str:
     man = find_named_asset(assets, MANIFEST_NAME)
-    if man and man.get("browser_download_url"):
-        status, raw = _request("GET", str(man["browser_download_url"]), token)
-        if status == 200 and len(raw) > 200:
-            return raw.decode("utf-8", "replace")
+    url = ""
+    if man:
+        url = str(man.get("url") or man.get("browser_download_url") or "")
+    if url:
+        status, raw = _request(
+            "GET",
+            url,
+            token,
+            extra_headers={"Accept": "application/octet-stream"},
+        )
+        text = raw.decode("utf-8", "replace") if status == 200 else ""
+        if status == 200 and "smt-mes.zip" in text and len(text) > 200:
+            return text
     for fallback in (
         Path("/tmp/refs-move/MANIFEST.txt"),
         Path("/tmp/refs-media-dl/MANIFEST.txt"),
@@ -152,7 +160,11 @@ def move(zip_path: Path, *, token: str, repo: str = REPO) -> None:
         assets = refs.get("assets") or []
         rid = int(refs["id"])
     old = _load_old_manifest(assets, token)
+    if "smt-mes.zip" not in old or "business-gerber-data.zip" not in old:
+        raise RuntimeError("refusing to replace MANIFEST; existing asset list was not downloaded")
     new_man = patch_manifest(old, size=zip_path.stat().st_size, digest=digest)
+    if "smt-mes.zip" not in new_man or YUHUA_NAME not in new_man:
+        raise RuntimeError("patched MANIFEST dropped an existing asset")
     tmp = zip_path.with_name("refs-media-" + MANIFEST_NAME)
     tmp.write_text(new_man, encoding="utf-8")
     man = find_named_asset(assets, MANIFEST_NAME)

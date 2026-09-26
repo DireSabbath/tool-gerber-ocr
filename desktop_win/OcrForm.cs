@@ -34,6 +34,7 @@ sealed class OcrForm : Form
         _src = board;
         _startAutoOcr = startAutoOcr;
         Text = Gv.OcrTitle;
+        UiChrome.ApplyFont(this);
         Width = 920;
         Height = 580;
         MinimumSize = new Size(640, 400);

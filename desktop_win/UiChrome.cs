@@ -22,6 +22,32 @@ static class UiChrome
     public static readonly Color FlatBtn = Color.FromArgb(0x3a, 0x3a, 0x3a);
     public static readonly Color Border = Color.FromArgb(0x5a, 0x5a, 0x5a);
 
+    static Font? _uiFont;
+
+    /// <summary>GerViewConfig 坐标字体：微软雅黑。缺字库时退回系统字体。</summary>
+    public static Font UiFont
+    {
+        get
+        {
+            if (_uiFont != null)
+                return _uiFont;
+            try
+            {
+                _uiFont = new Font("微软雅黑", 9f, FontStyle.Regular, GraphicsUnit.Point);
+            }
+            catch (ArgumentException)
+            {
+                _uiFont = SystemFonts.MessageBoxFont;
+            }
+            return _uiFont;
+        }
+    }
+
+    public static void ApplyFont(Control c)
+    {
+        c.Font = UiFont;
+    }
+
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
     static extern int SetWindowTheme(IntPtr hwnd, string pszSubAppName, string pszSubIdList);
 

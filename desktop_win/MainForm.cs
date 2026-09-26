@@ -61,6 +61,7 @@ sealed class MainForm : Form
     {
         _args = args;
         Text = AppTitle;
+        UiChrome.ApplyFont(this);
         Width = 1280;
         Height = 720;
         MinimumSize = new Size(960, 600);
@@ -3484,6 +3485,7 @@ sealed class ExportSideForm : Form
     public ExportSideForm()
     {
         Text = "导出";
+        UiChrome.ApplyFont(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
@@ -3564,6 +3566,7 @@ sealed class NudgeForm : Form
     public NudgeForm()
     {
         Text = Gv.NudgeTitle;
+        UiChrome.ApplyFont(this);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
