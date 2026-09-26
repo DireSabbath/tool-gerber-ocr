@@ -407,13 +407,33 @@ def patch_ui_manifest(old: str, *, size: int, digest: str) -> str:
     return text
 
 
+REQUIRED_MANIFEST_ASSETS = (
+    "yuhua-smt-install.zip",
+    "smt-mes.zip",
+    "business-gerber-data.zip",
+    "Pick.Place.for.DS2L02196A.csv",
+)
+
+
+def manifest_has_existing_assets(text: str) -> bool:
+    return all(name in text for name in REQUIRED_MANIFEST_ASSETS)
+
+
 def _load_manifest(assets: list, token: str) -> str:
     man = find_named_asset(assets, MANIFEST_NAME)
-    if man and man.get("browser_download_url"):
-        status, raw = _request("GET", str(man["browser_download_url"]), token)
-        if status == 200 and raw:
+    url = ""
+    if man:
+        url = str(man.get("url") or man.get("browser_download_url") or "")
+    if url:
+        status, raw = _request(
+            "GET",
+            url,
+            token,
+            extra_headers={"Accept": "application/octet-stream"},
+        )
+        if status == 200 and raw and manifest_has_existing_assets(raw.decode("utf-8", "replace")):
             return raw.decode("utf-8", "replace")
-    return "Release assets:\nOriginal paths:\n"
+    raise RuntimeError("refusing to replace MANIFEST; existing asset list was not downloaded")
 
 
 def publish_ui(zip_path: Path, *, token: str, repo: str = REPO) -> None:
@@ -435,7 +455,11 @@ def publish_ui(zip_path: Path, *, token: str, repo: str = REPO) -> None:
         assets = rel.get("assets") or []
         rid = int(rel["id"])
     old = _load_manifest(assets, token)
+    if not manifest_has_existing_assets(old):
+        raise RuntimeError("refusing to replace MANIFEST; existing assets are missing from the text")
     new_man = patch_ui_manifest(old, size=zip_path.stat().st_size, digest=digest)
+    if not manifest_has_existing_assets(new_man) or UI_ASSET not in new_man:
+        raise RuntimeError("patched MANIFEST dropped an existing asset")
     tmp = zip_path.with_name("refs-media-" + MANIFEST_NAME)
     tmp.write_text(new_man, encoding="utf-8")
     man = find_named_asset(assets, MANIFEST_NAME)

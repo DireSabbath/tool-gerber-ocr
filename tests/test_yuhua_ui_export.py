@@ -6,6 +6,7 @@ from pack.export_yuhua_ui import (
     UI_ENTRIES,
     build_ui_zip,
     control_names,
+    manifest_has_existing_assets,
     patch_release_body,
     patch_ui_manifest,
     visual_text,
@@ -112,6 +113,15 @@ def test_release_notes_and_manifest_gain_ui_asset() -> None:
     replaced = patch_ui_manifest(man, size=21, digest="cafebabe")
     assert "deadbeef" not in replaced
     assert "cafebabe" in replaced
+    full = (
+        "Release assets:\n"
+        "  yuhua-smt-install.zip\t1\tsha256:a\n"
+        "  smt-mes.zip\t1\tsha256:b\n"
+        "  business-gerber-data.zip\t1\tsha256:c\n"
+        "  Pick.Place.for.DS2L02196A.csv\t1\tsha256:d\n"
+    )
+    assert manifest_has_existing_assets(full)
+    assert not manifest_has_existing_assets("Release assets:\n  yuhua-ui.zip\t1\tsha256:e\n")
 
 
 def test_readme_points_at_ui_release_and_window_uses_yahei() -> None:

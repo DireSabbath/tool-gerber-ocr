@@ -116,10 +116,19 @@ def patch_manifest(old: str, *, size: int, digest: str) -> str:
 
 def _load_old_manifest(assets: list, token: str) -> str:
     man = find_named_asset(assets, MANIFEST_NAME)
-    if man and man.get("browser_download_url"):
-        status, raw = _request("GET", str(man["browser_download_url"]), token)
-        if status == 200 and len(raw) > 200:
-            return raw.decode("utf-8", "replace")
+    url = ""
+    if man:
+        url = str(man.get("url") or man.get("browser_download_url") or "")
+    if url:
+        status, raw = _request(
+            "GET",
+            url,
+            token,
+            extra_headers={"Accept": "application/octet-stream"},
+        )
+        text = raw.decode("utf-8", "replace") if status == 200 else ""
+        if status == 200 and "smt-mes.zip" in text and len(text) > 200:
+            return text
     for fallback in (
         Path("/tmp/refs-move/MANIFEST.txt"),
         Path("/tmp/refs-media-dl/MANIFEST.txt"),
@@ -151,7 +160,11 @@ def move(zip_path: Path, *, token: str, repo: str = REPO) -> None:
         assets = refs.get("assets") or []
         rid = int(refs["id"])
     old = _load_old_manifest(assets, token)
+    if "smt-mes.zip" not in old or "business-gerber-data.zip" not in old:
+        raise RuntimeError("refusing to replace MANIFEST; existing asset list was not downloaded")
     new_man = patch_manifest(old, size=zip_path.stat().st_size, digest=digest)
+    if "smt-mes.zip" not in new_man or YUHUA_NAME not in new_man:
+        raise RuntimeError("patched MANIFEST dropped an existing asset")
     tmp = zip_path.with_name("refs-media-" + MANIFEST_NAME)
     tmp.write_text(new_man, encoding="utf-8")
     man = find_named_asset(assets, MANIFEST_NAME)
