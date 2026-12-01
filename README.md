@@ -1,5 +1,7 @@
 # Gerber 丝印位号 OCR 导出
 
+> [English](README.en.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [日本語](README.ja.md) | [Português](README.pt.md) | [한국어](README.ko.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [Italiano](README.it.md)
+
 独立程序窗口（不是浏览器）：导入 RS-274X Gerber 后先校验板向、勾选图层，再框选相同焊盘提取坐标，删掉多余拼板只留一块，打开「位号OCR实时校正」识别丝印位号，最后导出。左侧图层栏、右侧坐标栏，两栏列宽在加载时按内容撑开，预览画布按羽华 GerView 缩放/拖拽。
 
 1. **文件 → 打开文件**（RS-274X / `.gbx`，含无扩展名的 `to`/`ts`），确认正面/反面并勾选所需图层
