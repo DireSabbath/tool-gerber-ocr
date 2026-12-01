@@ -1,30 +1,30 @@
-# Gerber 丝印位号 OCR 导出
+> [English](README.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [日本語](README.ja.md) | [Português](README.pt.md) | [한국어](README.ko.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [Italiano](README.it.md)
 
-> [English](README.en.md) | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [Español](README.es.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [日本語](README.ja.md) | [Português](README.pt.md) | [한국어](README.ko.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [Italiano](README.it.md)
+# Gerber Silkscreen RefDes OCR Export
 
-独立程序窗口（不是浏览器）：导入 RS-274X Gerber 后先校验板向、勾选图层，再框选相同焊盘提取坐标，删掉多余拼板只留一块，打开「位号OCR实时校正」识别丝印位号，最后导出。左侧图层栏、右侧坐标栏，两栏列宽在加载时按内容撑开，预览画布按羽华 GerView 缩放/拖拽。
+Standalone application window (not a browser): import an RS-274X Gerber, first verify the board orientation and tick the layers, then box-select identical pads to extract coordinates, drop the extra panels and keep only one, open "RefDes OCR live correction" to recognize the silkscreen reference designators, and finally export. Layer bar on the left, coordinate bar on the right; both column widths stretch to fit their content while loading, and the preview canvas zooms/pans like Yuhua GerView.
 
-1. **文件 → 打开文件**（RS-274X / `.gbx`，含无扩展名的 `to`/`ts`），确认正面/反面并勾选所需图层
-2. 在焊盘/钢网层上**框选相同焊盘**提取坐标；框选一块区域后用右键菜单 **只保留选中拼板**，去掉其它拼板
-3. **文件 → 位号OCR** 打开「位号OCR实时校正」：勾选 **自动标注** 扫描丝印（C63、U11…）并贴到器件上；取消勾选则只显示图形，点选后手打位号。F1/F2 上一个/下一个
-4. **文件 → 导出** CSV、Excel、位号图 PDF
+1. **File → Open File** (RS-274X / `.gbx`, including extension-less `to`/`ts`), confirm top/bottom side and tick the layers you need
+2. On the pad/solder-paste layer, **box-select identical pads** to extract coordinates; after boxing a region, use the right-click menu **Keep only selected panel** to remove the other panels
+3. **File → RefDes OCR** opens "RefDes OCR live correction": tick **Auto label** to scan the silkscreen (C63, U11…) and attach it to the parts; when unticked only the graphics are shown, and you type the designator after clicking. F1/F2 previous/next
+4. **File → Export** CSV, Excel, RefDes drawing PDF
 
-示例板（`111/`、`DS2L02196A/`、`灯板.gbx`）不在 Git 树里，见下方「参考资料 / 大文件」的 `business-gerber-data.zip`。解压到仓库根目录后，启动窗口会自动加载 `DS2L02196A`。
+Sample boards (`111/`, `DS2L02196A/`, `灯板.gbx`) are not in the Git tree; see `business-gerber-data.zip` under "Reference assets / large files" below. After extracting it into the repo root, the window loads `DS2L02196A` automatically on start.
 
-## 范围
+## Scope
 
-只做四步：导入 RS-274X Gerber 并确认板向/图层 → 框选焊盘提取坐标并只留一块 → 位号OCR实时校正（自动标注可开关）→ 导出 CSV / Excel / 位号图 PDF。
+Only four steps: import an RS-274X Gerber and confirm orientation/layers → box-select pads, extract coordinates and keep a single panel → RefDes OCR live correction (auto labeling can be toggled) → export CSV / Excel / RefDes drawing PDF.
 
-不包含 SMT 编程、MES、元件库、飞达、机台示教、Yamaha/ODB/DXF/钻孔/网表/CAM 层运算，以及网页端。
+Does not include SMT programming, MES, component libraries, feeders, machine teaching, Yamaha/ODB/DXF/drill/netlist/CAM layer operations, or a web front end.
 
-## 安装
+## Install
 
 ```bash
 sudo apt-get install -y tesseract-ocr
 pip install -r requirements.txt
 ```
 
-## 独立程序窗口
+## Standalone application window
 
 ```bash
 python -m gerber_ocr
@@ -32,25 +32,25 @@ python -m gerber_ocr
 python -m gerber_ocr serve --samples .
 ```
 
-窗口标题为 `Gerber 位号识别`：黑色 Gerber 画布、品红焊盘、白丝印、全屏白十字（交点红点）、左上 HUD（坐标/缩放/**正片 负片**/**坐标层**）。顶栏菜单为 **文件 / 视图 / 图层 / 编辑 / 位号OCR**。文件菜单含打开文件 / 清空图层 / 位号OCR / 导出 / 到剪贴板。**打开文件**弹出「文件导入」（RS-274X Gerber，可多选多层），导入后只上图层，不自动提坐标、不自动跑 OCR。请先用视图确认正面/反面，在左侧勾选焊盘或钢网层；图层右键可做**单层正片/负片、旋转、镜像、微移**。框选相同焊盘后右键 **选焊盘提坐标**，或用编辑菜单 **选择相同焊盘** / **圆形灯板** / **提取斜角度相同焊盘坐标1/2** / **旋转图层 90°** / **相同物料应用焊盘中心坐标**。**选择相同焊盘**按尺寸（W/H）扩展高亮，不会把整框当成一只封装丢掉大半焊盘；**圆形灯板**按羽华一键提取所有角度灯珠（斜角度2）；图层菜单与右键可 **旋转 90°**。坐标出现后可右键 **删除选中元件**、**只保留选中拼板**、**裁层**、**拼板合成整板**。原点取选中焊盘 AABB 左下。**文件 → 位号OCR** 打开「位号OCR实时校正」：默认勾选自动标注，RapidOCR 扫描丝印并贴到器件上；取消勾选则只显示图形，点器件后在「位号」框输入。F1/F2 切换上一个/下一个。结果写到窗口右侧坐标栏（位号 / X(mm) / Y(mm) / 旋转 / 层），左侧图层栏；两栏列宽在初始化时按表头与单元格内容测宽，并撑开左右边栏直到文字完整可见（之后仍可手动拖列宽）。底栏相对坐标 / 缩放 / 图层名 / 状态按窗口宽度分配，过长时缩短并用悬停提示显示全文，避免互相覆盖。**清空图层**卸掉 Gerber、坐标和预览，画布回到空白（不会留下导入时那张底图）。画布缩放/拖拽跟羽华 GerView pcbImagePanel：滚轮立刻变换上一帧 1:1 矢量，右键拖拽平移该帧，十字交点为红点；元件框始终按世界坐标叠在画面上；空闲后再做抗锯齿矢量重绘。导出先选面别（顶层 T / 底层 B），写出 CSV / Excel / 位号图 PDF。
+The window title is `Gerber 位号识别`: black Gerber canvas, magenta pads, white silkscreen, full-window white crosshair (red dot at the intersection), top-left HUD (coordinates/zoom/**positive negative**/**coordinate layer**). The top menu bar is **File / View / Layer / Edit / RefDes OCR**. The File menu holds Open File / Clear Layers / RefDes OCR / Export / To Clipboard. **Open File** opens "File import" (RS-274X Gerber, several layers can be selected); after import only the layers are loaded — coordinates are not extracted and OCR does not run automatically. Use the view first to confirm top/bottom, then tick the pad or solder-paste layer on the left; right-clicking a layer allows **single-layer positive/negative, rotate, mirror, nudge**. After box-selecting identical pads, right-click **Extract coordinates from selected pads**, or use the Edit menu **Select identical pads** / **Round LED board** / **Extract 45° identical pad coordinates 1/2** / **Rotate layer 90°** / **Apply pad-center coordinates to identical parts**. **Select identical pads** expands the highlight by size (W/H) and does not treat the whole box as one footprint, which would throw away most pads; **Round LED board** extracts all-angle LEDs in one click as Yuhua does (diagonal angle 2); the Layer menu and right-click allow **Rotate 90°**. Once coordinates exist you can right-click **Delete selected parts**, **Keep only selected panel**, **Trim layers**, **Merge panels into one board**. The origin is the bottom-left corner of the selected pads' AABB. **File → RefDes OCR** opens "RefDes OCR live correction": auto labeling is ticked by default, RapidOCR scans the silkscreen and attaches it to the parts; when unticked only the graphics are shown, and after clicking a part you type into the "RefDes" box. F1/F2 switch to the previous/next. Results are written to the coordinate bar on the right of the window (RefDes / X(mm) / Y(mm) / Rotation / Layer), with the layer bar on the left; both column widths are measured from the headers and cell contents at initialization and the left and right side bars expand until the text is fully visible (the columns can still be dragged afterwards). The bottom bar's relative coordinates / zoom / layer name / status are distributed by window width, shortened when too long with a tooltip showing the full text, so they never overlap. **Clear layers** unloads the Gerber, the coordinates and the preview, and the canvas goes blank (the imported base image is not left behind). Canvas zoom/pan follows Yuhua GerView pcbImagePanel: the wheel immediately transforms the last 1:1 vector frame, right-drag pans that frame, the crosshair intersection is a red dot; part boxes are always overlaid in world coordinates; the antialiased vector redraw happens when idle. Export first asks for the side (top T / bottom B) and writes CSV / Excel / RefDes drawing PDF.
 
-本程序只有桌面窗口，没有用户面命令行批处理。`python -m gerber_ocr` 即打开窗口。
+This program has only the desktop window, with no user-facing command-line batch mode. `python -m gerber_ocr` simply opens the window.
 
-## 层名约定
+## Layer name conventions
 
-| 角色 | 识别线索 |
+| Role | Recognition cues |
 |------|----------|
-| 丝印 | `SY`、`silk`、`gto`、`to`、`.gts` 阻焊笔画（无 overlay 时） |
-| 钢网坐标 | `SolderPaste`、`钢网`、`paste`、`gtp` |
-| 焊盘/铜皮 | `TP`、`.gtl` / `.gbl` |
+| Silkscreen | `SY`, `silk`, `gto`, `to`, `.gts` solder-mask strokes (when there is no overlay) |
+| Solder-paste coordinates | `SolderPaste`, `钢网`, `paste`, `gtp` |
+| Pad/copper | `TP`, `.gtl` / `.gbl` |
 
-## 测试
+## Tests
 
 ```bash
 python -m pytest tests -q
 ```
 
-未下载业务 Gerber 时，依赖 `111/`、`DS2L02196A/`、`灯板.gbx` 的用例会 **skip**（不会让 CI 变红），skip 原因里有下载命令。本地要跑完整板级测试：
+Without the business Gerber data downloaded, the cases that depend on `111/`, `DS2L02196A/`, `灯板.gbx` are **skipped** (CI does not turn red), and the skip reason contains the download command. To run the full board-level tests locally:
 
 ```bash
 gh release download refs-media --pattern 'yuhua-smt-install.zip' --dir .
@@ -59,36 +59,36 @@ unzip -o business-gerber-data.zip
 python -m pytest tests -q
 ```
 
-## 如何录一段演示
+## How to record a demo
 
-1. 安装依赖后，在仓库根目录启动桌面窗口：
+1. After installing the dependencies, start the desktop window in the repo root:
    ```bash
    python -m gerber_ocr serve --samples .
    ```
-   启动后若已解压样例会自动加载 `DS2L02196A`（没有该目录时点「打开」选 Gerber）。
-2. 开始屏幕录制（Windows：Win+G 或 OBS；macOS：Cmd+Shift+5；Linux：OBS / `ffmpeg -f x11grab`）。只录程序窗口即可。
-3. 按这个顺序操作：
-   - 鼠标在黑画布上移动，展示全屏十字和左上角实时坐标、缩放；滚轮立刻放大上一帧矢量（不是台阶 PNG）。
-   - 导入 Gerber 后确认板向、勾选焊盘层，框选焊盘提取坐标；需要时只保留选中的一块拼板。
-   - 打开 **文件 → 位号OCR**，勾选自动标注，右侧坐标栏出现 C63、U11 等位号。
-   - 点菜单 **文件 → 导出**，面别选 `T`，确定后选一个空文件夹，生成 CSV / Excel / 位号图 PDF。
-   - （可选）点 **视图 → 负片** / **正片** 切换极性，再 **文件 → 打开文件** 换另一套示例。
-4. 停录。片长大约 45–90 秒足够看清流程。
+   If the samples are already extracted, `DS2L02196A` loads automatically (when that directory is missing, click "Open" and pick a Gerber).
+2. Start screen recording (Windows: Win+G or OBS; macOS: Cmd+Shift+5; Linux: OBS / `ffmpeg -f x11grab`). Recording only the program window is enough.
+3. Operate in this order:
+   - Move the mouse over the black canvas to show the full-window crosshair and the live coordinates and zoom at the top left; the wheel immediately zooms the last vector frame (not a stepped PNG).
+   - After importing the Gerber, confirm the board orientation, tick the pad layer, box-select pads to extract coordinates; keep only the selected panel if needed.
+   - Open **File → RefDes OCR**, tick auto labeling, and designators such as C63 and U11 appear in the coordinate bar on the right.
+   - Click **File → Export**, choose side `T`, confirm and pick an empty folder to generate CSV / Excel / RefDes drawing PDF.
+   - (Optional) Click **View → Negative** / **Positive** to switch polarity, then **File → Open File** to load another sample set.
+4. Stop recording. About 45–90 seconds is enough to make the flow clear.
 
-## 参考资料 / 大文件
+## Reference assets / large files
 
-下列内容已移出 Git 树，改放到私有预发布 [refs-media](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/refs-media)（**不要**覆盖已有标签 `windows-portable`）。原 `yuhua-ref` 已并入该 Release 的 `yuhua-smt-install.zip`。测试与 CI **不需要**这些文件；缺省时不要当产品故障。
+The following items have been removed from the Git tree and moved to the private pre-release [refs-media](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/refs-media) (**do not** overwrite the existing `windows-portable` tag). The former `yuhua-ref` has been merged into that release as `yuhua-smt-install.zip`. Tests and CI **do not need** these files; their absence is not a product failure.
 
-| 原路径 | Release 资源 | 说明 |
+| Original path | Release asset | Description |
 |--------|----------------|------|
-| `SMT生产管理系统/` | `smt-mes.zip` | 参考用 MES 安装包（约 41MB exe + 卸载器）。**仅现场对照，不是产品。** 不要把破解/第三方安装包打进便携包或其它产品 Release。 |
-| 原 `yuhua-ref` | `yuhua-smt-install.zip` | 羽华 SMT 快速编程系统 / GerView 安装包（布局与 Gerber 管线对照）。**不是产品，不要打进便携包。** 含 SQL 配置，勿把 ini 提交进 Git。 |
-| 从安装包拆出的界面 | `yuhua-ui.zip` | GerView 窗口、标尺、工具栏图标、坐标层颜色。**不是产品，不要打进便携包。** 不含 SQL ini。对照风格用这个，不必解开整包。 |
-| `demo.mp4` | `demo.mp4` | 演示录像（约 12.5MB） |
-| `video/`（28 个 `.mp4`，原 Git LFS） | `video.zip` | 参考演示视频合集（约 550MB） |
-| `111/`、`DS2L02196A/`、`灯板.gbx` | `business-gerber-data.zip` | 业务 Gerber 数据（一个 zip，解压回仓库根目录即可） |
+| `SMT生产管理系统/` | `smt-mes.zip` | Reference MES installer (about a 41MB exe + uninstaller). **For on-site comparison only, not a product.** Do not pack cracked/third-party installers into the portable build or any other product release. |
+| Former `yuhua-ref` | `yuhua-smt-install.zip` | Yuhua SMT fast programming system / GerView installer (layout and Gerber pipeline reference). **Not a product, do not pack it into the portable build.** Contains SQL configuration; do not commit the ini to Git. |
+| UI extracted from the installer | `yuhua-ui.zip` | GerView window, rulers, toolbar icons, coordinate layer colors. **Not a product, do not pack it into the portable build.** Contains no SQL ini. Use this to match the style; there is no need to unpack the whole installer. |
+| `demo.mp4` | `demo.mp4` | Demo recording (about 12.5MB) |
+| `video/` (28 `.mp4`, formerly Git LFS) | `video.zip` | Reference demo video collection (about 550MB) |
+| `111/`, `DS2L02196A/`, `灯板.gbx` | `business-gerber-data.zip` | Business Gerber data (one zip; extract it back into the repo root) |
 
-下载（需能读本私有仓）：
+Download (requires read access to this private repo):
 
 ```bash
 # 一次拉齐全部资源
@@ -103,26 +103,26 @@ gh release download refs-media --pattern 'video.zip' --dir .
 gh release download refs-media --pattern 'business-gerber-data.zip' --dir .
 ```
 
-`smt-mes.zip` 解压后得到 `SMT生产管理系统/`；`video.zip` 解压后得到 `video/*.mp4`；`business-gerber-data.zip` 解压后得到 `111/`、`DS2L02196A/`、`灯板.gbx`。这些路径已写入 `.gitignore`，请勿再提交。清单与 SHA256 见同 Release 的 `MANIFEST.txt`。
+Extracting `smt-mes.zip` yields `SMT生产管理系统/`; extracting `video.zip` yields `video/*.mp4`; extracting `business-gerber-data.zip` yields `111/`, `DS2L02196A/`, `灯板.gbx`. These paths are already in `.gitignore`, so do not commit them again. The manifest and SHA256 are in `MANIFEST.txt` of the same release.
 
-本次**没有改写 Git 历史**：旧提交里仍有 LFS 指针和对象。克隆当前 `main` 不再下载这些 blob；若要回收 GitHub LFS 配额，需要另做历史清理。
+This time **Git history was not rewritten**: old commits still contain LFS pointers and objects. Cloning the current `main` no longer downloads these blobs; reclaiming GitHub LFS quota would require a separate history cleanup.
 
-## Windows 便携包（无需安装 Python）
+## Windows portable build (no Python install needed)
 
-把程序和 64 位 Python、OCR 模型与 WinForms 图纸窗口打进一个文件夹，拷到 Windows 10/11 即可双击运行。
+The program, 64-bit Python, the OCR models and the WinForms drawing window are packed into one folder that can be copied to Windows 10/11 and started by double-clicking.
 
-在仓库根目录一条命令打包并覆盖滚动预发布：
+Build and overwrite the rolling pre-release with one command from the repo root:
 
 ```bash
 python pack/publish_rolling.py
 ```
 
-**合进 `main` 之后就会重新发包**，只在云端环境里跑，不走 GitHub Actions。Cursor 托管的 Cloud Agent **不跑 `sessionStart`**，所以 `.cursor/hooks.json` 在 **`stop` 和 `afterAgentResponse`** 对照 **`origin/main`** 与当前滚动包 commit；main 上有未发布的产品改动时，钩子自己在这台机器上跑 `python pack/publish_rolling.py --ref origin/main`（超时 600 秒）。未合进 main 的功能分支不打包。同一 main commit 打过则跳过。打包日志走 stderr，钩子 stdout 只输出 JSON。
+**Every merge into `main` publishes a new build**; it runs only in the cloud environment, not through GitHub Actions. A Cursor-hosted Cloud Agent **does not run `sessionStart`**, so `.cursor/hooks.json` compares **`origin/main`** with the current rolling build commit on **`stop` and `afterAgentResponse`**; when main contains unpublished product changes, the hook runs `python pack/publish_rolling.py --ref origin/main` on this machine itself (600-second timeout). Feature branches not merged into main are not published. If the same main commit has already been built, it is skipped. Build logs go to stderr; the hook writes only JSON to stdout.
 
-得到 `dist/GerberOCR-windows/` 和 `dist/GerberOCR-windows.zip`，并上传到 [windows-portable](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/windows-portable) 覆盖同名 zip。只构建不发布：
+This produces `dist/GerberOCR-windows/` and `dist/GerberOCR-windows.zip`, and uploads it to [windows-portable](https://github.com/DireSabbath/gerber-ocr-export/releases/tag/windows-portable), overwriting the zip of the same name. Build only, without publishing:
 
 ```bash
 python pack/build_windows_portable.py
 ```
 
-Windows 上解压后双击 `GerberOCR.bat`。不要拆散 `runtime` 目录。不需要预装 Python、pip 或 Tesseract。页面上下载 `GerberOCR-windows.zip` 即可。每次成功打包会覆盖同一个文件。
+On Windows, extract and double-click `GerberOCR.bat`. Do not split up the `runtime` directory. No preinstalled Python, pip or Tesseract is needed. Just download `GerberOCR-windows.zip` from the page. Each successful build overwrites the same file.
